@@ -18,8 +18,7 @@ import {
   type OptionLabelMap,
 } from '../surveys/export/response-pivoter';
 import { qualityDistributionFor } from './quality-distribution';
-import { redactPii } from '../surveys/analysis/anonymizer';
-import { looksEncryptedCipher, ENCRYPTED_ANSWER_PLACEHOLDER } from '../common/crypto.service';
+import { redactExportAnswer } from './redact-export-answer';
 import { toCsvLine } from '../surveys/export/csv-util';
 
 const SYNTHETIC_YES_NO_OPTIONS = [
@@ -31,11 +30,6 @@ const dynamicImport = new Function(
   'modulePath',
   'return import(modulePath)',
 ) as (modulePath: string) => Promise<unknown>;
-
-function redactExportAnswer(text: string | null): string {
-  if (!text) return '';
-  return looksEncryptedCipher(text) ? ENCRYPTED_ANSWER_PLACEHOLDER : redactPii(text);
-}
 
 function qualitySummaryRows(responses: Array<{ status: string; qualityScore: number | null }>): (string | number)[][] {
   const quality = qualityDistributionFor(responses);
@@ -967,7 +961,7 @@ export class ExportService {
         }));
         const cells = pivotAnswerCells(questions, pivotAnswers, optionLabels).map((c, i) =>
           TEXT_TYPES.has(questions[i].type)
-            ? (looksEncryptedCipher(c) ? ENCRYPTED_ANSWER_PLACEHOLDER : redactPii(c))
+            ? redactExportAnswer(c)
             : c,
         );
         await write(
@@ -1130,7 +1124,7 @@ export class ExportService {
         }));
         const cells = pivotAnswerCells(questions, pivotAnswers, optionLabels).map((c, i) =>
           TEXT_TYPES.has(questions[i].type)
-            ? (looksEncryptedCipher(c) ? ENCRYPTED_ANSWER_PLACEHOLDER : redactPii(c))
+            ? redactExportAnswer(c)
             : c,
         );
         sheet

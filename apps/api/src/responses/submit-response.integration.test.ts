@@ -13,7 +13,7 @@ import type { NotificationsService } from '../notifications/notifications.servic
 import type { QualityAuditService } from './quality-audit.service';
 import type { ReputationService } from './reputation.service';
 import type { SpinService } from '../spin/spin.service';
-import { CryptoService } from '../common/crypto.service';
+import { CryptoService, ENCRYPTED_ANSWER_PLACEHOLDER } from '../common/crypto.service';
 
 const RESPONDENT_ID = '11111111-1111-1111-1111-111111111111';
 const SURVEYOR_ID = '22222222-2222-2222-2222-222222222222';
@@ -856,6 +856,26 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     const stats = await service.getSurveyStats(surveyId, SURVEYOR_ID);
     expect(stats.qualityDistribution).toMatchObject({ total: 1, suspicious: 1, rejected: 0 });
     expect(result.flagged).toBe(false);
+  });
+  it.each(['Json', 'Csv'] as const)('masks encrypted answers in creator %s exports', async format => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: 'Protected export', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 1, rewardPoints: 0,
+    }).returning();
+    const [question] = await db.insert(schema.surveyQuestions).values({
+      surveyId: survey.id, type: 'text', title: 'Protected', sortOrder: 0, config: { encrypted: true },
+    }).returning();
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId: survey.id, respondentId: RESPONDENT_ID, status: 'submitted', submittedAt: new Date(),
+    }).returning();
+    const ciphertext = new CryptoService().encrypt('synthetic-answer');
+    await db.insert(schema.responseAnswers).values({
+      responseId: response.id, surveyId: survey.id, questionId: question.id, textAnswer: ciphertext,
+    });
+    const output = format === 'Json'
+      ? JSON.stringify(await service.exportSurveyResponsesJson(survey.id, SURVEYOR_ID))
+      : await service.exportSurveyResponsesCsv(survey.id, SURVEYOR_ID);
+    expect(output.includes(ciphertext)).toBe(false);
+    expect(output).toContain(ENCRYPTED_ANSWER_PLACEHOLDER);
   });
 });
 

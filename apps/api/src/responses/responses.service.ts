@@ -35,7 +35,7 @@ import { WalletService } from '../wallet/wallet.service';
 import { CouponsService } from '../wallet/coupons.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SpinService } from '../spin/spin.service';
-import { redactPii } from '../surveys/analysis/anonymizer';
+import { redactExportAnswer } from './redact-export-answer';
 import { CryptoService, looksEncryptedCipher, ENCRYPTED_ANSWER_PLACEHOLDER } from '../common/crypto.service';
 import { shuffleOptions, generateSeed, type ShuffleOption } from '../surveys/shuffle';
 import { SurveyLotteryService } from '../surveys/survey-lottery.service';
@@ -1727,7 +1727,7 @@ export class ResponsesService {
 
     const toValue = (a: typeof allAnswers[number] | undefined): unknown => {
       if (!a) return null;
-      if (a.textAnswer) return redactPii(a.textAnswer);
+      if (a.textAnswer) return redactExportAnswer(a.textAnswer);
       if (a.ratingValue !== null && a.ratingValue !== undefined) return a.ratingValue;
       if (a.selectedOptionIds) {
         const ids = a.selectedOptionIds as string[];
@@ -1823,7 +1823,7 @@ export class ResponsesService {
       const qCells = questions.map((q) => {
         const a = answers.find((ans) => ans.questionId === q.id);
         if (!a) return '';
-        if (a.textAnswer) return `"${redactPii(a.textAnswer).replace(/"/g, '""')}"`;
+        if (a.textAnswer) return `"${redactExportAnswer(a.textAnswer).replace(/"/g, '""')}"`;
         if (a.ratingValue !== null && a.ratingValue !== undefined) return String(a.ratingValue);
         if (a.selectedOptionIds) {
           const ids = a.selectedOptionIds as string[];
