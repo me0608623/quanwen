@@ -5,6 +5,22 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0-blue)](https://www.typescriptlang.org/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
+## Ubuntu 22.04 / 24.04 一鍵安裝
+
+在新電腦的 Bash 終端機以一般帳號貼上這一行。可先查看[安裝腳本](scripts/install-ubuntu.sh)。
+
+```bash
+f=$(mktemp) && wget -nv -O "$f" https://raw.githubusercontent.com/me0608623/quanwen/main/scripts/install-ubuntu.sh && bash "$f" && rm "$f"
+```
+
+看到「安裝完成」後，開新終端機啟動 Web 與 API。
+
+```bash
+cd ~/projects/quanwen && nvm use 22.22.0 && pnpm dev
+```
+
+開啟 [本機登入頁](http://localhost:3000/auth/login)。已有專案時，腳本保留目前分支和既有設定，請先確認資料庫與 API 位址指向本機。
+
 **第一次安裝或換電腦？** 從 [新機安裝指南](docs/LOCAL_DEVELOPMENT.md) 開始，涵蓋 **Ubuntu 22.04 / 24.04 LTS**、macOS 和 Windows（WSL2）。
 已安裝好兩台電腦，可直接看 [如何交接同一個分支](docs/LOCAL_DEVELOPMENT.md#handoff)。
 
@@ -147,7 +163,7 @@ quanwen/                          ← monorepo root
 
 ---
 
-## 4. 在本機啟動 Web 和 API
+## 4. 手動安裝並啟動 Web 和 API
 
 以下指令適用於已安裝 Git 和 Node.js 22.22.0 的新電腦。已經 clone 的人從 repo 根目錄執行最後三行。
 

@@ -1,6 +1,6 @@
 # 券問開發指南｜換電腦也能接著做
 
-**第一次用這台電腦**，先做第 1、2 節。**兩台都裝好了**，直接用[第 3 節的交接流程](#handoff)。正式站由 Vercel、Render 和 Neon 提供服務，舊電腦可以關機。
+**Ubuntu 新機**可直接[一鍵安裝](#ubuntu-install)。其他平台或想手動安裝，請看第 1、2 節。**兩台都裝好了**，直接用[第 3 節的交接流程](#handoff)。正式站由 Vercel、Render 和 Neon 提供服務，舊電腦可以關機。
 
 | 想做什麼 | 需要什麼 | 資料留在哪裡 |
 | --- | --- | --- |
@@ -10,7 +10,32 @@
 
 GitHub 只會同步已經 **commit 並 push** 的內容。兩台電腦各自建立本機設定，無須搬移 `node_modules`、`.next`、`.git` 或部署憑證。
 
-## 1. 新電腦只需安裝一次
+<a id="ubuntu-install"></a>
+
+## Ubuntu 22.04 / 24.04 一鍵安裝
+
+從任意資料夾開啟 Bash，使用一般帳號執行。這行會先下載完整的[安裝腳本](../scripts/install-ubuntu.sh)，下載成功才執行。若系統精簡到沒有 wget，先執行 `sudo apt-get update && sudo apt-get install -y wget ca-certificates`。
+
+```bash
+f=$(mktemp) && wget -nv -O "$f" https://raw.githubusercontent.com/me0608623/quanwen/main/scripts/install-ubuntu.sh && bash "$f" && rm "$f"
+```
+
+1. 腳本檢查 Ubuntu 版本。只有缺 Git、curl、CA 憑證或 xz-utils 時，才會用 sudo 安裝缺少的套件。
+2. 沿用現有 nvm，或安裝 nvm 0.40.3。若 `~/.bashrc` 沒有 nvm 載入設定，會在檔尾補上。接著用 nvm 選取 Node.js 22.22.0，並在該版本下安裝 pnpm 11.5.2。
+3. 從公開 GitHub repo 下載到 `~/projects/quanwen`，依 lockfile 安裝依賴，建立缺少的本機環境檔，最後執行 `pnpm type-check`。下載不需要 GitHub 登入，推送進度才需要寫入權限。
+4. 看到「安裝完成」後，開一個新的 Bash 終端機，執行以下指令。安裝程式不會自動啟動背景服務。
+
+```bash
+cd ~/projects/quanwen && nvm use 22.22.0 && pnpm dev
+```
+
+確認 [API 健康檢查](http://localhost:3001/health) 回傳 `"status":"ok"`，再到 [登入頁](http://localhost:3000/auth/login) 用本機測試帳號 `user1@quanwen.com`、密碼 `000` 登入。用 Ctrl+C 停止。已安裝成功可跳過下面的手動安裝流程。
+
+**重跑與換機**　同一路徑已有 QuanWen 時，腳本核對 origin 後使用目前分支，不執行 pull、切換分支或覆寫既有環境檔。若為其他專案則停止。啟動前請確認現有環境設定指向本機。要接手另一台電腦的修改，請按[分支交接步驟](#handoff)操作。
+
+預設用 PGlite，API 重啟後測試資料會重設。腳本不安裝選用的 Docker、Playwright 瀏覽器或 Android SDK，也不讀取正式站金鑰。若要手動安裝，請從下一節開始。
+
+## 1. 手動安裝開發工具
 
 **Ubuntu 24.04.3 LTS 桌機和 Ubuntu 22.04 LTS 筆電可以交替開發。** 兩台各裝一份 **Node.js 22.22.0 和 pnpm 11.5.2**，作業系統版本可以不同。NestJS、Next.js、TypeScript 等都由 pnpm 安裝。
 
