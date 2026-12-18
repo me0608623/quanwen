@@ -1,3 +1,4 @@
+import { qualityDistributionFor } from './quality-distribution';
 import { applyEditorSkips, needsOptionLabels } from './editor-skip';
 import {
   Injectable,
@@ -1420,24 +1421,10 @@ export class ResponsesService {
       .where(
         and(
           eq(surveyResponses.surveyId, surveyId),
-          inArray(surveyResponses.status, ['submitted', 'rewarded', 'rejected']),
+          inArray(surveyResponses.status, ['submitted', 'rewarded', 'pending_review', 'rejected']),
         ),
       );
-    const qualityDistribution = {
-      total: qualityRows.length,
-      passed: qualityRows.filter((r) => (r.qualityScore ?? 0) >= 80).length,
-      suspicious: qualityRows.filter((r) => {
-        const s = r.qualityScore ?? 0;
-        return s >= 50 && s < 80;
-      }).length,
-      rejected: qualityRows.filter((r) => (r.qualityScore ?? 0) < 50 || r.status === 'rejected').length,
-      unaudited: qualityRows.filter((r) => r.qualityScore === null).length,
-      avgScore: qualityRows.length > 0
-        ? Math.round(
-            qualityRows.reduce((s, r) => s + (r.qualityScore ?? 0), 0) / qualityRows.length,
-          )
-        : null,
-    };
+    const qualityDistribution = qualityDistributionFor(qualityRows);
 
     return {
       surveyId,

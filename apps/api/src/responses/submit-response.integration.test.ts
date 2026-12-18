@@ -792,6 +792,8 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
         .where(eq(schema.surveyResponses.id, result.responseId));
       expect(row.qualityScore).not.toBeNull();
     });
+    const stats = await service.getSurveyStats(surveyId, SURVEYOR_ID);
+    expect(stats.qualityDistribution).toMatchObject({ total: 1, suspicious: 1, rejected: 0 });
     expect(result.flagged).toBe(false);
   });
 });
