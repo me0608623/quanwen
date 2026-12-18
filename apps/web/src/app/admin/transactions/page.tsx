@@ -82,6 +82,7 @@ export default function AdminTransactionsPage() {
 
       <div className="mb-5 grid gap-3 md:grid-cols-3">
         <select
+          aria-label="交易類型"
           value={type}
           onChange={(e) => {
             setType(e.target.value as AdminTransactionType | '');
@@ -92,6 +93,7 @@ export default function AdminTransactionsPage() {
           {TYPES.map((item) => <option key={item.value || 'all'} value={item.value}>{item.label}</option>)}
         </select>
         <select
+          aria-label="交易狀態"
           value={status}
           onChange={(e) => {
             setStatus(e.target.value as AdminTransactionStatus | '');
@@ -102,6 +104,7 @@ export default function AdminTransactionsPage() {
           {STATUSES.map((item) => <option key={item.value || 'all'} value={item.value}>{item.label}</option>)}
         </select>
         <input
+          aria-label="依使用者 ID 篩選交易"
           value={userId}
           onChange={(e) => {
             setUserId(e.target.value);

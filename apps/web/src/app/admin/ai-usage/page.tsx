@@ -61,13 +61,13 @@ export default function AdminAiUsagePage() {
             <Metric label="成本 NT$" value={money(Math.round(data.totals.estCostTwd))} />
           </section>
 
-          <div className="grid gap-6 lg:grid-cols-2">
-            <section className="rounded-lg border border-border bg-card p-5">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <section className="min-w-0 overflow-x-auto rounded-lg border border-border bg-card p-5">
               <h2 className="mb-4 text-base font-semibold">依模型</h2>
               {data.byModel.length === 0 ? (
                 <p className="text-sm text-muted-foreground">沒有模型資料</p>
               ) : (
-                <table className="w-full text-left text-sm">
+                <table className="w-full min-w-[360px] text-left text-sm">
                   <thead className="border-b border-border text-xs text-muted-foreground">
                     <tr>
                       <th className="py-2 font-medium">模型</th>
@@ -90,7 +90,7 @@ export default function AdminAiUsagePage() {
               )}
             </section>
 
-            <section className="rounded-lg border border-border bg-card p-5">
+            <section className="min-w-0 overflow-x-auto rounded-lg border border-border bg-card p-5">
               <h2 className="mb-4 text-base font-semibold">依 Prompt Key</h2>
               {data.byPromptKey.length === 0 ? (
                 <p className="text-sm text-muted-foreground">沒有 prompt 資料</p>
@@ -128,7 +128,7 @@ export default function AdminAiUsagePage() {
             </section>
           </div>
 
-          <section className="rounded-lg border border-border bg-card p-5">
+          <section className="min-w-0 overflow-x-auto rounded-lg border border-border bg-card p-5">
             <h2 className="mb-4 text-base font-semibold">每日成本</h2>
             {data.daily.length === 0 ? (
               <p className="text-sm text-muted-foreground">沒有每日資料</p>

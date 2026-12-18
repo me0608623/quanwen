@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { LogicRuleSchema } from './logic-rule.dto';
 
 export const QuestionOptionSchema = z.object({
+  // Temporary reference for editor rules only. The server assigns the stored ID.
+  id: z.string().max(128).optional(),
   label: z.string().min(1).max(300),
   sortOrder: z.number().int().min(0).default(0),
 });

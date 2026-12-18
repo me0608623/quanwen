@@ -7,7 +7,7 @@ import { login } from './helpers/auth';
  */
 test('V: stats 頁 charts 視覺化', async ({ page }) => {
   await login(page, 'bb');
-  await page.goto('/dashboard/surveys/33333333-3333-3333-3333-333333333301/stats');
+  await page.goto('/dashboard/surveys/33333333-3333-4333-8333-333333333301/stats');
   await page.waitForLoadState('networkidle');
   // 給 recharts 一點時間繪製
   await page.waitForTimeout(800);

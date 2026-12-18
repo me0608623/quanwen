@@ -22,22 +22,13 @@ test.describe('受試者旅程', () => {
     }
   });
 
-  test('填答 happy path（如有可填問卷）', async ({ page }) => {
+  test('從任務列表開啟有題目、可送出的健身問卷', async ({ page }) => {
     await login(page, 'aa');
-
-    const firstTask = page.locator('a[href*="/tasks/"]').first();
-    const taskCount = await firstTask.count();
-    test.skip(taskCount === 0, '無可填問卷，跳過');
-
-    await firstTask.click();
-    // 進填答頁，title 出現
-    await expect(page.locator('h1').first()).toBeVisible();
-
-    // 嘗試提交（demo 簡化：直接提交或填一些）
-    const submitBtn = page.getByRole('button', { name: /提交|送出/ });
-    if (await submitBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-      // 不一定都能提交（required 題未填），這部分留給 specific 測試
-    }
+    await page.goto('/tasks');
+    await page.getByRole('link', { name: /健身運動 App 使用體驗/ }).first().click();
+    await expect(page.getByRole('heading', { name: '健身運動 App 使用體驗' }).first()).toBeVisible();
+    await expect(page.getByText('記錄運動', { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: '送出填答' })).toBeVisible();
   });
 
   test('看到信譽分趨勢 sparkline（若有 reputation history）', async ({ page }) => {

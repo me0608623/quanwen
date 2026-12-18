@@ -1,3 +1,4 @@
+import { applyEditorSkips, needsOptionLabels } from './editor-skip';
 import {
   Injectable,
   Inject,
@@ -350,6 +351,7 @@ export class ResponsesService {
     const surveyQRows = await this.db
       .select({
         id: surveyQuestions.id,
+        sortOrder: surveyQuestions.sortOrder,
         type: surveyQuestions.type,
         config: surveyQuestions.config,
         isRequired: surveyQuestions.isRequired,
@@ -439,15 +441,7 @@ export class ResponsesService {
       .orderBy(surveyLogicRules.sortOrder);
 
     const answersByQuestionId = new Map(dto.answers.map((answer) => [answer.questionId, answer]));
-    if (logicRuleRows.length === 0) {
-      const missingRequired = surveyQRows.filter(
-        (question) => question.isRequired && !this.hasAnswerValue(question.type, answersByQuestionId.get(question.id)),
-      );
-      if (missingRequired.length > 0) {
-        throw new BadRequestException('尚有必填題目未作答');
-      }
-    }
-
+    const visibleIds = new Set(validQuestionIds);
     if (logicRuleRows.length > 0) {
       // Build answers map for condition evaluation
       const answersMap: Record<string, { textAnswer?: string; selectedOptionIds?: string[]; ratingValue?: number }> = {};
@@ -460,16 +454,6 @@ export class ResponsesService {
           };
         }
       }
-
-      // Get questions sorted by order (with isRequired info)
-      const allSurveyQuestions = await this.db
-        .select({ id: surveyQuestions.id, isRequired: surveyQuestions.isRequired, sortOrder: surveyQuestions.sortOrder })
-        .from(surveyQuestions)
-        .where(eq(surveyQuestions.surveyId, surveyId))
-        .orderBy(surveyQuestions.sortOrder);
-
-      // Determine which questions should be visible
-      const visibleIds = new Set(allSurveyQuestions.map((q) => q.id));
 
       // Apply 'show' rules: target hidden unless trigger condition met
       for (const rule of logicRuleRows.filter((r) => r.action === 'show')) {
@@ -486,7 +470,7 @@ export class ResponsesService {
       }
 
       // Apply 'skip' rules: skip questions between trigger and target
-      const allQIds = allSurveyQuestions.map((q) => q.id);
+      const allQIds = [...surveyQRows].sort((a, b) => a.sortOrder - b.sortOrder).map((q) => q.id);
       for (const rule of logicRuleRows.filter((r) => r.action === 'skip')) {
         if (this.evaluateLogicCondition(rule.triggerQuestionId, rule.condition, rule.value, answersMap)) {
           const triggerIdx = allQIds.indexOf(rule.triggerQuestionId);
@@ -502,36 +486,27 @@ export class ResponsesService {
         }
       }
 
-      // Validate: answered questions must be visible
-      const submittedIds = new Set(
-        dto.answers
-          .filter((answer) => this.hasAnswerValue(questionsById.get(answer.questionId)!.type, answer))
-          .map((answer) => answer.questionId),
-      );
-      const hiddenButAnswered = [...submittedIds].filter((id) => !visibleIds.has(id));
-      if (hiddenButAnswered.length > 0) {
-        throw new BadRequestException('填答包含了依據跳題邏輯應被隱藏的題目');
-      }
-
-      // Validate: required visible questions must be answered
-      const requiredVisible = allSurveyQuestions.filter((q) => q.isRequired && visibleIds.has(q.id));
-      const missingRequired = requiredVisible.filter(
-        (question) => !this.hasAnswerValue(
-          questionsById.get(question.id)!.type,
-          answersByQuestionId.get(question.id),
-        ),
-      );
-      if (missingRequired.length > 0) {
-        throw new BadRequestException('尚有必填題目未作答');
-      }
-
-      // Filter out answers for hidden questions before saving
-      dto.answers = dto.answers.filter((a) => !a.questionId || visibleIds.has(a.questionId));
     }
+
+    const labelSources = surveyQRows.filter(needsOptionLabels).map(q => q.id);
+    const options = labelSources.length ? await this.db
+      .select({ id: questionOptions.id, questionId: questionOptions.questionId, label: questionOptions.label })
+      .from(questionOptions)
+      .where(inArray(questionOptions.questionId, labelSources)) : [];
+    applyEditorSkips(surveyQRows, answersByQuestionId, options, visibleIds);
+    if (dto.answers.some(a => !visibleIds.has(a.questionId)
+      && this.hasAnswerValue(questionsById.get(a.questionId)!.type, a))) {
+      throw new BadRequestException('填答包含了依據跳題邏輯應被隱藏的題目');
+    }
+    if (surveyQRows.some(q => visibleIds.has(q.id) && q.isRequired
+      && !this.hasAnswerValue(q.type, answersByQuestionId.get(q.id)))) {
+      throw new BadRequestException('尚有必填題目未作答');
+    }
+    dto.answers = dto.answers.filter(a => visibleIds.has(a.questionId));
 
     const antiCheatResult = this.antiCheat.evaluate(
       dto.answers,
-      surveyQRows.length,
+      visibleIds.size,
       fillDurationSeconds,
       dto.behaviorLog,
     );

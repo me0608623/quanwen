@@ -246,13 +246,21 @@ function collectSkipEffects(questions: PublicQuestion[]): {
 
   for (let sourceIndex = 0; sourceIndex < questions.length; sourceIndex += 1) {
     const source = questions[sourceIndex];
-    const rules = source.config?.skipLogic as SkipLogicRule[] | undefined;
+    const rules = source.config?.skipLogic as Array<SkipLogicRule & { selectedOptionLabel?: string }> | undefined;
     if (!Array.isArray(rules) || rules.length === 0) {
       continue;
     }
 
     for (const rule of rules) {
-      const expression = buildVisibleIfExpression(source.id, rule);
+      // Demo data can refer to an option by label before the database assigns IDs.
+      // Never guess between duplicate labels or override an explicit ID.
+      let selectedOptionId = rule.selectedOptionId;
+      if (!selectedOptionId && rule.selectedOptionLabel && source.type === 'single_choice') {
+        const matches = source.options.filter((option) => option.label === rule.selectedOptionLabel);
+        if (matches.length !== 1) continue;
+        selectedOptionId = matches[0].id;
+      }
+      const expression = buildVisibleIfExpression(source.id, { ...rule, selectedOptionId });
       if (!expression) {
         continue;
       }
@@ -261,11 +269,14 @@ function collectSkipEffects(questions: PublicQuestion[]): {
         skipToEndExpressions.push(expression);
       }
 
-      if (typeof rule.skipToQuestionIndex !== 'number' || rule.skipToQuestionIndex <= sourceIndex + 1) {
+      // SurveyJS validates the current page before evaluating completion triggers.
+      // Required questions after the exit point must be hidden on this page too.
+      const destination = rule.skipToEnd ? questions.length : rule.skipToQuestionIndex;
+      if (typeof destination !== 'number' || destination <= sourceIndex + 1) {
         continue;
       }
 
-      for (let targetIndex = sourceIndex + 1; targetIndex < Math.min(rule.skipToQuestionIndex, questions.length); targetIndex += 1) {
+      for (let targetIndex = sourceIndex + 1; targetIndex < Math.min(destination, questions.length); targetIndex += 1) {
         const hidden = hiddenByTargetIndex.get(targetIndex) ?? [];
         hidden.push(expression);
         hiddenByTargetIndex.set(targetIndex, hidden);

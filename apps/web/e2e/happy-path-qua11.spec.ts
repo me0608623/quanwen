@@ -189,7 +189,7 @@ test.describe("OKR #1 Happy-path", () => {
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 15000 });
 
     await page.goto(
-      `${BASE_URL}/dashboard/surveys/33333333-3333-3333-3333-333333333301/stats`,
+      `${BASE_URL}/dashboard/surveys/33333333-3333-4333-8333-333333333301/stats`,
     );
     // Wait for React Query to load (api.ts 401 fix ensures queries don't cascade-fail)
     await page.getByText(/載入中/).waitFor({ state: "hidden", timeout: 30000 }).catch(() => null);
@@ -213,7 +213,7 @@ test.describe("OKR #1 Happy-path", () => {
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 15000 });
 
     await page.goto(
-      `${BASE_URL}/dashboard/surveys/33333333-3333-3333-3333-333333333301/stats`,
+      `${BASE_URL}/dashboard/surveys/33333333-3333-4333-8333-333333333301/stats`,
     );
     await page.getByText(/載入中/).waitFor({ state: "hidden", timeout: 30000 }).catch(() => null);
     await page.waitForTimeout(2000);

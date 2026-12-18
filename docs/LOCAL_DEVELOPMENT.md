@@ -101,6 +101,8 @@ pnpm dev
 2. 開啟 [首頁](http://localhost:3000/) 和 [登入頁](http://localhost:3000/auth/login)。用本機測試帳號 `user1@quanwen.com`、密碼 `000` 登入。僅在本機使用測試資料，請勿公開開發伺服器。
 3. 用 Ctrl+C 停止。下次直接執行 `pnpm dev`。只跑單邊可用 `pnpm --filter api dev` 或 `pnpm --filter web dev`。要做型別檢查及測試，執行 `pnpm verify`。
 
+非 CI 且記憶體不超過 8 GiB 時，Vitest 預設讓 Web、API 各用 2 個 worker，API 測試時限 60 秒、初始化及清理時限 120 秒，讓 PGlite 有足夠時間啟動。CI 沿用原本的並行度和時限。
+
 ### 選用瀏覽器端對端測試
 
 Ubuntu 22.04 和 24.04 的 x86-64 電腦都可以執行這組測試。[GitHub CI](../.github/workflows/ci.yml) 的測試機固定用 Ubuntu 24.04，筆電不用跟著升級。專案鎖定的 Playwright 1.60.0 無法在 Ubuntu 26.04 自動安裝 Chromium 相依套件。日常開發和 `pnpm verify` 可跳過這一步。
@@ -120,6 +122,8 @@ pnpm --filter web test:e2e
 | --- | --- |
 | 根目錄 `.env` | API 使用 `USE_PG_MEM=true`，自建資料表與示範帳號。啟動檢查仍需 `DATABASE_URL`，因此保留本機連線字串。每台各自產生隨機 JWT 與個資加密金鑰。 |
 | `apps/web/.env.local` | `NEXT_PUBLIC_API_URL=http://localhost:3001/api/v1`，留空 `NEXT_PUBLIC_OAUTH_PROVIDERS` 隱藏第三方登入。 |
+
+本機未設定 Redis 且使用 PGlite 時，`/ready` 會標記 Redis 為 `disabled`，資料庫正常即回傳 200。若明確設定 Redis、使用 PostgreSQL 或在正式模式執行，Redis 必須可連線，否則回傳 503。
 
 一般開發不需要 Docker、Redis、Z.ai、Google、LINE 或正式站金鑰。Google 的預留值用於啟動登入模組。需要串接外部服務時，參考 [完整變數範本](../.env.example) 逐項加入測試憑證。改完設定請重啟服務。範本預設使用外部 PostgreSQL，請勿直接覆蓋生成的檔案。
 

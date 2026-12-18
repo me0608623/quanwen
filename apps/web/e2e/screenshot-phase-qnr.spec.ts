@@ -46,14 +46,14 @@ test.describe('Phase Q/N/R browser screenshots', () => {
   test('N: 矩陣題 demo survey 填答頁', async ({ page }) => {
     await login(page, 'aa');
     // 直接走到展示問卷（含 skip logic + 矩陣題 + reverse pair）
-    await page.goto('/tasks/33333333-3333-3333-3333-333333333306');
+    await page.goto('/tasks/33333333-3333-4333-8333-333333333306');
     await page.waitForLoadState('networkidle');
     await page.screenshot({ path: 'test-results/u-survey-matrix-demo.png', fullPage: true });
   });
 
   test('R: 問券方 stats 頁 + 四個 export buttons', async ({ page }) => {
     await login(page, 'bb');
-    await page.goto('/dashboard/surveys/33333333-3333-3333-3333-333333333301/stats');
+    await page.goto('/dashboard/surveys/33333333-3333-4333-8333-333333333301/stats');
     await page.waitForLoadState('networkidle');
     await page.screenshot({ path: 'test-results/u-stats-with-exports.png', fullPage: true });
   });

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   Injectable,
   Inject,
@@ -215,7 +216,7 @@ export class SurveysService {
         sortOrder: q.sortOrder,
         isRequired: q.isRequired,
         config: (q.config ?? undefined) as Record<string, unknown> | undefined,
-        options: (q.options ?? []).map((o) => ({ label: o.label, sortOrder: o.sortOrder })),
+        options: (q.options ?? []).map((o) => ({ id: o.id, label: o.label, sortOrder: o.sortOrder })),
       })),
     } as CreateSurveyDto;
     return this.create(surveyorId, dto);
@@ -1358,6 +1359,22 @@ export class SurveysService {
       .where(eq(surveyQuestions.surveyId, surveyId));
 
     for (const qDto of questionDtos) {
+      // Replacing a draft or copying a survey recreates the option rows.
+      const ids = new Map<string, string>();
+      const options = (qDto.options ?? []).map((option, index) => {
+        const id = randomUUID();
+        ids.set(option.id ?? `option-${index}`, id);
+        return { id, label: option.label, sortOrder: option.sortOrder ?? index };
+      });
+      let config = qDto.config;
+      if (Array.isArray(config?.skipLogic)) {
+        const skipLogic = config.skipLogic.map(rule => {
+          const id = ids.get(rule?.selectedOptionId);
+          return id ? { ...rule, selectedOptionId: id } : rule;
+        });
+        config = { ...config, skipLogic };
+      }
+
       const inserted = await tx
         .insert(surveyQuestions)
         .values({
@@ -1369,20 +1386,14 @@ export class SurveysService {
           isRequired: qDto.isRequired ?? true,
           // QUA-279: 題目圖片
           imageUrl: qDto.imageUrl,
-          config: qDto.config,
+          config,
         })
         .returning({ id: surveyQuestions.id });
 
       const questionId = inserted[0].id;
 
-      if (qDto.options?.length) {
-        await tx.insert(questionOptions).values(
-          qDto.options.map((o, i) => ({
-            questionId,
-            label: o.label,
-            sortOrder: o.sortOrder ?? i,
-          })),
-        );
+      if (options.length) {
+        await tx.insert(questionOptions).values(options.map(option => ({ ...option, questionId })));
       }
     }
   }

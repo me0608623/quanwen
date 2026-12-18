@@ -66,14 +66,14 @@ Write-Host "API base: $ApiBase"      -ForegroundColor DarkGray
 Write-Host ""
 
 # Login 3 個 demo 帳號
-$aaTok = Login 'aa@aa.aa' 'aa'
-$bbTok = Login 'bb@bb.bb' 'bb'
-$ccTok = Login 'cc@cc.cc' 'cc'
+$aaTok = Login 'user2@quanwen.com' '000'
+$bbTok = Login 'user1@quanwen.com' '000'
+$ccTok = Login 'user@quanwen.com' '000'
 
 # 抓 demo seed IDs
-$sid        = '33333333-3333-3333-3333-333333333301'
-$qid        = '44444444-4444-4444-4444-444444440104'
-$pendingSid = '33333333-3333-3333-3333-333333333304'
+$sid        = '33333333-3333-4333-8333-333333333301'
+$qid        = '44444444-4444-4444-8444-444444440104'
+$pendingSid = '33333333-3333-4333-8333-333333333304'
 
 $susp = Invoke-RestMethod -Uri "$ApiBase/admin/responses/suspicious" `
   -Headers @{ Authorization = "Bearer $ccTok" } -TimeoutSec 10

@@ -28,7 +28,7 @@ const envSchema = z.object({
   ),
 
   // P2/P3/P4: Redis（限流共享 storage + cron 分散式鎖 + readiness）。
-  // 未設 → throttler 降級 in-memory、cron 直接執行、readiness 回報 redis down。
+  // 未設 → throttler 降級 in-memory、cron 直接執行、只有非正式 PGlite 的 readiness 允許略過 Redis。
   REDIS_URL: z.string().optional(),
 
   // Phase B: PII 加密金鑰（prod 必設，dev 用 fallback）

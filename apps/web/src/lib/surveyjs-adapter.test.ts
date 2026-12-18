@@ -1,3 +1,4 @@
+import { Model } from 'survey-core';
 import { describe, expect, it } from 'vitest';
 import { quanswenToSurveyJs, extractAnswers, buildVisibleIfExpression, buildVideoEmbedUrl } from './surveyjs-adapter';
 import type { PublicQuestion } from '@/hooks/use-responses';
@@ -513,5 +514,27 @@ describe('題目分區段 → SurveyJS 多頁', () => {
     expect(banner.html).not.toContain('<script>');
     expect(banner.html).toContain('&lt;script&gt;');
     expect(banner.html).not.toContain('url(x)');  // 非白名單色 → fallback 預設色
+  });
+});
+
+describe('skip-to-end with required questions on the same page', () => {
+  it.each([
+    { selectedOptionId: 'opt-b' },
+    { selectedOptionLabel: 'Option B' },
+  ])('hides remaining questions for %o and restores them on change', (choice) => {
+    const model = new Model(quanswenToSurveyJs({
+      questions: [
+        { ...baseQuestion, config: { skipLogic: [{ ...choice, skipToEnd: true }] } },
+        { ...baseQuestion, id: 'q2', sortOrder: 1 },
+        { ...baseQuestion, id: 'q3', sortOrder: 2 },
+      ],
+    }));
+    model.setValue('q1', 'opt-b');
+    expect(model.getAllQuestions(true).map((q) => q.name)).toEqual(['q1']);
+    expect(model.validate()).toBe(true);
+    model.setValue('q1', 'opt-a');
+    expect(model.getAllQuestions(true)).toHaveLength(3);
+    expect(model.validate()).toBe(false);
+    model.dispose();
   });
 });

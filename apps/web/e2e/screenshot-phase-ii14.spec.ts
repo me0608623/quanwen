@@ -8,7 +8,8 @@ import { ACCOUNTS } from './helpers/auth';
  * 驗證 preview 清單 + 🔄 換一題 + 換角度重生整份 的 UI 正常 render。
  */
 test('II.14: AI draft preview with per-question regen', async ({ page, request }) => {
-  const res = await request.post('http://localhost:3001/api/v1/auth/login', {
+  const api = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1';
+  const res = await request.post(`${api}/auth/login`, {
     data: { email: ACCOUNTS.bb.email, password: ACCOUNTS.bb.password },
   });
   const { token } = await res.json();

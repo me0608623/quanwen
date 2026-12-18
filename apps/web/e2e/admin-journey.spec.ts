@@ -6,11 +6,11 @@ test.describe('管理員旅程', () => {
     await login(page, 'cc');
     await expect(page).toHaveURL(/\/admin/);
 
-    // Phase 6/B 新增的入口
-    await expect(page.locator('a[href="/admin/appeals"]')).toBeVisible();
-    await expect(page.locator('a[href="/admin/kyc"]')).toBeVisible();
-    await expect(page.locator('a[href="/admin/surveys"]')).toBeVisible();
-    await expect(page.locator('a[href="/admin/withdrawals"]')).toBeVisible();
+    const overview = page.locator('main').filter({ has: page.getByRole('heading', { name: '平台總覽' }) });
+    await expect(overview.locator('a[href="/admin/appeals"]')).toBeVisible();
+    await expect(overview.locator('a[href="/admin/kyc"]')).toBeVisible();
+    await expect(overview.locator('a[href="/admin/surveys"]')).toBeVisible();
+    await expect(overview.locator('a[href="/admin/withdrawals"]')).toBeVisible();
   });
 
   test('申訴管理頁顯示 tab', async ({ page }) => {

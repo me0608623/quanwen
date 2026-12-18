@@ -95,7 +95,10 @@ export function SurveyRendererSurveyJS({
       options.allowComplete = false;
       if (submittingRef.current) return;
 
-      const answers = extractAnswers(sender.data, questionsRef.current);
+      // SurveyJS may retain previous answers until completion. Skip hidden fields
+      // when a respondent changes an earlier answer before submitting.
+      const visibleIds = new Set(sender.getAllQuestions(true).map((question) => question.name));
+      const answers = extractAnswers(sender.data, questionsRef.current.filter((q) => visibleIds.has(q.id)));
       void (async () => {
         try {
           await onSubmitRef.current(answers);

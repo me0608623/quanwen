@@ -10,7 +10,8 @@ import { ACCOUNTS } from './helpers/auth';
  */
 test('II.12: AI draft panel with purpose field', async ({ page, request }) => {
   // 直接打 API 拿 token（seed 帳號已與 seed.ts 同步）
-  const res = await request.post('http://localhost:3001/api/v1/auth/login', {
+  const api = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1';
+  const res = await request.post(`${api}/auth/login`, {
     data: { email: ACCOUNTS.bb.email, password: ACCOUNTS.bb.password },
   });
   const { token } = await res.json();

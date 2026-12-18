@@ -1,10 +1,15 @@
+import { totalmem } from 'node:os';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { resolve } from 'path';
 
+// pnpm verify runs API and Web workers together. Avoid swapping on 8 GiB laptops.
+const smallLocalMachine = !process.env.CI && totalmem() <= 8 * 1024 ** 3;
+
 export default defineConfig({
   plugins: [react()],
   test: {
+    ...(smallLocalMachine ? { maxWorkers: 2 } : {}),
     globals: true,
     environment: 'jsdom',
     // Force NODE_ENV=test so React uses development build (required for act() in @testing-library/react).

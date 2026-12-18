@@ -61,6 +61,7 @@ export function RegressionSection({
       <div className="mb-3">
         <label className="mb-1 block text-[10px] font-medium text-muted-foreground">應變數（要預測的題目）</label>
         <select
+          aria-label="應變數（要預測的題目）"
           value={dependentId}
           onChange={(e) => { setDependentId(e.target.value); setAnalyze(false); interpret.reset(); }}
           className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm sm:max-w-md"
@@ -73,15 +74,16 @@ export function RegressionSection({
 
       <div className="mb-4">
         <label className="mb-1 block text-[10px] font-medium text-muted-foreground">自變數（預測變數，可多選）</label>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {ratingQuestions.filter((q) => q.questionId !== dependentId).map((q) => (
-            <label key={q.questionId} className="flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2 text-sm">
+            <label key={q.questionId} className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2 text-sm">
               <input
                 type="checkbox"
+                aria-label={q.title}
                 checked={independentIds.includes(q.questionId)}
                 onChange={() => toggleIndependent(q.questionId)}
               />
-              <span className="truncate">{q.title}</span>
+              <span className="min-w-0 break-words">{q.title}</span>
             </label>
           ))}
         </div>

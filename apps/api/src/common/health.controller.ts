@@ -5,7 +5,7 @@ import type { AppDb } from '../db';
 import { RedisService } from './redis/redis.service';
 
 interface DepCheck {
-  status: 'up' | 'down';
+  status: 'up' | 'down' | 'disabled';
   latencyMs?: number;
   error?: string;
 }
@@ -17,7 +17,7 @@ interface DepCheck {
  *                        給 process 還活著的判斷（重啟用）。
  * - GET /ready         → readiness：檢查 DB(SELECT 1) + Redis(ping)。
  *                        任一 down → 503。給 LB / K8s 判斷「能否收流量」。
- *                        策略為 strict：Redis ping 失敗（含未設定 / ioredis 未裝）→ 503。
+ *                        只有非正式 PGlite 未配置 Redis 時標記為 disabled。
  */
 @Controller()
 export class HealthController {
@@ -41,7 +41,7 @@ export class HealthController {
   @Get('ready')
   async ready() {
     const [db, redis] = await Promise.all([this.checkDb(), this.checkRedis()]);
-    const ok = db.status === 'up' && redis.status === 'up';
+    const ok = db.status === 'up' && redis.status !== 'down';
 
     const body = {
       status: ok ? 'ok' : 'error',
@@ -66,6 +66,9 @@ export class HealthController {
   }
 
   private async checkRedis(): Promise<DepCheck> {
+    if (process.env.NODE_ENV !== 'production' && process.env.USE_PG_MEM === 'true' && !this.redis.configured) {
+      return { status: 'disabled' };
+    }
     const start = Date.now();
     try {
       const up = await this.redis.ping();

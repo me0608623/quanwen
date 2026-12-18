@@ -45,16 +45,16 @@ export class RedisService implements OnModuleDestroy {
     this.initPromise = (async () => {
       const url = process.env.REDIS_URL;
       if (!url) {
-        this.logger.warn('REDIS_URL 未設定，RedisService 停用（readiness 會回報 redis down）');
+        this.logger.warn('REDIS_URL 未設定，RedisService 停用（本機 PGlite 可省略 Redis）');
         return;
       }
       // dynamic import：用變數 specifier 讓 tsc 不做靜態 module 解析
       const moduleName = 'ioredis';
       const mod = (await import(moduleName).catch(() => null)) as
-        | { default: new (url: string, opts?: unknown) => RedisLike }
+        | { default: new (url: string, opts?: unknown) => RedisLike & { connect(): Promise<void> } }
         | null;
       if (!mod) {
-        this.logger.warn('ioredis 未安裝，RedisService 停用（readiness 會回報 redis down）');
+        this.logger.warn('ioredis 未安裝，RedisService 停用（本機 PGlite 可省略 Redis）');
         return;
       }
       const RedisCtor = mod.default;
@@ -62,7 +62,7 @@ export class RedisService implements OnModuleDestroy {
         maxRetriesPerRequest: 1,
         enableOfflineQueue: false,
         connectTimeout: 2000,
-        lazyConnect: false,
+        lazyConnect: true,
       });
       client.on('error', (err: unknown) => {
         this.logger.warn(`Redis error: ${(err as Error)?.message}`);
@@ -71,6 +71,15 @@ export class RedisService implements OnModuleDestroy {
         this.logger.log('Shared Redis client ready');
       });
       this.client = client;
+      // Offline queue is disabled. Share the first connection attempt with all
+      // callers so the first PING/SET cannot race the ready event.
+      try {
+        await client.connect();
+      } catch {
+        // Keep the configured client for reconnects. A failed lock must never
+        // fall back to running the job without Redis.
+        this.logger.warn('初次 Redis 連線失敗，等待重新連線');
+      }
     })();
     return this.initPromise;
   }

@@ -98,35 +98,16 @@ test.describe('轉盤抽獎', () => {
     await login(page, 'aa');
     await page.goto('/tasks');
 
-    const task = page.locator('a[href*="/tasks/"]').first();
-    // 等 TanStack Query 載入後再判斷（避免在載入中誤判為空而 skip）
-    const hasTask = await task.isVisible({ timeout: 8_000 }).catch(() => false);
-    test.skip(!hasTask, '無可填問卷');
-    await task.click();
-    await expect(page.locator('h1').first()).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('link', { name: /上班族咖啡消費習慣/ }).first().click();
+    await page.getByText('1–2 次', { exact: true }).first().click();
+    await page.locator('textarea').first().fill('我通常會選擇離公司近、烘焙程度合適且品質穩定的咖啡店。');
 
-    // 通用填答：每組單選/多選點第一個、文字題填足夠長度（避過 anti-cheat 太短）
-    for (const radio of await page.locator('input[type="radio"]').all()) {
-      await radio.check({ force: true }).catch(() => null);
-    }
-    for (const ta of await page.locator('textarea, input[type="text"]').all()) {
-      await ta.fill('我平常很重視手機的續航力與相機表現，這是我選擇的主要原因。').catch(() => null);
-    }
-    // 給一點停留時間，避免被判定為「填太快」而退件
-    await page.waitForTimeout(2500);
-
-    const submit = page.getByRole('button', { name: /提交|送出|完成/ });
-    test.skip(!(await submit.first().isVisible({ timeout: 2000 }).catch(() => false)), '此問卷無可用提交鈕');
-    await submit.first().click();
-
-    // earn 半段回歸鎖：送出後應有成功跡象（離開填答頁 / 出現感謝或品質提示）
-    await expect
-      .poll(async () => {
-        const url = page.url();
-        const done = await page.getByText(/感謝|已送出|提交成功|品質|審核/).first().isVisible().catch(() => false);
-        return done || !/\/tasks\/[0-9a-f-]{36}/.test(url);
-      }, { timeout: 15_000 })
-      .toBeTruthy();
+    const submission = page.waitForResponse((res) =>
+      res.request().method() === 'POST' && /\/tasks\/[^/]+\/submit$/.test(res.url()),
+    );
+    await page.getByRole('button', { name: '送出填答' }).click();
+    expect((await submission).ok()).toBeTruthy();
+    await expect(page.getByRole('heading', { name: /填答已記錄|填答已送出/ })).toBeVisible();
 
     // 轉盤機會性：審核通過才會有次數（async），有就轉一下，沒有不算失敗
     await page.goto('/spin');
@@ -134,7 +115,7 @@ test.describe('轉盤抽獎', () => {
     await expect(hub).toBeVisible({ timeout: 10_000 });
     if (await hub.isEnabled().catch(() => false)) {
       await hub.click();
-      await expect(page.getByText(/恭喜|銘謝/)).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('p').filter({ hasText: /恭喜！|銘謝惠顧/ })).toBeVisible({ timeout: 10_000 });
     }
   });
 });

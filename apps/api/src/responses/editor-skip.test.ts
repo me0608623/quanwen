@@ -1,0 +1,48 @@
+import { expect, it } from 'vitest';
+import { applyEditorSkips } from './editor-skip';
+
+function visible(rule: object, selectedOptionIds: string[], labels = ['A', 'B']) {
+  const questions = ['first', 'second', 'third'].map((id, sortOrder) => ({
+    id,
+    sortOrder,
+    type: 'single_choice',
+    config: sortOrder === 0 ? { skipLogic: [rule] } : null,
+  }));
+  const result = new Set(questions.map((q) => q.id));
+  const options = labels.map((label, i) => ({ label, id: String(i), questionId: 'first' }));
+  applyEditorSkips(questions.reverse(), new Map([['first', { selectedOptionIds }]]), options, result);
+  return [...result];
+}
+
+it('keeps the target and only skips intervening questions for a matching answer', () => {
+  const rule = { selectedOptionId: '1', skipToQuestionIndex: 2 };
+  expect(visible(rule, ['1'])).toEqual(['first', 'third']);
+  expect(visible(rule, ['0'])).toHaveLength(3);
+});
+
+it('only ends the demo on a unique matching label and prioritizes explicit IDs', () => {
+  const rule = { selectedOptionLabel: 'B', skipToEnd: true };
+  expect(visible(rule, ['1'])).toEqual(['first']);
+  expect(visible(rule, ['1'], ['B', 'B'])).toHaveLength(3);
+  expect(visible({ ...rule, selectedOptionId: '0' }, ['1'])).toHaveLength(3);
+});
+
+it('ignores invalid destinations and rules triggered by hidden answers', () => {
+  expect(visible({ selectedOptionId: '1', skipToQuestionIndex: 20 }, ['1'])).toHaveLength(3);
+  const result = new Set(['required']);
+  applyEditorSkips(
+    [
+      {
+        id: 'hidden',
+        type: 'rating',
+        sortOrder: 0,
+        config: { skipLogic: [{ selectedRating: 3, skipToEnd: true }] },
+      },
+      { id: 'required', type: 'text', sortOrder: 1, config: null },
+    ],
+    new Map([['hidden', { ratingValue: 4 }]]),
+    [],
+    result,
+  );
+  expect([...result]).toEqual(['required']);
+});
