@@ -200,7 +200,8 @@ jobs:
 
   e2e:
     name: Playwright E2E
-    runs-on: ubuntu-latest
+    # Playwright 1.60.0 無法在 Ubuntu 26.04 安裝 Chromium 相依套件。
+    runs-on: ubuntu-24.04
     # 阻擋（2026-06-09 恢復）：斷言已對齊中文化 UI、production build webServer + 3-way 分片 +
     # rate-limit skip 後，CI 0 failed。E2E 重新作為 blocking gate；若日後 flaky 再評估。
     timeout-minutes: 20

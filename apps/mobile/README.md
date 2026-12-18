@@ -6,10 +6,10 @@
 
 ## 環境變數
 
-複製 `.env.example` → `.env`：
+先依[新機安裝指南](../../docs/LOCAL_DEVELOPMENT.md) 安裝依賴、初始化本機設定。從 repo 根目錄複製 Mobile 範本（已建立請跳過）。
 
 ```bash
-cp .env.example .env
+cp -n apps/mobile/.env.example apps/mobile/.env
 ```
 
 | 變數 | 說明 |
@@ -22,7 +22,7 @@ cp .env.example .env
 
 ```bash
 # 從 repo root
-pnpm --filter api start:dev   # 或專案既有的 api 啟動指令
+pnpm --filter api dev
 ```
 
 ## 開發（Expo）

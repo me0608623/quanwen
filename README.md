@@ -1,13 +1,15 @@
 # 券問 QuanWen — 開發者手冊
 
-[![API Coverage](https://img.shields.io/badge/API%20Coverage-43.19%25-yellow)](https://github.com/your-org/quanwen/actions/workflows/ci.yml)
-[![Web Coverage](https://img.shields.io/badge/Web%20Coverage-6.14%25-red)](https://github.com/your-org/quanwen/actions/workflows/ci.yml)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.4-blue)](https://www.typescriptlang.org/)
+[![API Coverage](https://img.shields.io/badge/API%20Coverage-43.19%25-yellow)](https://github.com/me0608623/quanwen/actions/workflows/ci.yml)
+[![Web Coverage](https://img.shields.io/badge/Web%20Coverage-6.14%25-red)](https://github.com/me0608623/quanwen/actions/workflows/ci.yml)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6.0-blue)](https://www.typescriptlang.org/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-> **給 AI / 新成員的第一句話**：先讀這份 README，再讀
-> `C:\Users\User\Documents\問券\CLAUDE.md`（產品規格、法規紅線、功能優先序）。
-> 兩份文件讀完才算完整掌握背景。
+**第一次安裝或換電腦？** 從 [新機安裝指南](docs/LOCAL_DEVELOPMENT.md) 開始，涵蓋 **Ubuntu 22.04 / 24.04 LTS**、macOS 和 Windows（WSL2）。
+已安裝好兩台電腦，可直接看 [如何交接同一個分支](docs/LOCAL_DEVELOPMENT.md#handoff)。
+
+日常開發只需 Git、Node.js 22 和 pnpm 11。正式站在雲端運作，換機不需要重新部署或複製正式金鑰。
+專案慣例見 [AGENTS.md](AGENTS.md) 和 [CLAUDE.md](CLAUDE.md)。
 
 ---
 
@@ -29,19 +31,19 @@
 
 | 層 | 技術 | 版本 |
 |----|------|------|
-| 後端框架 | NestJS | 10 |
-| 前端框架 | Next.js App Router | 14.2 |
-| ORM | Drizzle ORM | 0.30 |
+| 後端框架 | NestJS | 11 |
+| 前端框架 | Next.js App Router | 16.2 |
+| ORM | Drizzle ORM | 0.45 |
 | 本機 DB (dev) | `@electric-sql/pglite` in-memory | 0.4.x |
 | 生產 DB | PostgreSQL | 16 |
-| 語言 | TypeScript strict | 5.4 |
-| 驗證 | Zod | 3 |
+| 語言 | TypeScript strict | 6.0 |
+| 驗證 | Zod | 4 |
 | 認證 | JWT (passport-jwt) + Google / LINE / Apple OAuth | — |
 | AI 審核 | Z.ai GLM-5.1 | — |
 | 前端狀態 | TanStack Query v5 | — |
 | 表單 | React Hook Form | — |
 | UI 元件 | Radix UI + shadcn/ui + Tailwind | — |
-| 套件管理 | pnpm 9 workspaces | — |
+| 套件管理 | pnpm workspaces | 11.5.2（本機） |
 | 測試 | Vitest (unit) + Playwright (E2E) | — |
 
 ---
@@ -108,6 +110,7 @@ quanwen/                          ← monorepo root
 │   │           ├── pipes/zod-validation.pipe.ts
 │   │           └── filters/http-exception.filter.ts
 │   │
+│   ├── mobile/                   ← Expo / React Native 受試者 App
 │   └── web/                      ← Next.js 前端 (port 3000)
 │       └── src/
 │           ├── app/
@@ -144,47 +147,28 @@ quanwen/                          ← monorepo root
 
 ---
 
-## 4. 如何在本機跑起來（無需 Docker / PostgreSQL）
+## 4. 在本機啟動 Web 和 API
 
-### 前置需求
-
-- Node.js ≥ 20（Cursor 內建 Node 可用）
-- pnpm 9（下方有安裝方式）
+以下指令適用於已安裝 Git 和 Node.js 22.22.0 的新電腦。已經 clone 的人從 repo 根目錄執行最後三行。
 
 ```bash
-# 若 pnpm 未安裝（Windows Git Bash）
-curl -fsSL https://get.pnpm.io/install.sh | sh -
-# 或手動：下載 pnpm standalone tarball 解壓到 ~/.local/bin/pnpm
+npm install -g pnpm@11.5.2
+git clone https://github.com/me0608623/quanwen.git
+cd quanwen
+pnpm install --frozen-lockfile
+node scripts/setup-local.mjs
+pnpm dev
 ```
 
-### 啟動流程
-
-```bash
-cd C:\Users\User\Documents\quanwen
-
-# 1. 複製環境變數
-cp .env.example .env
-# 編輯 .env，至少設定以下欄位：
-#   JWT_SECRET=<64 字元隨機字串>
-#   ZAI_API_KEY=<你的 Z.ai key>
-#   USE_PG_MEM=true   ← 使用 PGlite 不需要 PostgreSQL
-
-# 2. 安裝依賴
-pnpm install
-
-# 3. 啟動前後端（分開兩個終端機）
-pnpm --filter api dev    # http://localhost:3001
-pnpm --filter web dev    # http://localhost:3000
-```
-
-> **PGlite 說明**：設定 `USE_PG_MEM=true` 時，API 啟動時會建立 in-memory
-> PostgreSQL（由 `@electric-sql/pglite` 提供），並自動執行所有 DDL。
-> 資料不會持久化（重啟即清空），適合開發測試。
-> 要切換真實 PostgreSQL，設定 `USE_PG_MEM=false` 並填入 `DATABASE_URL`。
+- 開啟 [API 健康檢查](http://localhost:3001/health) 確認回傳 `"status":"ok"`，再到 [本機登入頁](http://localhost:3000/auth/login) 用 `user1@quanwen.com` / `000` 測試。
+- 初始化腳本僅建立缺少的 `.env` 和 `apps/web/.env.local`。已存在的檔案請先確認指向本機。密鑰、資料庫備份和個資都不要提交到 GitHub。
+- 預設使用 PGlite，自動載入測試資料，API 重啟後重設。若需保留資料、串接外部服務或排查啟動錯誤，見 [本機開發指南](docs/LOCAL_DEVELOPMENT.md)。
 
 ---
 
-## 5. 免費上線部署（Vercel + Render）
+## 5. 另建環境的部署參考（換機請跳過）
+
+現有正式環境使用 Vercel、Render 和 Neon。以下為早期建站說明，僅供另建環境參考。
 
 要把東西真的丟上公網，不要靠想像力，直接看這三個檔：
 
@@ -215,10 +199,10 @@ Repo 也已附上平台設定檔：
 | 變數 | 必填 | 說明 |
 |------|------|------|
 | `USE_PG_MEM` | dev 建議 | `true` = PGlite in-memory，`false` = 真實 PostgreSQL |
-| `DATABASE_URL` | 生產 | `postgresql://user:pass@host:5432/dbname` |
-| `JWT_SECRET` | 必填 | 至少 64 字元，簽發 JWT |
+| `DATABASE_URL` | 必填 | PGlite 啟動檢查也需要此欄位，初始化腳本已填本機網址 |
+| `JWT_SECRET` | 必填 | 至少 32 字元，本機腳本產生 64 字元 |
 | `JWT_EXPIRES_IN` | 選填 | 預設 `7d` |
-| `GOOGLE_CLIENT_ID` | OAuth | Google Cloud Console 取得 |
+| `GOOGLE_CLIENT_ID` | 啟動 | 本機保留非空預留值，串接 Google 時再換成測試用 ID |
 | `GOOGLE_CLIENT_SECRET` | OAuth | — |
 | `GOOGLE_CALLBACK_URL` | OAuth | 預設 `http://localhost:3001/api/v1/auth/google/callback` |
 | `ZAI_API_KEY` | AI 功能 | Z.ai 後台取得（格式：`xxx.yyy`） |
@@ -318,7 +302,7 @@ respondent_tags (
 ## 7. API 端點（當前版本）
 
 > Base URL: `http://localhost:3001/api/v1`
-> Swagger UI: `http://localhost:3001/docs`
+> Swagger UI: `http://localhost:3001/docs`（本機設定 `ENABLE_SWAGGER=1` 後重啟）
 > 🔒 = 需要 `Authorization: Bearer <JWT>`
 
 ### Auth
@@ -657,7 +641,7 @@ respondent_tags (
 ❌ PII 傳給 OpenAI       ✅ 先去識別化
 ```
 
-詳見 `C:\Users\User\Documents\問券\CLAUDE.md` 第 3 節與第 7 節。
+詳見 [CLAUDE.md](CLAUDE.md) 的 Key Rules。
 
 ---
 
@@ -700,9 +684,9 @@ pnpm type-check
 # Lint
 pnpm lint
 
-# DB（需關閉 USE_PG_MEM，指向真實 PG）
-pnpm db:generate           # 產生 migration
-pnpm db:push               # 直接 push schema（dev 用）
+# 本機 PostgreSQL 專用，先依開發指南設定本機 DATABASE_URL
+pnpm --filter api exec drizzle-kit generate
+pnpm --filter api exec drizzle-kit push
 pnpm db:studio             # 開啟 Drizzle Studio GUI
 ```
 
