@@ -5,7 +5,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0-blue)](https://www.typescriptlang.org/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**第一次安裝或換電腦？** 從 [新機安裝指南](docs/LOCAL_DEVELOPMENT.md) 開始，涵蓋 macOS、Windows（WSL2）和 Linux。
+**第一次安裝或換電腦？** 從 [新機安裝指南](docs/LOCAL_DEVELOPMENT.md) 開始，涵蓋 **Ubuntu 22.04 / 24.04 LTS**、macOS 和 Windows（WSL2）。
 已安裝好兩台電腦，可直接看 [如何交接同一個分支](docs/LOCAL_DEVELOPMENT.md#handoff)。
 
 日常開發只需 Git、Node.js 22 和 pnpm 11。正式站在雲端運作，換機不需要重新部署或複製正式金鑰。

@@ -12,27 +12,49 @@ GitHub 只會同步已經 **commit 並 push** 的內容。兩台電腦各自建�
 
 ## 1. 新電腦只需安裝一次
 
-以下以 Linux 實測的 **Node.js 22.22.0 和 pnpm 11.5.2** 為準。NestJS、Next.js、TypeScript 等都由 pnpm 安裝。
+**Ubuntu 24.04.3 LTS 桌機和 Ubuntu 22.04 LTS 筆電可以交替開發。** 兩台各裝一份 **Node.js 22.22.0 和 pnpm 11.5.2**，作業系統版本可以不同。NestJS、Next.js、TypeScript 等都由 pnpm 安裝。
 
 - **macOS** 可在終端機執行 `xcode-select --install` 取得 Git。
-- **Ubuntu / Debian** 可執行 `sudo apt update && sudo apt install -y git curl ca-certificates`。
-- **Windows** 可在系統管理員 PowerShell 執行 `wsl --install -d Ubuntu`，依提示重啟。之後在 Ubuntu 內依上一行安裝 Git。把 repo 放在 Linux 家目錄下，所有指令都在同一個 Ubuntu 終端環境執行。
+- **Ubuntu 22.04 / 24.04 或 Debian** 請使用下方 Bash 指令。
+- **Windows** 可在系統管理員 PowerShell 執行 `wsl --install -d Ubuntu`，依提示重啟。之後在 Ubuntu 內依下方指令安裝 Git。把 repo 放在 Linux 家目錄下，所有指令都在同一個 Ubuntu 終端環境執行。
 
-用 [Node.js 下載頁](https://nodejs.org/en/download) 安裝上述 Node 版本，或先安裝 [nvm](https://github.com/nvm-sh/nvm#installing-and-updating)，重開終端機後執行以下兩行。
+已在 Ubuntu 24.04.3 LTS 和隔離的 Ubuntu 22.04.5 LTS 使用者空間（皆為 x86-64）驗證安裝、啟動、首頁、健康檢查和測試帳號登入。
+
+### Ubuntu 兩台都用同一組指令
+
+在各自的終端機先用 `grep PRETTY_NAME /etc/os-release` 查看版本。已經有指定版本的電腦可直接做最後的版本檢查。新電腦先裝 Git 和下載工具。
+
+```bash
+sudo apt update
+sudo apt install -y git curl ca-certificates
+```
+
+使用 [nvm](https://github.com/nvm-sh/nvm#installing-and-updating) 管理 Node 版本。若 `command -v nvm` 已顯示 `nvm`，直接跳到下一段。全新 Ubuntu 使用 Bash 時，以下指令只需執行一次。
+
+```bash
+installer=$(mktemp) &&
+  curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh -o "$installer" &&
+  bash "$installer" &&
+  source ~/.bashrc
+```
+
+macOS 也可以先依 nvm 的安裝說明設定 shell，再從這裡開始。使用 nvm 時不需要在 npm 前加 sudo。
 
 ```bash
 nvm install 22.22.0
 nvm use 22.22.0
+npm install -g pnpm@11.5.2
 ```
 
-確認目前用的是 Node 22，再安裝 pnpm。每次用 nvm 換 Node 版本後也要確認 pnpm 是否可用。
+### 每台電腦確認版本和 GitHub 權限
 
 ```bash
 git --version
-node --version
-npm install -g pnpm@11.5.2
-pnpm --version
+node --version   # v22.22.0
+pnpm --version   # 11.5.2
 ```
+
+新終端機若顯示不同的 Node 版本，先執行 `nvm use 22.22.0`。在兩台各自安裝依賴，讓 pnpm 挑選符合各機器的原生套件。
 
 要推送進度，請用有寫入權限的 GitHub 帳號。使用 HTTPS 時，可安裝 [GitHub CLI](https://cli.github.com/)，執行 `gh auth login`，選 GitHub.com、HTTPS、瀏覽器登入，再執行 `gh auth setup-git`。已在新機設定 GitHub SSH 的人也可以用 `git@github.com:me0608623/quanwen.git`。
 
@@ -56,7 +78,7 @@ pnpm dev
 
 ### 選用瀏覽器端對端測試
 
-Linux 跑這組測試建議用 Ubuntu 24.04，與 [CI 的 Playwright 工作](../.github/workflows/ci.yml) 一致。專案鎖定的 Playwright 1.60.0 無法在 Ubuntu 26.04 自動安裝 Chromium 相依套件。日常開發和 `pnpm verify` 可跳過這一步。
+Ubuntu 22.04 和 24.04 的 x86-64 電腦都可以執行這組測試。[GitHub CI](../.github/workflows/ci.yml) 的測試機固定用 Ubuntu 24.04，筆電不用跟著升級。專案鎖定的 Playwright 1.60.0 無法在 Ubuntu 26.04 自動安裝 Chromium 相依套件。日常開發和 `pnpm verify` 可跳過這一步。
 
 保持本機 `pnpm dev` 運作，使用預設連接埠和 PGlite，在另一個終端機從根目錄執行。第一行只需在首次使用或更新 Playwright 時執行，安裝系統套件時可能要求管理員權限。
 
@@ -82,7 +104,7 @@ pnpm --filter web test:e2e
 
 ## 3. 每次換電腦
 
-以下用 `feat/survey-editor` 示範，請換成實際分支名稱。先用 `git status -sb` 確認所在分支。新功能只在第一台建立一次分支，例如從已更新的 main 執行 `git switch -c feat/survey-editor`。已有分支就接著用。
+從 24.04 桌機換到 22.04 筆電，或從筆電回到桌機，都照同一個順序操作。以下用 `feat/survey-editor` 示範，請換成實際分支名稱。先用 `git status -sb` 確認所在分支。新功能只在第一台建立一次分支，例如從已更新的 main 執行 `git switch -c feat/survey-editor`。已有分支就接著用。
 
 **離開舊電腦前**，先確認 Git 的提交名稱和信箱已設定。需要時用 `git config user.name "你的名字"` 和 `git config user.email "你的 GitHub 提交信箱"` 設定此 repo。公開提交可用 GitHub 提供的 noreply 信箱。
 
