@@ -50,6 +50,17 @@ describe('ZaiClient', () => {
     } as Response);
   }
 
+  it('restricts preview requests to the free model even with an explicit override', async () => {
+    vi.stubEnv('QUANWEN_PREVIEW', '1');
+    try {
+      fetchSpy.mockReturnValueOnce(mockOk('ok'));
+      await client.chat([{ role: 'user', content: 'preview' }], { model: 'glm-4.6' });
+      expect(JSON.parse(fetchSpy.mock.calls[0][1].body).model).toBe('glm-4.7-flash');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('1. happy path：合法 JSON 回應一次成功', async () => {
     fetchSpy.mockReturnValueOnce(mockOk('{"k":"v"}'));
     const result = await client.jsonChat<{ k: string }>('sys', 'usr');

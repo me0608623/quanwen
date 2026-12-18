@@ -213,7 +213,8 @@ export class ZaiClient {
     } = {},
   ): Promise<string> {
     // 預設用便宜的 routineModel；關鍵審核呼叫端傳 model: this.zai.auditModel 維持高品質
-    const reqModel = options.model ?? this.routineModel;
+    const reqModel = process.env.QUANWEN_PREVIEW === '1'
+      ? 'glm-4.7-flash' : options.model ?? this.routineModel;
     if (!this.apiKey) {
       const e = new ZaiError('http_401', 'ZAI_API_KEY 未設定', 0);
       this.recordErrorTelemetry(e, options);

@@ -16,6 +16,8 @@ Object.assign(process.env, {
   GOOGLE_CLIENT_ID: 'your_google_client_id',
   GOOGLE_CLIENT_SECRET: 'your_google_client_secret',
   QUANWEN_PREVIEW: '1',
+  ZAI_MODEL: 'glm-4.7-flash',
+  ZAI_ROUTINE_MODEL: 'glm-4.7-flash',
   NODE_ENV: 'test',
   USE_PG_MEM: 'true',
   DATABASE_URL: 'postgres://127.0.0.1:1/disabled',
