@@ -168,6 +168,10 @@ async function bootstrap() {
   // Enable URL-encoded body parsing (needed for Apple Sign In form_post callback)
    
   const expressApp = app.getHttpAdapter().getInstance() as { use: (...args: unknown[]) => void };
+  if (process.env.QUANWEN_PREVIEW === "1") {
+    const { previewAccess } = await import("./deployment/preview-access");
+    expressApp.use(previewAccess);
+  }
    
   expressApp.use(require('express').urlencoded({ extended: true }));
 
