@@ -60,6 +60,17 @@ describe('quanswenToSurveyJs', () => {
     expect(model.pages[0].elements[0].type).toBe('checkbox');
   });
 
+  it('enforces a minimum only for answered optional checkboxes', () => {
+    const q: PublicQuestion = { ...baseQuestion, type: 'multiple_choice', isRequired: false,
+      config: { minSelectedChoices: 2, maxSelectedChoices: 2 } };
+    const model = new Model(quanswenToSurveyJs({ questions: [q] }));
+    expect(model.validate()).toBe(true);
+    model.setValue('q1', ['opt-a']);
+    expect(model.validate()).toBe(false);
+    model.setValue('q1', ['opt-a', 'opt-b']);
+    expect(model.validate()).toBe(true);
+  });
+
   it('converts text to comment', () => {
     const q: PublicQuestion = {
       id: 'q2',

@@ -197,6 +197,7 @@ export class SurveysService {
       lotteryPrize: src.lotteryPrize ?? undefined,
       lotteryWinnerCount: src.lotteryWinnerCount ?? undefined,
       lotteryDrawMode: src.lotteryDrawMode ?? undefined,
+      estimatedMinutes: src.estimatedMinutes ?? undefined,
       targetCount: src.targetCount,
       deadlineTier: src.deadlineTier,
       isAnonymous: src.isAnonymous,
@@ -407,6 +408,11 @@ export class SurveysService {
     if (effectiveRewardMode === 'lottery') {
       updateData.rewardPoints = 0;
       updateData.baseRewardPoints = 0;
+    }
+    if (surveyFields.estimatedMinutes !== undefined) {
+      if (survey.externalUrl && surveyFields.estimatedMinutes === null)
+        throw new BadRequestException('外部問卷必須填寫預估填答分鐘數');
+      updateData.estimatedMinutes = surveyFields.estimatedMinutes;
     }
     if (surveyFields.targetCount !== undefined) updateData.targetCount = surveyFields.targetCount;
     if (surveyFields.expiresAt !== undefined) updateData.expiresAt = new Date(surveyFields.expiresAt);

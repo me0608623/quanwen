@@ -1,0 +1,44 @@
+import { expect, test } from '@playwright/test';
+import { login } from './helpers/auth';
+
+test('設定基本時間及多選題，修改後發布，過快作答進入複核', async ({ page, browser }) => {
+  await login(page, 'bb');
+  await page.goto('/dashboard/surveys/new');
+  await page.getByPlaceholder('輸入問卷標題').fill('飲品調查 ' + Date.now());
+  const minutes = page.getByLabel('基本填答時間（分鐘）');
+  await minutes.fill('6');
+  await expect(page.getByText(/完整作答少於 2 分/)).toBeVisible();
+  await page.getByLabel('第 1 題類型').selectOption('multiple_choice');
+  await page.getByPlaceholder('題目文字').first().fill('請選兩種飲品');
+  await page.getByPlaceholder('選項 1', { exact: true }).first().fill('紅茶');
+  await page.getByPlaceholder('選項 2', { exact: true }).first().fill('咖啡');
+  await page.getByRole('button', { name: '+ 新增選項', exact: true }).click();
+  await page.getByPlaceholder('選項 3', { exact: true }).first().fill('牛奶');
+  await page.getByLabel('至少選').selectOption('2');
+  await page.getByLabel('最多選').selectOption('2');
+  await page.getByRole('button', { name: '儲存草稿' }).click();
+  await page.waitForURL(/\/dashboard\/surveys\/(?!new)[^/]+$/);
+  const id = page.url().split('/').pop();
+  await expect(minutes).toHaveValue('6');
+  await minutes.fill('8');
+  await minutes.fill('9');
+  await minutes.press('Control+s');
+  await expect(page.getByRole('button', { name: '已儲存' }).first()).toBeVisible();
+  await page.reload();
+  await expect(minutes).toHaveValue('9');
+  await page.getByRole('button', { name: '發布', exact: true }).first().click();
+  await page.getByRole('button', { name: '確認發布' }).click();
+  await expect(page.getByText('確認發布問卷')).toBeHidden();
+
+  const respondent = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await login(respondent, 'aa');
+  await respondent.goto('/tasks/' + id);
+  await expect(respondent.getByText(/基本填答時間 9 分鐘/).first()).toBeVisible();
+  await respondent.getByText('紅茶', { exact: true }).first().click();
+  await respondent.getByRole('button', { name: '送出填答' }).click();
+  await expect(respondent.getByText(/請至少選取 2 項/).first()).toBeVisible();
+  await respondent.getByText('咖啡', { exact: true }).first().click();
+  await respondent.getByRole('button', { name: '送出填答' }).click();
+  await expect(respondent.getByText(/正在進行人工複核/).first()).toBeVisible();
+  await respondent.close();
+});

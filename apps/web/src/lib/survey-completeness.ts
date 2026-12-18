@@ -40,6 +40,15 @@ export function validateSurveyQuestions(questions: SurveyQuestionLike[]): Comple
 
     if (q.type === 'single_choice' || q.type === 'multiple_choice') {
       const opts = q.options ?? [];
+      if (q.type === 'multiple_choice') {
+        const min = q.config?.minSelectedChoices ?? 1;
+        const max = q.config?.maxSelectedChoices ?? opts.length;
+        if (opts.length >= 2 && (typeof min !== 'number' || typeof max !== 'number'
+          || !Number.isInteger(min) || !Number.isInteger(max) || min < 1 || max > opts.length || min > max)) {
+          issues.push({ path: 'questions.' + i + '.config', questionIndex: i,
+            message: '第 ' + n + ' 題請確認選取數量，最少不得超過最多，且須介於 1 至 ' + opts.length + ' 項' });
+        }
+      }
       if (opts.length < 2) {
         issues.push({
           path: `questions.${i}.options`,

@@ -251,6 +251,7 @@ export default function SurveyFillPage() {
       const result = await submitResponse.mutateAsync({
         answers,
         startedAt: startedAtRef.current,
+        startToken: survey?.startToken,
         behaviorLog,
       });
       setReviewMessage(result.flagged ? result.message || '已收到填答，請至填答紀錄查看狀態。' : '');
@@ -539,7 +540,7 @@ export default function SurveyFillPage() {
                 {survey.questions.length > 0 && (
                   <GlassPill>
                     <Clock3 className="h-3.5 w-3.5" strokeWidth={1.8} />
-                    預估約 {estimateFillMinutes(survey.questions.length)} 分鐘
+                    {survey.estimatedMinutes ? '基本填答時間' : '預估約'} {survey.estimatedMinutes ?? estimateFillMinutes(survey.questions.length)} 分鐘
                   </GlassPill>
                 )}
               </div>

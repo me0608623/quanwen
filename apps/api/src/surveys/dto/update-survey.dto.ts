@@ -10,6 +10,7 @@ export const UpdateSurveySchema = CreateSurveyBaseSchema
     type: z.enum(['standard', 'mutual']).optional(),
     aiReviewEnabled: z.boolean().optional(),
     rewardPoints: z.number().int().min(0).max(1000).optional(),
+    estimatedMinutes: CreateSurveyBaseSchema.shape.estimatedMinutes.nullable(),
     targetCount: z.number().int().min(1).max(10000).optional(),
     isAnonymous: z.boolean().optional(),
   })

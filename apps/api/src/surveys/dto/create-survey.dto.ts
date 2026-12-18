@@ -23,6 +23,16 @@ export const SurveyQuestionSchema = z.object({
   options: z.array(QuestionOptionSchema).max(50).optional(),
 }).superRefine((question, ctx) => {
   // 題目影片連結：只允許 YouTube / Vimeo（白名單），前端自行組 embed URL，防任意 iframe 注入
+  if (question.type === 'multiple_choice') {
+    const { minSelectedChoices: min, maxSelectedChoices: max } = question.config ?? {};
+    const count = question.options?.length ?? 0;
+    for (const [key, value] of Object.entries({ minSelectedChoices: min, maxSelectedChoices: max })) {
+      if (value !== undefined && (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > count))
+        ctx.addIssue({ code: 'custom', path: ['config', key], message: '選取數量必須介於 1 和選項總數之間' });
+    }
+    if (typeof min === 'number' && typeof max === 'number' && min > max)
+      ctx.addIssue({ code: 'custom', path: ['config'], message: '最少選取數不得超過最多選取數' });
+  }
   const videoUrl = question.config?.videoUrl;
   if (videoUrl !== undefined && videoUrl !== null && videoUrl !== '') {
     const ok = typeof videoUrl === 'string'

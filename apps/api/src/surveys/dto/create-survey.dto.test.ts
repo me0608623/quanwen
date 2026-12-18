@@ -3,7 +3,7 @@
  * Regression guard for the javascript: / data: URL bypass via Zod .url().
  */
 import { describe, it, expect } from 'vitest';
-import { CreateSurveySchema } from './create-survey.dto';
+import { CreateSurveySchema, SurveyQuestionSchema } from './create-survey.dto';
 
 const BASE_SURVEY = {
   title: 'Test Survey',
@@ -158,4 +158,15 @@ describe('SurveyQuestionSchema — option count limit', () => {
     });
     expect(r.success).toBe(false);
   });
+});
+
+it('validates estimated minutes and multi-select limits', () => {
+  for (const estimatedMinutes of [0, 1.5, 181]) {
+    expect(CreateSurveySchema.safeParse({ ...BASE_SURVEY, estimatedMinutes }).success).toBe(false);
+  }
+  const question = { type: 'multiple_choice', title: '喜好', options: [{ label: 'A' }, { label: 'B' }] };
+  for (const [minSelectedChoices, maxSelectedChoices] of [[0, 2], [2, 1], [1, 3], [1.5, 2]]) {
+    expect(SurveyQuestionSchema.safeParse({ ...question, config: { minSelectedChoices, maxSelectedChoices } }).success).toBe(false);
+  }
+  expect(SurveyQuestionSchema.safeParse({ ...question, config: { minSelectedChoices: 2, maxSelectedChoices: 2 } }).success).toBe(true);
 });

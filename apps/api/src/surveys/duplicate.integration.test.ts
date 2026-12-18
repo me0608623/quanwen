@@ -46,7 +46,12 @@ describe('SurveysService.duplicate (integration)', () => {
   });
 
   it('複製產生新草稿，標題加「(副本)」、題目與選項完整、加急倍率重算', async () => {
+    await db.update(schema.surveys).set({ estimatedMinutes: 6 }).where(eq(schema.surveys.id, SRC));
     const dup = await service.duplicate(SRC, SURVEYOR);
+    expect(dup.estimatedMinutes).toBe(6);
+    expect((await service.update(dup.id, SURVEYOR, { estimatedMinutes: 9 })).estimatedMinutes).toBe(9);
+    expect((await service.update(dup.id, SURVEYOR, { estimatedMinutes: null })).estimatedMinutes).toBeNull();
+    await expect(service.update(SRC, SURVEYOR, { estimatedMinutes: 2 })).rejects.toThrow('不可修改');
 
     expect(dup.id).not.toBe(SRC);
     expect(dup.title).toBe('原問卷 (副本)');

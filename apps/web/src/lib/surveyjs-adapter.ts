@@ -27,6 +27,8 @@ interface SurveyJsQuestion {
   // QUA-279: question image
   imageLink?: string;
   choices?: SurveyJsChoice[];
+  validators?: Array<{ type: 'answercount'; minCount: number; text: string }>;
+  maxSelectedChoices?: number;
   rateValues?: { value: number; text: string }[];
   rateMax?: number;
   rateMin?: number;
@@ -328,9 +330,21 @@ function convertQuestion(q: PublicQuestion): SurveyJsQuestion {
 
     case 'multiple_choice': {
       const otherOpt = findOtherOption(q.options);
+      const min = q.config?.minSelectedChoices;
+      const max = q.config?.maxSelectedChoices;
+      const hint = min && min === max ? '請選 ' + min + ' 項' : [
+        min && '至少選 ' + min + ' 項', max && '最多選 ' + max + ' 項',
+      ].filter(Boolean).join('，');
       return {
         ...base,
         type: 'checkbox',
+        description: [base.description, hint].filter(Boolean).join(' · ') || undefined,
+        // Native minSelectedChoices makes even unanswered optional questions invalid.
+        ...(typeof q.config?.minSelectedChoices === 'number' ? { validators: [{
+          type: 'answercount' as const, minCount: q.config.minSelectedChoices,
+          text: '請至少選取 ' + q.config.minSelectedChoices + ' 項',
+        }] } : {}),
+        ...(typeof q.config?.maxSelectedChoices === 'number' ? { maxSelectedChoices: q.config.maxSelectedChoices } : {}),
         choices: q.options.filter((o) => o !== otherOpt).map((o) => ({ value: o.id, text: o.label })),
         ...(otherOpt
           ? { showOtherItem: true, otherText: otherOpt.label, otherPlaceholder: '請填寫' }

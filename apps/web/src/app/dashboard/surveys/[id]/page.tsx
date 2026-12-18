@@ -27,6 +27,7 @@ import { AudienceTargeting, ReputationInfoIcon } from '@/components/survey-edito
 import { ImageUploader } from '@/components/survey-editor/image-uploader';
 import { WelcomeImagesEditor } from '@/components/survey-editor/welcome-images-editor';
 import { QuestionBlockList } from '@/components/survey-editor/question-block-list';
+import { CompletionTimeField, validMinutes } from '@/components/survey-editor/completion-time-field';
 import { QuestionEditor } from '@/components/survey-editor/question-editor';
 import { RewardsPanel } from '@/components/survey-editor/rewards-panel';
 import { SurveyEditorShell } from '@/components/survey-editor/survey-editor-shell';
@@ -91,6 +92,7 @@ export default function SurveyDetailPage() {
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [minutes, setMinutes] = useState('');
   const [questions, setQuestions] = useState<SurveyQuestion[]>([]);
   const [minReputation, setMinReputation] = useState(0);
   const [rewardPoints, setRewardPoints] = useState(0);
@@ -138,6 +140,7 @@ export default function SurveyDetailPage() {
     setTitle(survey.title);
     setDescription(survey.description ?? '');
     setQuestions(survey.questions);
+    setMinutes(survey.estimatedMinutes?.toString() ?? '');
     setMinReputation(Number(survey.audienceCriteria?.minReputationScore ?? 0));
     setRewardPoints(survey.baseRewardPoints ?? survey.rewardPoints ?? 0);
     setRewardMode(survey.rewardMode ?? 'fixed');
@@ -240,6 +243,10 @@ export default function SurveyDetailPage() {
 
     // 草稿儲存：題目/選項完整性與後端 Zod 對齊，避免空標題/空選項觸發難讀的 400
     if (!isPublishedEditing && !(survey?.externalUrl)) {
+      if (!validMinutes(minutes)) {
+        showToast('基本填答時間請填 1 至 180 的整數分鐘', 'error');
+        return false;
+      }
       const qIssues = validateSurveyQuestions(questions);
       const msg = firstCompletenessMessage(qIssues);
       if (msg) {
@@ -261,6 +268,7 @@ export default function SurveyDetailPage() {
       } else {
         await updateSurvey.mutateAsync({
           title, description, questions, audienceCriteria, theme, coverImageUrl, welcomeImages,
+          estimatedMinutes: survey?.externalUrl ? undefined : minutes ? Number(minutes) : null,
           thankYouMessage: thankYouMessage.trim() || undefined,
           thankYouImages,
           thankYouRedirectUrl: thankYouRedirectUrl.trim() || undefined,
@@ -287,8 +295,8 @@ export default function SurveyDetailPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canEditInfo, dirty, updateSurvey.isPending]);
+    // Keep the shortcut bound to the latest form values, even while dirty stays true.
+  }, [canEditInfo, dirty, updateSurvey.isPending, handleSave]);
 
   const openPublishConfirm = async () => {
     const issues = validateSurveyForPublish({
@@ -402,7 +410,7 @@ export default function SurveyDetailPage() {
     type: SurveyQuestion['type'] = 'single_choice',
     presetConfig?: Record<string, unknown>,
   ) => {
-    let newIndex = 0;
+    const newIndex = questions.length;
     setQuestions((prev) => {
       const isYesNo = presetConfig?.variant === 'yes_no';
       const isChoice = type === 'single_choice' || type === 'multiple_choice';
@@ -432,7 +440,6 @@ export default function SurveyDetailPage() {
         ...(options ? { options } : {}),
         ...(config ? { config } : {}),
       };
-      newIndex = prev.length;
       return [...prev, newQ];
     });
     setSelectedQuestionIndex(newIndex);
@@ -849,6 +856,8 @@ export default function SurveyDetailPage() {
             aria-label="問卷說明"
             className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm disabled:opacity-60"
           />
+          {!survey.externalUrl && <CompletionTimeField value={minutes} count={questions.length} disabled={!canEdit}
+            onChange={value => { setMinutes(value); markDirty(); }} />}
           {canEdit && description.length > 1700 && (
             <p className="-mt-1 text-right text-[11px] text-muted-foreground">{description.length} / 2000</p>
           )}

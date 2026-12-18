@@ -16,6 +16,13 @@ describe('validateSurveyQuestions', () => {
     expect(issues.some((i) => i.message.includes('選項 2'))).toBe(true);
   });
 
+  it('rejects backwards or unreachable multi-select limits after removing options', () => {
+    const q = { type: 'multiple_choice', title: '飲品', options: [{ label: 'A' }, { label: 'B' }] };
+    expect(validateSurveyQuestions([{ ...q, config: { minSelectedChoices: 2, maxSelectedChoices: 1 } }])).toHaveLength(1);
+    expect(validateSurveyQuestions([{ ...q, config: { maxSelectedChoices: 3 } }])).toHaveLength(1);
+    expect(validateSurveyQuestions([{ ...q, config: { minSelectedChoices: 2, maxSelectedChoices: 2 } }])).toHaveLength(0);
+  });
+
   it('flags incomplete matrix rows/columns', () => {
     const issues = validateSurveyQuestions([
       {

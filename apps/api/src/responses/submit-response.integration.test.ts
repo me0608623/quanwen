@@ -366,6 +366,67 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     }
   });
 
+  it('binds a public timer to the anonymous session and permits a normal duration', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: 'Anonymous timing', surveyorId: SURVEYOR_ID, status: 'published',
+      estimatedMinutes: 3, rewardPoints: 0, targetCount: 10,
+    }).returning();
+    const [question] = await db.insert(schema.surveyQuestions).values({
+      surveyId: survey.id, type: 'text', title: '飲品', sortOrder: 0,
+    }).returning();
+    const token = 'anonymous-time-test';
+    const earlier = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 65000);
+    const detail = await service.getPublicSurvey(survey.id, undefined, token).finally(() => earlier.mockRestore());
+    const result = await service.submitPublicResponse(survey.id, {
+      startToken: detail.startToken, answers: [{ questionId: question.id, textAnswer: '拿鐵' }],
+    }, token);
+    expect(result.flagged).toBe(false);
+    const [row] = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.id, result.responseId));
+    expect(row.fillDurationSeconds).toBeGreaterThanOrEqual(65);
+    expect(row.suspiciousFlags).toBeNull();
+    expect((await service.getPublicSurvey(survey.id, undefined, token)).alreadySubmitted).toBe(true);
+  });
+
+  it('keeps a fast, high-scoring response pending and validates multi-select limits', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: 'Timed choices', surveyorId: SURVEYOR_ID, status: 'published',
+      estimatedMinutes: 6, rewardPoints: 5, targetCount: 10,
+    }).returning();
+    const [question] = await db.insert(schema.surveyQuestions).values({
+      surveyId: survey.id, type: 'multiple_choice', title: '選兩項', sortOrder: 0,
+      config: { minSelectedChoices: 2, maxSelectedChoices: 2 },
+    }).returning();
+    const choices = await db.insert(schema.questionOptions).values(['A', 'B', 'C'].map((label, sortOrder) =>
+      ({ questionId: question.id, label, sortOrder }))).returning();
+    const { startToken } = await service.getPublicSurvey(survey.id, RESPONDENT_ID);
+    const submit = (count: number) => service.submitResponse(survey.id, RESPONDENT_ID, {
+      startToken, startedAt: '2020-01-01T00:00:00.000Z',
+      answers: [{ questionId: question.id, selectedOptionIds: choices.slice(0, count).map(c => c.id) }],
+    });
+    await expect(submit(1)).rejects.toThrow('至少');
+    await expect(submit(3)).rejects.toThrow('最多');
+    const audit = (service as unknown as { qualityAudit: QualityAuditService }).qualityAudit;
+    const good = { ...await audit.audit('mock', { fillDurationSeconds: 10 }), finalScore: 95, status: 'passed' as const };
+    const spy = vi.spyOn(audit, 'audit').mockResolvedValue(good);
+    issueReward.mockClear();
+    try {
+      const result = await submit(2);
+      expect(result.flagged).toBe(true);
+      await vi.waitFor(async () => {
+        const [row] = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.id, result.responseId));
+        expect(row.qualityScore).toBe(95);
+        expect(row.status).toBe('pending_review');
+        expect(row.suspiciousFlags).toContainEqual(expect.stringContaining('低於 120 秒'));
+      });
+      await service.retryQualityAudit(result.responseId);
+      const [after] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, survey.id));
+      expect(after.completedCount).toBe(0);
+      expect(issueReward).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('allows only one manual approval to restore quota and rewards for a pending response', async () => {
     const manualSurveyId = '33333333-3333-3333-3333-333333333351';
     const manualQuestionId = '44444444-4444-4444-4444-444444444461';

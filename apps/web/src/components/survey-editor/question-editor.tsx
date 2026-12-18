@@ -101,7 +101,12 @@ export function QuestionEditor({
 
   const removeOption = (i: number) => {
     const options = (question.options ?? []).filter((_, idx) => idx !== i).map((o, idx) => ({ ...o, sortOrder: idx }));
-    onChange({ ...question, options });
+    const config = { ...question.config };
+    for (const key of ['minSelectedChoices', 'maxSelectedChoices']) {
+      const limit = config[key];
+      if (typeof limit === 'number' && limit > options.length) delete config[key];
+    }
+    onChange({ ...question, options, config });
   };
   const isChoiceType = displayType === 'single_choice' || displayType === 'multiple_choice' || displayType === 'yes_no' || displayType === 'dropdown';
   const isRatingLike = displayType === 'rating';
@@ -154,6 +159,8 @@ export function QuestionEditor({
     delete baseConfig.renderAs;
     delete baseConfig.inputType;
     delete baseConfig.encrypted;
+    delete baseConfig.minSelectedChoices;
+    delete baseConfig.maxSelectedChoices;
 
     if (nextType === 'encrypted') {
       onChange({ ...question, type: 'text', options: undefined, config: { ...baseConfig, encrypted: true } });
@@ -228,7 +235,7 @@ export function QuestionEditor({
 
   return (
     <div className="rounded-lg border border-border bg-card p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-semibold text-muted-foreground">Q{index + 1}</span>
         <select
           aria-label={`第 ${index + 1} 題類型`}
@@ -338,16 +345,39 @@ export function QuestionEditor({
                     value={opt.label}
                     onChange={(e) => updateOption(i, e.target.value)}
                     placeholder={`選項 ${i + 1}`}
-                    className="flex-1 rounded border border-input bg-background px-2 py-1 text-sm"
+                    className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-sm"
                   />
                   <button type="button" onClick={() => removeOption(i)} className="text-xs text-muted-foreground hover:text-destructive">
                     X
                   </button>
                 </div>
               ))}
-              <button type="button" onClick={addOption} className="text-xs text-primary hover:underline">
+              <button type="button" onClick={addOption} disabled={(question.options?.length ?? 0) >= 50} className="text-xs text-primary hover:underline disabled:opacity-50">
                 + 新增選項
               </button>
+
+              {displayType === 'multiple_choice' && (
+                <fieldset className="flex flex-wrap gap-3 rounded-md bg-muted/40 p-3">
+                  <legend className="text-xs font-medium">選取數量（選填）</legend>
+                  {(['minSelectedChoices', 'maxSelectedChoices'] as const).map(key => (
+                    <label key={key} className="flex items-center gap-2 text-sm">
+                      {key === 'minSelectedChoices' ? '至少選' : '最多選'}
+                      <select className="rounded border border-input bg-background p-1.5"
+                        value={String(question.config?.[key] ?? '')}
+                        onChange={e => {
+                          const config = { ...question.config };
+                          if (e.target.value) config[key] = Number(e.target.value);
+                          else delete config[key];
+                          patchConfig(config);
+                        }}>
+                        <option value="">不限</option>
+                        {(question.options ?? []).map((_, i) => <option key={i} value={i + 1}>{i + 1} 項</option>)}
+                      </select>
+                    </label>
+                  ))}
+                  {!question.isRequired && <p className="w-full text-xs text-muted-foreground">選填題可以略過，有作答時才套用限制。</p>}
+                </fieldset>
+              )}
 
               {/* QUA-204: Randomization / shuffle setting for answer options */}
               <div className="flex items-center gap-2 mt-2 pt-2 border-t border-border">
@@ -386,7 +416,7 @@ export function QuestionEditor({
                   placeholder="非常不同意"
                   value={(question.config?.minLabel as string | undefined) ?? ''}
                   onChange={(e) => patchConfig({ ...(question.config ?? {}), minLabel: e.target.value })}
-                  className="flex-1 rounded border border-input bg-background px-2 py-1 text-sm"
+                  className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-sm"
                 />
               </div>
               <div className="flex items-center gap-2">
@@ -396,7 +426,7 @@ export function QuestionEditor({
                   placeholder="非常同意"
                   value={(question.config?.maxLabel as string | undefined) ?? ''}
                   onChange={(e) => patchConfig({ ...(question.config ?? {}), maxLabel: e.target.value })}
-                  className="flex-1 rounded border border-input bg-background px-2 py-1 text-sm"
+                  className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-sm"
                 />
               </div>
               {ratingSiblings.length > 0 && (
@@ -460,7 +490,7 @@ export function QuestionEditor({
                         value={col}
                         onChange={(e) => updateMatrixColumn(i, e.target.value)}
                         placeholder={`選項 ${i + 1}（如：非常不同意）`}
-                        className="flex-1 rounded border border-input bg-background px-2 py-1 text-sm"
+                        className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-sm"
                       />
                       <button type="button" onClick={() => removeMatrixColumn(i)} className="text-xs text-muted-foreground hover:text-destructive">
                         X
@@ -484,7 +514,7 @@ export function QuestionEditor({
                         value={row}
                         onChange={(e) => updateMatrixRow(i, e.target.value)}
                         placeholder={`陳述 ${i + 1}`}
-                        className="flex-1 rounded border border-input bg-background px-2 py-1 text-sm"
+                        className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-sm"
                       />
                       <button type="button" onClick={() => removeMatrixRow(i)} className="text-xs text-muted-foreground hover:text-destructive">
                         X

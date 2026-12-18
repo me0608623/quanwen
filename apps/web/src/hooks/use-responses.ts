@@ -52,6 +52,7 @@ export interface PublicQuestion {
 }
 
 export interface PublicSurvey {
+  startToken?: string;
   id: string;
   title: string;
   description?: string;
@@ -181,18 +182,24 @@ export function usePublicSurvey(id: string) {
       return data;
     },
     enabled: !!id,
+    // Do not replace a running server timer when the user switches tabs.
+    refetchOnWindowFocus: query => !query.state.data?.startToken,
+    refetchOnReconnect: query => !query.state.data?.startToken,
     staleTime: 60_000,
   });
 }
 
-export function usePublicLinkSurvey(id: string) {
+export function usePublicLinkSurvey(id: string, anonToken?: string) {
   return useQuery<PublicSurvey>({
     queryKey: ['public-tasks', id],
     queryFn: async () => {
-      const { data } = await api.get(`/public/tasks/${id}`);
+      const { data } = await api.get(`/public/tasks/${id}`, { headers: { 'x-anon-token': anonToken } });
       return data;
     },
     enabled: !!id,
+    // Do not replace a running server timer when the user switches tabs.
+    refetchOnWindowFocus: query => !query.state.data?.startToken,
+    refetchOnReconnect: query => !query.state.data?.startToken,
     staleTime: 60_000,
   });
 }
@@ -262,12 +269,13 @@ export function useSubmitResponse(surveyId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ answers, startedAt, behaviorLog }: {
+    mutationFn: async ({ answers, startedAt, startToken, behaviorLog }: {
       answers: AnswerInput[];
       startedAt?: string;
+      startToken?: string;
       behaviorLog?: unknown;  // BehaviorLog from behavior-tracker.ts
     }) => {
-      const { data } = await api.post(`/tasks/${surveyId}/submit`, { answers, startedAt, behaviorLog });
+      const { data } = await api.post(`/tasks/${surveyId}/submit`, { answers, startedAt, startToken, behaviorLog });
       return data as { message: string; responseId: string; flagged: boolean };
     },
     onSuccess: () => {
@@ -281,12 +289,13 @@ export function useSubmitResponse(surveyId: string) {
 
 export function useSubmitPublicResponse(surveyId: string, anonToken: string) {
   return useMutation({
-    mutationFn: async ({ answers, startedAt, behaviorLog }: {
+    mutationFn: async ({ answers, startedAt, startToken, behaviorLog }: {
       answers: AnswerInput[];
       startedAt?: string;
+      startToken?: string;
       behaviorLog?: unknown;
     }) => {
-      const { data } = await api.post(`/public/tasks/${surveyId}/submit`, { answers, startedAt, behaviorLog }, {
+      const { data } = await api.post(`/public/tasks/${surveyId}/submit`, { answers, startedAt, startToken, behaviorLog }, {
         headers: { 'x-anon-token': anonToken },
       });
       return data as { message: string; responseId: string; flagged: boolean };

@@ -114,7 +114,7 @@ export default function PublicSurveyPage() {
   const { id } = useParams<{ id: string }>();
   const anonToken = useMemo(() => getAnonToken(), []);
   const startedAtRef = useRef<string>(new Date().toISOString());
-  const { data: survey, isLoading } = usePublicLinkSurvey(id);
+  const { data: survey, isLoading } = usePublicLinkSurvey(id, anonToken);
   const submit = useSubmitPublicResponse(id, anonToken);
 
   const [done, setDone] = useState<{ flagged: boolean; message?: string; alreadySubmitted?: boolean } | null>(null);
@@ -197,7 +197,7 @@ export default function PublicSurveyPage() {
               {survey.questions.length > 0 && (
                 <PublicMetaPill>
                   <Clock3 className="h-3.5 w-3.5" strokeWidth={1.8} />
-                  預估約 {estimateFillMinutes(survey.questions.length)} 分鐘
+                  {survey.estimatedMinutes ? '基本填答時間' : '預估約'} {survey.estimatedMinutes ?? estimateFillMinutes(survey.questions.length)} 分鐘
                 </PublicMetaPill>
               )}
             </div>
@@ -335,6 +335,7 @@ export default function PublicSurveyPage() {
       const result = await submit.mutateAsync({
         answers,
         startedAt: startedAtRef.current,
+        startToken: survey?.startToken,
       });
       setDone({ flagged: result.flagged, message: result.message });
     } catch (err: unknown) {
@@ -390,7 +391,7 @@ export default function PublicSurveyPage() {
                 {survey.questions.length > 0 && (
                   <PublicMetaPill>
                     <Clock3 className="h-3.5 w-3.5" strokeWidth={1.8} />
-                    預估約 {estimateFillMinutes(survey.questions.length)} 分鐘
+                    {survey.estimatedMinutes ? '基本填答時間' : '預估約'} {survey.estimatedMinutes ?? estimateFillMinutes(survey.questions.length)} 分鐘
                   </PublicMetaPill>
                 )}
                 {survey.rewardPoints > 0 && (

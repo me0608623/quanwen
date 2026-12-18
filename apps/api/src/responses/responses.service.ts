@@ -1,3 +1,4 @@
+import { elapsedSeconds, startTimer, TIME_REVIEW, timingFlag } from './completion-time';
 import { qualityDistributionFor } from './quality-distribution';
 import { applyEditorSkips, needsOptionLabels } from './editor-skip';
 import {
@@ -274,6 +275,8 @@ export class ResponsesService {
       thankYouImages: survey.thankYouImages ?? [],
       thankYouRedirectUrl: survey.thankYouRedirectUrl ?? null,
       alreadySubmitted,
+      startToken: survey.estimatedMinutes && !survey.externalUrl
+        ? startTimer(surveyId, respondentId ?? 'public:' + (anonToken ?? '')) : undefined,
       randomizationSeed: previewSeed,
       questions: questions.map((q) => {
         const shuffleMode = ((q.config as Record<string, unknown> | null)?.shuffleOption as ShuffleOption) ?? 'none';
@@ -296,7 +299,7 @@ export class ResponsesService {
 
   // ─── 受試者：提交填答 ────────────────────────────────────────────────────
 
-  async submitResponse(surveyId: string, respondentId: string, dto: SubmitResponseDto) {
+  async submitResponse(surveyId: string, respondentId: string, dto: SubmitResponseDto, timerSubject = respondentId) {
     // ── 0. Phase 5.5: 停權檢查 ───────────────────────────────────────────────
     await this.assertNotSuspended(respondentId);
 
@@ -308,6 +311,8 @@ export class ResponsesService {
       .select({
         id: surveys.id,
         status: surveys.status,
+        estimatedMinutes: surveys.estimatedMinutes,
+        externalUrl: surveys.externalUrl,
         title: surveys.title,
         targetCount: surveys.targetCount,
         completedCount: surveys.completedCount,
@@ -343,7 +348,10 @@ export class ResponsesService {
     // ── 3. 計算填答時間 ──────────────────────────────────────────────────────
     const now = new Date();
     let fillDurationSeconds: number | null = null;
-    if (dto.startedAt) {
+    const baseline = !survey.externalUrl ? survey.estimatedMinutes : null;
+    if (baseline) {
+      fillDurationSeconds = elapsedSeconds(surveyId, timerSubject, dto.startToken, now.getTime());
+    } else if (dto.startedAt) {
       const started = new Date(dto.startedAt);
       fillDurationSeconds = Math.round((now.getTime() - started.getTime()) / 1000);
     }
@@ -406,6 +414,13 @@ export class ResponsesService {
         const question = questionsById.get(answer.questionId)!;
         if (question.type !== 'single_choice' && question.type !== 'multiple_choice') {
           throw new BadRequestException('只有選擇題可以提交選項答案');
+        }
+        if (question.type === 'multiple_choice') {
+          const { minSelectedChoices: min, maxSelectedChoices: max } = (question.config ?? {}) as Record<string, unknown>;
+          if (typeof min === 'number' && answer.selectedOptionIds.length < min)
+            throw new BadRequestException('多選題至少須選 ' + min + ' 項');
+          if (typeof max === 'number' && answer.selectedOptionIds.length > max)
+            throw new BadRequestException('多選題最多可選 ' + max + ' 項');
         }
         if (question.type === 'single_choice' && answer.selectedOptionIds.length !== 1) {
           throw new BadRequestException('單選題只能提交一個選項');
@@ -530,9 +545,11 @@ export class ResponsesService {
     const hasOpenTextOverThreshold = qualityAnswers.some(
       (a) => typeof a.textAnswer === 'string' && a.textAnswer.trim().length > 10,
     );
+    const timeFlag = baseline ? timingFlag(baseline, fillDurationSeconds, visibleIds.size, surveyQRows.length) : null;
+    if (timeFlag) antiCheatResult.flags.push(timeFlag);
     const finalStatus = antiCheatResult.score >= 80
       ? 'rejected'
-      : hasOpenTextOverThreshold
+      : timeFlag || hasOpenTextOverThreshold
         ? 'pending_review'
         : 'submitted';
 
@@ -566,6 +583,7 @@ export class ResponsesService {
           respondentId,
           status: finalStatus,
           submittedAt: now,
+          startedAt: baseline && fillDurationSeconds !== null ? new Date(now.getTime() - fillDurationSeconds * 1000) : undefined,
           fillDurationSeconds,
           antiCheatScore: antiCheatResult.score,
           randomizationSeed,
@@ -667,7 +685,7 @@ export class ResponsesService {
       throw new BadRequestException('Missing x-anon-token');
     }
     const respondentId = await this.resolveAnonymousRespondent(token);
-    return this.submitResponse(surveyId, respondentId, dto);
+    return this.submitResponse(surveyId, respondentId, dto, 'public:' + token);
   }
 
   private async resolveAnonymousRespondentReadOnly(token: string): Promise<string | undefined> {
@@ -737,6 +755,7 @@ export class ResponsesService {
           couponCode: surveys.couponCode,
           couponExpiresAt: surveys.couponExpiresAt,
           qualityScore: surveyResponses.qualityScore,
+          suspiciousFlags: surveyResponses.suspiciousFlags,
         })
         .from(surveyResponses)
         .innerJoin(surveys, eq(surveyResponses.surveyId, surveys.id))
@@ -749,6 +768,12 @@ export class ResponsesService {
         : breakdown.status === 'suspicious'
           ? 'pending_review'
           : 'submitted';
+      // A good automated score cannot clear a time-based manual review.
+      if (previous?.status === 'pending_review' && Array.isArray(previous.suspiciousFlags)
+        && previous.suspiciousFlags.some(flag => typeof flag === 'string' && flag.startsWith(TIME_REVIEW))
+        && newStatus === 'submitted') {
+        newStatus = 'pending_review';
+      }
       let promotedAcceptedCount: number | null = null;
       if (
         previous

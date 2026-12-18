@@ -6,7 +6,7 @@ export const AnswerSchema = z.object({
   // text / matrix
   textAnswer: z.string().max(5000).optional(),
   // single_choice / multiple_choice
-  selectedOptionIds: z.array(z.union([z.string().uuid(), z.literal('yes'), z.literal('no')])).max(20).optional(),
+  selectedOptionIds: z.array(z.union([z.string().uuid(), z.literal('yes'), z.literal('no')])).max(50).optional(),
   // rating
   ratingValue: z.number().int().min(0).max(10).optional(),
 });
@@ -28,6 +28,7 @@ export const BehaviorLogSchema = z.object({
 export const SubmitResponseSchema = z.object({
   answers: z.array(AnswerSchema).min(1).max(100),
   // 客戶端記錄的開始填答時間（ISO string），用於反作弊計算
+  startToken: z.string().max(100).optional(),
   startedAt: z.string().datetime().optional(),
   // Phase 2 behavior log
   behaviorLog: BehaviorLogSchema.optional(),

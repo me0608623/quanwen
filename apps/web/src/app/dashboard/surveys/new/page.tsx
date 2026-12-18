@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCreateSurvey, SurveyQuestion, AiDraftResult, SURVEY_CATEGORY_LABELS, DEADLINE_TIER_OPTIONS, type SurveyCategory, type AudienceCriteria, type DeadlineTier } from '@/hooks/use-surveys';
 import { usePricingAdvice } from '@/hooks/use-pricing';
+import { CompletionTimeField, validMinutes } from '@/components/survey-editor/completion-time-field';
 import { QuestionEditor } from '@/components/survey-editor/question-editor';
 import { AiDraftPanel } from '@/components/survey-editor/ai-draft-panel';
 import { SURVEY_TEMPLATES, type SurveyTemplate } from '@/lib/survey-templates';
@@ -65,6 +66,7 @@ export default function NewSurveyPage() {
   const [deadlineTier, setDeadlineTier] = useState<DeadlineTier>('standard');
   const [targetCount, setTargetCount] = useState(100);
   const [audience, setAudience] = useState<AudienceCriteria>({});
+  const [minutes, setMinutes] = useState('');
   const [questions, setQuestions] = useState<SurveyQuestion[]>([defaultQuestion()]);
   const savedRef = useRef(false);
 
@@ -74,7 +76,7 @@ export default function NewSurveyPage() {
     externalUrl.trim() !== '' ||
     rewardPoints > 0 ||
     lotteryPrize.trim() !== '' ||
-    questions.some((q) => (q.title ?? '').trim() !== '');
+    minutes !== '' || questions.some((q) => (q.title ?? '').trim() !== '');
 
   useUnsavedChangesGuard(hasContent && !savedRef.current);
   const livePreviewDraft = useDebouncedValue({ title, description, questions, coverImageUrl }, 300);
@@ -145,6 +147,10 @@ export default function NewSurveyPage() {
   };
 
   const handleSaveDraft = async () => {
+    if (!isExternal && !validMinutes(minutes)) {
+      showToast('基本填答時間請填 1 至 180 的整數分鐘', 'error');
+      return;
+    }
     if (!(type === 'standard' && isExternal) && questions.length > 0) {
       const msg = firstCompletenessMessage(validateSurveyQuestions(questions));
       if (msg) {
@@ -165,8 +171,7 @@ export default function NewSurveyPage() {
           (type === 'mutual' || (type === 'standard' && isExternal)) && externalUrl.trim()
             ? externalUrl.trim()
             : undefined,
-        // 外部問卷由建立者填預估分鐘數（站內問卷依題數自動估算）
-        estimatedMinutes: type === 'standard' && isExternal ? estimatedMinutes : undefined,
+        estimatedMinutes: isExternal ? estimatedMinutes : minutes ? Number(minutes) : undefined,
         rewardPoints: type === 'mutual' ? 0 : rewardPoints,
         rewardMode: type === 'mutual' ? 'fixed' : rewardMode,
         lotteryPrize: type === 'standard' && rewardMode === 'lottery' ? lotteryPrize.trim() : undefined,
@@ -366,6 +371,8 @@ export default function NewSurveyPage() {
             未來 mutual 媒合會優先配對同分類問卷; task list 也可依此篩選。
           </p>
         </div>
+
+        {!isExternal && <CompletionTimeField value={minutes} onChange={setMinutes} count={questions.length} />}
 
         {type === 'standard' && (
           <>
