@@ -24,6 +24,11 @@ COPY packages/report-generator ./packages/report-generator
 COPY apps/api ./apps/api
 RUN pnpm --filter api build
 
+# Render passes service env as build args. Initdb needs more than 512 MiB.
+# Only prepare an empty cluster for the disposable preview, never include user data.
+ARG USE_PG_MEM
+RUN if [ "$USE_PG_MEM" = "true" ]; then cd apps/api && node -e "const { PGlite } = require('@electric-sql/pglite'); const db = new PGlite('./dist/preview-empty'); db.waitReady.then(() => db.close())"; fi
+
 # ─── runner stage：lean runtime ──
 FROM node:22-alpine AS runner
 RUN corepack enable && corepack prepare pnpm@11.4.0 --activate

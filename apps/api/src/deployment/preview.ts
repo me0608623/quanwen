@@ -1,11 +1,20 @@
 // Separate Docker entry point for the disposable Render preview. No external DB.
+import { cpSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
 if (process.env.RENDER_GIT_BRANCH !== 'codex/repair-local-surveys' ||
     process.env.DATABASE_URL || process.env.REDIS_URL || process.env.SMTP_HOST) {
   throw new Error('Expected an isolated survey preview without external storage or mail');
 }
+const dataDir = mkdtempSync(join(tmpdir(), 'quanwen-preview-'));
+cpSync(join(__dirname, '../preview-empty'), dataDir, { recursive: true });
 Object.assign(process.env, {
+  PREVIEW_DATA_DIR: dataDir,
+  // Passport requires a nonempty ID even when OAuth is disabled.
+  GOOGLE_CLIENT_ID: 'your_google_client_id',
+  GOOGLE_CLIENT_SECRET: 'your_google_client_secret',
   QUANWEN_PREVIEW: '1',
   NODE_ENV: 'test',
   USE_PG_MEM: 'true',

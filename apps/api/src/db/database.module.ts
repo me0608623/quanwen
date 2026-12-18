@@ -26,7 +26,11 @@ export { DB_TOKEN as DB };
           const { PGlite } = await import('@electric-sql/pglite');
           const { drizzle: drizzlePg } = await import('drizzle-orm/pglite');
 
-          const client = new PGlite();
+          const client = process.env.QUANWEN_PREVIEW === '1'
+            ? new PGlite(process.env.PREVIEW_DATA_DIR, {
+                postgresqlconf: ['shared_buffers = 4MB', 'max_connections = 5', 'work_mem = 1MB'],
+              })
+            : new PGlite();
 
           // Sprint 1: users + oauth_accounts
           await client.exec(`
