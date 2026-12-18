@@ -98,6 +98,17 @@ function makeAnalyzeController(overrides: {
 }
 
 describe('AiController.analyzeResponses', () => {
+  it.each(['low_sample', 'unavailable'])('saves %s summaries without charging or blocking retries', async fallbackReason => {
+    const { controller, aiInsights, usage, reportStore } = makeAnalyzeController();
+    aiInsights.analyze.mockResolvedValue({ ...STUB_INSIGHTS, fallbackReason });
+    const dto = { surveyId: SURVEY, reportType: 'simple' as const };
+    await controller.analyzeResponses(req, dto);
+    await controller.analyzeResponses(req, dto);
+    expect(reportStore.save).toHaveBeenCalledTimes(2);
+    expect(usage.incrementUsage).not.toHaveBeenCalled();
+    expect(usage.incrementTokenUsage).not.toHaveBeenCalled();
+  });
+
   it('returns insights and generatedAt even when aiReportStore.save throws (issue #118 regression)', async () => {
     // Regression: with Promise.all, a save failure (e.g. DB schema drift) would
     // cause the whole request to fail with 500 even though insights were generated.

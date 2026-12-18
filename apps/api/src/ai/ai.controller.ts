@@ -118,9 +118,12 @@ export class AiController {
     // These are value-add steps — a failure must not prevent the caller from
     // receiving the generated insights (use allSettled so one failure doesn't
     // cancel the others, and log each failure for observability).
+    // A local statistical summary is saved, but does not consume the user's AI allowance.
     const [usageResult, tokenResult, saveResult] = await Promise.allSettled([
-      this.aiUsageService.incrementUsage(userId, 'analyze_responses'),
-      this.aiUsageService.incrementTokenUsage(userId, AiUsageService.estimateTokens(JSON.stringify(dto))),
+      result.fallbackReason ? undefined : this.aiUsageService.incrementUsage(userId, 'analyze_responses'),
+      result.fallbackReason ? undefined : this.aiUsageService.incrementTokenUsage(
+        userId, AiUsageService.estimateTokens(JSON.stringify(dto)),
+      ),
       this.aiReportStore.save(dto.surveyId, dto.reportType, result),
     ]);
     if (usageResult.status === 'rejected') {
@@ -134,7 +137,7 @@ export class AiController {
     }
     const generatedAt = new Date();
     const response = { ...result, generatedAt: generatedAt.toISOString() };
-    this.dedupe.set(dedupeKey, response);
+    if (!result.fallbackReason) this.dedupe.set(dedupeKey, response);
     return response;
   }
 

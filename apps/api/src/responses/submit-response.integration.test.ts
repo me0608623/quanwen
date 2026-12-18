@@ -774,6 +774,26 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
       ],
     });
   });
+  it('does not send matrix JSON to manual review as long free text', async () => {
+    const surveyId = '33333333-3333-4333-8333-333333333399';
+    const questionId = '44444444-4444-4444-8444-444444444499';
+    await client.exec(`
+      INSERT INTO surveys (id, surveyor_id, title, status, reward_points, target_count, completed_count, published_at)
+      VALUES ('${surveyId}', '${SURVEYOR_ID}', 'Matrix', 'published', 0, 10, 0, NOW());
+      INSERT INTO survey_questions (id, survey_id, type, title, sort_order, is_required)
+      VALUES ('${questionId}', '${surveyId}', 'matrix', 'Rating', 0, true);
+    `);
+    const result = await service.submitResponse(surveyId, RESPONDENT_ID, {
+      answers: [{ questionId, textAnswer: JSON.stringify({ brandA: 'good', brandB: 'fair' }) }],
+    });
+    // The asynchronous audit mock writes a score after the immediate submit decision.
+    await vi.waitFor(async () => {
+      const [row] = await db.select().from(schema.surveyResponses)
+        .where(eq(schema.surveyResponses.id, result.responseId));
+      expect(row.qualityScore).not.toBeNull();
+    });
+    expect(result.flagged).toBe(false);
+  });
 });
 
 describe('ResponsesService.submitResponse 防刷頻率限制 + 機器人封禁', () => {

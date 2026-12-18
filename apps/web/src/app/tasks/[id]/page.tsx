@@ -210,7 +210,7 @@ export default function SurveyFillPage() {
 
   // Track answered count for header progress
   const [answeredCount, setAnsweredCount] = useState(0);
-  const totalQuestions = survey?.questions?.length ?? 0;
+  const [totalQuestions, setTotalQuestions] = useState(0);
 
   useEffect(() => {
     trackerRef.current = new BehaviorTracker();
@@ -232,13 +232,16 @@ export default function SurveyFillPage() {
   useEffect(() => {
     if (!surveyModel) return;
     const update = () => {
-      const qs = surveyModel.getAllQuestions();
+      const qs = surveyModel.getAllQuestions(true);
+      setTotalQuestions(qs.length);
       setAnsweredCount(qs.filter((q) => !q.isEmpty()).length);
     };
     update();
     surveyModel.onValueChanged.add(update);
+    surveyModel.onQuestionVisibleChanged.add(update);
     return () => {
       surveyModel.onValueChanged.remove(update);
+      surveyModel.onQuestionVisibleChanged.remove(update);
     };
   }, [surveyModel]);
 

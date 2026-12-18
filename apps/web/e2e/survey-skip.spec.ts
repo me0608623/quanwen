@@ -23,7 +23,9 @@ test('跳至結尾只提交可見答案，重整後顯示已填答', async ({ pa
   await field.fill('temporary');
   await end.click();
   await expect(field).toBeHidden();
+  await expect(page.getByRole('button', { name: /^第 2 題/ })).toHaveCount(0);
   await regular.click();
+  await expect(page.getByRole('button', { name: /^第 2 題/ })).toBeVisible();
   await expect(field).toBeVisible();
   await end.click();
   await expect(field).toBeHidden();

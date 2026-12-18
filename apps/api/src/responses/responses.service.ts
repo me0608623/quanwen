@@ -504,8 +504,15 @@ export class ResponsesService {
     }
     dto.answers = dto.answers.filter(a => visibleIds.has(a.questionId));
 
+    // Matrix answers are serialized JSON, not respondent prose. Keep the row
+    // for completion counts but exclude it from free-text quality checks.
+    const qualityAnswers = dto.answers.map(answer =>
+      questionsById.get(answer.questionId)?.type === 'matrix'
+        ? { ...answer, textAnswer: undefined }
+        : answer,
+    );
     const antiCheatResult = this.antiCheat.evaluate(
-      dto.answers,
+      qualityAnswers,
       visibleIds.size,
       fillDurationSeconds,
       dto.behaviorLog,
@@ -519,7 +526,7 @@ export class ResponsesService {
 
     // 極度可疑（score >= 80）→ 直接標記 rejected，不計入配額
     // Phase 1: openText 字數 > 10 時先進 pending_review（待人工覆核，不先發獎勵）
-    const hasOpenTextOverThreshold = dto.answers.some(
+    const hasOpenTextOverThreshold = qualityAnswers.some(
       (a) => typeof a.textAnswer === 'string' && a.textAnswer.trim().length > 10,
     );
     const finalStatus = antiCheatResult.score >= 80

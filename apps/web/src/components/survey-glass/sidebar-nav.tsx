@@ -35,7 +35,7 @@ export function SidebarNav({ model }: SidebarNavProps) {
 
   const refresh = useCallback(() => {
     if (!model) return;
-    const qs = model.getAllQuestions();
+    const qs = model.getAllQuestions(true);
     const next = qs.map((q) => ({
       name: q.name,
       answered: !q.isEmpty(),
@@ -49,9 +49,11 @@ export function SidebarNav({ model }: SidebarNavProps) {
     if (!model) return;
     const timer = setTimeout(refresh, 0);
     model.onValueChanged.add(refresh);
+    model.onQuestionVisibleChanged.add(refresh);
     return () => {
       clearTimeout(timer);
       model.onValueChanged.remove(refresh);
+      model.onQuestionVisibleChanged.remove(refresh);
     };
   }, [model, refresh]);
 
@@ -120,7 +122,7 @@ export function SidebarNav({ model }: SidebarNavProps) {
       window.removeEventListener('scroll', onScroll);
       if (rafId !== null) cancelAnimationFrame(rafId);
     };
-  }, [model]);
+  }, [model, dots.length]);
 
   // Map tracked question name → dots index.
   // calcCurrent validates against dotsRef before setting currentScrollName, so findIndex

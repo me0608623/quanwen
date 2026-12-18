@@ -10,6 +10,7 @@ import { redactPii } from './analysis/anonymizer';
 export type ReportType = 'simple' | 'detailed';
 
 export interface SurveyInsights {
+  fallbackReason?: 'low_sample' | 'unavailable';
   reportType: ReportType;
   summary: string;
   keyFindings: string[];
@@ -571,6 +572,7 @@ export class AiInsightsService {
 
     const base: SurveyInsights = {
       reportType,
+      fallbackReason: stats.totalResponses < 3 ? 'low_sample' : 'unavailable',
       summary: reasonNote,
       keyFindings: findings.slice(0, reportType === 'detailed' ? 10 : 6),
       concerns,
@@ -578,7 +580,9 @@ export class AiInsightsService {
         stats.totalResponses < 30
           ? '推廣問卷或調整目標受眾以累積更多樣本'
           : '可考慮做交叉分析（例如年齡 × 滿意度）發掘細部模式',
-        'AI 服務恢復後重新點擊「重新生成」可取得完整 LLM 洞察',
+        stats.totalResponses < 3
+          ? '累積至少 3 份有效填答後再重新生成報告'
+          : 'AI 服務恢復後重新點擊「重新生成」可取得完整分析',
       ],
       sampleSize: stats.totalResponses,
       generatedAt: new Date().toISOString(),
@@ -589,10 +593,10 @@ export class AiInsightsService {
       base.crossFindings = [];
       const q = stats.qualityDistribution;
       base.methodology =
-        `本報告為規則式 fallback（AI 服務不可用時生成）。樣本數 ${stats.totalResponses} 份` +
+        `本報告依現有回答計算基本統計，未使用 AI 模型。樣本數 ${stats.totalResponses} 份` +
         (q && q.total > 0 && q.avgScore !== null ? `，平均品質分 ${q.avgScore}` : '') +
         (stats.totalResponses < 30 ? '，樣本量偏小、結論代表性有限。' : '。') +
-        ' AI 恢復後重新生成可取得完整詳細分析。';
+        (stats.totalResponses < 3 ? '' : ' AI 恢復後重新生成可取得完整詳細分析。');
     }
 
     return base;
