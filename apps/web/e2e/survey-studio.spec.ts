@@ -60,6 +60,7 @@ async function answerAll(guest: Page) {
   await guest.getByText('乙1', { exact: true }).click();
   await fields.nth(2).locator('.sd-dropdown').first().click();
   await guest.getByText('乙2', { exact: true }).click();
+  await expect(guest.locator('.surveyjs-wrapper')).toContainText('3/13');
   await fields.nth(3).getByText('是', { exact: true }).click();
   for (const [i, value] of [[4, '紅茶'], [5, '希望增加座位'], [6, '7'], [7, '2026-10-09'], [8, '11:30'], [12, '測試代號A']] as const) {
     const input = fields.nth(i).locator('input,textarea').first();

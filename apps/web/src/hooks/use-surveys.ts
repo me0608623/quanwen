@@ -8,6 +8,7 @@ import { api } from '@/lib/api';
 export type ReportType = 'simple' | 'detailed';
 
 export interface SurveyAiInsights {
+  fallbackReason?: 'low_sample' | 'unavailable';
   reportType: ReportType;
   summary: string;
   keyFindings: string[];

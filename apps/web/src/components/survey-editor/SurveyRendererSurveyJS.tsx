@@ -219,6 +219,16 @@ export function SurveyRendererSurveyJS({
             0 8px 32px color-mix(in srgb, var(--qw-accent) 10%, transparent),
             inset 0 1px 0 rgba(255,255,255,0.8);
         }
+        /* SurveyJS positions its desktop popup inside the question card. */
+        .surveyjs-wrapper .sd-question:has(.sd-dropdown) {
+          overflow: visible;
+          backdrop-filter: none;
+          transform: none;
+        }
+        .surveyjs-wrapper .sd-question:has(.sd-dropdown [aria-expanded="true"]) {
+          position: relative;
+          z-index: 2;
+        }
         .surveyjs-wrapper .sd-question__header {
           padding-bottom: 0.4rem;
         }

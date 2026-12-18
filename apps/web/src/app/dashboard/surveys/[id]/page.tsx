@@ -475,7 +475,7 @@ export default function SurveyDetailPage() {
     <div>
       {questions.length > 0 && (
         <div className="border-b border-border px-3 py-2 text-[11px] text-muted-foreground">
-          共 {questions.length} 題（{questions.filter((qq) => qq.isRequired).length} 必填）· 預估填答約 {estimateFillMinutes(questions.length)} 分鐘
+          共 {questions.length} 題（{questions.filter((qq) => qq.isRequired).length} 必填）· {minutes && validMinutes(minutes) ? '基本填答時間 ' + minutes : '預估填答約 ' + estimateFillMinutes(questions.length)} 分鐘
         </div>
       )}
       {canEdit && (questions.length === 0 || (questions.length === 1 && !questions[0].title)) && (

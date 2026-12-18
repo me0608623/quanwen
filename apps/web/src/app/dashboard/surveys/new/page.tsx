@@ -213,7 +213,8 @@ export default function NewSurveyPage() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">新增問卷</h1>
-        {!(type === 'standard' && isExternal) && <a className="px-2 py-3 text-sm font-medium text-primary" href="#questions-workspace">前往題目編輯 ↓</a>}
+        {!(type === 'standard' && isExternal) && <button type="button" className="px-2 py-3 text-sm font-medium text-primary"
+          onClick={() => document.getElementById('questions-workspace')?.scrollIntoView()}>前往題目編輯 ↓</button>}
         <button
           type="button"
           onClick={() => {

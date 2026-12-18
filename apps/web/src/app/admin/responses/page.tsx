@@ -89,8 +89,8 @@ export default function AdminResponsesPage() {
       {toastNode}
       <AdminPageHeader
         title="可疑填答"
-        subtitle="反作弊分數 ≥ 60 的填答紀錄，可請 AI 解讀"
-        right={<CountBadge n={responses.length} label="筆待審查" />}
+        subtitle="待人工審核或反作弊分數 ≥ 60 的填答紀錄，可請 AI 解讀"
+        right={<CountBadge n={responses.length} label="筆紀錄" />}
       />
 
       {isLoading && <RowsSkeleton rows={4} />}

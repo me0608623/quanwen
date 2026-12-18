@@ -1405,8 +1405,8 @@ function AiInsightsPanel({
             <SparkleIcon />
           </div>
           <div>
-            <h2 className="font-bold text-slate-900">AI 數據分析報告</h2>
-            <p className="text-[11px] text-slate-500">由後端 AI 分析填答結果生成</p>
+            <h2 className="font-bold text-slate-900">{data?.fallbackReason ? '基本統計摘要' : 'AI 數據分析報告'}</h2>
+            <p className="text-[11px] text-slate-500">{data?.fallbackReason ? '本次未產生 AI 洞察，未扣除 AI 額度' : '由後端 AI 分析填答結果生成'}</p>
           </div>
         </div>
         <button
