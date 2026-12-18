@@ -31,6 +31,11 @@ const dynamicImport = new Function(
   'return import(modulePath)',
 ) as (modulePath: string) => Promise<unknown>;
 
+function redactExportAnswer(text: string | null): string {
+  if (!text) return '';
+  return looksEncryptedCipher(text) ? ENCRYPTED_ANSWER_PLACEHOLDER : redactPii(text);
+}
+
 type TabularExportQuestion = {
   id: string;
   type: string;
@@ -329,14 +334,13 @@ export class ExportService {
       for (const q of questions) {
         const a = answerByResponseQuestion.get(this.answerKey(r.id, q.id));
         if (!a) { row.push(''); continue; }
-        if (q.type === 'text') row.push(a.textAnswer ? (looksEncryptedCipher(a.textAnswer) ? ENCRYPTED_ANSWER_PLACEHOLDER : a.textAnswer) : '');
+        if (q.type === 'text' || q.type === 'matrix') row.push(redactExportAnswer(a.textAnswer));
         else if (q.type === 'rating') row.push(a.ratingValue ?? '');
         else if (q.type === 'single_choice' || q.type === 'multiple_choice') {
           const ids = Array.isArray(a.selectedOptionIds) ? a.selectedOptionIds as string[] : [];
           const labels = ids.map((id) => optionLabelById.get(id) ?? id);
           row.push(labels.join('; '));
         }
-        else if (q.type === 'matrix') row.push(a.textAnswer ?? '');  // raw JSON
         else row.push('');
       }
       sheet.addRow(row);
@@ -426,13 +430,12 @@ export class ExportService {
       for (const q of questions) {
         const a = answerByResponseQuestion.get(this.answerKey(r.id, q.id));
         if (!a) { row.push(''); continue; }
-        if (q.type === 'text') row.push(a.textAnswer ? (looksEncryptedCipher(a.textAnswer) ? ENCRYPTED_ANSWER_PLACEHOLDER : a.textAnswer) : '');
+        if (q.type === 'text' || q.type === 'matrix') row.push(redactExportAnswer(a.textAnswer));
         else if (q.type === 'rating') row.push(a.ratingValue ?? '');
         else if (q.type === 'single_choice' || q.type === 'multiple_choice') {
           const ids = Array.isArray(a.selectedOptionIds) ? a.selectedOptionIds as string[] : [];
           row.push(ids.map((id) => optionLabelById.get(id) ?? id).join('; '));
         }
-        else if (q.type === 'matrix') row.push(a.textAnswer ?? '');
         else row.push('');
       }
       return row;
@@ -799,8 +802,7 @@ export class ExportService {
       return [answer.ratingValue ?? ''];
     }
 
-    const text = answer.textAnswer ?? '';
-    return [looksEncryptedCipher(text) ? ENCRYPTED_ANSWER_PLACEHOLDER : text];
+    return [redactExportAnswer(answer.textAnswer)];
   }
 
   private statVariableName(questionNumber: number, optionNumber?: number): string {

@@ -92,7 +92,7 @@ describe('ExportService accuracy (QUA-45 AC3)', () => {
       VALUES ('${RESP_1}', '${SURVEY_ID}', '${RESPONDENT_1}', 'rewarded', NOW(), 85, 45);
 
       INSERT INTO response_answers (response_id, question_id, survey_id, text_answer)
-      VALUES ('${RESP_1}', '${Q_TEXT}', '${SURVEY_ID}', 'Hello world');
+      VALUES ('${RESP_1}', '${Q_TEXT}', '${SURVEY_ID}', 'Hello world sample@example.test 0912-345-678');
 
       INSERT INTO response_answers (response_id, question_id, survey_id, selected_option_ids)
       VALUES ('${RESP_1}', '${Q_CHOICE}', '${SURVEY_ID}', '["${OPT_YES}"]');
@@ -132,6 +132,21 @@ describe('ExportService accuracy (QUA-45 AC3)', () => {
   });
 
   // ── AC3.1: Excel export contains all submitted responses ──────────────────
+
+  it.each(['xlsx', 'ods', 'stat'] as const)('redacts contact details in %s answer cells', async (format) => {
+    const generate = {
+      xlsx: service.generateResponsesExcel,
+      ods: service.generateResponsesOds,
+      stat: service.generateStatSoftwareExcel,
+    }[format];
+    const buf = await generate.call(service, SURVEY_ID, SURVEYOR_ID);
+    const XLSX = require('xlsx');
+    const workbook = XLSX.read(buf, { type: 'buffer' });
+    const sheet = workbook.Sheets[format === 'stat' ? 'Data' : 'Responses'];
+    const cells = XLSX.utils.sheet_to_json(sheet, { header: 1 }).flat();
+    expect(cells).toContain('Hello world [已遮蔽] [已遮蔽]');
+    expect(JSON.stringify(cells)).not.toMatch(/sample@example|0912-345-678/);
+  });
 
   it('Excel export includes all submitted/rewarded responses', async () => {
     const buf = await service.generateResponsesExcel(SURVEY_ID, SURVEYOR_ID);
