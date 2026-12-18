@@ -7,8 +7,10 @@ async function submit(page: Page, count: number) {
   await button(page, '送出填答').click();
   const result = await response;
   expect(result.status()).toBe(201);
-  expect(result.request().postDataJSON().answers).toHaveLength(count);
+  const answers = result.request().postDataJSON().answers;
+  expect(answers).toHaveLength(count);
   await expect(page.getByText(/填答已記錄|填答已送出|感謝您的填答/).first()).toBeVisible();
+  return answers;
 }
 
 test('三頁問卷從試填到發布，回頭改選後略過必填頁，公開連結完整作答', async ({ page, browser }) => {
@@ -20,8 +22,9 @@ test('三頁問卷從試填到發布，回頭改選後略過必填頁，公開�
   await page.getByLabel('第 1 題類型').selectOption('multiple_choice');
   await titles.first().fill('曾使用哪些服務？');
   await page.getByText('批次加入選項', { exact: true }).click();
-  await page.getByLabel('每行一個選項').fill('線上訂購\n現場購買\n只看菜單');
+  await page.getByLabel('每行一個選項').fill('其他城市門市\n現場購買\n只看菜單');
   await button(page, '加入 3 個選項').click();
+  await button(page, '＋ 其他（請填寫）').click();
   await button(page, '上移選項 2').click();
   await expect(page.getByPlaceholder('選項 1', { exact: true }).first()).toHaveValue('現場購買');
   const addPage = button(page, '＋ 新增分頁與第一題');
@@ -87,7 +90,12 @@ test('三頁問卷從試填到發布，回頭改選後略過必填頁，公開�
 
   const guest = await browser.newPage();
   await guest.goto('/s/' + id);
-  await guest.getByText('線上訂購', { exact: true }).click();
+  await guest.getByText('其他城市門市', { exact: true }).click();
+  const comment = guest.locator('.surveyjs-wrapper').getByRole('textbox');
+  await expect(comment).toHaveCount(0);
+  await guest.getByText('其他（請填寫）', { exact: true }).click();
+  await comment.fill('電話預訂');
+  await comment.blur();
   await button(guest, '下一頁').click();
   await guest.locator('input[type=number]').fill('3');
   await guest.locator('input[type=number]').blur();
@@ -98,6 +106,9 @@ test('三頁問卷從試填到發布，回頭改選後略過必填頁，公開�
   await button(guest, '下一頁').click();
   await guest.locator('.surveyjs-wrapper input[type=text]').fill('冰拿鐵');
   await guest.locator('.surveyjs-wrapper input[type=text]').blur();
-  await submit(guest, 5);
+  const answers = await submit(guest, 5);
+  expect(answers[0].textAnswer).toBe('電話預訂');
+  expect(answers[0].selectedOptionIds).toHaveLength(2);
+  expect(new Set(answers[0].selectedOptionIds).size).toBe(2);
   await guest.close();
 });

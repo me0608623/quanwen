@@ -54,9 +54,9 @@ interface SurveyJsQuestion {
   html?: string;
 }
 
-// 選項 label 視為「其他」的判定（其他 / 其他（請填寫）/ 其它…）
+// 只將獨立的「其他／其它」及附括號說明的形式當作自由填寫，保留「其他城市」等一般選項。
 export function findOtherOption<T extends { label: string }>(options: T[]): T | undefined {
-  return options.find((o) => /^其[他它]/.test(o.label.trim()));
+  return options.find((o) => /^其[他它](?:\s*(?:（.*）|\(.*\)))?[：:]?$/.test(o.label.trim()));
 }
 
 /**

@@ -410,6 +410,18 @@ describe('「其他（請填寫）」選項 → SurveyJS other item', () => {
     expect(el.choices).toEqual([{ value: 'opt-a', text: 'Option A' }]);
   });
 
+  it('其他城市是一般選項，不應取代後面的自由填寫選項', () => {
+    const q: PublicQuestion = {
+      ...otherQ,
+      options: [{ ...otherQ.options[0], label: '其他城市' }, otherQ.options[1]],
+    };
+    const el = quanswenToSurveyJs({ questions: [q] }).pages[0].elements[0];
+    expect(el.choices).toEqual([{ value: 'opt-a', text: '其他城市' }]);
+    expect(el.otherText).toBe('其他（請填寫）');
+    expect(extractAnswers({ qo: 'other', 'qo-Comment': '海外' }, [q])[0].selectedOptionIds)
+      .toEqual(['opt-other']);
+  });
+
   it('單選選了其他：回填原選項 id + 輸入文字進 textAnswer', () => {
     const answers = extractAnswers({ qo: 'other', 'qo-Comment': '自由工作者' }, [otherQ]);
     expect(answers[0].selectedOptionIds).toEqual(['opt-other']);
