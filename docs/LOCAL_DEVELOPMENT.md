@@ -54,6 +54,17 @@ pnpm dev
 2. 開啟 [首頁](http://localhost:3000/) 和 [登入頁](http://localhost:3000/auth/login)。用本機測試帳號 `user1@quanwen.com`、密碼 `000` 登入。僅在本機使用測試資料，請勿公開開發伺服器。
 3. 用 Ctrl+C 停止。下次直接執行 `pnpm dev`。只跑單邊可用 `pnpm --filter api dev` 或 `pnpm --filter web dev`。要做型別檢查及測試，執行 `pnpm verify`。
 
+### 選用瀏覽器端對端測試
+
+Linux 跑這組測試建議用 Ubuntu 24.04，與 [CI 的 Playwright 工作](../.github/workflows/ci.yml) 一致。專案鎖定的 Playwright 1.60.0 無法在 Ubuntu 26.04 自動安裝 Chromium 相依套件。日常開發和 `pnpm verify` 可跳過這一步。
+
+保持本機 `pnpm dev` 運作，使用預設連接埠和 PGlite，在另一個終端機從根目錄執行。第一行只需在首次使用或更新 Playwright 時執行，安裝系統套件時可能要求管理員權限。
+
+```bash
+pnpm --filter web exec playwright install --with-deps chromium
+pnpm --filter web test:e2e
+```
+
 ### 本機設定放在哪裡
 
 [初始化腳本](../scripts/setup-local.mjs) 只建立缺少的檔案，保留既有內容。若看到「已保留」，啟動前請核對該檔和終端機已匯出的變數，特別是資料庫與 API 位址。已匯出的環境變數可能覆蓋檔案。
