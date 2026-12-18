@@ -57,3 +57,8 @@ it('matches explicit rating operators, including zero, and preserves legacy thre
     expect(result.has('b')).toBe(!skip);
   }
 });
+
+it('requires an explicit end rule to skip past the last question', () => {
+  expect(visible({ selectedOptionId: '1', skipToQuestionIndex: 3 }, ['1'])).toHaveLength(3);
+  expect(visible({ selectedOptionId: '1', skipToEnd: true }, ['1'])).toEqual(['first']);
+});

@@ -586,3 +586,14 @@ describe('paginated branching', () => {
     m.dispose();
   });
 });
+
+it.each([1.5, 3, 4])('keeps required questions visible for invalid jump target %s', (skipToQuestionIndex) => {
+  const questions = [
+    { ...baseQuestion, config: { skipLogic: [{ selectedOptionId: 'opt-a', skipToQuestionIndex }] } },
+    { ...baseQuestion, id: 'q2', sortOrder: 1 },
+    { ...baseQuestion, id: 'q3', sortOrder: 2 },
+  ];
+  const survey = new Model(quanswenToSurveyJs({ questions }));
+  survey.setValue('q1', 'opt-a');
+  expect(survey.getAllQuestions(true).map(q => q.name)).toEqual(['q1', 'q2', 'q3']);
+});

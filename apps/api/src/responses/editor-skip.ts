@@ -50,7 +50,7 @@ export function applyEditorSkips(
             : rule.ratingOperator === 'lte' ? answer.ratingValue <= rule.selectedRating
             : answer.ratingValue >= rule.selectedRating);
       const end = rule.skipToEnd ? ordered.length : rule.skipToQuestionIndex;
-      if (!matched || !Number.isInteger(end) || end <= index + 1 || end > ordered.length) continue;
+      if (!matched || !Number.isInteger(end) || end <= index + 1 || (!rule.skipToEnd && end >= ordered.length)) continue;
       for (let i = index + 1; i < end; i++) visible.delete(ordered[i].id);
     }
   }

@@ -304,11 +304,12 @@ function collectSkipEffects(questions: PublicQuestion[]): {
       // SurveyJS validates the current page before evaluating completion triggers.
       // Required questions after the exit point must be hidden on this page too.
       const destination = rule.skipToEnd ? questions.length : rule.skipToQuestionIndex;
-      if (typeof destination !== 'number' || destination <= sourceIndex + 1) {
+      if (typeof destination !== 'number' || !Number.isInteger(destination) || destination <= sourceIndex + 1 ||
+          (!rule.skipToEnd && destination >= questions.length)) {
         continue;
       }
 
-      for (let targetIndex = sourceIndex + 1; targetIndex < Math.min(destination, questions.length); targetIndex += 1) {
+      for (let targetIndex = sourceIndex + 1; targetIndex < destination; targetIndex += 1) {
         const hidden = hiddenByTargetIndex.get(targetIndex) ?? [];
         hidden.push(expression);
         hiddenByTargetIndex.set(targetIndex, hidden);
