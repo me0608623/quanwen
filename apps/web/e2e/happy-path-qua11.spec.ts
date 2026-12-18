@@ -8,7 +8,7 @@
  *   3. Respondent opens invite link (/s/:id) → submits without logging in
  *   4. Creator sees 1 response on dashboard
  *   5. Creator exports → downloads CSV/XLSX (/dashboard/surveys/:id/stats)
- *   6. (if wired) AI insights → markdown report
+ *   6. AI insights → generate and reload the saved report
  *
  * Required env vars:
  *   QA_CREATOR_EMAIL   — test creator account email
@@ -94,7 +94,7 @@ test.describe("OKR #1 Happy-path", () => {
     page,
     request,
   }) => {
-    // 自建可匿名填答問卷並發布（seed demo 問卷的題目 UUID 非 RFC4122 → submit 400）
+    // 使用獨立的匿名問卷，避免重複提交影響展示資料
     const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api/v1";
     const lr = await request.post(`${API}/auth/login`, { data: { email: "user1@quanwen.com", password: "000" } });
     const { token } = await lr.json();
@@ -118,66 +118,20 @@ test.describe("OKR #1 Happy-path", () => {
       fullPage: true,
     });
 
-    // Answer Q1: click first radio option
-    await page.locator("input[type='radio']").first().waitFor({ state: "visible", timeout: 10000 });
-    await page.locator("input[type='radio']").first().click({ force: true });
-    await page.waitForTimeout(300);
-
-    // Answer Q2: check first checkbox
-    await page.locator("input[type='checkbox']").first().click({ force: true }).catch(() => null);
-    await page.waitForTimeout(300);
-
-    // Answer Q3 (rating)：SurveyJS rating 渲染為 radio（接在 Q1 選項之後），點最後一個評分值
-    const allRadios = page.locator("input[type='radio']");
-    const radioCount = await allRadios.count();
-    if (radioCount > 4) {
-      await allRadios.nth(radioCount - 1).check({ force: true }).catch(() => null);
-    }
-    await page.waitForTimeout(300);
-
-    // Answer Q4 (open text)
-    await page.locator("textarea").first().fill("QA automated test response").catch(() => null);
-    await page.waitForTimeout(300);
-
-    await page.screenshot({
-      path: "test-results/03-respondent-view.png",
-      fullPage: true,
-    });
-
-    // Trigger SurveyJS complete via the built-in Complete button (showCompleteButton is now enabled)
-    const completeBtn = page.locator('.sd-navigation__complete-btn, button:has-text("Complete"), button:has-text("Submit")').first();
-    const hasBtnVisible = await completeBtn.isVisible({ timeout: 3000 }).catch(() => false);
-    if (hasBtnVisible) {
-      await completeBtn.click();
-    } else {
-      // Fallback: doComplete() via React fiber
-      await page.evaluate(() => {
-        const root = document.querySelector('.sd-root-modern');
-        if (!root) return;
-        const fiberKey = Object.getOwnPropertyNames(root).find(k => k.startsWith('__reactFiber'));
-        if (!fiberKey) return;
-        let fiber = (root as any)[fiberKey];
-        for (let i = 0; i < 50 && fiber; i++) {
-          if (fiber.memoizedProps?.model?.doComplete) {
-            fiber.memoizedProps.model.doComplete();
-            return;
-          }
-          fiber = fiber.return;
-        }
-      });
-    }
-
-    await page.waitForTimeout(3000);
-    await page.screenshot({
-      path: "test-results/04-submission-confirm.png",
-      fullPage: true,
-    });
-
-    // Completion screen: SurveyJS shows "Thank you for completing the survey"
-    // or the parent page shows "Completed" heading depending on implementation
-    await expect(
-      page.getByText(/填答已送出|已完成|AI 審核中|感謝|已提交|Thank you/i).first(),
-    ).toBeVisible({ timeout: 10000 });
+    await page.getByText("A", { exact: true }).first().click();
+    await page.getByText("X", { exact: true }).first().click();
+    await page.locator("textarea").last().pressSequentially("希望商品頁提供更詳盡的尺寸說明。", { delay: 140 });
+    const submitted = page.waitForResponse(
+      (r) => r.request().method() === "POST" && r.url().endsWith(`/public/tasks/${sid}/submit`),
+    );
+    await page.getByRole("button", { name: "送出填答" }).click();
+    const response = await submitted;
+    expect(response.status()).toBe(201);
+    expect(response.request().postDataJSON().answers).toHaveLength(3);
+    const result = await response.json();
+    expect(result.message).toContain("人工複核");
+    await expect(page.getByText(result.message, { exact: true })).toBeVisible();
+    await page.screenshot({ path: "test-results/04-submission-confirm.png", fullPage: true });
   });
 
   test("creator sees 1 response on dashboard", async ({ page }) => {
@@ -240,31 +194,25 @@ test.describe("OKR #1 Happy-path", () => {
     expect(await download.failure()).toBeNull();
   });
 
-  test("creator can generate AI insights (if feature is wired)", async ({
-    page,
-  }) => {
+  test("creator can generate and reload the saved insights report", async ({ page }) => {
+    test.setTimeout(165000);
     await loginAsCreator(page);
-    await page.goto(`${BASE_URL}/dashboard`);
-    const statsLink = page.locator("a[href*='/stats']").first();
-    if (await statsLink.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await statsLink.click();
-    }
-
-    const insightsBtn = page.getByRole("button", {
-      name: /ai 洞察|generate insights|ai insights/i,
-    });
-    if (!(await insightsBtn.isVisible({ timeout: 3000 }).catch(() => false))) {
-      test.skip(true, "AI insights feature not yet wired — skipping");
-      return;
-    }
-
-    await insightsBtn.click();
-    await expect(
-      page.getByRole("article", { name: /insights|洞察/i }),
-    ).toBeVisible({ timeout: 30000 });
-    await page.screenshot({
-      path: "test-results/07-ai-insights.png",
-      fullPage: true,
-    });
+    const surveyId = "33333333-3333-4333-8333-333333333301";
+    await page.goto(`${BASE_URL}/dashboard/surveys/${surveyId}/stats`);
+    const panel = page.locator("#ai-insights");
+    const generated = page.waitForResponse(
+      (r) => r.request().method() === "POST" && r.url().endsWith("/ai/analyze-responses"),
+      { timeout: 130000 },
+    );
+    await panel.getByRole("button", { name: /^(生成報告|重新生成)$/ }).click();
+    const response = await generated;
+    expect(response.status()).toBe(200);
+    const { summary, keyFindings } = await response.json();
+    expect(typeof summary).toBe("string");
+    expect(summary.trim().length).toBeGreaterThan(0);
+    expect(Array.isArray(keyFindings)).toBe(true);
+    await expect(panel.getByText(summary, { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(panel.getByText(summary, { exact: true })).toBeVisible({ timeout: 15000 });
   });
 });

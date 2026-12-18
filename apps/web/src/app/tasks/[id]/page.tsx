@@ -203,7 +203,9 @@ export default function SurveyFillPage() {
   const trackerRef = useRef<BehaviorTracker | null>(null);
   const [interventionMsg, setInterventionMsg] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
-  const [flagged, setFlagged] = useState(false);
+  // Both manual review and anti-cheat rejection are flagged. Keep the API's distinct explanations.
+  const [reviewMessage, setReviewMessage] = useState('');
+  const flagged = Boolean(reviewMessage);
   const [surveyModel, setSurveyModel] = useState<SurveyModel | null>(null);
 
   // Track answered count for header progress
@@ -248,7 +250,7 @@ export default function SurveyFillPage() {
         startedAt: startedAtRef.current,
         behaviorLog,
       });
-      setFlagged(result.flagged);
+      setReviewMessage(result.flagged ? result.message || '已收到填答，請至填答紀錄查看狀態。' : '');
       setSubmitted(true);
     } catch (err: unknown) {
       const status = (err as { response?: { status?: number } })?.response?.status;
@@ -379,7 +381,7 @@ export default function SurveyFillPage() {
           </h1>
           {flagged && (
             <p className="mb-4 text-sm leading-6 text-amber-600">
-              系統偵測到填答異常，請確保認真作答以維持您的信譽分數。
+              {reviewMessage}
             </p>
           )}
           {justSubmitted && !flagged && survey.rewardPoints > 0 && (

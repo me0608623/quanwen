@@ -274,7 +274,7 @@ test.describe('QUA-250 問卷完整流程 E2E 測試', () => {
       await page.getByRole('button', { name: /完成|提交|送出/ }).click();
 
       // 應該看到完成頁（/s/ 頁 done 狀態顯示「填答已送出」）
-      await expect(page.locator('text=/填答已送出|已完成|AI 審核中|感謝|submitted/i').first()).toBeVisible({ timeout: 8000 });
+      await expect(page.locator('text=/填答已送出|已完成|填答已記錄|感謝|submitted/i').first()).toBeVisible({ timeout: 8000 });
     });
 
     test('AC4: 必填題驗證', async ({ page }) => {

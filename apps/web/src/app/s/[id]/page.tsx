@@ -117,7 +117,7 @@ export default function PublicSurveyPage() {
   const { data: survey, isLoading } = usePublicLinkSurvey(id);
   const submit = useSubmitPublicResponse(id, anonToken);
 
-  const [done, setDone] = useState<{ flagged: boolean; alreadySubmitted?: boolean } | null>(null);
+  const [done, setDone] = useState<{ flagged: boolean; message?: string; alreadySubmitted?: boolean } | null>(null);
   const [surveyModel, setSurveyModel] = useState<SurveyModel | null>(null);
   // 登入偵測放 useEffect，避免 SSR/CSR 不一致造成 hydration mismatch
   const [hasToken, setHasToken] = useState(false);
@@ -240,14 +240,14 @@ export default function PublicSurveyPage() {
   if (done || survey.alreadySubmitted) {
     const isDuplicate = Boolean(done?.alreadySubmitted || (!done && survey.alreadySubmitted));
     const title = done?.flagged
-      ? 'AI 審核中'
+      ? '填答已記錄'
       : isDuplicate
         ? '這份問卷你已經填過了'
         : done
           ? '填答已送出'
           : '已完成';
     const subtitle = done?.flagged
-      ? '您的填答正在進行品質審核，審核通過後將發放獎勵。'
+      ? done.message || '已收到填答，請等候審核結果。'
       : isDuplicate
         ? '每位受訪者只能填答一次，謝謝你的參與。'
         : done
@@ -336,7 +336,7 @@ export default function PublicSurveyPage() {
         answers,
         startedAt: startedAtRef.current,
       });
-      setDone({ flagged: result.flagged });
+      setDone({ flagged: result.flagged, message: result.message });
     } catch (err: unknown) {
       const status = (err as { response?: { status?: number } })?.response?.status;
       if (status === 409) {
