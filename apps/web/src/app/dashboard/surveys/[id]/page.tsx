@@ -28,6 +28,7 @@ import { ImageUploader } from '@/components/survey-editor/image-uploader';
 import { WelcomeImagesEditor } from '@/components/survey-editor/welcome-images-editor';
 import { QuestionBlockList } from '@/components/survey-editor/question-block-list';
 import { CompletionTimeField, validMinutes } from '@/components/survey-editor/completion-time-field';
+import { duplicateAt, reindexQuestions } from '@/lib/editor-order';
 import { QuestionEditor } from '@/components/survey-editor/question-editor';
 import { RewardsPanel } from '@/components/survey-editor/rewards-panel';
 import { SurveyEditorShell } from '@/components/survey-editor/survey-editor-shell';
@@ -395,7 +396,7 @@ export default function SurveyDetailPage() {
   };
 
   const removeQuestion = (index: number) => {
-    setQuestions((prev) => prev.filter((_, idx) => idx !== index).map((q, idx) => ({ ...q, sortOrder: idx })));
+    setQuestions((prev) => reindexQuestions(prev.filter((_, idx) => idx !== index)));
     // Adjust selected index
     setSelectedQuestionIndex((prev) => {
       if (prev === null) return null;
@@ -447,25 +448,13 @@ export default function SurveyDetailPage() {
   };
 
   const handleReorder = (reordered: SurveyQuestion[]) => {
-    setQuestions(reordered);
+    setQuestions(reindexQuestions(reordered));
     setSelectedQuestionIndex(null);
     markDirty();
   };
 
   const duplicateQuestion = (index: number) => {
-    setQuestions((prev) => {
-      const src = prev[index];
-      if (!src) return prev;
-      // 深拷貝 + 重新產生 option id，避免共用 id
-      const copy: SurveyQuestion = {
-        ...src,
-        id: undefined,
-        title: src.title ? `${src.title}（複本）` : src.title,
-        options: src.options?.map((o) => ({ ...o, id: crypto.randomUUID() })),
-      };
-      const next = [...prev.slice(0, index + 1), copy, ...prev.slice(index + 1)];
-      return next.map((q, idx) => ({ ...q, sortOrder: idx }));
-    });
+    setQuestions(prev => duplicateAt(prev, index));
     setSelectedQuestionIndex(index + 1);
     markDirty();
   };
@@ -767,7 +756,7 @@ export default function SurveyDetailPage() {
           onDuplicate={() => duplicateQuestion(selectedQuestionIndex)}
           jumpTargets={questions
             .map((qq, idx) => ({ question: qq, idx }))
-            .filter(({ idx }) => idx !== selectedQuestionIndex)
+            .filter(({ idx }) => idx > selectedQuestionIndex)
             .map(({ question: qq, idx }) => ({ index: idx, title: qq.title }))}
           ratingSiblings={questions
             .map((qq, idx) => ({ q: qq, idx }))
@@ -899,7 +888,7 @@ export default function SurveyDetailPage() {
                 onDuplicate={() => duplicateQuestion(index)}
                 jumpTargets={questions
                   .map((qq, idx) => ({ question: qq, idx }))
-                  .filter(({ idx }) => idx !== index)
+                  .filter(({ idx }) => idx > index)
                   .map(({ question: qq, idx }) => ({ index: idx, title: qq.title }))}
                 ratingSiblings={questions
                   .map((qq, idx) => ({ q: qq, idx }))

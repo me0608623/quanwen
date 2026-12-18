@@ -41,6 +41,9 @@ const QUESTION_TYPE_OPTIONS: {
   { key: 'dropdown', value: 'single_choice', label: '下拉選單', icon: '▾', description: '選項收合成下拉清單，適合選項較多時', config: { renderAs: 'dropdown' } },
   { key: 'yes_no', value: 'single_choice', label: '是／否題', icon: '◐', description: '二選一的是非題', config: { variant: 'yes_no' } },
   { key: 'text', value: 'text', label: '文字題', icon: '☰', description: '開放式文字作答（簡答或詳答）' },
+  { key: 'short', value: 'text', label: '簡答', icon: 'T', description: '單行文字', config: { inputType: 'short' } },
+  { key: 'date', value: 'text', label: '日期', icon: '日', description: '選擇日期', config: { inputType: 'date' } },
+  { key: 'time', value: 'text', label: '時間', icon: '時', description: '選擇時間', config: { inputType: 'time' } },
   { key: 'numeric', value: 'text', label: '數字題', icon: '#', description: '僅能輸入數字，蒐集純數值回覆', config: { inputType: 'numeric' } },
   { key: 'rating', value: 'rating', label: '評分題', icon: '★', description: '星級／分數量表（1–N 分）' },
   { key: 'matrix', value: 'matrix', label: '單選矩陣', icon: '▦', description: '多個子題共用同一量表，每列單選' },
@@ -61,6 +64,9 @@ const TYPE_DISPLAY: Record<string, string> = {
 function blockTypeLabel(q: SurveyQuestion): string {
   const c = (q.config ?? {}) as Record<string, unknown>;
   if (q.type === 'text' && c.encrypted === true) return '個資加密題';
+  if (q.type === 'text' && c.inputType === 'short') return '簡答';
+  if (q.type === 'text' && c.inputType === 'date') return '日期';
+  if (q.type === 'text' && c.inputType === 'time') return '時間';
   if (q.type === 'text' && c.inputType === 'numeric') return '數字';
   if (q.type === 'single_choice' && c.variant === 'yes_no') return '是/否';
   if (q.type === 'single_choice' && c.renderAs === 'dropdown') return '下拉選單';
@@ -129,10 +135,7 @@ export function QuestionBlockList({
       const reordered = [...questions];
       const [moved] = reordered.splice(dragIndex, 1);
       reordered.splice(targetIndex, 0, moved);
-      // Re-index sortOrder
-      const updated = reordered.map((q, idx) => ({ ...q, sortOrder: idx }));
-
-      onReorder(updated);
+      onReorder(reordered);
       setDragIndex(null);
       setDropTargetIndex(null);
     },

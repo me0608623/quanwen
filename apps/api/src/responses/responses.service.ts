@@ -1,3 +1,4 @@
+import { validateAnswerFormat } from './answer-format';
 import { elapsedSeconds, startTimer, TIME_REVIEW, timingFlag } from './completion-time';
 import { qualityDistributionFor } from './quality-distribution';
 import { applyEditorSkips, needsOptionLabels } from './editor-skip';
@@ -519,6 +520,9 @@ export class ResponsesService {
       throw new BadRequestException('尚有必填題目未作答');
     }
     dto.answers = dto.answers.filter(a => visibleIds.has(a.questionId));
+    for (const answer of dto.answers) {
+      validateAnswerFormat(questionsById.get(answer.questionId)!, answer.textAnswer);
+    }
 
     // Matrix answers are serialized JSON, not respondent prose. Keep the row
     // for completion counts but exclude it from free-text quality checks.

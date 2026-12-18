@@ -36,6 +36,9 @@ interface SurveyJsQuestion {
   maxRateDescription?: string;
   inputType?: string;
   maxLength?: number;
+  min?: number;
+  max?: number;
+  isAllRowRequired?: boolean;
   rows?: string[] | Array<{ value: string; text: string }>;
   columns?: string[] | Array<{ value: string; text: string }> | Array<{ name: string; title: string; cellType: string }>;
   cellType?: string;
@@ -52,7 +55,7 @@ interface SurveyJsQuestion {
 }
 
 // 選項 label 視為「其他」的判定（其他 / 其他（請填寫）/ 其它…）
-export function findOtherOption<T extends { id: string; label: string }>(options: T[]): T | undefined {
+export function findOtherOption<T extends { label: string }>(options: T[]): T | undefined {
   return options.find((o) => /^其[他它]/.test(o.label.trim()));
 }
 
@@ -102,6 +105,7 @@ export interface SurveyJsModel {
   title?: string;
   description?: string;
   pages: SurveyJsPage[];
+  clearInvisibleValues?: 'onHidden';
   showProgressBar?: 'top' | 'bottom' | 'both';
   progressBarType?: 'pages' | 'questions' | 'requiredQuestions';
   questionTitlePattern?: string;
@@ -112,7 +116,7 @@ export interface SurveyJsModel {
 
 /**
  * Convert a QuanWen PublicQuestion array to a SurveyJS JSON model.
- * Each question gets its own page for one-question-per-page UX.
+ * Section breaks start new pages; branching uses the original question order.
  */
 export function quanswenToSurveyJs(params: {
   title?: string;
@@ -171,12 +175,22 @@ export function quanswenToSurveyJs(params: {
     current.elements.push(el);
   });
   if (current.elements.length > 0) pages.push(current);
+  // A banner alone must not keep a fully skipped page in the navigation.
+  for (const page of pages) {
+    const banner = page.elements[0];
+    if (banner?.type !== 'html' || !banner.name.endsWith('-section')) continue;
+    const fields = page.elements.filter(field => field.type !== 'html');
+    if (fields.length && fields.every(field => field.visibleIf)) {
+      banner.visibleIf = fields.map(field => '(' + field.visibleIf + ')').join(' or ');
+    }
+  }
   if (pages.length === 0) pages.push({ name: 'page1', elements: [] });
 
   return {
     title: params.title,
     description: params.description,
     pages,
+    clearInvisibleValues: 'onHidden',
     showProgressBar: 'top',
     progressBarType: 'questions',
     questionTitlePattern: 'numRequireTitle',
@@ -234,7 +248,8 @@ export function buildVisibleIfExpression(sourceQuestionId: string, rule: SkipLog
     return `{${sourceQuestionId}} = '${rule.selectedOptionId}'`;
   }
   if (typeof rule.selectedRating === 'number') {
-    return `{${sourceQuestionId}} >= ${rule.selectedRating}`;
+    const op = rule.ratingOperator === 'eq' ? '=' : rule.ratingOperator === 'lte' ? '<=' : '>=';
+    return '{' + sourceQuestionId + '} ' + op + ' ' + rule.selectedRating;
   }
   return null;
 }
@@ -257,12 +272,26 @@ function collectSkipEffects(questions: PublicQuestion[]): {
       // Demo data can refer to an option by label before the database assigns IDs.
       // Never guess between duplicate labels or override an explicit ID.
       let selectedOptionId = rule.selectedOptionId;
-      if (!selectedOptionId && rule.selectedOptionLabel && source.type === 'single_choice') {
+      if (!selectedOptionId && rule.selectedOptionLabel && ['single_choice', 'multiple_choice'].includes(source.type)) {
         const matches = source.options.filter((option) => option.label === rule.selectedOptionLabel);
         if (matches.length !== 1) continue;
         selectedOptionId = matches[0].id;
       }
-      const expression = buildVisibleIfExpression(source.id, { ...rule, selectedOptionId });
+      let expression = buildVisibleIfExpression(source.id, { ...rule, selectedOptionId });
+      if (selectedOptionId) {
+        const selected = source.options.find(o => o.id === selectedOptionId);
+        if (source.config?.variant === 'yes_no') {
+          const value = selectedOptionId === 'yes' || selected?.label === '是' ? true
+            : selectedOptionId === 'no' || selected?.label === '否' ? false : undefined;
+          if (value === undefined) continue;
+          expression = '{' + source.id + '} = ' + value;
+        } else {
+          if (!selected || !/^[\w-]+$/.test(selectedOptionId)) continue;
+          const value = selected === findOtherOption(source.options) ? 'other' : selectedOptionId;
+          const operator = source.type === 'multiple_choice' ? ' contains ' : ' = ';
+          expression = '{' + source.id + '}' + operator + "'" + value + "'";
+        }
+      }
       if (!expression) {
         continue;
       }
@@ -357,11 +386,17 @@ function convertQuestion(q: PublicQuestion): SurveyJsQuestion {
       const inputType = config.inputType as string | undefined;
       const maxLength = config.maxLength as number | undefined;
 
+      if (inputType === 'short' || inputType === 'date' || inputType === 'time') {
+        return { ...base, type: 'text', inputType: inputType === 'short' ? 'text' : inputType,
+          ...(inputType === 'short' && maxLength ? { maxLength } : {}) };
+      }
       if (inputType === 'numeric') {
         return {
           ...base,
           type: 'text',
           inputType: 'number',
+          ...(typeof config.minValue === 'number' ? { min: config.minValue } : {}),
+          ...(typeof config.maxValue === 'number' ? { max: config.maxValue } : {}),
         };
       }
 
@@ -417,6 +452,7 @@ function convertQuestion(q: PublicQuestion): SurveyJsQuestion {
       return {
         ...base,
         type: 'matrix',
+        isAllRowRequired: q.isRequired,
         rows: rows.map((r) => ({ value: r, text: r })),
         columns: columns.map((c) => ({ value: c, text: c })),
       };

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useCreateSurvey, SurveyQuestion, AiDraftResult, SURVEY_CATEGORY_LABELS, DEADLINE_TIER_OPTIONS, type SurveyCategory, type AudienceCriteria, type DeadlineTier } from '@/hooks/use-surveys';
 import { usePricingAdvice } from '@/hooks/use-pricing';
 import { CompletionTimeField, validMinutes } from '@/components/survey-editor/completion-time-field';
+import { duplicateAt, reindexQuestions } from '@/lib/editor-order';
 import { QuestionEditor } from '@/components/survey-editor/question-editor';
 import { AiDraftPanel } from '@/components/survey-editor/ai-draft-panel';
 import { SURVEY_TEMPLATES, type SurveyTemplate } from '@/lib/survey-templates';
@@ -123,27 +124,17 @@ export default function NewSurveyPage() {
   };
 
   const removeQuestion = (i: number) => {
-    setQuestions((prev) => prev.filter((_, idx) => idx !== i).map((q, idx) => ({ ...q, sortOrder: idx })));
+    setQuestions((prev) => reindexQuestions(prev.filter((_, idx) => idx !== i)));
   };
 
   // 複製題目：插入到原題下方，標題加「（複本）」供微調；選項重新產 id 避免共用
   const duplicateQuestion = (i: number) => {
-    setQuestions((prev) => {
-      const src = prev[i];
-      if (!src) return prev;
-      const copy = {
-        ...src,
-        id: undefined,
-        title: src.title ? `${src.title}（複本）` : src.title,
-        options: src.options?.map((o) => ({ ...o, id: crypto.randomUUID() })),
-      };
-      const next = [...prev.slice(0, i + 1), copy, ...prev.slice(i + 1)];
-      return next.map((q, idx) => ({ ...q, sortOrder: idx }));
-    });
+    setQuestions(prev => duplicateAt(prev, i));
   };
 
-  const addQuestion = () => {
-    setQuestions((prev) => [...prev, { ...defaultQuestion(), sortOrder: prev.length }]);
+  const addQuestion = (newPage = false) => {
+    setQuestions((prev) => [...prev, { ...defaultQuestion(), sortOrder: prev.length,
+      ...(newPage ? { config: { sectionBreak: { name: '新區段' } } } : {}) }]);
   };
 
   const handleSaveDraft = async () => {
@@ -656,7 +647,7 @@ export default function NewSurveyPage() {
             onDuplicate={() => duplicateQuestion(i)}
             jumpTargets={questions
               .map((qq, idx) => ({ question: qq, idx }))
-              .filter(({ idx }) => idx !== i)
+              .filter(({ idx }) => idx > i)
               .map(({ question: qq, idx }) => ({ index: idx, title: qq.title }))}
             ratingSiblings={questions
               .map((qq, idx) => ({ q: qq, idx }))
@@ -667,11 +658,13 @@ export default function NewSurveyPage() {
 
         <button
           type="button"
-          onClick={addQuestion}
+          disabled={questions.length >= 50} onClick={() => addQuestion()}
           className="w-full rounded-lg border-2 border-dashed border-border py-3 text-sm text-muted-foreground hover:border-primary/50 hover:text-primary transition-colors"
         >
           + 新增題目
         </button>
+        <button type="button" disabled={questions.length >= 50} onClick={() => addQuestion(true)}
+          className="w-full rounded-lg border border-primary py-3 text-sm font-medium text-primary">＋ 新增分頁與第一題</button>
       </section>
       )}
 

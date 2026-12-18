@@ -232,7 +232,7 @@ export default function SurveyFillPage() {
   useEffect(() => {
     if (!surveyModel) return;
     const update = () => {
-      const qs = surveyModel.getAllQuestions(true);
+      const qs = surveyModel.getAllQuestions(true).filter(q => q.getType() !== 'html');
       setTotalQuestions(qs.length);
       setAnsweredCount(qs.filter((q) => !q.isEmpty()).length);
     };

@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { SurveyQuestion } from '@/hooks/use-surveys';
+import { SECTION_COLORS, findOtherOption } from '@/lib/surveyjs-adapter';
+import { SurveyQuestion, type SkipLogicRule } from '@/hooks/use-surveys';
 import { ImageUploader } from './image-uploader';
 
 type DisplayQuestionType =
@@ -9,6 +10,7 @@ type DisplayQuestionType =
   | 'multiple_choice'
   | 'text'
   | 'rating'
+  | 'short' | 'date' | 'time'
   | 'numeric'
   | 'yes_no'
   | 'dropdown'
@@ -18,7 +20,10 @@ type DisplayQuestionType =
 const TYPE_LABELS: Record<DisplayQuestionType, string> = {
   single_choice: '單選',
   multiple_choice: '多選',
+  short: '簡答',
   text: '問答',
+  date: '日期',
+  time: '時間',
   rating: '評分',
   numeric: '數字',
   yes_no: '是/否',
@@ -28,13 +33,6 @@ const TYPE_LABELS: Record<DisplayQuestionType, string> = {
 };
 
 const DEFAULT_MATRIX_COLUMNS = ['非常不同意', '不同意', '普通', '同意', '非常同意'];
-
-interface SkipLogicRule {
-  selectedOptionId?: string;
-  selectedRating?: number;
-  skipToQuestionIndex?: number;
-  skipToEnd?: boolean;
-}
 
 interface QuestionEditorProps {
   question: SurveyQuestion;
@@ -58,10 +56,13 @@ export function QuestionEditor({
   ratingSiblings = [],
   jumpTargets = [],
 }: QuestionEditorProps) {
+  const [batch, setBatch] = useState('');
+  const section = question.config?.sectionBreak as { name: string; description?: string; color?: string } | undefined;
   const [activeTab, setActiveTab] = useState<ActiveTab>('content');
   const displayType = useMemo<DisplayQuestionType>(() => {
     if (question.type === 'text' && question.config?.encrypted === true) return 'encrypted';
-    if (question.type === 'text' && question.config?.inputType === 'numeric') return 'numeric';
+    const input = question.config?.inputType;
+    if (question.type === 'text' && (input === 'numeric' || input === 'short' || input === 'date' || input === 'time')) return input;
     if (question.type === 'single_choice' && question.config?.variant === 'yes_no') return 'yes_no';
     if (question.type === 'single_choice' && question.config?.renderAs === 'dropdown') return 'dropdown';
     return question.type as DisplayQuestionType;
@@ -94,6 +95,21 @@ export function QuestionEditor({
     onChange({ ...question, options });
   };
 
+  const moveOption = (from: number, to: number) => {
+    const options = [...(question.options ?? [])];
+    options.splice(to, 0, ...options.splice(from, 1));
+    onChange({ ...question, options: options.map((o, sortOrder) => ({ ...o, sortOrder })) });
+  };
+
+  const addLabels = (labels: string[], keepEmpty = false) => {
+    const options = (question.options ?? []).filter(o => keepEmpty || o.label.trim());
+    if (options.length + labels.length > 50) return;
+    onChange({ ...question, options: [...options, ...labels.map(label => ({ label, id: crypto.randomUUID() }))]
+      .map((o, sortOrder) => ({ ...o, sortOrder })) });
+    if (!keepEmpty) setBatch('');
+  };
+  const lines = batch.split(/\r?\n/).map(v => v.trim()).filter(Boolean);
+  const remaining = 50 - (question.options ?? []).filter(o => o.label.trim()).length;
   const addOption = () => {
     const options = [...(question.options ?? []), { id: crypto.randomUUID(), label: '', sortOrder: question.options?.length ?? 0 }];
     onChange({ ...question, options });
@@ -102,6 +118,8 @@ export function QuestionEditor({
   const removeOption = (i: number) => {
     const options = (question.options ?? []).filter((_, idx) => idx !== i).map((o, idx) => ({ ...o, sortOrder: idx }));
     const config = { ...question.config };
+    const removed = question.options?.[i];
+    if (rules.length) config.skipLogic = rules.filter(rule => rule.selectedOptionId !== removed?.id);
     for (const key of ['minSelectedChoices', 'maxSelectedChoices']) {
       const limit = config[key];
       if (typeof limit === 'number' && limit > options.length) delete config[key];
@@ -127,12 +145,14 @@ export function QuestionEditor({
   const removeMatrixColumn = (i: number) => writeMatrix(matrixRows, matrixColumns.filter((_, idx) => idx !== i));
 
   const addRule = () => {
-    const next: SkipLogicRule = {};
+    const next: SkipLogicRule = jumpTargets.length
+      ? { skipToQuestionIndex: jumpTargets[0].index } : { skipToEnd: true };
     if (isChoiceType) {
       const firstOption = question.options?.[0];
-      next.selectedOptionId = firstOption?.id ?? `option-${0}`;
+      next.selectedOptionId = displayType === 'yes_no' ? 'yes' : firstOption?.id ?? 'option-0';
     } else if (isRatingLike) {
-      next.selectedRating = 3;
+      next.selectedRating = Math.min(3, Number(question.config?.maxRating ?? 5));
+      next.ratingOperator = 'gte';
     } else {
       return;
     }
@@ -149,12 +169,17 @@ export function QuestionEditor({
   };
 
   const optionItems = (question.options ?? []).map((option, optionIndex) => ({
-    value: option.id ?? `option-${optionIndex}`,
+    value: displayType === 'yes_no' ? (option.label === '是' ? 'yes' : 'no') : option.id ?? `option-${optionIndex}`,
     label: option.label || `選項 ${optionIndex + 1}`,
   }));
 
   const applyDisplayType = (nextType: DisplayQuestionType) => {
     const baseConfig = { ...(question.config ?? {}) } as Record<string, unknown>;
+    if (nextType === displayType) return;
+    const keepsChoices = ['dropdown', 'single_choice', 'multiple_choice'].includes(nextType) && isChoiceType && displayType !== 'yes_no';
+    if (!keepsChoices) delete baseConfig.skipLogic;
+    for (const key of ['minValue', 'maxValue', 'maxLength', 'matrix', 'scaleStart', 'maxRating', 'reverseOfIndex', 'minLabel', 'maxLabel'])
+      delete baseConfig[key];
     delete baseConfig.variant;
     delete baseConfig.renderAs;
     delete baseConfig.inputType;
@@ -186,12 +211,12 @@ export function QuestionEditor({
     // 切換到非矩陣題型時，移除矩陣設定避免殘留
     delete baseConfig.matrix;
 
-    if (nextType === 'numeric') {
+    if (nextType === 'short' || nextType === 'date' || nextType === 'time' || nextType === 'numeric') {
       onChange({
         ...question,
         type: 'text',
         options: undefined,
-        config: { ...baseConfig, inputType: 'numeric' },
+        config: { ...baseConfig, inputType: nextType },
       });
       return;
     }
@@ -307,6 +332,36 @@ export function QuestionEditor({
             className="w-full rounded border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
           />
 
+          <div className="rounded-lg border border-border bg-muted/20 p-3 text-sm">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={!!section} onChange={e => {
+                const next = { ...question.config };
+                if (e.target.checked) next.sectionBreak = { name: index ? '新區段' : '第一頁', color: SECTION_COLORS[0] };
+                else delete next.sectionBreak;
+                patchConfig(next);
+              }} />
+              {index ? '從此題開始新頁' : '設定第一頁標題'}
+            </label>
+            {section && <div className="mt-2 grid gap-2">
+              <input aria-label="頁面標題" maxLength={50} placeholder="頁面標題" value={section.name}
+                onChange={e => patchConfig({ ...question.config, sectionBreak: { ...section, name: e.target.value } })}
+                className="min-w-0 rounded border bg-background p-2" />
+              <textarea aria-label="頁面說明" maxLength={200} rows={2} placeholder="頁面說明（選填）" value={section.description ?? ''}
+                onChange={e => patchConfig({ ...question.config, sectionBreak: { ...section, description: e.target.value } })}
+                className="min-w-0 rounded border bg-background p-2" />
+              <div className="flex flex-wrap gap-2">{SECTION_COLORS.map((color, i) =>
+                <button key={color} type="button" aria-label={'頁首顏色 ' + (i + 1)} aria-pressed={(section.color ?? SECTION_COLORS[0]) === color}
+                  className="h-6 w-6 rounded-full aria-pressed:ring-2 aria-pressed:ring-offset-2"
+                  style={{ backgroundColor: color }} onClick={() => patchConfig({ ...question.config, sectionBreak: { ...section, color } })} />)}</div>
+            </div>}
+          </div>
+          {(displayType === 'short' || displayType === 'text') && (
+            <label className="flex flex-wrap items-center gap-2 text-sm">字數上限
+              <input type="number" min={1} max={5000} placeholder="5000" className="w-24 rounded border bg-background p-2"
+                value={(question.config?.maxLength as number) ?? ''}
+                onChange={e => patchConfig({ ...question.config, maxLength: e.target.value ? Number(e.target.value) : undefined })} />
+            </label>
+          )}
           {/* QUA-279: Question image */}
           <ImageUploader
             value={question.imageUrl}
@@ -335,7 +390,8 @@ export function QuestionEditor({
             </p>
           </div>
 
-          {isChoiceType && (
+          {displayType === 'yes_no' && <p className="text-sm text-muted-foreground">固定選項為「是」和「否」，可分別設定跳題。</p>}
+          {isChoiceType && displayType !== 'yes_no' && (
             <div className="space-y-2 pl-2">
               {(question.options ?? []).map((opt, i) => (
                 <div key={i} className="flex items-center gap-2">
@@ -347,7 +403,9 @@ export function QuestionEditor({
                     placeholder={`選項 ${i + 1}`}
                     className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-sm"
                   />
-                  <button type="button" onClick={() => removeOption(i)} className="text-xs text-muted-foreground hover:text-destructive">
+                  <button type="button" aria-label={'上移選項 ' + (i + 1)} disabled={!i} className="p-1 disabled:opacity-30" onClick={() => moveOption(i, i - 1)}>↑</button>
+                  <button type="button" aria-label={'下移選項 ' + (i + 1)} disabled={i === (question.options?.length ?? 0) - 1} className="p-1 disabled:opacity-30" onClick={() => moveOption(i, i + 1)}>↓</button>
+                  <button type="button" aria-label={'刪除選項 ' + (i + 1)} onClick={() => removeOption(i)} className="text-xs text-muted-foreground hover:text-destructive">
                     X
                   </button>
                 </div>
@@ -356,6 +414,17 @@ export function QuestionEditor({
                 + 新增選項
               </button>
 
+              <button type="button" className="ml-3 text-xs text-primary disabled:opacity-40"
+                disabled={(question.options?.length ?? 0) >= 50 || !!findOtherOption(question.options ?? [])}
+                onClick={() => addLabels(['其他（請填寫）'], true)}>＋ 其他（請填寫）</button>
+              <details className="text-sm">
+                <summary className="cursor-pointer text-primary">批次加入選項</summary>
+                <textarea className="mt-2 w-full rounded border bg-background p-2" rows={4} aria-label="每行一個選項"
+                  placeholder="每行一個選項，保留現有內容並略過空行" value={batch} onChange={e => setBatch(e.target.value)} />
+                <button type="button" disabled={!lines.length || lines.length > remaining} onClick={() => addLabels(lines)}
+                  className="rounded bg-primary px-3 py-1 text-primary-foreground disabled:opacity-40">加入 {lines.length} 個選項</button>
+                <span className="ml-2 text-xs">還可加入 {remaining} 項</span>
+              </details>
               {displayType === 'multiple_choice' && (
                 <fieldset className="flex flex-wrap gap-3 rounded-md bg-muted/40 p-3">
                   <legend className="text-xs font-medium">選取數量（選填）</legend>
@@ -399,6 +468,10 @@ export function QuestionEditor({
           {isRatingLike && (
             <div className="space-y-2 pl-2">
               <div className="flex items-center gap-2">
+                <label className="text-xs">起始分數 <select value={Number(question.config?.scaleStart ?? 1)}
+                  onChange={e => patchConfig({ ...question.config, scaleStart: Number(e.target.value) })}>
+                  <option value={0}>0</option><option value={1}>1</option>
+                </select></label>
                 <span className="text-xs text-muted-foreground">最大評分</span>
                 <input
                   type="number"
@@ -462,15 +535,15 @@ export function QuestionEditor({
                 <span className="text-xs text-muted-foreground">最小值</span>
                 <input
                   type="number"
-                  value={(question.config?.minValue as number) ?? 0}
-                  onChange={(e) => patchConfig({ ...(question.config ?? {}), minValue: Number(e.target.value) })}
+                  aria-label="最小值" placeholder="不限" value={(question.config?.minValue as number) ?? ''}
+                  onChange={(e) => patchConfig({ ...(question.config ?? {}), minValue: e.target.value ? Number(e.target.value) : undefined })}
                   className="w-20 rounded border border-input bg-background px-2 py-1 text-sm"
                 />
                 <span className="text-xs text-muted-foreground">最大值</span>
                 <input
                   type="number"
-                  value={(question.config?.maxValue as number) ?? 100}
-                  onChange={(e) => patchConfig({ ...(question.config ?? {}), maxValue: Number(e.target.value) })}
+                  aria-label="最大值" placeholder="不限" value={(question.config?.maxValue as number) ?? ''}
+                  onChange={(e) => patchConfig({ ...(question.config ?? {}), maxValue: e.target.value ? Number(e.target.value) : undefined })}
                   className="w-20 rounded border border-input bg-background px-2 py-1 text-sm"
                 />
               </div>
@@ -571,6 +644,7 @@ export function QuestionEditor({
             </button>
           )}
 
+          {rules.length > 0 && <p className="text-xs text-muted-foreground">跳過中間題目，保留目標題。多條規則同時符合時，跳到最遠的目標。</p>}
           {rules.length === 0 && (
             <p className="text-xs text-muted-foreground">尚未設定跳題規則。</p>
           )}
@@ -599,11 +673,15 @@ export function QuestionEditor({
 
               {isRatingLike && (
                 <div className="flex items-center gap-2">
-                  <span className="text-xs text-muted-foreground">若評分等於</span>
+                  <span className="text-xs text-muted-foreground">若評分</span>
+                  <select aria-label="評分比較方式" value={rule.ratingOperator ?? 'gte'}
+                    onChange={e => updateRule(ruleIndex, { ratingOperator: e.target.value as SkipLogicRule['ratingOperator'] })}>
+                    <option value="gte">大於等於</option><option value="eq">等於</option><option value="lte">小於等於</option>
+                  </select>
                   <input
                     type="number"
-                    min={0}
-                    max={(question.config?.maxRating as number) ?? 10}
+                    aria-label="跳題評分" min={Number(question.config?.scaleStart ?? 1)}
+                    max={(question.config?.maxRating as number) ?? 5}
                     value={rule.selectedRating ?? 0}
                     onChange={(e) => updateRule(ruleIndex, { selectedRating: Number(e.target.value), selectedOptionId: undefined })}
                     className="w-16 rounded border border-input bg-background px-2 py-1 text-xs"
@@ -625,6 +703,7 @@ export function QuestionEditor({
                   }}
                   className="rounded border border-input bg-background px-2 py-1 text-xs"
                 >
+                  <option value="" disabled>請重新選擇目標</option>
                   {jumpTargets.map((target) => (
                     <option key={target.index} value={target.index}>
                       Q{target.index + 1} {target.title}

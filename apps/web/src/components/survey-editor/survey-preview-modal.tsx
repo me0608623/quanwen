@@ -32,7 +32,7 @@ export function SurveyPreviewModal({ title, description, coverImageUrl, question
         aria-modal="true"
         aria-label="問卷預覽"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl rounded-xl bg-white p-4 shadow-xl"
+        className="max-h-[90dvh] w-full max-w-3xl overflow-y-auto rounded-xl bg-white p-4 shadow-xl"
       >
         <div className="mb-3 flex justify-end">
           <button

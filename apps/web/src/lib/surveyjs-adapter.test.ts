@@ -549,3 +549,27 @@ describe('skip-to-end with required questions on the same page', () => {
     model.dispose();
   });
 });
+
+describe('paginated branching', () => {
+  it.each([
+    ['multi', ['opt-a', 'opt-b'], ['opt-a']],
+    ['boolean', false, true],
+    ['rating', 0, 1],
+  ] as const)('hides banners and restores pages for %s', (variant, skip, normal) => {
+    const q = { ...baseQuestion, type: variant === 'multi' ? 'multiple_choice' as const : variant === 'rating' ? 'rating' as const : 'single_choice' as const,
+      config: { variant: variant === 'boolean' ? 'yes_no' : undefined, scaleStart: 0,
+        skipLogic: [{ skipToQuestionIndex: 2, ...(variant === 'rating' ? { selectedRating: 0, ratingOperator: 'eq' }
+          : { selectedOptionId: variant === 'multi' ? 'opt-b' : 'no' }) }] } };
+    const page = (id: string) => ({ ...baseQuestion, id, config: { sectionBreak: { name: id } } });
+    const m = new Model(quanswenToSurveyJs({ questions: [q, page('second'), page('third')] }));
+    expect(m.visiblePages).toHaveLength(3);
+    m.setValue('q1', skip);
+    expect(m.visiblePages.map(p => p.name)).toEqual(['page1', 'section-third']);
+    m.nextPage();
+    expect(m.currentPage.name).toBe('section-third');
+    m.prevPage();
+    m.setValue('q1', normal);
+    expect(m.visiblePages).toHaveLength(3);
+    m.dispose();
+  });
+});

@@ -46,3 +46,14 @@ it('ignores invalid destinations and rules triggered by hidden answers', () => {
   );
   expect([...result]).toEqual(['required']);
 });
+
+it('matches explicit rating operators, including zero, and preserves legacy thresholds', () => {
+  for (const [ratingOperator, value, skip] of [['eq', 0, true], ['eq', 1, false], ['lte', 0, true], [undefined, 2, true]] as const) {
+    const result = new Set(['a', 'b']);
+    applyEditorSkips([
+      { id: 'a', type: 'rating', sortOrder: 0, config: { skipLogic: [{ ratingOperator, selectedRating: 0, skipToEnd: true }] } },
+      { id: 'b', type: 'text', sortOrder: 1, config: null },
+    ], new Map([['a', { ratingValue: value }]]), [], result);
+    expect(result.has('b')).toBe(!skip);
+  }
+});

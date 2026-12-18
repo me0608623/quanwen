@@ -136,6 +136,7 @@ export interface AudienceCriteria {
  */
 export interface SkipLogicRule {
   selectedOptionId?: string;     // for single_choice
+  ratingOperator?: 'eq' | 'gte' | 'lte';
   selectedRating?: number;       // for rating
   skipToQuestionIndex?: number;  // sortOrder of target
   skipToEnd?: boolean;

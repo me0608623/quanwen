@@ -1375,7 +1375,12 @@ export class SurveysService {
       let config = qDto.config;
       if (Array.isArray(config?.skipLogic)) {
         const skipLogic = config.skipLogic.map(rule => {
-          const id = ids.get(rule?.selectedOptionId);
+          const selected = rule?.selectedOptionId;
+          if (qDto.config?.variant === 'yes_no') {
+            const label = qDto.options?.find(o => o.id === selected)?.label ?? rule?.selectedOptionLabel;
+            return { ...rule, selectedOptionId: label === '是' ? 'yes' : label === '否' ? 'no' : selected };
+          }
+          const id = ids.get(selected);
           return id ? { ...rule, selectedOptionId: id } : rule;
         });
         config = { ...config, skipLogic };

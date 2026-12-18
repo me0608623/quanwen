@@ -4,11 +4,11 @@ import { login } from "./helpers/auth";
 const QUESTION_TYPES = ["single_choice", "multiple_choice", "text", "rating", "numeric", "yes_no", "dropdown"] as const;
 
 function titleInput(page: import("@playwright/test").Page) {
-  return page.locator("input[type='text']").first();
+  return page.getByPlaceholder('輸入問卷標題');
 }
 
 function addQuestionButton(page: import("@playwright/test").Page) {
-  return page.locator("button.border-dashed").last();
+  return page.getByRole('button', { name: '+ 新增題目', exact: true });
 }
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api/v1";
@@ -28,8 +28,8 @@ test.describe("QUA-35 Survey Editor Phase 1", () => {
       await typeSelect.selectOption(QUESTION_TYPES[i]);
       await page.getByPlaceholder("題目文字").nth(i).fill(`Q${i + 1}`);
       if (["single_choice", "multiple_choice", "dropdown"].includes(QUESTION_TYPES[i])) {
-        const option1 = page.getByPlaceholder("選項 1").nth(i);
-        const option2 = page.getByPlaceholder("選項 2").nth(i);
+        const option1 = page.getByPlaceholder('選項 1', { exact: true }).last();
+        const option2 = page.getByPlaceholder('選項 2', { exact: true }).last();
         if (await option1.isVisible()) await option1.fill("A");
         if (await option2.isVisible()) await option2.fill("B");
       }
@@ -40,7 +40,7 @@ test.describe("QUA-35 Survey Editor Phase 1", () => {
     }
 
     await page.getByRole("button", { name: /儲存草稿/ }).click();
-    await expect(page).toHaveURL(/\/dashboard\/surveys\/[^/]+$/, { timeout: 15000 });
+    await expect(page).toHaveURL(/\/dashboard\/surveys\/(?!new)[^/]+$/, { timeout: 15000 });
   });
 
   test("AC2: live preview reflects title and question changes", async ({ page }) => {
@@ -67,18 +67,16 @@ test.describe("QUA-35 Survey Editor Phase 1", () => {
     await page.getByPlaceholder("選項 2").first().fill("go-end");
     await addQuestionButton(page).click();
     await expect(page.getByLabel("第 2 題類型")).toBeVisible();
+    await page.getByLabel('第 2 題類型').selectOption('text');
     await page.getByPlaceholder("題目文字").nth(1).fill("Q2 should be skipped");
-    const q1Card = page.locator("div.rounded-lg.border.border-border.bg-card").first();
-    await q1Card.getByRole("button", { name: "邏輯" }).click();
-    await q1Card.getByRole("button", { name: "+ 新增跳題規則" }).click();
-    const ruleBlock = q1Card.locator("div.rounded.border.border-border.p-2").first();
-    await expect(ruleBlock).toBeVisible();
-    await ruleBlock.locator("select").first().selectOption({ index: 1 });
-    await ruleBlock.locator("select").nth(1).selectOption("__end__");
+    await page.getByRole('button', { name: '邏輯' }).first().click();
+    await page.getByRole('button', { name: '+ 新增跳題規則' }).click();
+    await page.getByLabel('跳題條件:選項').selectOption({ label: 'go-end' });
+    await page.getByLabel('跳題目標:題目').selectOption('__end__');
     const previewSection = page.locator("section", { hasText: "即時預覽" });
     await expect(previewSection).toBeVisible();
-    await previewSection.locator("input[type='radio']").nth(1).check();
-    await previewSection.getByRole("button", { name: /下一步|完成/ }).click();
+    await previewSection.getByText('go-end', { exact: true }).click();
+    await previewSection.getByRole("button", { name: "完成預覽" }).click();
     await expect(previewSection.getByText("預覽完成")).toBeVisible();
   });
 

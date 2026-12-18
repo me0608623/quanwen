@@ -9,10 +9,11 @@ function rulesFor(question: Question) {
 
 export function needsOptionLabels(question: Question) {
   return (
-    question.type === 'single_choice' &&
+    ['single_choice', 'multiple_choice'].includes(question.type) &&
+    ((question.config as { variant?: string })?.variant === 'yes_no' ||
     rulesFor(question).some(
       (rule) => !rule?.selectedOptionId && typeof rule?.selectedOptionLabel === 'string',
-    )
+    ))
   );
 }
 
@@ -30,7 +31,11 @@ export function applyEditorSkips(
     for (const rule of rulesFor(source)) {
       if (!rule || typeof rule !== 'object') continue;
       let optionId = rule.selectedOptionId;
-      if (!optionId && rule.selectedOptionLabel && source.type === 'single_choice') {
+      if ((source.config as { variant?: string })?.variant === 'yes_no' && optionId !== 'yes' && optionId !== 'no') {
+        const label = options.find(o => o.questionId === source.id && o.id === optionId)?.label ?? rule.selectedOptionLabel;
+        optionId = label === '是' ? 'yes' : label === '否' ? 'no' : optionId;
+      }
+      if (!optionId && rule.selectedOptionLabel && ['single_choice', 'multiple_choice'].includes(source.type)) {
         const matches = options.filter(
           (o) => o.questionId === source.id && o.label === rule.selectedOptionLabel,
         );
@@ -41,7 +46,9 @@ export function applyEditorSkips(
         ? answer.selectedOptionIds?.includes(optionId)
         : typeof rule.selectedRating === 'number' &&
           answer.ratingValue !== undefined &&
-          answer.ratingValue >= rule.selectedRating;
+          (rule.ratingOperator === 'eq' ? answer.ratingValue === rule.selectedRating
+            : rule.ratingOperator === 'lte' ? answer.ratingValue <= rule.selectedRating
+            : answer.ratingValue >= rule.selectedRating);
       const end = rule.skipToEnd ? ordered.length : rule.skipToQuestionIndex;
       if (!matched || !Number.isInteger(end) || end <= index + 1 || end > ordered.length) continue;
       for (let i = index + 1; i < end; i++) visible.delete(ordered[i].id);

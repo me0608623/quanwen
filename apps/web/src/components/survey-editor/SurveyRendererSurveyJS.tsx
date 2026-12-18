@@ -11,7 +11,8 @@ import type { PublicSurvey, AnswerInput } from '@/hooks/use-responses';
 import { DEFAULT_ACCENT, DEFAULT_BACKGROUND, darkenHex, fontFamilyClass } from './survey-style-panel';
 
 export interface SurveyRendererSurveyJSProps {
-  survey: PublicSurvey;
+  survey: Pick<PublicSurvey, 'title' | 'description' | 'questions' | 'theme'>;
+  preview?: boolean;
   /** Resolve on success; reject (or throw) on failure so the form stays editable. */
   onSubmit: (answers: AnswerInput[]) => Promise<void>;
   submitting?: boolean;
@@ -28,6 +29,7 @@ export function SurveyRendererSurveyJS({
   survey,
   onSubmit,
   submitting = false,
+  preview = false,
   onModelReady,
 }: SurveyRendererSurveyJSProps) {
   const modelRef = useRef<SurveyModel | null>(null);
@@ -56,6 +58,16 @@ export function SurveyRendererSurveyJS({
   // Create model lazily
   if (!modelRef.current) {
     const model = new Model(surveyJsJson);
+    model.onValidateQuestion.add((_, event) => {
+      const q = survey.questions.find(item => item.id === event.name);
+      const matrix = q?.config?.matrix as { multiple?: boolean; rows?: string[] } | undefined;
+      if (q?.type === 'matrix' && q.isRequired && matrix?.multiple &&
+          matrix.rows?.some(row => !Object.values(event.value?.[row] ?? {}).includes(true))) {
+        event.error = '複選矩陣每列至少須選一項';
+      }
+    });
+    model.textUpdateMode = 'onTyping';
+    model.showTitle = !!preview;
     model.showQuestionNumbers = 'on';
     model.questionTitlePattern = 'numRequireTitle';
     // 顯示填答進度（已答題數），讓受試者知道還剩多少；單頁問卷也適用
@@ -63,7 +75,9 @@ export function SurveyRendererSurveyJS({
     model.progressBarType = 'questions';
     // QUA-141: use Traditional Chinese for all built-in SurveyJS strings
     model.locale = 'zh-tw';
-    model.completeText = '送出填答';
+    model.pageNextText = '下一頁';
+    model.pagePrevText = '上一頁';
+    model.completeText = preview ? '完成預覽' : '送出填答';
 
     modelRef.current = model;
   }
@@ -81,8 +95,8 @@ export function SurveyRendererSurveyJS({
   // Submit loading: disable editing + update complete button label
   useEffect(() => {
     model.readOnly = submitting;
-    model.completeText = submitting ? '送出中…' : '送出填答';
-  }, [model, submitting]);
+    model.completeText = submitting ? '送出中…' : preview ? '完成預覽' : '送出填答';
+  }, [model, submitting, preview]);
 
   const handleCompleting = useCallback(
     (sender: SurveyModel, options: { allowComplete?: boolean }) => {
@@ -176,9 +190,6 @@ export function SurveyRendererSurveyJS({
           background: var(--qw-accent);
           box-shadow: 0 2px 8px color-mix(in srgb, var(--qw-accent) 30%, transparent);
           transition: width 0.5s cubic-bezier(0.4,0,0.2,1);
-        }
-        .surveyjs-wrapper .sd-container-modern__title {
-          display: none;
         }
         .surveyjs-wrapper .sd-page__title {
           display: none;

@@ -6,7 +6,7 @@
 export type SurveyQuestionLike = {
   type: string;
   title: string;
-  options?: Array<{ label: string }>;
+  options?: Array<{ label: string; id?: string }>;
   config?: Record<string, unknown> | null;
 };
 
@@ -28,8 +28,23 @@ function matrixParts(config?: Record<string, unknown> | null): { rows: string[];
 export function validateSurveyQuestions(questions: SurveyQuestionLike[]): CompletenessIssue[] {
   const issues: CompletenessIssue[] = [];
 
+  if (questions.length > 50) issues.push({ path: 'questions', message: '問卷最多可建立 50 題' });
   questions.forEach((q, i) => {
     const n = i + 1;
+    const warn = (detail: string) => issues.push({ path: 'questions.' + i + '.config', questionIndex: i, message: '第 ' + n + ' 題' + detail });
+    const c = q.config ?? {};
+    if (c.sectionBreak && !(c.sectionBreak as { name?: string }).name?.trim()) warn('請填寫頁面標題');
+    if (q.type === 'text') {
+      if (typeof c.minValue === 'number' && typeof c.maxValue === 'number' && c.minValue > c.maxValue) warn('最小值不可超過最大值');
+      if (typeof c.maxLength === 'number' && (!Number.isInteger(c.maxLength) || c.maxLength < 1 || c.maxLength > 5000)) warn('字數上限應為 1 至 5000');
+    }
+    if (Array.isArray(c.skipLogic)) for (const rule of c.skipLogic) {
+      if (!rule.skipToEnd && (!Number.isInteger(rule.skipToQuestionIndex) || rule.skipToQuestionIndex <= i || rule.skipToQuestionIndex >= questions.length))
+        warn('請在邏輯頁籤重新選擇後續跳題目標');
+      if (q.type === 'rating' && (!Number.isInteger(rule.selectedRating) || rule.selectedRating < Number(c.scaleStart ?? 1) || rule.selectedRating > Number(c.maxRating ?? 5))) warn('跳題分數超出量表範圍');
+      if (q.type.endsWith('_choice') && !q.options?.some((o, j) => (o.id ?? 'option-' + j) === rule.selectedOptionId || (rule.selectedOptionLabel && rule.selectedOptionLabel === o.label))
+        && !(c.variant === 'yes_no' && ['yes', 'no'].includes(rule.selectedOptionId))) warn('請重新選擇跳題選項');
+    }
     if (!q.title.trim()) {
       issues.push({
         path: `questions.${i}.title`,
@@ -49,6 +64,8 @@ export function validateSurveyQuestions(questions: SurveyQuestionLike[]): Comple
             message: '第 ' + n + ' 題請確認選取數量，最少不得超過最多，且須介於 1 至 ' + opts.length + ' 項' });
         }
       }
+      if (opts.length > 50) warn('最多可設定 50 個選項');
+      if (new Set(opts.map(o => o.label.trim()).filter(Boolean)).size < opts.filter(o => o.label.trim()).length) warn('選項不可重複');
       if (opts.length < 2) {
         issues.push({
           path: `questions.${i}.options`,
@@ -71,6 +88,7 @@ export function validateSurveyQuestions(questions: SurveyQuestionLike[]): Comple
       const { rows, columns } = matrixParts(q.config);
       const filledRows = rows.filter((r) => r.trim());
       const filledCols = columns.filter((c) => c.trim());
+      if ([filledRows, filledCols].some(list => new Set(list.map(v => v.trim())).size !== list.length)) warn('矩陣的列與欄不可有重複名稱');
       if (filledRows.length < 1) {
         issues.push({
           path: `questions.${i}.matrix.rows`,

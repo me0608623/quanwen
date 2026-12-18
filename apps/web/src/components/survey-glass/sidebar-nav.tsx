@@ -35,7 +35,7 @@ export function SidebarNav({ model }: SidebarNavProps) {
 
   const refresh = useCallback(() => {
     if (!model) return;
-    const qs = model.getAllQuestions(true);
+    const qs = model.getAllQuestions(true).filter(q => q.getType() !== 'html');
     const next = qs.map((q) => ({
       name: q.name,
       answered: !q.isEmpty(),
@@ -48,10 +48,12 @@ export function SidebarNav({ model }: SidebarNavProps) {
   useEffect(() => {
     if (!model) return;
     const timer = setTimeout(refresh, 0);
+    model.onCurrentPageChanged.add(refresh);
     model.onValueChanged.add(refresh);
     model.onQuestionVisibleChanged.add(refresh);
     return () => {
       clearTimeout(timer);
+      model.onCurrentPageChanged.remove(refresh);
       model.onValueChanged.remove(refresh);
       model.onQuestionVisibleChanged.remove(refresh);
     };
@@ -122,7 +124,7 @@ export function SidebarNav({ model }: SidebarNavProps) {
       window.removeEventListener('scroll', onScroll);
       if (rafId !== null) cancelAnimationFrame(rafId);
     };
-  }, [model, dots.length]);
+  }, [model, dots.length, model?.currentPageNo]);
 
   // Map tracked question name → dots index.
   // calcCurrent validates against dotsRef before setting currentScrollName, so findIndex
@@ -141,7 +143,21 @@ export function SidebarNav({ model }: SidebarNavProps) {
   const scrollTo = (name: string) => {
     if (!model) return;
     const q = model.getQuestionByName(name);
-    if (q) q.focus();
+    if (!q || !q.isVisible) return;
+    const page = model.getPageByQuestion(q);
+    if (page && page !== model.currentPage) {
+      // Respect validation on every intervening page.
+      const target = model.visiblePages.indexOf(page);
+      if (target < 0) return;
+      if (target < model.currentPageNo) model.currentPage = page;
+      else {
+        while (model.currentPageNo < target) {
+          const before = model.currentPageNo;
+          if (!model.nextPage() || model.currentPageNo <= before) return;
+        }
+      }
+      requestAnimationFrame(() => q.focus());
+    } else q.focus();
   };
 
   if (total === 0) return null;

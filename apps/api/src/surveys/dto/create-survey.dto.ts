@@ -33,6 +33,23 @@ export const SurveyQuestionSchema = z.object({
     if (typeof min === 'number' && typeof max === 'number' && min > max)
       ctx.addIssue({ code: 'custom', path: ['config'], message: '最少選取數不得超過最多選取數' });
   }
+  const cfg = question.config ?? {};
+  if (cfg.sectionBreak !== undefined && !z.object({
+    name: z.string().trim().min(1).max(50), description: z.string().max(200).optional(),
+  }).safeParse(cfg.sectionBreak).success)
+    ctx.addIssue({ code: 'custom', path: ['config', 'sectionBreak'], message: '請填寫有效的頁面標題與說明' });
+  if (question.type === 'text') {
+    if (cfg.maxLength !== undefined && !z.number().int().min(1).max(5000).safeParse(cfg.maxLength).success)
+      ctx.addIssue({ code: 'custom', path: ['config', 'maxLength'], message: '字數上限須為 1 至 5000' });
+    if (cfg.inputType === 'numeric' && ([cfg.minValue, cfg.maxValue].some(v => v !== undefined && !Number.isFinite(v))
+      || Number(cfg.minValue) > Number(cfg.maxValue)))
+      ctx.addIssue({ code: 'custom', path: ['config'], message: '數字題範圍無效' });
+  }
+  if (question.type === 'matrix' && cfg.matrix) {
+    const labels = z.array(z.string().trim().min(1)).refine(list => new Set(list).size === list.length);
+    if (!z.object({ rows: labels, columns: labels, multiple: z.boolean().optional() }).safeParse(cfg.matrix).success)
+      ctx.addIssue({ code: 'custom', path: ['config', 'matrix'], message: '矩陣列與欄不得空白或重複' });
+  }
   const videoUrl = question.config?.videoUrl;
   if (videoUrl !== undefined && videoUrl !== null && videoUrl !== '') {
     const ok = typeof videoUrl === 'string'
@@ -121,7 +138,23 @@ export const CreateSurveyBaseSchema = z.object({
   // 樣式主題：填答頁/預覽外觀
   theme: SurveyThemeSchema.optional(),
   audienceCriteria: AudienceCriteriaSchema.optional(),
-  questions: z.array(SurveyQuestionSchema).max(50).optional(),
+  questions: z.array(SurveyQuestionSchema).max(50).superRefine((questions, ctx) => {
+    questions.forEach((q, i) => {
+      const rules = q.config?.skipLogic;
+      if (!Array.isArray(rules)) return;
+      for (const rule of rules) {
+        const target = rule?.skipToQuestionIndex;
+        const validTarget = rule?.skipToEnd === true || (Number.isInteger(target) && target > i && target < questions.length);
+        const validCondition = q.type === 'rating'
+          ? Number.isInteger(rule?.selectedRating) && rule.selectedRating >= Number(q.config?.scaleStart ?? 1)
+            && rule.selectedRating <= Number(q.config?.maxRating ?? 5) && ['gte', 'lte', 'eq'].includes(rule.ratingOperator ?? 'gte')
+          : q.type.endsWith('_choice') && ((q.config?.variant === 'yes_no' && ['yes', 'no'].includes(rule?.selectedOptionId))
+            || q.options?.some((o, j) => rule?.selectedOptionId ? rule.selectedOptionId === (o.id ?? 'option-' + j) : rule?.selectedOptionLabel === o.label));
+        if (!validTarget || !validCondition)
+          ctx.addIssue({ code: 'custom', path: [i, 'config', 'skipLogic'], message: '請確認跳題條件及後續目標' });
+      }
+    });
+  }).optional(),
   // QUA-196: Skip Logic / Conditional Branching rules (uses LogicRuleSchema for full validation)
   logicRules: z.array(LogicRuleSchema).max(200).optional(),
   // 企業品牌問卷:1 分鐘填寫賺優惠券(tasks 頁專屬淡金色分頁;審核通過發 user_coupons)
