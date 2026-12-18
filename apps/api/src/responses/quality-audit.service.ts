@@ -13,9 +13,15 @@ import {
 import { ZaiClient } from '../ai-audit/zai.client';
 import { parseHolisticJudge } from '../ai-audit/schemas';
 import { HOLISTIC_JUDGE, resolvePrompt } from '../ai-audit/prompts';
-import { CryptoService } from '../common/crypto.service';
+import { applyEditorSkips } from './editor-skip';
+import { CryptoService, ENCRYPTED_ANSWER_PLACEHOLDER, looksEncryptedCipher } from '../common/crypto.service';
 import { AntiCheatService } from './anti-cheat.service';
 import type { AnswerDto } from './dto/submit-response.dto';
+
+function isProse(q: { type: string; config: unknown }) {
+  const cfg = q.config as { encrypted?: boolean; inputType?: string } | null;
+  return q.type === 'text' && !cfg?.encrypted && !['numeric', 'date', 'time'].includes(cfg?.inputType ?? '');
+}
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -139,7 +145,7 @@ export class QualityAuditService {
       this.logger.warn(`audit: response ${responseId} not found`);
       return this.defaultBreakdown();
     }
-    const { response, survey, questions, answers, options: questionOpts, respondentProfile } = data;
+    const { response, survey, options: questionOpts, respondentProfile } = data;
 
     // ── Phase II.8: DB 短路 — 若已 audit 過且 force≠true，直接回 cached ────────
     if (!options.force && response.qualityScore !== null && response.qualityBreakdown) {
@@ -161,9 +167,23 @@ export class QualityAuditService {
       );
     }
 
+    // Match submit-time editor visibility, including when re-auditing saved responses.
+    const visible = new Set(data.questions.map(q => q.id));
+    applyEditorSkips(data.questions, new Map(data.answers.map(a => [a.questionId, {
+      selectedOptionIds: Array.isArray(a.selectedOptionIds) ? a.selectedOptionIds : undefined,
+      ratingValue: a.ratingValue ?? undefined,
+    }])), questionOpts, visible);
+    const questions = data.questions.filter(q => visible.has(q.id));
+    const encrypted = new Set(questions.filter(q =>
+      (q.config as { encrypted?: boolean } | null)?.encrypted).map(q => q.id));
+    const answers = data.answers.filter(a => visible.has(a.questionId)).map(a =>
+      a.textAnswer && (encrypted.has(a.questionId) || looksEncryptedCipher(a.textAnswer))
+        ? { ...a, textAnswer: ENCRYPTED_ANSWER_PLACEHOLDER } : a);
+    const proseIds = new Set(questions.filter(isProse).map(q => q.id));
+
     // ── Layer 1+2：規則式行為訊號評分 ────────────────────────────────────
     const legacy = this.antiCheat.evaluate(
-      answers as unknown as AnswerDto[],
+      answers.map(a => proseIds.has(a.questionId) ? a : { ...a, textAnswer: undefined }) as unknown as AnswerDto[],
       questions.length,
       behavior.fillDurationSeconds,
     );
@@ -315,9 +335,9 @@ export class QualityAuditService {
     }
 
     // Text quality：文字題長度合理
-    const textQs = questions.filter((q) => q.type === 'text');
+    const textQs = questions.filter(isProse);
     const textAns = answers.filter((a) => {
-      const q = questions.find((qq) => qq.id === a.questionId);
+      const q = textQs.find((qq) => qq.id === a.questionId);
       return q?.type === 'text' && a.textAnswer && a.textAnswer.trim().length > 0;
     });
     let textQuality: number;

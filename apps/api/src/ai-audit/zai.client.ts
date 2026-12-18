@@ -151,7 +151,7 @@ export class ZaiClient {
 
   constructor() {
     this.baseUrl = process.env.ZAI_BASE_URL ?? 'https://api.z.ai/api/paas/v4';
-    this.apiKey = process.env.ZAI_API_KEY ?? '';
+    this.apiKey = process.env.ZAI_API_KEY?.trim() ?? '';
     this.model = process.env.ZAI_MODEL ?? 'glm-5.1';
     this.routineModel = process.env.ZAI_ROUTINE_MODEL ?? 'glm-4.6';
     this.timeoutMs = parseInt(process.env.ZAI_TIMEOUT_MS ?? String(DEFAULT_TIMEOUT_MS), 10);

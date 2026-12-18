@@ -11,7 +11,7 @@
  *  3. cache 不完整（缺欄位）→ fall through 重跑
  *  4. 未 audit 過（quality_score=null）→ 正常跑 pipeline
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { drizzle } from 'drizzle-orm/pglite';
 import { PGlite } from '@electric-sql/pglite';
 import { eq } from 'drizzle-orm';
@@ -139,5 +139,25 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     const result = await service.audit(NEW_RESP, { fillDurationSeconds: 60 });
     expect(antiCheatCallCount).toBe(1);
     expect(result.finalScore).toBeGreaterThanOrEqual(0);
+  });
+  it('excludes skipped questions and protects encrypted text in quality scoring', async () => {
+    const original = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee1';
+    await client.exec(`
+      UPDATE survey_questions SET type='rating', config='{"skipLogic":[{"selectedRating":4,"skipToQuestionIndex":2}]}' WHERE id='${original}';
+      UPDATE response_answers SET text_answer=NULL, rating_value=4 WHERE response_id='${RESPONSE_ID}';
+      INSERT INTO survey_questions (id,survey_id,type,title,sort_order,config) VALUES
+        ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee2','${SURVEY_ID}','text','Hidden',2,'{"isAttentionCheck":true}'),
+        ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee3','${SURVEY_ID}','text','Protected',3,'{"encrypted":true}');
+      INSERT INTO response_answers (response_id,survey_id,question_id,text_answer)
+        VALUES ('${RESPONSE_ID}','${SURVEY_ID}','eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee3','synthetic-private-text');
+    `);
+    const spy = vi.spyOn(antiCheat, 'evaluate');
+    const audit = new QualityAuditService(db as never, new ZaiClient(), antiCheat, new CryptoService());
+    const result = await audit.audit(RESPONSE_ID, { fillDurationSeconds: 15 }, { force: true });
+    expect(spy.mock.calls[0][1]).toBe(2);
+    expect(JSON.stringify(spy.mock.calls)).not.toContain('synthetic-private-text');
+    expect(result.signalScores.attentionCheck).toBeNull();
+    expect(result.signalScores.textQuality).toBe(70);
+    spy.mockRestore();
   });
 });

@@ -1,4 +1,4 @@
-import { Injectable, Logger, Inject } from '@nestjs/common';
+import { Injectable, Logger, Inject, ServiceUnavailableException } from '@nestjs/common';
 import { eq, inArray } from 'drizzle-orm';
 import { DB } from '../db';
 import type { AppDb } from '../db';
@@ -88,13 +88,7 @@ export class AiAuditService {
       );
     } catch (err) {
       this.logger.error(`問卷 ${surveyId} AI 評分失敗`, err);
-      // 諮詢失敗 → 回中性結果，由 admin 自己判斷
-      return {
-        score: 0,
-        passed: false,
-        issues: ['AI 服務暫時無法使用，請以人工判斷為主'],
-        suggestion: '稍後重試或直接以人工審核',
-      };
+      throw new ServiceUnavailableException('AI 品質掃描暫時無法使用，請稍後重試');
     }
   }
 
@@ -119,8 +113,9 @@ export class AiAuditService {
     try {
       result = await this.evaluateSurvey(surveyId);
     } catch (err) {
-      this.logger.error(`問卷 ${surveyId} AI 品質掃描失敗，自動通過`, err);
-      result = { score: 70, passed: true, issues: [], suggestion: '' };
+      // Provider failures are not a quality decision. Keep the current review state.
+      this.logger.warn(`問卷 ${surveyId} AI 品質掃描未完成，保留原狀態`);
+      return;
     }
 
     const now = new Date();

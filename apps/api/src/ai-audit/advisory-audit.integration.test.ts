@@ -40,6 +40,16 @@ describe('AiAuditService.auditSurveyAsync advisory 模式（integration）', () 
 
   afterEach(async () => client.close());
 
+  it.each(['published', 'pending_review'] as const)('掃描失敗不評分、不變更 %s、不送低分通知', async status => {
+    await db.update(schema.surveys).set({ status }).where(eq(schema.surveys.id, SURVEY));
+    vi.spyOn(service, 'evaluateSurvey').mockRejectedValue(new Error('AI unavailable'));
+    await service.auditSurveyAsync(SURVEY);
+    const [row] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, SURVEY));
+    expect(row.status).toBe(status);
+    expect(row.aiScore).toBeNull();
+    expect(notificationsSent).toHaveLength(0);
+  });
+
   it('低分掃描：不改 status、不下架，只通知建立者改善', async () => {
     vi.spyOn(service, 'evaluateSurvey').mockResolvedValue({
       score: 30, passed: false, issues: ['題目誘導性過強'], suggestion: '改用中性措辭',
