@@ -275,6 +275,30 @@ describe('ExportService accuracy (QUA-45 AC3)', () => {
 
   // ── AC3.3: Summary sheet totals are consistent ───────────────────────────
 
+  it.each(['xlsx', 'ods'] as const)('excludes unaudited rows from %s average quality', async (format) => {
+    const XLSX = require('xlsx');
+    const readSummary = async () => {
+      const buf = format === 'xlsx'
+        ? await service.generateResponsesExcel(SURVEY_ID, SURVEYOR_ID)
+        : await service.generateResponsesOds(SURVEY_ID, SURVEYOR_ID);
+      const sheet = XLSX.read(buf, { type: 'buffer' }).Sheets.Summary;
+      return Object.fromEntries(XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' }));
+    };
+    const setScore = (id: string, score: number | null) =>
+      client.query('UPDATE survey_responses SET quality_score = $1 WHERE id = $2', [score, id]);
+    try {
+      await setScore(RESP_2, null);
+      expect(await readSummary()).toMatchObject({ 'Avg Quality': 85, Unaudited: 1 });
+      await setScore(RESP_1, null);
+      expect(await readSummary()).toMatchObject({ 'Avg Quality': '', Unaudited: 2 });
+      await setScore(RESP_1, 0);
+      expect(await readSummary()).toMatchObject({ 'Avg Quality': 0, Unaudited: 1 });
+    } finally {
+      await setScore(RESP_1, 85);
+      await setScore(RESP_2, 40);
+    }
+  });
+
   it('Summary sheet Passed/Suspicious/Rejected counts sum to total', async () => {
     const buf = await service.generateResponsesExcel(SURVEY_ID, SURVEYOR_ID);
 

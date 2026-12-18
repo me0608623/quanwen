@@ -17,6 +17,7 @@ import {
   pivotAnswerCells,
   type OptionLabelMap,
 } from '../surveys/export/response-pivoter';
+import { qualityDistributionFor } from './quality-distribution';
 import { redactPii } from '../surveys/analysis/anonymizer';
 import { looksEncryptedCipher, ENCRYPTED_ANSWER_PLACEHOLDER } from '../common/crypto.service';
 import { toCsvLine } from '../surveys/export/csv-util';
@@ -34,6 +35,18 @@ const dynamicImport = new Function(
 function redactExportAnswer(text: string | null): string {
   if (!text) return '';
   return looksEncryptedCipher(text) ? ENCRYPTED_ANSWER_PLACEHOLDER : redactPii(text);
+}
+
+function qualitySummaryRows(responses: Array<{ status: string; qualityScore: number | null }>): (string | number)[][] {
+  const quality = qualityDistributionFor(responses);
+  return [
+    ['Total Responses', quality.total],
+    ['Avg Quality', quality.avgScore ?? ''],
+    ['Passed (>=80)', quality.passed],
+    ['Suspicious (50-79)', quality.suspicious],
+    ['Rejected (<50)', quality.rejected],
+    ['Unaudited', quality.unaudited],
+  ];
 }
 
 type TabularExportQuestion = {
@@ -360,12 +373,7 @@ export class ExportService {
     const summarySheet = workbook.addWorksheet('Summary');
     summarySheet.addRow(['Metric', 'Value']);
     summarySheet.getRow(1).font = { bold: true };
-    summarySheet.addRow(['Total Responses', responses.length]);
-    summarySheet.addRow(['Avg Quality', responses.length > 0 ? Math.round(responses.reduce((s, r) => s + (r.qualityScore ?? 0), 0) / responses.length) : 0]);
-    summarySheet.addRow(['Passed (>=80)', responses.filter((r) => (r.qualityScore ?? 0) >= 80).length]);
-    summarySheet.addRow(['Suspicious (50-79)', responses.filter((r) => { const s = r.qualityScore ?? 0; return s >= 50 && s < 80; }).length]);
-    summarySheet.addRow(['Rejected (<50)', responses.filter((r) => (r.qualityScore ?? 0) < 50 && r.qualityScore != null).length]);
-    summarySheet.addRow(['Unaudited', responses.filter((r) => r.qualityScore == null).length]);
+    summarySheet.addRows(qualitySummaryRows(responses));
     summarySheet.getColumn(1).width = 24;
     summarySheet.getColumn(2).width = 14;
 
@@ -441,15 +449,7 @@ export class ExportService {
       return row;
     });
 
-    const summary: (string | number)[][] = [
-      ['Total Responses', responses.length],
-      ['Avg Quality', responses.length > 0 ? Math.round(responses.reduce((s, r) => s + (r.qualityScore ?? 0), 0) / responses.length) : 0],
-      ['Passed (>=80)', responses.filter((r) => (r.qualityScore ?? 0) >= 80).length],
-      ['Suspicious (50-79)', responses.filter((r) => { const s = r.qualityScore ?? 0; return s >= 50 && s < 80; }).length],
-      ['Rejected (<50)', responses.filter((r) => (r.qualityScore ?? 0) < 50 && r.qualityScore != null).length],
-      ['Unaudited', responses.filter((r) => r.qualityScore == null).length],
-    ];
-
+    const summary = qualitySummaryRows(responses);
     return { headers, body, summary };
   }
 
