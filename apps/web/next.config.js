@@ -2,6 +2,10 @@ const path = require('node:path');
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  ...(process.env.VERCEL_ENV === 'preview' &&
+    process.env.VERCEL_GIT_COMMIT_REF === 'codex/repair-local-surveys'
+    ? { env: { NEXT_PUBLIC_API_URL: '/api/v1', NEXT_PUBLIC_OAUTH_PROVIDERS: '' } }
+    : {}),
   output: 'standalone',
   outputFileTracingRoot: path.join(__dirname, '../../'),
   transpilePackages: ['shared-types'],

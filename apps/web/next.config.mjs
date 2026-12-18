@@ -7,6 +7,10 @@ const isMobile = process.env.BUILD_TARGET === 'mobile';
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  ...(process.env.VERCEL_ENV === 'preview' &&
+    process.env.VERCEL_GIT_COMMIT_REF === 'codex/repair-local-surveys'
+    ? { env: { NEXT_PUBLIC_API_URL: '/api/v1', NEXT_PUBLIC_OAUTH_PROVIDERS: '' } }
+    : {}),
   // ── Mobile (static export) ──────────────────────────────────────────
   // Capacitor 需要純靜態 HTML/JS/CSS，打包進 APK 本地載入。
   // Web 部署維持 standalone（Docker/SSR）。

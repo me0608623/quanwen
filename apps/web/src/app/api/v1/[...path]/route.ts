@@ -1,0 +1,36 @@
+// Only the protected repair preview can proxy to the disposable Render instance.
+const origin = 'https://quanwen-api-survey-preview.onrender.com';
+export const maxDuration = 120;
+export const dynamic = 'force-dynamic';
+
+async function forward(request: Request) {
+  if (process.env.VERCEL_ENV !== 'preview' ||
+      process.env.VERCEL_GIT_COMMIT_REF !== 'codex/repair-local-surveys') {
+    return new Response(null, { status: 404 });
+  }
+  const identity = request.headers.get('x-vercel-oidc-token');
+  if (!identity) return Response.json({ message: '缺少預覽站身分驗證' }, { status: 503 });
+
+  const { pathname, search } = new URL(request.url);
+  const target = pathname === '/api/v1/preview-status' ? '/preview-status' : pathname;
+  const headers = new Headers({ 'x-quanwen-preview': identity });
+  for (const name of ['authorization', 'content-type', 'accept', 'x-anon-token', 'accept-language']) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  const upstream = await fetch(origin + target + search, {
+    method: request.method,
+    headers,
+    body: request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.arrayBuffer(),
+    cache: 'no-store',
+    redirect: 'manual',
+  });
+  const output = new Headers({ 'cache-control': 'private, no-store' });
+  for (const name of ['content-type', 'content-disposition', 'retry-after']) {
+    const value = upstream.headers.get(name);
+    if (value) output.set(name, value);
+  }
+  return new Response(upstream.body, { status: upstream.status, headers: output });
+}
+
+export { forward as GET, forward as POST, forward as PATCH, forward as PUT, forward as DELETE };

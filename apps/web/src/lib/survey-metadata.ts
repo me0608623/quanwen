@@ -8,7 +8,9 @@ import type { Metadata } from 'next';
  */
 export async function surveyMetadata(id: string): Promise<Metadata> {
   // Static export 模式：不執行任何 server-side 動態行為
-  if (process.env.BUILD_TARGET === 'mobile') {
+  if (process.env.BUILD_TARGET === 'mobile' ||
+      (process.env.VERCEL_ENV === 'preview' &&
+       process.env.VERCEL_GIT_COMMIT_REF === 'codex/repair-local-surveys')) {
     return {};
   }
 
