@@ -113,6 +113,7 @@ describe('quanswenToSurveyJs', () => {
     const model = quanswenToSurveyJs({ questions: [q] });
     const el = model.pages[0].elements[0];
     expect(el.type).toBe('rating');
+    expect(el.displayMode).toBe('buttons');
     expect(el.rateMax).toBe(7);
     expect(el.rateMin).toBe(1);
   });
@@ -196,8 +197,8 @@ describe('quanswenToSurveyJs', () => {
       { value: 'Row 2', text: 'Row 2' },
     ]);
     expect(el.columns).toEqual([
-      { name: 'Col A', title: 'Col A', cellType: 'boolean' },
-      { name: 'Col B', title: 'Col B', cellType: 'boolean' },
+      { name: 'Col A', title: 'Col A', cellType: 'boolean', renderAs: 'checkbox' },
+      { name: 'Col B', title: 'Col B', cellType: 'boolean', renderAs: 'checkbox' },
     ]);
   });
 

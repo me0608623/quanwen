@@ -13,11 +13,12 @@ interface DotData {
   preview: string;
 }
 
-function getAnswerPreview(model: SurveyModel, questionName: string): string {
+export function getAnswerPreview(model: SurveyModel, questionName: string): string {
   const q = model.getQuestionByName(questionName);
   if (!q || q.isEmpty()) return '';
   try {
-    const v = q.getDisplayValue(true, q.value);
+    // SurveyJS formats nested matrix values in place. Never pass the live answer.
+    const v = q.getDisplayValue(true, structuredClone(q.value));
     const s = typeof v === 'string' ? v : JSON.stringify(v);
     return s.length > 30 ? s.slice(0, 30) + '…' : s;
   } catch {

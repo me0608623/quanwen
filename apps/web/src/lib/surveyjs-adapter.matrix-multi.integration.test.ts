@@ -26,9 +26,9 @@ describe('SurveyJS matrix integration', () => {
 
     expect(element.type).toBe('matrixdropdown');
     expect(element.columns).toEqual([
-      { name: '不同意', title: '不同意', cellType: 'boolean' },
-      { name: '普通', title: '普通', cellType: 'boolean' },
-      { name: '同意', title: '同意', cellType: 'boolean' },
+      { name: '不同意', title: '不同意', cellType: 'boolean', renderAs: 'checkbox' },
+      { name: '普通', title: '普通', cellType: 'boolean', renderAs: 'checkbox' },
+      { name: '同意', title: '同意', cellType: 'boolean', renderAs: 'checkbox' },
     ]);
 
     const model = new Model(surveyJsModel);

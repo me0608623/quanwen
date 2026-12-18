@@ -6,6 +6,10 @@ import { useCreateSurvey, SurveyQuestion, AiDraftResult, SURVEY_CATEGORY_LABELS,
 import { usePricingAdvice } from '@/hooks/use-pricing';
 import { CompletionTimeField, validMinutes } from '@/components/survey-editor/completion-time-field';
 import { duplicateAt, reindexQuestions } from '@/lib/editor-order';
+import { Eye, GitBranch, ListOrdered, PencilLine } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { QuestionFlow } from '@/components/survey-editor/question-flow';
+import { cn } from '@/lib/utils';
 import { QuestionEditor } from '@/components/survey-editor/question-editor';
 import { AiDraftPanel } from '@/components/survey-editor/ai-draft-panel';
 import { SURVEY_TEMPLATES, type SurveyTemplate } from '@/lib/survey-templates';
@@ -119,20 +123,36 @@ export default function NewSurveyPage() {
     setQuestions(t.build());
   };
 
+  const [view, setView] = useState<'edit' | 'outline' | 'flow' | 'preview'>('edit');
+  const [current, setCurrent] = useState(0);
+  const goToQuestion = (index: number) => {
+    setCurrent(index);
+    setView('edit');
+    requestAnimationFrame(() => {
+      const card = document.getElementById('question-' + index);
+      card?.scrollIntoView({ block: 'start' });
+      card?.focus({ preventScroll: true });
+    });
+  };
+
   const updateQuestion = (i: number, q: SurveyQuestion) => {
     setQuestions((prev) => prev.map((old, idx) => (idx === i ? { ...q, sortOrder: i } : old)));
   };
 
   const removeQuestion = (i: number) => {
+    setCurrent(previous => Math.max(0, Math.min(questions.length - 2, previous > i ? previous - 1 : previous)));
     setQuestions((prev) => reindexQuestions(prev.filter((_, idx) => idx !== i)));
   };
 
   // 複製題目：插入到原題下方，標題加「（複本）」供微調；選項重新產 id 避免共用
   const duplicateQuestion = (i: number) => {
+    if (questions.length >= 50) return;
     setQuestions(prev => duplicateAt(prev, i));
+    goToQuestion(i + 1);
   };
 
   const addQuestion = (newPage = false) => {
+    goToQuestion(questions.length);
     setQuestions((prev) => [...prev, { ...defaultQuestion(), sortOrder: prev.length,
       ...(newPage ? { config: { sectionBreak: { name: '新區段' } } } : {}) }]);
   };
@@ -187,11 +207,13 @@ export default function NewSurveyPage() {
   };
 
   return (
-    <main className="mx-auto max-w-3xl space-y-6">
+    <main className="mx-auto max-w-[1440px] space-y-6" data-survey-workspace>
+      <div id="survey-settings" className="mx-auto max-w-3xl space-y-6 scroll-mt-20">
       {toastNode}
       {/* Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">新增問卷</h1>
+        {!(type === 'standard' && isExternal) && <a className="px-2 py-3 text-sm font-medium text-primary" href="#questions-workspace">前往題目編輯 ↓</a>}
         <button
           type="button"
           onClick={() => {
@@ -628,56 +650,83 @@ export default function NewSurveyPage() {
         <AudienceTargeting value={audience} onChange={setAudience} />
       )}
 
-      {/* Questions — 外部問卷不在站內出題，隱藏題目編輯 */}
+      </div>
       {!(type === 'standard' && isExternal) && (
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">
-            題目（{questions.length} 題）
-          </h2>
+      <div id="questions-workspace" className="min-w-0 scroll-mt-[68px]">
+        <div className="sticky top-[68px] z-20 mb-3 flex items-center justify-between gap-2 border-y border-border bg-background py-2">
+          <h2 className="hidden text-sm font-semibold md:block">題目編輯 · {questions.length} / 50</h2>
+          <div className="flex w-full items-center gap-1 md:w-auto">
+            {([
+              ['outline', '題目', ListOrdered], ['edit', '編輯', PencilLine],
+              ['flow', '流程', GitBranch], ['preview', '預覽', Eye],
+            ] as const).map(([id, label, Icon]) => (
+              <Button type="button" key={id} size="sm" variant={view === id ? 'secondary' : 'ghost'}
+                className={cn('min-h-11 flex-1 gap-1 px-1 md:px-3', id === 'outline' && 'lg:hidden', id === 'preview' && 'xl:hidden')}
+                aria-pressed={view === id}
+                onClick={() => {
+                  setView(id);
+                  document.getElementById('questions-workspace')?.scrollIntoView();
+                }}>
+                <Icon className="hidden size-4 min-[365px]:block" aria-hidden="true" />{label}
+              </Button>
+            ))}
+          </div>
+          <Button type="button" className="min-h-11 shrink-0 px-2 sm:px-4" onClick={handleSaveDraft} disabled={createSurvey.isPending}
+            aria-label="儲存草稿">{createSurvey.isPending ? '儲存中…' : '儲存草稿'}</Button>
         </div>
+        <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[14rem_minmax(0,1fr)] xl:grid-cols-[15rem_minmax(0,1fr)_minmax(22rem,31%)]">
+          <aside className={cn('min-w-0 rounded-xl border bg-card lg:sticky lg:top-36 lg:max-h-[calc(100dvh-10rem)] lg:overflow-y-auto',view !== 'outline' && 'hidden lg:block')}>
+            <div className="border-b px-3 py-3 text-sm font-semibold">問卷大綱 · {questions.length} 題</div>
+            <QuestionFlow compact questions={questions} current={current} onSelect={goToQuestion} />
+            <a href="#survey-settings" className="block border-t p-3 text-sm text-primary">返回問卷設定 ↑</a>
+          </aside>
+          {view === 'flow' && <div className="min-w-0 rounded-xl border bg-card">
+            <h2 className="flex items-center gap-2 border-b p-4 font-semibold"><GitBranch className="size-5 text-primary" />跳題流程</h2>
+            <QuestionFlow questions={questions} current={current} onSelect={goToQuestion} />
+          </div>}
+          <section aria-label="編輯題目" className={cn('min-w-0 space-y-4',view === 'flow' && 'hidden',view === 'outline' && 'hidden lg:block',view === 'preview' && 'hidden xl:block')}>
+            {questions.map((q, i) => (
+              <div id={'question-' + i} tabIndex={-1} key={i} onFocus={() => setCurrent(i)}
+                className="scroll-mt-36 rounded-lg focus-visible:ring-2 focus-visible:ring-primary">
+                <QuestionEditor
+                question={q}
+                index={i}
+                onChange={(updated) => updateQuestion(i, updated)}
+                onRemove={() => removeQuestion(i)}
+                onDuplicate={questions.length < 50 ? () => duplicateQuestion(i) : undefined}
+                jumpTargets={questions
+                  .map((qq, idx) => ({ question: qq, idx }))
+                  .filter(({ idx }) => idx > i)
+                  .map(({ question: qq, idx }) => ({ index: idx, title: qq.title }))}
+                ratingSiblings={questions
+                  .map((qq, idx) => ({ q: qq, idx }))
+                  .filter(({ q: qq, idx }) => qq.type === 'rating' && idx !== i)
+                  .map(({ q: qq, idx }) => ({ index: idx, title: qq.title }))}
+              />
+              </div>
+            ))}
 
-        {questions.map((q, i) => (
-          <QuestionEditor
-            key={i}
-            question={q}
-            index={i}
-            onChange={(updated) => updateQuestion(i, updated)}
-            onRemove={() => removeQuestion(i)}
-            onDuplicate={() => duplicateQuestion(i)}
-            jumpTargets={questions
-              .map((qq, idx) => ({ question: qq, idx }))
-              .filter(({ idx }) => idx > i)
-              .map(({ question: qq, idx }) => ({ index: idx, title: qq.title }))}
-            ratingSiblings={questions
-              .map((qq, idx) => ({ q: qq, idx }))
-              .filter(({ q: qq, idx }) => qq.type === 'rating' && idx !== i)
-              .map(({ q: qq, idx }) => ({ index: idx, title: qq.title }))}
-          />
-        ))}
-
-        <button
-          type="button"
-          disabled={questions.length >= 50} onClick={() => addQuestion()}
-          className="w-full rounded-lg border-2 border-dashed border-border py-3 text-sm text-muted-foreground hover:border-primary/50 hover:text-primary transition-colors"
-        >
-          + 新增題目
-        </button>
-        <button type="button" disabled={questions.length >= 50} onClick={() => addQuestion(true)}
-          className="w-full rounded-lg border border-primary py-3 text-sm font-medium text-primary">＋ 新增分頁與第一題</button>
-      </section>
-      )}
-
-      {!(type === 'standard' && isExternal) && (
-      <section className="space-y-3 rounded-lg border border-border p-4">
-        <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">即時預覽</h2>
-        <SurveyPreviewPlayer
-          title={livePreviewDraft.title}
-          description={livePreviewDraft.description}
-          coverImageUrl={livePreviewDraft.coverImageUrl}
-          questions={livePreviewDraft.questions}
-        />
-      </section>
+            <button
+              type="button"
+              disabled={questions.length >= 50} onClick={() => addQuestion()}
+              className="w-full rounded-lg border-2 border-dashed border-border py-3 text-sm text-muted-foreground hover:border-primary/50 hover:text-primary transition-colors"
+            >
+              + 新增題目
+            </button>
+            <button type="button" disabled={questions.length >= 50} onClick={() => addQuestion(true)}
+              className="w-full rounded-lg border border-primary py-3 text-sm font-medium text-primary">＋ 新增分頁與第一題</button>
+          </section>
+          <section className={cn('min-w-0 overflow-x-auto rounded-xl border border-border bg-card p-3 xl:sticky xl:top-36 xl:max-h-[calc(100dvh-10rem)] xl:overflow-y-auto',view !== 'preview' && 'hidden xl:block')}>
+            <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">即時預覽</h2>
+            <SurveyPreviewPlayer
+              title={livePreviewDraft.title}
+              description={livePreviewDraft.description}
+              coverImageUrl={livePreviewDraft.coverImageUrl}
+              questions={livePreviewDraft.questions}
+            />
+          </section>
+        </div>
+      </div>
       )}
 
       {/* Actions */}
@@ -687,6 +736,7 @@ export default function NewSurveyPage() {
         )}
         <button
           type="button"
+          hidden={!(type === 'standard' && isExternal)}
           aria-label="儲存草稿"
           onClick={handleSaveDraft}
           disabled={createSurvey.isPending}

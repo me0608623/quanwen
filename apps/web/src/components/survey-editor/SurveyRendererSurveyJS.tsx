@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, type CSSProperties } from 'react';
-import { Model, SurveyModel } from 'survey-core';
+import type { SurveyModel } from 'survey-core';
+import { QuestionnaireModel } from '@/lib/question-progress';
 import { Survey } from 'survey-react-ui';
 import 'survey-core/survey-core.min.css';
 // QUA-141: load Traditional Chinese locale so navigation/validation strings display in zh-TW
@@ -57,7 +58,7 @@ export function SurveyRendererSurveyJS({
 
   // Create model lazily
   if (!modelRef.current) {
-    const model = new Model(surveyJsJson);
+    const model = new QuestionnaireModel(surveyJsJson);
     model.onValidateQuestion.add((_, event) => {
       const q = survey.questions.find(item => item.id === event.name);
       const matrix = q?.config?.matrix as { multiple?: boolean; rows?: string[] } | undefined;
@@ -342,7 +343,14 @@ export function SurveyRendererSurveyJS({
         .surveyjs-wrapper .sd-rating {
           color: #94a3b8;
         }
+        .surveyjs-wrapper .sd-rating fieldset {
+          min-width: 0;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
         .surveyjs-wrapper .sd-rating__item {
+          min-width: 44px;
+          min-height: 44px;
           color: #94a3b8;
           transition: color 200ms ease, transform 200ms ease;
         }
@@ -379,7 +387,14 @@ export function SurveyRendererSurveyJS({
           .surveyjs-wrapper .sd-btn,
           .surveyjs-wrapper .sd-progress__bar,
           .surveyjs-wrapper .sd-item,
-          .surveyjs-wrapper .sd-rating__item {
+          .surveyjs-wrapper .sd-rating fieldset {
+          min-width: 0;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+        .surveyjs-wrapper .sd-rating__item {
+          min-width: 44px;
+          min-height: 44px;
             transition: none;
           }
           .surveyjs-wrapper .sd-question:focus-within,

@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-export type SidebarTab = 'questions' | 'styling' | 'rewards' | 'settings';
+export type SidebarTab = 'flow' | 'questions' | 'styling' | 'rewards' | 'settings';
 
 interface SurveyEditorShellProps {
   /** Survey title displayed in the top bar (controlled) */
@@ -44,6 +44,7 @@ interface SurveyEditorShellProps {
 
   /** Content for each sidebar tab */
   questionsSidebar: ReactNode;
+  flowSidebar: ReactNode;
   stylingSidebar?: ReactNode;
   rewardsSidebar?: ReactNode;
   settingsSidebar?: ReactNode;
@@ -82,6 +83,7 @@ export function SurveyEditorShell({
   onRepublish,
   republishPending = false,
   questionsSidebar,
+  flowSidebar,
   stylingSidebar,
   rewardsSidebar,
   settingsSidebar,
@@ -98,6 +100,7 @@ export function SurveyEditorShell({
 
   const sidebarContent = (() => {
     switch (activeTab) {
+      case 'flow': return flowSidebar;
       case 'questions':
         return questionsSidebar;
       case 'styling':
@@ -122,7 +125,7 @@ export function SurveyEditorShell({
   })();
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] flex-col overflow-hidden rounded-lg border border-border">
+    <div data-survey-workspace className="flex h-[calc(100dvh-4rem)] flex-col overflow-hidden rounded-lg border border-border">
       {/* ─── Top Bar ─────────────────────────────────────────────── */}
       {/* On mobile: wrap to two rows (title row + scrollable action row). On md+: single row. */}
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border bg-white px-4 py-2 md:flex-nowrap md:py-2.5">
@@ -172,7 +175,7 @@ export function SurveyEditorShell({
 
         {/* Action buttons — mobile: full-width scrollable row; md+: inline shrink-0 */}
         <div
-          className="flex w-full items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:w-auto md:shrink-0"
+          className="flex w-full items-center gap-2 overflow-x-auto max-md:[&_button]:min-h-11 max-md:[&_button]:shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:w-auto md:shrink-0"
           role="toolbar"
           aria-label="問卷操作工具列"
         >
@@ -181,6 +184,7 @@ export function SurveyEditorShell({
             type="button"
             onClick={() => setMobileSidebarOpen((v) => !v)}
             className="rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors md:hidden"
+            aria-expanded={mobileSidebarOpen}
             aria-label="開啟題目與設定面板"
           >
             ☰ 題目
@@ -277,7 +281,7 @@ export function SurveyEditorShell({
         {/* Left sidebar with tabs（手機 = 抽屜，桌機 = 常駐） */}
         <aside
           className={cn(
-            'flex w-56 shrink-0 flex-col border-r border-border bg-slate-50/50',
+            'flex w-64 shrink-0 flex-col border-r border-border bg-slate-50/50',
             'max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-72 max-md:bg-slate-50 max-md:shadow-xl',
             !mobileSidebarOpen && 'max-md:hidden',
           )}
@@ -286,6 +290,7 @@ export function SurveyEditorShell({
           <nav className="flex border-b border-border">
             {([
               { id: 'questions' as SidebarTab, label: '題目' },
+              { id: 'flow' as SidebarTab, label: '流程' },
               { id: 'styling' as SidebarTab, label: '樣式' },
               { id: 'rewards' as SidebarTab, label: '獎勵' },
               { id: 'settings' as SidebarTab, label: '設定' },
@@ -293,9 +298,10 @@ export function SurveyEditorShell({
               <button
                 key={tab.id}
                 type="button"
+                aria-pressed={activeTab === tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  'flex-1 border-b-2 px-2 py-2.5 text-[11px] font-medium transition-colors',
+                  'min-h-11 flex-1 border-b-2 px-1 text-xs font-medium transition-colors',
                   activeTab === tab.id
                     ? 'border-primary text-primary'
                     : 'border-transparent text-muted-foreground hover:text-foreground',
@@ -309,11 +315,11 @@ export function SurveyEditorShell({
           {/* Sidebar content area（手機：點選任一項目後自動收合抽屜） */}
           <div
             className="flex-1 overflow-y-auto"
-            onClickCapture={(e) => {
+            onClick={(e) => {
               if (
                 mobileSidebarOpen &&
                 window.matchMedia('(max-width: 767px)').matches &&
-                (e.target as HTMLElement).closest('button')
+                (e.target as Element).closest('[data-select-question]')
               ) {
                 setMobileSidebarOpen(false);
               }
@@ -324,13 +330,13 @@ export function SurveyEditorShell({
         </aside>
 
         {/* Center content area */}
-        <main className="flex-1 overflow-y-auto bg-background">
-          <div className="mx-auto max-w-2xl p-6">{children}</div>
+        <main className="min-w-0 flex-1 overflow-y-auto bg-background">
+          <div className="mx-auto max-w-2xl p-2 sm:p-4">{children}</div>
         </main>
 
-        {/* Right preview pane (optional)；手機 = 全寬覆蓋（避免擠壓編輯區） */}
-        {previewOpen && (
-          <aside className="w-80 shrink-0 border-l border-border bg-white overflow-y-auto max-md:absolute max-md:inset-0 max-md:z-40 max-md:w-full">
+        {/* Wide layout keeps a live preview alongside the editor. */}
+        {!previewOpen && (
+          <aside className="hidden w-[32%] shrink-0 overflow-y-auto border-l border-border bg-card xl:block">
             <div className="p-3">
               <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
                 即時預覽

@@ -8,6 +8,7 @@ function assertInDocument(element: HTMLElement | null, message?: string) {
 function assertNotInDocument(element: HTMLElement | null, message?: string) {
   expect(element, message ?? 'Expected element NOT to be in document').toBeNull();
 }
+import { QuestionBlockList } from './question-block-list';
 import { QuestionEditor } from './question-editor';
 import type { SurveyQuestion } from '@/hooks/use-surveys';
 
@@ -24,6 +25,38 @@ const baseQuestion: SurveyQuestion = {
 };
 
 describe('QuestionEditor', () => {
+  it('groups 13 choices and keeps matrix content when switching modes', () => {
+    const props = { index: 0, onChange: vi.fn(), onRemove: vi.fn() };
+    const question: SurveyQuestion = {
+      ...baseQuestion, type: 'matrix', options: undefined,
+      config: { matrix: { rows: ['服務'], columns: ['好', '普通'] } },
+    };
+    const { rerender } = render(<QuestionEditor {...props} question={question} />);
+    const select = screen.getByLabelText('第 1 題類型');
+    expect(within(select).getAllByRole('group')).toHaveLength(4);
+    expect(within(select).getAllByRole('option')).toHaveLength(13);
+    fireEvent.change(select, { target: { value: 'matrix_multi' } });
+    const multi = props.onChange.mock.calls[0][0];
+    expect(multi.config.matrix).toEqual({ rows: ['服務'], columns: ['好', '普通'], multiple: true });
+    rerender(<QuestionEditor {...props} question={multi} />);
+    expect(screen.getByRole('combobox', { name: '第 1 題類型', description: /每列可選多項/ })).toBe(select);
+    fireEvent.change(select, { target: { value: 'matrix' } });
+    expect(props.onChange.mock.calls[1][0].config.matrix).toEqual(question.config?.matrix);
+  });
+
+  it('sidebar supports dismissing with Escape and adding a multiple choice matrix', () => {
+    const onAdd = vi.fn();
+    render(<QuestionBlockList questions={[]} canEdit onAdd={onAdd} onReorder={vi.fn()} onDelete={vi.fn()} />);
+    const add = screen.getByRole('button', { name: '+ 新增題目' });
+    fireEvent.click(add);
+    fireEvent.keyDown(screen.getByRole('button', { name: /複選矩陣/ }), { key: 'Escape' });
+    expect(document.activeElement).toBe(add);
+    expect(onAdd).not.toHaveBeenCalled();
+    fireEvent.click(add);
+    fireEvent.click(screen.getByRole('button', { name: /複選矩陣/ }));
+    expect(onAdd).toHaveBeenCalledWith('matrix', { matrix: { multiple: true } });
+  });
+
   // ─── Basic editing ────────────────────────────────────────────────
   it('edits title and description in content tab', () => {
     const onChange = vi.fn();
@@ -134,6 +167,26 @@ describe('QuestionEditor', () => {
     const next = onChange.mock.calls[0][0];
     expect(next.options).toHaveLength(3);
     expect(next.options[2].label).toBe('');
+  });
+
+  it.each([
+    ['上移選項 2', 'B'],
+    ['刪除選項 1', 'B'],
+    ['刪除選項 2', null],
+  ])('匯入草稿後%s，跳題仍對應原本的選項', (action, expected) => {
+    const onChange = vi.fn();
+    const question = {
+      ...baseQuestion,
+      options: ['A', 'B', 'C'].map((label, sortOrder) => ({ label, sortOrder })),
+      config: { skipLogic: [{ selectedOptionId: 'option-1', skipToEnd: true }] },
+    };
+    render(<QuestionEditor question={question} index={0} onChange={onChange} onRemove={vi.fn()} />);
+    fireEvent.click(screen.getByLabelText(action));
+    const next: SurveyQuestion = onChange.mock.calls[0][0];
+    const rules = next.config?.skipLogic as { selectedOptionId: string }[];
+    if (!expected) return expect(rules).toHaveLength(0);
+    const selected = next.options?.find((o, i) => (o.id ?? 'option-' + i) === rules[0].selectedOptionId);
+    expect(selected?.label).toBe(expected);
   });
 
   it('removes an option', () => {

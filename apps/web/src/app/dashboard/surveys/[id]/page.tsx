@@ -26,6 +26,7 @@ import { AntiCheatPanel } from '@/components/survey-editor/anti-cheat-panel';
 import { AudienceTargeting, ReputationInfoIcon } from '@/components/survey-editor/audience-targeting';
 import { ImageUploader } from '@/components/survey-editor/image-uploader';
 import { WelcomeImagesEditor } from '@/components/survey-editor/welcome-images-editor';
+import { QuestionFlow } from '@/components/survey-editor/question-flow';
 import { QuestionBlockList } from '@/components/survey-editor/question-block-list';
 import { CompletionTimeField, validMinutes } from '@/components/survey-editor/completion-time-field';
 import { duplicateAt, reindexQuestions } from '@/lib/editor-order';
@@ -750,6 +751,7 @@ export default function SurveyDetailPage() {
       return canEdit ? (
         <QuestionEditor
           question={q}
+          key={selectedQuestionIndex}
           index={selectedQuestionIndex}
           onChange={(next) => updateQuestion(selectedQuestionIndex, next)}
           onRemove={() => removeQuestion(selectedQuestionIndex)}
@@ -946,6 +948,7 @@ export default function SurveyDetailPage() {
         onRepublish={handleRepublish}
         republishPending={publishSurvey.isPending}
         questionsSidebar={questionsSidebar}
+        flowSidebar={<QuestionFlow questions={questions} current={selectedQuestionIndex ?? undefined} onSelect={setSelectedQuestionIndex} />}
         stylingSidebar={stylingSidebar}
         rewardsSidebar={rewardsSidebar}
         settingsSidebar={settingsSidebar}

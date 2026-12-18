@@ -30,6 +30,7 @@ interface SurveyJsQuestion {
   validators?: Array<{ type: 'answercount'; minCount: number; text: string }>;
   maxSelectedChoices?: number;
   rateValues?: { value: number; text: string }[];
+  displayMode?: 'buttons';
   rateMax?: number;
   rateMin?: number;
   minRateDescription?: string;
@@ -40,7 +41,7 @@ interface SurveyJsQuestion {
   max?: number;
   isAllRowRequired?: boolean;
   rows?: string[] | Array<{ value: string; text: string }>;
-  columns?: string[] | Array<{ value: string; text: string }> | Array<{ name: string; title: string; cellType: string }>;
+  columns?: string[] | Array<{ value: string; text: string }> | Array<{ name: string; title: string; cellType: string; renderAs?: string }>;
   cellType?: string;
   labelTrue?: string;
   labelFalse?: string;
@@ -415,6 +416,7 @@ function convertQuestion(q: PublicQuestion): SurveyJsQuestion {
       return {
         ...base,
         type: 'rating',
+        displayMode: 'buttons',
         rateMin: minRating,
         rateMax: maxRating,
         minRateDescription: (config.minLabel as string | undefined) ?? '',
@@ -444,7 +446,7 @@ function convertQuestion(q: PublicQuestion): SurveyJsQuestion {
           ...base,
           type: 'matrixdropdown',
           rows: rows.map((r) => ({ value: r, text: r })),
-          columns: columns.map((c) => ({ name: c, title: c, cellType: 'boolean' })),
+          columns: columns.map((c) => ({ name: c, title: c, cellType: 'boolean', renderAs: 'checkbox' })),
         };
       }
 

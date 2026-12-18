@@ -1,36 +1,15 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { SECTION_COLORS, findOtherOption } from '@/lib/surveyjs-adapter';
 import { SurveyQuestion, type SkipLogicRule } from '@/hooks/use-surveys';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Copy, GitBranch, PencilLine, Trash2 } from 'lucide-react';
 import { ImageUploader } from './image-uploader';
 
-type DisplayQuestionType =
-  | 'single_choice'
-  | 'multiple_choice'
-  | 'text'
-  | 'rating'
-  | 'short' | 'date' | 'time'
-  | 'numeric'
-  | 'yes_no'
-  | 'dropdown'
-  | 'matrix'
-  | 'encrypted';
-
-const TYPE_LABELS: Record<DisplayQuestionType, string> = {
-  single_choice: '單選',
-  multiple_choice: '多選',
-  short: '簡答',
-  text: '問答',
-  date: '日期',
-  time: '時間',
-  rating: '評分',
-  numeric: '數字',
-  yes_no: '是/否',
-  dropdown: '下拉選單',
-  matrix: '矩陣量表',
-  encrypted: '個資加密題',
-};
+import { questionKind, typeGroups, type DisplayQuestionType } from './question-types';
 
 const DEFAULT_MATRIX_COLUMNS = ['非常不同意', '不同意', '普通', '同意', '非常同意'];
 
@@ -59,14 +38,8 @@ export function QuestionEditor({
   const [batch, setBatch] = useState('');
   const section = question.config?.sectionBreak as { name: string; description?: string; color?: string } | undefined;
   const [activeTab, setActiveTab] = useState<ActiveTab>('content');
-  const displayType = useMemo<DisplayQuestionType>(() => {
-    if (question.type === 'text' && question.config?.encrypted === true) return 'encrypted';
-    const input = question.config?.inputType;
-    if (question.type === 'text' && (input === 'numeric' || input === 'short' || input === 'date' || input === 'time')) return input;
-    if (question.type === 'single_choice' && question.config?.variant === 'yes_no') return 'yes_no';
-    if (question.type === 'single_choice' && question.config?.renderAs === 'dropdown') return 'dropdown';
-    return question.type as DisplayQuestionType;
-  }, [question.type, question.config]);
+  const { key: displayType, description, icon: TypeIcon } = questionKind(question);
+  const hintId = useId();
 
   const rules = useMemo(() => {
     const raw = question.config?.skipLogic as SkipLogicRule[] | undefined;
@@ -95,17 +68,43 @@ export function QuestionEditor({
     onChange({ ...question, options });
   };
 
-  const moveOption = (from: number, to: number) => {
-    const options = [...(question.options ?? [])];
-    options.splice(to, 0, ...options.splice(from, 1));
-    onChange({ ...question, options: options.map((o, sortOrder) => ({ ...o, sortOrder })) });
+  // Imported options can have positional IDs. Bind rules before positions change.
+  const editOptions = (change: (items: NonNullable<SurveyQuestion['options']>) => NonNullable<SurveyQuestion['options']>) => {
+    const ids = new Map<string, string>();
+    const original = (question.options ?? []).map((o, i) => {
+      const id = o.id ?? crypto.randomUUID();
+      ids.set(o.id ?? 'option-' + i, id);
+      return { ...o, id };
+    });
+    const options = change(original).map((o, sortOrder) => ({ ...o, sortOrder }));
+    const config = { ...question.config };
+    if (rules.length) config.skipLogic = rules.flatMap(rule => {
+      if (!rule.selectedOptionId) {
+        if ('selectedOptionLabel' in rule && !options.some(o => o.label === rule.selectedOptionLabel)) return [];
+        return [rule];
+      }
+      const id = ids.get(rule.selectedOptionId);
+      if (!id) return [rule];
+      return options.some(o => o.id === id) ? [{ ...rule, selectedOptionId: id }] : [];
+    });
+    for (const key of ['minSelectedChoices', 'maxSelectedChoices']) {
+      const limit = config[key];
+      if (typeof limit === 'number' && limit > options.length) delete config[key];
+    }
+    onChange({ ...question, options, config });
   };
 
+  const moveOption = (from: number, to: number) => editOptions(options => {
+    options.splice(to, 0, ...options.splice(from, 1));
+    return options;
+  });
+
   const addLabels = (labels: string[], keepEmpty = false) => {
-    const options = (question.options ?? []).filter(o => keepEmpty || o.label.trim());
-    if (options.length + labels.length > 50) return;
-    onChange({ ...question, options: [...options, ...labels.map(label => ({ label, id: crypto.randomUUID() }))]
-      .map((o, sortOrder) => ({ ...o, sortOrder })) });
+    if (labels.length > (keepEmpty ? 50 - (question.options?.length ?? 0) : remaining)) return;
+    editOptions(items => [
+      ...items.filter(o => keepEmpty || o.label.trim()),
+      ...labels.map((label, sortOrder) => ({ label, id: crypto.randomUUID(), sortOrder })),
+    ]);
     if (!keepEmpty) setBatch('');
   };
   const lines = batch.split(/\r?\n/).map(v => v.trim()).filter(Boolean);
@@ -115,21 +114,11 @@ export function QuestionEditor({
     onChange({ ...question, options });
   };
 
-  const removeOption = (i: number) => {
-    const options = (question.options ?? []).filter((_, idx) => idx !== i).map((o, idx) => ({ ...o, sortOrder: idx }));
-    const config = { ...question.config };
-    const removed = question.options?.[i];
-    if (rules.length) config.skipLogic = rules.filter(rule => rule.selectedOptionId !== removed?.id);
-    for (const key of ['minSelectedChoices', 'maxSelectedChoices']) {
-      const limit = config[key];
-      if (typeof limit === 'number' && limit > options.length) delete config[key];
-    }
-    onChange({ ...question, options, config });
-  };
+  const removeOption = (i: number) => editOptions(items => items.filter((_, idx) => idx !== i));
   const isChoiceType = displayType === 'single_choice' || displayType === 'multiple_choice' || displayType === 'yes_no' || displayType === 'dropdown';
   const isRatingLike = displayType === 'rating';
   const isNumeric = displayType === 'numeric';
-  const isMatrix = displayType === 'matrix';
+  const isMatrix = question.type === 'matrix';
 
   const matrixConfig = (question.config?.matrix ?? {}) as { rows?: string[]; columns?: string[]; multiple?: boolean };
   const matrixRows = matrixConfig.rows ?? [];
@@ -192,7 +181,7 @@ export function QuestionEditor({
       return;
     }
 
-    if (nextType === 'matrix') {
+    if (nextType === 'matrix' || nextType === 'matrix_multi') {
       const existing = question.config?.matrix as { rows?: string[]; columns?: string[] } | undefined;
       onChange({
         ...question,
@@ -201,6 +190,7 @@ export function QuestionEditor({
         config: {
           ...baseConfig,
           matrix: {
+            ...(nextType === 'matrix_multi' ? { multiple: true } : {}),
             rows: existing?.rows?.length ? existing.rows : [''],
             columns: existing?.columns?.length ? existing.columns : [...DEFAULT_MATRIX_COLUMNS],
           },
@@ -259,70 +249,62 @@ export function QuestionEditor({
   };
 
   return (
-    <div className="rounded-lg border border-border bg-card p-4 space-y-3">
+    <div className="rounded-lg border border-border bg-card p-3 sm:p-4 space-y-3 [&_select]:max-w-full [&_select]:min-w-0 [&_input]:max-w-full max-sm:[&_button:not([role=checkbox])]:min-h-11 max-sm:[&_input:not([type=checkbox])]:min-h-11 max-sm:[&_select]:min-h-11">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-muted-foreground">Q{index + 1}</span>
-        <select
-          aria-label={`第 ${index + 1} 題類型`}
-          value={displayType}
-          onChange={(e) => applyDisplayType(e.target.value as DisplayQuestionType)}
-          className="rounded border border-input bg-background px-2 py-1 text-xs"
-        >
-          {(Object.keys(TYPE_LABELS) as DisplayQuestionType[]).map((t) => (
-            <option key={t} value={t}>
-              {TYPE_LABELS[t]}
-            </option>
-          ))}
-        </select>
-        <label className="flex items-center gap-1 text-xs text-muted-foreground ml-auto">
-          <input
-            type="checkbox"
-            checked={question.isRequired}
-            onChange={(e) => updateField('isRequired', e.target.checked)}
-            className="h-3 w-3"
-          />
+        <span className="text-sm font-semibold tabular-nums text-foreground">Q{index + 1}</span>
+        <div className="relative min-w-0">
+          <TypeIcon aria-hidden="true" className="pointer-events-none absolute left-3 top-3.5 size-4 text-primary" />
+          <select
+            aria-label={`第 ${index + 1} 題類型`}
+            aria-describedby={hintId}
+            value={displayType}
+            onChange={(e) => applyDisplayType(e.target.value as DisplayQuestionType)}
+            className="min-h-11 cursor-pointer rounded-lg border border-input bg-background pl-9 pr-2 text-base font-medium text-foreground hover:border-primary focus-visible:ring-2 focus-visible:ring-primary sm:text-sm"
+          >
+            {typeGroups.map(({ group, items }) => (
+              <optgroup key={group} label={group}>
+                {items.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+        <label className="ml-auto flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+          <Checkbox checked={question.isRequired} onCheckedChange={v => updateField('isRequired', v === true)} />
           必填
         </label>
-        {onDuplicate && (
-          <button
-            type="button"
-            onClick={onDuplicate}
-            className="text-xs text-[#126b8a] hover:underline"
-            title="複製此題到下方，再微調文字與選項"
-          >
-            複製此題
-          </button>
-        )}
-        <button type="button" onClick={onRemove} className="text-xs text-destructive hover:underline">
-          刪除
-        </button>
+        <div className="flex items-center gap-2">
+          {onDuplicate && (
+            <Button type="button" variant="ghost" size="sm" className="min-h-11 gap-2" onClick={onDuplicate}>
+              <Copy aria-hidden="true" className="size-4" />複製此題
+            </Button>
+          )}
+          <Button type="button" variant="ghost" size="sm" className="min-h-11 gap-2" onClick={onRemove}>
+            <Trash2 aria-hidden="true" className="size-4 text-destructive" />刪除
+          </Button>
+        </div>
       </div>
 
+      <p id={hintId} className="text-sm leading-5 text-muted-foreground">{description}</p>
       <div className="flex items-center gap-2 border-b border-border pb-2">
-        <button
-          type="button"
-          onClick={() => setActiveTab('content')}
-          className={`text-xs px-2 py-1 rounded ${activeTab === 'content' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'}`}
-        >
-          內容
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('logic')}
-          className={`text-xs px-2 py-1 rounded ${activeTab === 'logic' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'}`}
-        >
-          邏輯
-        </button>
+        <Button type="button" aria-pressed={activeTab === 'content'} onClick={() => setActiveTab('content')}
+          variant={activeTab === 'content' ? 'default' : 'ghost'} className="min-h-11 gap-2">
+          <PencilLine aria-hidden="true" className="size-4" />內容
+        </Button>
+        <Button type="button" aria-pressed={activeTab === 'logic'} onClick={() => setActiveTab('logic')}
+          variant={activeTab === 'logic' ? 'default' : 'ghost'} className="min-h-11 gap-2">
+          <GitBranch aria-hidden="true" className="size-4" />邏輯
+        </Button>
       </div>
 
       {activeTab === 'content' && (
-        <div className="space-y-3">
-          <input
+        <div className="flex flex-col gap-3">
+          <Input
             type="text"
             value={question.title}
             onChange={(e) => updateField('title', e.target.value)}
             placeholder="題目文字"
-            className="w-full rounded border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+            aria-label={'第 ' + (index + 1) + ' 題文字'}
+            className="min-h-11"
           />
           <textarea
             value={question.description ?? ''}
@@ -403,8 +385,8 @@ export function QuestionEditor({
                     placeholder={`選項 ${i + 1}`}
                     className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-sm"
                   />
-                  <button type="button" aria-label={'上移選項 ' + (i + 1)} disabled={!i} className="p-1 disabled:opacity-30" onClick={() => moveOption(i, i - 1)}>↑</button>
-                  <button type="button" aria-label={'下移選項 ' + (i + 1)} disabled={i === (question.options?.length ?? 0) - 1} className="p-1 disabled:opacity-30" onClick={() => moveOption(i, i + 1)}>↓</button>
+                  <button type="button" aria-label={'上移選項 ' + (i + 1)} disabled={!i} className="min-h-11 min-w-9 rounded-md hover:bg-muted disabled:opacity-30" onClick={() => moveOption(i, i - 1)}>↑</button>
+                  <button type="button" aria-label={'下移選項 ' + (i + 1)} disabled={i === (question.options?.length ?? 0) - 1} className="min-h-11 min-w-9 rounded-md hover:bg-muted disabled:opacity-30" onClick={() => moveOption(i, i + 1)}>↓</button>
                   <button type="button" aria-label={'刪除選項 ' + (i + 1)} onClick={() => removeOption(i)} className="text-xs text-muted-foreground hover:text-destructive">
                     X
                   </button>
@@ -654,7 +636,7 @@ export function QuestionEditor({
               <div className="text-xs font-medium">規則 {ruleIndex + 1}</div>
 
               {isChoiceType && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs text-muted-foreground">若選項為</span>
                   <select
                     value={rule.selectedOptionId ?? ''}
@@ -672,7 +654,7 @@ export function QuestionEditor({
               )}
 
               {isRatingLike && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs text-muted-foreground">若評分</span>
                   <select aria-label="評分比較方式" value={rule.ratingOperator ?? 'gte'}
                     onChange={e => updateRule(ruleIndex, { ratingOperator: e.target.value as SkipLogicRule['ratingOperator'] })}>

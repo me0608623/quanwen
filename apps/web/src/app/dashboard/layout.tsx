@@ -7,7 +7,7 @@ export const metadata: Metadata = {
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8">
+    <div className="mx-auto max-w-5xl has-[[data-survey-workspace]]:max-w-[1480px] px-4 py-8">
       <DashboardNav />
       {children}
     </div>

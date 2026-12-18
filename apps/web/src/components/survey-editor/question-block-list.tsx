@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useCallback, type DragEvent } from 'react';
+import { useState, useCallback, useRef, type DragEvent } from 'react';
 import type { SurveyQuestion } from '@/hooks/use-surveys';
+import { questionKind, typeGroups } from './question-types';
 import { cn } from '@/lib/utils';
 import { getSectionBreak, SECTION_COLORS, type SectionBreak } from '@/lib/surveyjs-adapter';
 
@@ -25,55 +26,6 @@ interface QuestionBlockListProps {
   onSelect?: (index: number) => void;
 }
 
-// ─── Question type selector options ─────────────────────────────────────────
-
-// 題型總覽：只列出平台真正能渲染的題型；變體（下拉/是否/數字/複選矩陣）帶 preset config。
-const QUESTION_TYPE_OPTIONS: {
-  key: string;
-  value: QuestionType;
-  label: string;
-  icon: string;
-  description: string;
-  config?: Record<string, unknown>;
-}[] = [
-  { key: 'single_choice', value: 'single_choice', label: '單選題', icon: '◉', description: '填答者僅能選擇一個選項' },
-  { key: 'multiple_choice', value: 'multiple_choice', label: '複選題', icon: '☑', description: '填答者可選擇一至多個選項' },
-  { key: 'dropdown', value: 'single_choice', label: '下拉選單', icon: '▾', description: '選項收合成下拉清單，適合選項較多時', config: { renderAs: 'dropdown' } },
-  { key: 'yes_no', value: 'single_choice', label: '是／否題', icon: '◐', description: '二選一的是非題', config: { variant: 'yes_no' } },
-  { key: 'text', value: 'text', label: '文字題', icon: '☰', description: '開放式文字作答（簡答或詳答）' },
-  { key: 'short', value: 'text', label: '簡答', icon: 'T', description: '單行文字', config: { inputType: 'short' } },
-  { key: 'date', value: 'text', label: '日期', icon: '日', description: '選擇日期', config: { inputType: 'date' } },
-  { key: 'time', value: 'text', label: '時間', icon: '時', description: '選擇時間', config: { inputType: 'time' } },
-  { key: 'numeric', value: 'text', label: '數字題', icon: '#', description: '僅能輸入數字，蒐集純數值回覆', config: { inputType: 'numeric' } },
-  { key: 'rating', value: 'rating', label: '評分題', icon: '★', description: '星級／分數量表（1–N 分）' },
-  { key: 'matrix', value: 'matrix', label: '單選矩陣', icon: '▦', description: '多個子題共用同一量表，每列單選' },
-  { key: 'matrix_multi', value: 'matrix', label: '複選矩陣', icon: '▤', description: '多個子題共用同一量表，每列可複選', config: { matrix: { multiple: true } } },
-  { key: 'encrypted', value: 'text', label: '個資加密題', icon: '🔒', description: '敏感個資加密儲存，僅超級管理員可解密查看', config: { encrypted: true } },
-];
-
-// 題型中文名稱對照（用於側邊欄 block 顯示）
-const TYPE_DISPLAY: Record<string, string> = {
-  single_choice: '單選',
-  multiple_choice: '多選',
-  text: '問答',
-  rating: '評分',
-  matrix: '單選矩陣',
-};
-
-// 側邊欄標籤：依 config 判斷變體（個資加密/數字/是否/下拉/複選矩陣），與編輯器一致
-function blockTypeLabel(q: SurveyQuestion): string {
-  const c = (q.config ?? {}) as Record<string, unknown>;
-  if (q.type === 'text' && c.encrypted === true) return '個資加密題';
-  if (q.type === 'text' && c.inputType === 'short') return '簡答';
-  if (q.type === 'text' && c.inputType === 'date') return '日期';
-  if (q.type === 'text' && c.inputType === 'time') return '時間';
-  if (q.type === 'text' && c.inputType === 'numeric') return '數字';
-  if (q.type === 'single_choice' && c.variant === 'yes_no') return '是/否';
-  if (q.type === 'single_choice' && c.renderAs === 'dropdown') return '下拉選單';
-  if (q.type === 'matrix' && (c.matrix as { multiple?: boolean } | undefined)?.multiple) return '複選矩陣';
-  return TYPE_DISPLAY[q.type] ?? q.type.replace('_', ' ');
-}
-
 // ─── Component ──────────────────────────────────────────────────────────────
 
 export function QuestionBlockList({
@@ -87,6 +39,7 @@ export function QuestionBlockList({
   selectedIndex,
   onSelect,
 }: QuestionBlockListProps) {
+  const pickerButton = useRef<HTMLButtonElement>(null);
   const [showTypeSelector, setShowTypeSelector] = useState(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dropTargetIndex, setDropTargetIndex] = useState<number | null>(null);
@@ -159,6 +112,7 @@ export function QuestionBlockList({
       {/* Welcome Card block — 可點擊回到歡迎頁/AI 面板總覽（selectedIndex === -1） */}
       <button
         type="button"
+        data-select-question
         onClick={() => onSelect?.(-1)}
         className={cn(
           'w-full rounded-md border bg-white px-3 py-2 text-left text-xs transition-all',
@@ -244,6 +198,14 @@ export function QuestionBlockList({
             )}
 
           <div
+            data-select-question
+            tabIndex={0}
+            onKeyDown={e => {
+              if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                onSelect?.(index);
+              }
+            }}
             draggable={canEdit}
             onDragStart={(e) => handleDragStart(e, index)}
             onDragOver={(e) => handleDragOver(e, index)}
@@ -269,7 +231,7 @@ export function QuestionBlockList({
               )}
 
               {/* Question number + type icon */}
-              <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+              <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                 Q{index + 1}
               </span>
 
@@ -351,7 +313,7 @@ export function QuestionBlockList({
 
             {/* Type label */}
             <div className="mt-0.5 pl-7 text-[10px] text-muted-foreground">
-              {blockTypeLabel(q)}
+              {questionKind(q).label}
             </div>
           </div>
           </div>
@@ -361,6 +323,7 @@ export function QuestionBlockList({
       {/* Endings block — 可點擊開啟感謝頁編輯面板（selectedIndex === -2） */}
       <button
         type="button"
+        data-select-question
         onClick={() => onSelect?.(-2)}
         className={cn(
           'w-full rounded-md border bg-white px-3 py-2 text-left text-xs transition-all',
@@ -382,32 +345,43 @@ export function QuestionBlockList({
         <div className="relative">
           <button
             type="button"
+            ref={pickerButton}
+            aria-expanded={showTypeSelector}
+            disabled={questions.length >= 50}
             onClick={() => setShowTypeSelector((prev) => !prev)}
-            className="w-full rounded-md border-2 border-dashed border-border py-2.5 text-xs text-muted-foreground hover:border-primary/50 hover:text-primary transition-colors"
+            className="min-h-11 w-full rounded-md border-2 border-dashed border-border py-2.5 text-xs text-muted-foreground hover:border-primary/50 hover:text-primary transition-colors"
           >
             + 新增題目
           </button>
 
-          {/* Type selector dropdown — 題型總覽（含說明）*/}
           {showTypeSelector && (
-            <div className="absolute left-0 right-0 top-full z-10 mt-1 max-h-80 overflow-y-auto rounded-md border border-border bg-white p-1 shadow-lg">
-              <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">題型總覽</p>
-              {QUESTION_TYPE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => {
-                    onAdd(opt.value, opt.config);
-                    setShowTypeSelector(false);
-                  }}
-                  className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted transition-colors"
-                >
-                  <span className="mt-0.5 text-sm">{opt.icon}</span>
-                  <span className="min-w-0">
-                    <span className="block font-medium">{opt.label}</span>
-                    <span className="block text-[10px] leading-snug text-muted-foreground">{opt.description}</span>
-                  </span>
-                </button>
+            <div className="mt-2 max-h-80 overflow-y-auto rounded-lg border border-border bg-card p-2"
+              onKeyDown={event => {
+                if (event.key === 'Escape') {
+                  event.stopPropagation();
+                  setShowTypeSelector(false);
+                  pickerButton.current?.focus();
+                }
+              }}>
+              {typeGroups.map(({ group, items }) => (
+                <div key={group} role="group" aria-label={group}>
+                  <p className="px-2 py-2 text-xs font-semibold text-muted-foreground">{group}</p>
+                  {items.map(({ key, icon: Icon, value, config, label, description }) => (
+                    <button data-select-question key={key} type="button"
+                      onClick={() => {
+                        onAdd(value, config);
+                        setShowTypeSelector(false);
+                        pickerButton.current?.focus();
+                      }}
+                      className="flex min-h-11 w-full items-start gap-2 rounded-md p-2 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
+                      <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+                      <span>
+                        <span className="block text-sm font-medium">{label}</span>
+                        <span className="block text-xs leading-5 text-muted-foreground">{description}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
               ))}
             </div>
           )}
