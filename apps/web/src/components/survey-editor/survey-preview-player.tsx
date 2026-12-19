@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { memo, useState } from 'react';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import type { SurveyQuestion, SurveyTheme } from '@/hooks/use-surveys';
 import dynamic from 'next/dynamic';
 import { resolveAssetUrl } from '@/lib/resolve-asset-url';
@@ -17,10 +18,15 @@ interface Props {
   theme?: SurveyTheme;
 }
 
-export function SurveyPreviewPlayer(props: Props) {
-  // Recreate SurveyJS only when the draft changes, never while typing an answer.
-  return <Preview key={JSON.stringify(props)} {...props} />;
-}
+export const SurveyPreviewPlayer = memo(function SurveyPreviewPlayer(props: Props) {
+  // Do not accept answers on the previous model while a new draft is pending.
+  const draft = JSON.stringify(props);
+  const readyDraft = useDebouncedValue(draft, 300);
+  if (draft !== readyDraft) {
+    return <p role="status" className="min-h-32 p-4 text-sm text-muted-foreground">正在更新預覽…</p>;
+  }
+  return <Preview key={draft} {...props} />;
+});
 
 function Preview({ title, description, coverImageUrl, questions, theme }: Props) {
   const [completed, setCompleted] = useState(false);

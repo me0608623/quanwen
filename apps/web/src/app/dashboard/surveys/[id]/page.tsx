@@ -36,7 +36,6 @@ import { SurveyEditorShell } from '@/components/survey-editor/survey-editor-shel
 import { SurveyPreviewModal } from '@/components/survey-editor/survey-preview-modal';
 import { SurveyPreviewPlayer } from '@/components/survey-editor/survey-preview-player';
 import { SurveyStylePanel } from '@/components/survey-editor/survey-style-panel';
-import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 import { usePricingAdvice } from '@/hooks/use-pricing';
 import { estimateFillMinutes } from '@/lib/fill-time';
@@ -170,7 +169,6 @@ export default function SurveyDetailPage() {
   // 資訊編輯模式（已發布）：標題/說明/圖片/樣式/感謝頁/受眾可改；題目與獎勵鎖定
   const isPublishedEditing = survey?.status === 'published' && editInfoMode;
   const canEditInfo = canEdit || isPublishedEditing;
-  const livePreviewDraft = useDebouncedValue({ title, description, questions, theme, coverImageUrl }, 350);
 
   // 定價顧問：依題目估算建議單份獎勵（debounced，僅 standard 問卷）
   const pricingAdvice = usePricingAdvice();
@@ -956,11 +954,11 @@ export default function SurveyDetailPage() {
         onPreviewToggle={() => setShowPreview((prev) => !prev)}
         previewPane={
           <SurveyPreviewPlayer
-            title={livePreviewDraft.title}
-            description={livePreviewDraft.description}
-            coverImageUrl={livePreviewDraft.coverImageUrl}
-            questions={livePreviewDraft.questions}
-            theme={livePreviewDraft.theme}
+            title={title}
+            description={description}
+            coverImageUrl={coverImageUrl}
+            questions={questions}
+            theme={theme}
           />
         }
       >
@@ -969,11 +967,11 @@ export default function SurveyDetailPage() {
 
       {/* Full-screen preview modal */}
       <SurveyPreviewModal
-        title={livePreviewDraft.title}
-        description={livePreviewDraft.description}
-        coverImageUrl={livePreviewDraft.coverImageUrl}
-        questions={livePreviewDraft.questions}
-        theme={livePreviewDraft.theme}
+        title={title}
+        description={description}
+        coverImageUrl={coverImageUrl}
+        questions={questions}
+        theme={theme}
         open={showPreview}
         onClose={() => setShowPreview(false)}
       />

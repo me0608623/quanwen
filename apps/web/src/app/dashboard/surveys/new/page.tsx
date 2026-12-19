@@ -18,7 +18,6 @@ import { AudienceTargeting } from '@/components/survey-editor/audience-targeting
 import { SurveyPreviewPlayer } from '@/components/survey-editor/survey-preview-player';
 import { ImageUploader } from '@/components/survey-editor/image-uploader';
 import { WelcomeImagesEditor } from '@/components/survey-editor/welcome-images-editor';
-import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 import { extractApiError } from '@/lib/extract-error';
 import { firstCompletenessMessage, validateSurveyQuestions } from '@/lib/survey-completeness';
@@ -84,7 +83,6 @@ export default function NewSurveyPage() {
     minutes !== '' || questions.some((q) => (q.title ?? '').trim() !== '');
 
   useUnsavedChangesGuard(hasContent && !savedRef.current);
-  const livePreviewDraft = useDebouncedValue({ title, description, questions, coverImageUrl }, 300);
 
   // 定價顧問：依題目估算「建議單份獎勵」（debounced；發問卷者完全自訂）
   const pricingAdvice = usePricingAdvice();
@@ -720,10 +718,10 @@ export default function NewSurveyPage() {
           <section className={cn('min-w-0 overflow-x-auto rounded-xl border border-border bg-card p-3 xl:sticky xl:top-36 xl:max-h-[calc(100dvh-10rem)] xl:overflow-y-auto',view !== 'preview' && 'hidden xl:block')}>
             <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">即時預覽</h2>
             <SurveyPreviewPlayer
-              title={livePreviewDraft.title}
-              description={livePreviewDraft.description}
-              coverImageUrl={livePreviewDraft.coverImageUrl}
-              questions={livePreviewDraft.questions}
+              title={title}
+              description={description}
+              coverImageUrl={coverImageUrl}
+              questions={questions}
             />
           </section>
         </div>

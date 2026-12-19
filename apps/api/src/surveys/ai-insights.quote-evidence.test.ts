@@ -27,6 +27,12 @@ describe('AiInsightsService quote evidence', () => {
     clearInsightsCache();
   });
 
+  it('leaves unrelated and numerical findings free of arbitrary quotes', async () => {
+    const keyFindings = ['訂購頻率為 80%', '配送速度有待改善', '90% like checkout speed', '「原文」'];
+    const svc = makeService(async () => JSON.stringify({ summary: '摘要', keyFindings }));
+    expect((await svc.analyze(stats, 'simple')).keyFindings).toEqual(keyFindings);
+  });
+
   it('adds quote evidence to findings when model output has no quote', async () => {
     const svc = makeService(async () =>
       JSON.stringify({

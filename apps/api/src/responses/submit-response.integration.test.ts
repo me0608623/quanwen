@@ -915,7 +915,7 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
       title: 'Empty CSV', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 1, rewardPoints: 0,
     }).returning();
     await db.insert(schema.surveyQuestions).values({
-      surveyId: survey.id, type: 'text', title: '留言', sortOrder: 0,
+      surveyId: survey.id, type: 'text', title: '留言', sortOrder: 1, // Older surveys use one-based order.
     });
     const header = 'response_id,submitted_at,fill_duration_sec,anti_cheat_score,quality_score,Q1_留言';
     expect.soft(await service.exportSurveyResponsesCsv(survey.id, SURVEYOR_ID)).toBe(header);

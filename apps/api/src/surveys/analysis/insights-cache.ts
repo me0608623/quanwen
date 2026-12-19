@@ -18,7 +18,7 @@ import { RedisCache } from '../../ai-audit/redis-cache';
 
 const TTL_MS = Number(process.env.INSIGHTS_CACHE_TTL_MS) || 30 * 60 * 1000;
 const MAX_ENTRIES = Number(process.env.INSIGHTS_CACHE_MAX) || 500;
-const PROMPT_VERSION = 'v1';
+const PROMPT_VERSION = 'v2';
 const KEY_PREFIX = 'insights:cache:';
 
 interface CacheEntry<T> {

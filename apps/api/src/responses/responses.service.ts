@@ -1819,7 +1819,7 @@ export class ResponsesService {
     // CSV header
     const header = toCsvLine([
       'response_id', 'submitted_at', 'fill_duration_sec', 'anti_cheat_score', 'quality_score',
-      ...questions.map((q) => `Q${q.sortOrder + 1}_${q.title.replace(/,/g, '；').slice(0, 30)}`),
+      ...questions.map((q, index) => `Q${index + 1}_${q.title.replace(/,/g, '；').slice(0, 30)}`),
     ]);
 
     if (responses.length === 0) return header;

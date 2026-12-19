@@ -445,6 +445,7 @@ export class AiInsightsService {
     });
 
     lines.push('---');
+    lines.push('只有直接相關的文字觀察才可引用原文，數字與比例不附個別留言。');
     if (detailed) {
       lines.push('請產生一份「詳細分析報告」，回傳 JSON，格式為：');
       lines.push('{');
@@ -519,17 +520,18 @@ export class AiInsightsService {
       .map((text) => this.normalizeQuote(text));
     if (quotePool.length === 0) return findings;
 
-    let quoteIndex = 0;
+    // Never assign quotes by response order or use anecdotes to support numerical claims.
     return findings.map((finding) => {
-      if (this.hasQuotedSnippet(finding)) return finding;
-      const quote = quotePool[quoteIndex % quotePool.length];
-      quoteIndex += 1;
-      return `${finding} (quote: "${quote.slice(0, 60)}")`;
+      if (/["「“『0-9%％]/.test(finding)) return finding;
+      const terms = [
+        ...Array.from(finding.matchAll(/(?=(\p{Script=Han}{2}))/gu), match => match[1]),
+        ...Array.from(finding.toLowerCase().matchAll(/(?=\b([a-z]{4,} [a-z]{4,})\b)/g), match => match[1]),
+      ];
+      const quote = quotePool.find(text =>
+        terms.some(term => text.slice(0, 60).toLowerCase().includes(term)),
+      );
+      return quote ? `${finding} (quote: "${quote.slice(0, 60)}")` : finding;
     });
-  }
-
-  private hasQuotedSnippet(text: string): boolean {
-    return text.includes('"');
   }
 
   private normalizeQuote(text: string): string {
