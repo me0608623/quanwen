@@ -18,6 +18,10 @@ import { CryptoService, ENCRYPTED_ANSWER_PLACEHOLDER, looksEncryptedCipher } fro
 import { AntiCheatService } from './anti-cheat.service';
 import type { AnswerDto } from './dto/submit-response.dto';
 
+function visibleBaselineSeconds(minutes: number | null, visible: number, total: number) {
+  return minutes && total > 0 ? minutes * 60 * visible / total : null;
+}
+
 export function isProse(q: { type: string; config: unknown }) {
   const cfg = q.config as { encrypted?: boolean; inputType?: string } | null;
   return q.type === 'text' && !cfg?.encrypted && !['numeric', 'date', 'time'].includes(cfg?.inputType ?? '');
@@ -189,6 +193,7 @@ export class QualityAuditService {
     );
 
     const signalScores = this.computeSignalScores({
+      baselineSeconds: visibleBaselineSeconds(survey.estimatedMinutes, questions.length, data.questions.length),
       behavior,
       legacy,
       questions,
@@ -301,6 +306,7 @@ export class QualityAuditService {
   // ─── 行為訊號計算 ────────────────────────────────────────────────────────
 
   private computeSignalScores(input: {
+    baselineSeconds: number | null;
     behavior: BehaviorMetrics;
     legacy: { score: number; flags: string[] };
     questions: Array<{ id: string; type: string; title: string; config: unknown }>;
@@ -324,16 +330,16 @@ export class QualityAuditService {
     let choicePattern = Math.max(0, 100 - legacy.score);
     choicePattern = Math.max(0, choicePattern - completionPenalty);
 
-    // Timing：用 fillDuration / question count
+    // 過快沿用每題 3 秒的規則。判斷耗時過長時，至少保留作者設定的可見題填答時間。
     let timing = 50;
-    if (behavior.fillDurationSeconds !== null) {
-      const expectedMin = questions.length * 3;
-      const ratio = behavior.fillDurationSeconds / expectedMin;
-      if (ratio < 0.3) timing = 0;
-      else if (ratio < 0.5) timing = 40;
-      else if (ratio < 2.0) timing = 100;
-      else if (ratio < 3.0) timing = 80;
-      else timing = 50;
+    if (behavior.fillDurationSeconds !== null && questions.length > 0) {
+      const seconds = behavior.fillDurationSeconds;
+      const minimum = questions.length * 3;
+      const expected = Math.max(minimum, input.baselineSeconds ?? 0);
+      if (seconds < minimum * 0.3) timing = 0;
+      else if (seconds < minimum * 0.5) timing = 40;
+      else if (seconds < expected * 2) timing = 100;
+      else if (seconds < expected * 3) timing = 80;
     }
 
     // Text quality：文字題長度合理
@@ -509,9 +515,7 @@ export class QualityAuditService {
       return `Q${i + 1} (${q.type}): ${redact(q.title)}\n  答: ${parts.join('、') || '(未答)'}`;
     }).join('\n');
 
-    const baseline = input.survey.estimatedMinutes && input.totalQuestions > 0
-      ? Math.round(input.survey.estimatedMinutes * 60 * input.questions.length / input.totalQuestions)
-      : null;
+    const baseline = visibleBaselineSeconds(input.survey.estimatedMinutes, input.questions.length, input.totalQuestions);
     const userPrompt = [
       '=== 受試者資料 ===',
       `信譽分：${input.respondentProfile?.reputationScore ?? 60}`,
@@ -519,7 +523,7 @@ export class QualityAuditService {
       '',
       '=== 行為訊號 ===',
       `總填答時長：${input.behavior.fillDurationSeconds ?? 'N/A'} 秒`,
-      baseline === null ? '未設定基本填答時間' : `依可見題數換算的基本填答時間：${baseline} 秒`,
+      baseline === null ? '未設定基本填答時間' : `依可見題數換算的基本填答時間：${Math.round(baseline)} 秒`,
       `視窗切換次數：${input.behavior.windowSwitchCount ?? '未蒐集'}`,
       `複製貼上次數：${input.behavior.pasteEventCount ?? '未蒐集'}`,
       `行為加權分：${input.behaviorScore} / 100`,

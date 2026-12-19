@@ -140,6 +140,25 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     expect(antiCheatCallCount).toBe(1);
     expect(result.finalScore).toBeGreaterThanOrEqual(0);
   });
+
+  it('does not downgrade a normal response for taking the author’s estimated time', async () => {
+    const score = (fillDurationSeconds: number) =>
+      service.audit(RESPONSE_ID, { fillDurationSeconds }, { force: true });
+    const [{ estimatedMinutes }] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, SURVEY_ID));
+    try {
+      await db.update(schema.surveys).set({ estimatedMinutes: 2 }).where(eq(schema.surveys.id, SURVEY_ID));
+      const normal = await score(140);
+      expect(normal.signalScores.timing).toBe(100);
+      expect(normal.status).toBe('passed');
+      expect((await score(0)).signalScores.timing).toBe(0);
+      expect((await score(360)).signalScores.timing).toBe(50);
+      await db.update(schema.surveys).set({ estimatedMinutes: null }).where(eq(schema.surveys.id, SURVEY_ID));
+      expect((await score(140)).signalScores.timing).toBe(50);
+    } finally {
+      await db.update(schema.surveys).set({ estimatedMinutes }).where(eq(schema.surveys.id, SURVEY_ID));
+    }
+  });
+
   it('uses visible timing and redacted choice labels instead of internal IDs for the judge', async () => {
     const zai = new ZaiClient();
     const chat = vi.spyOn(zai, 'jsonChat').mockResolvedValue({ sincerity_score: 80 });
