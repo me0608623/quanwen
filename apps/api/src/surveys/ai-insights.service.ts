@@ -8,6 +8,14 @@ import {
 } from './analysis/insights-cache';
 import { redactPii } from './analysis/anonymizer';
 
+// SurveyStatsInput has no population benchmark or historical comparison group.
+// Drop the whole claim, never reverse its meaning or substitute a guessed baseline.
+function withoutBenchmarkClaims(text: string): string {
+  const unsupported = /(?:高於|低於|超過|不及)\s*(?:業界|行業|市場|同業|全國|全體|一般|歷史)?\s*(?:平均|常模)|(?:above|below)[ -](?:(?:industry|national) )?average/i;
+  return text.split(/(?<=[。！？!?\n])|(?<=\.)(?=\s)/u)
+    .filter(sentence => !unsupported.test(sentence)).join('').trim();
+}
+
 export type ReportType = 'simple' | 'detailed';
 
 export interface SurveyInsights {
@@ -151,28 +159,33 @@ export class AiInsightsService {
       );
 
       const parsed = this.parseJson(raw);
-      if (typeof parsed.summary !== 'string' || !parsed.summary.trim()) {
+      const summary = typeof parsed.summary === 'string' ? withoutBenchmarkClaims(parsed.summary) : '';
+      if (!summary) {
         throw new Error('AI report has no usable summary');
       }
 
+      const claims = (value: unknown) => this.toArray(value).map(withoutBenchmarkClaims).filter(Boolean);
       const base: SurveyInsights = {
         model,
         reportType,
-        summary: parsed.summary.trim().slice(0, detailed ? 600 : 300),
+        summary: summary.slice(0, detailed ? 600 : 300),
         keyFindings: this.withEvidenceQuotes(
-          this.toArray(parsed.keyFindings),
+          claims(parsed.keyFindings),
           stats,
         ).slice(0, detailed ? 10 : 6),
-        concerns: this.toArray(parsed.concerns).slice(0, detailed ? 6 : 4),
-        recommendations: this.toArray(parsed.recommendations).slice(0, detailed ? 8 : 5),
+        concerns: claims(parsed.concerns).slice(0, detailed ? 6 : 4),
+        recommendations: claims(parsed.recommendations).slice(0, detailed ? 8 : 5),
         sampleSize,
         generatedAt: new Date().toISOString(),
       };
 
       if (detailed) {
-        base.questionBreakdown = this.toBreakdown(parsed.questionBreakdown).slice(0, 30);
-        base.crossFindings = this.toArray(parsed.crossFindings).slice(0, 8);
-        const m = typeof parsed.methodology === 'string' ? parsed.methodology.trim() : '';
+        base.questionBreakdown = this.toBreakdown(parsed.questionBreakdown)
+          .map(item => ({ ...item, insight: withoutBenchmarkClaims(item.insight) }))
+          .filter(item => item.insight)
+          .slice(0, 30);
+        base.crossFindings = claims(parsed.crossFindings).slice(0, 8);
+        const m = typeof parsed.methodology === 'string' ? withoutBenchmarkClaims(parsed.methodology) : '';
         base.methodology = m ? m.slice(0, 600) : undefined;
       }
 
@@ -451,6 +464,7 @@ export class AiInsightsService {
     });
 
     lines.push('---');
+    lines.push('結論只限本次樣本，不可推論所有人。沒有外部比較基準，評分只列本題平均分及滿分，不評為高於或低於平均。');
     lines.push('只有直接相關的文字觀察才可引用原文，數字與比例不附個別留言。');
     if (detailed) {
       lines.push('請產生一份「詳細分析報告」，回傳 JSON，格式為：');
@@ -458,7 +472,7 @@ export class AiInsightsService {
       lines.push('  "summary": "3-5 句的整體洞察與脈絡",');
       lines.push('  "keyFindings": ["主要發現（可較多、含具體數字與短引述）", "..."],');
       lines.push('  "questionBreakdown": [{ "question": "題目（精簡）", "insight": "該題 1 句深入洞察" }],');
-      lines.push('  "crossFindings": ["跨題/關聯觀察，例如 A 題高分者在 B 題傾向…"],');
+      lines.push('  "crossFindings": ["跨題/關聯觀察，未提供聯合分布時請回空陣列"],');
       lines.push('  "concerns": ["資料品質/偏差/代表性注意事項"],');
       lines.push('  "recommendations": ["具體可執行的後續建議"],');
       lines.push('  "methodology": "說明樣本量、品質分布對結論信賴度的影響、解讀限制（2-4 句）"');

@@ -50,6 +50,29 @@ describe('AiInsightsService — 簡單/詳細報告分級', () => {
     expect(zai.chat).toHaveBeenCalledTimes(2);
   });
 
+  it('removes unsupported benchmark comparisons while keeping observed ratings and decimals', async () => {
+    const { svc } = makeService(async () => JSON.stringify({
+      summary: '本次有 12 份填答。整體滿意度略低於平均，建議改善。',
+      keyFindings: ['平均分為 4.20 / 5。', '分數高於業界平均。'],
+      questionBreakdown: [{ question: '整體滿意度', insight: '低於市場平均。平均 4.20 分。' }],
+      crossFindings: ['Above average'],
+      methodology: '未提供外部基準。',
+    }));
+    const r = await svc.analyze(stats, 'detailed');
+    expect(r.summary).toBe('本次有 12 份填答。');
+    expect(r.keyFindings).toEqual(['平均分為 4.20 / 5。']);
+    expect(r.questionBreakdown?.[0].insight).toBe('平均 4.20 分。');
+    expect(r.crossFindings).toEqual([]);
+    expect(r.methodology).toBe('未提供外部基準。');
+  });
+
+  it('does not cache or charge for a summary consisting only of an unsupported comparison', async () => {
+    const { svc, zai } = makeService(async () => JSON.stringify({ summary: '滿意度高於平均。' }));
+    expect((await svc.analyze(stats)).fallbackReason).toBe('unavailable');
+    await svc.analyze(stats);
+    expect(zai.chat).toHaveBeenCalledTimes(2);
+  });
+
   const contactStats = {
     ...stats,
     title: '調查 survey@example.test',
