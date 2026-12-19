@@ -6,6 +6,18 @@ import {
 } from './survey-completeness';
 
 describe('validateSurveyQuestions', () => {
+  it('publishes imported yes/no questions with fixed choices but still validates their skip rules', () => {
+    const check = (selectedOptionId: string) => validateSurveyForPublish({
+      title: '匯入測試', questions: [{
+        type: 'single_choice', title: '再次消費', options: [],
+        config: { variant: 'yes_no', skipLogic: [{ selectedOptionId, skipToEnd: true }] },
+      }],
+    });
+    expect(check('yes')).toEqual([]);
+    expect(check('no')).toEqual([]);
+    expect(check('deleted')).toEqual([expect.objectContaining({ message: expect.stringContaining('跳題選項') })]);
+  });
+
   it('flags empty titles and thin choice options', () => {
     const issues = validateSurveyQuestions([
       { type: 'single_choice', title: '  ', options: [{ label: 'A' }] },

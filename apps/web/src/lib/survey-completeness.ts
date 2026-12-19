@@ -79,7 +79,8 @@ export function validateSurveyQuestions(questions: SurveyQuestionLike[]): Comple
       });
     }
 
-    if (q.type === 'single_choice' || q.type === 'multiple_choice') {
+    // Imported yes/no questions may rely entirely on the built-in yes and no values.
+    if ((q.type === 'single_choice' && c.variant !== 'yes_no') || q.type === 'multiple_choice') {
       const opts = q.options ?? [];
       if (q.type === 'multiple_choice') {
         const min = q.config?.minSelectedChoices ?? 1;

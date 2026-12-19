@@ -174,10 +174,12 @@ export function QuestionEditor({
     updateSkipLogic(rules.filter((_, idx) => idx !== ruleIndex));
   };
 
-  const optionItems = (question.options ?? []).map((option, optionIndex) => ({
-    value: displayType === 'yes_no' ? (option.label === '是' ? 'yes' : 'no') : option.id ?? `option-${optionIndex}`,
-    label: option.label || `選項 ${optionIndex + 1}`,
-  }));
+  const optionItems = displayType === 'yes_no'
+    ? [{ value: 'yes', label: '是' }, { value: 'no', label: '否' }]
+    : (question.options ?? []).map((option, optionIndex) => ({
+      value: option.id ?? `option-${optionIndex}`,
+      label: option.label || `選項 ${optionIndex + 1}`,
+    }));
 
   const applyDisplayType = (nextType: DisplayQuestionType) => {
     const baseConfig = { ...(question.config ?? {}) } as Record<string, unknown>;
