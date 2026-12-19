@@ -1,7 +1,7 @@
 'use client';
 
-import { ChartColumn, Clock3, Gift, Handshake, ListChecks } from 'lucide-react';
-
+import { ChartColumn, ClipboardList, Clock3, Gift, Handshake, ListChecks, TriangleAlert, Zap } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useEffect, useState } from 'react';
 import gsap from 'gsap';
 import { relativeTime } from '@/lib/relative-time';
@@ -194,9 +194,7 @@ export default function DashboardPage() {
       {!isLoading && !isError && surveys.length === 0 && (
         <div className="rounded-xl border-2 border-dashed border-border p-12 text-center">
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#126b8a]/10">
-            <svg className="h-7 w-7 text-[#126b8a]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-            </svg>
+            <InlineIcon icon={ClipboardList} size={28} className="text-[#126b8a]" />
           </div>
           <p className="text-muted-foreground mb-4">還沒有任何問卷</p>
           <div className="flex items-center justify-center gap-3">
@@ -300,7 +298,7 @@ export default function DashboardPage() {
                     )}
                     {survey.deadlineTier && survey.deadlineTier !== 'standard' && (
                       <span className="rounded-full bg-orange-100 text-orange-700 px-2 py-0.5 text-xs font-medium">
-                        ⚡ 加急
+                        <InlineIcon icon={Zap} /> 加急
                       </span>
                     )}
                     {survey.scheduledPublishAt && (
@@ -406,9 +404,7 @@ function AssistantCard() {
       <div className="relative flex items-start justify-between gap-3 mb-3">
         <div className="flex items-center gap-2">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-[#126b8a] to-[#8B5CF6] text-white">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="m12 3-1.9 5.7a2 2 0 0 1-1.4 1.4L3 12l5.7 1.9a2 2 0 0 1 1.4 1.4L12 21l1.9-5.7a2 2 0 0 1 1.4-1.4L21 12l-5.7-1.9a2 2 0 0 1-1.4-1.4z" />
-            </svg>
+            <InlineIcon icon={ListChecks} size={18} />
           </div>
           <div>
             <h2 className="text-base font-bold text-slate-900">AI 助手</h2>
@@ -480,7 +476,7 @@ function AssistantCard() {
             {data.alerts.length > 0 && (
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
-                  ⚠️ 提醒
+                  <InlineIcon icon={TriangleAlert} size={15} /> 提醒
                 </p>
                 <ul className="space-y-1">
                   {data.alerts.map((a, i) => (

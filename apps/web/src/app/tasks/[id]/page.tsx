@@ -16,7 +16,7 @@ import {
   LinkIcon,
   SearchX,
   ShieldCheck,
-  Sparkles,
+  FerrisWheel,
 } from 'lucide-react';
 import type { SurveyModel } from 'survey-core';
 import { usePublicSurvey, useSubmitResponse } from '@/hooks/use-responses';
@@ -434,7 +434,7 @@ export default function SurveyFillPage() {
             </GlassButton>
             {justSubmitted && !flagged && (
               <GlassButton variant="warm" onClick={() => router.push('/spin')}>
-                <Sparkles className="h-4 w-4" strokeWidth={1.8} />
+                <FerrisWheel aria-hidden="true" className="h-4 w-4" strokeWidth={1.8} />
                 前往轉盤
               </GlassButton>
             )}

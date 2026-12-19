@@ -1,7 +1,9 @@
 'use client';
 
-import { FilePenLine, RefreshCw } from 'lucide-react';
-
+import { Check, FilePenLine, RefreshCw } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
+import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
+import { DEFAULT_SURVEY_MODEL, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
 import { useState } from 'react';
 import {
   useAiDraft,
@@ -44,6 +46,8 @@ const TYPE_OPTIONS: { value: GenType; label: string; hint?: string }[] = [
 const DEFAULT_TYPE_COUNT = 3;
 
 export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
+  const [model, setModel] = useState<SurveyModel>(DEFAULT_SURVEY_MODEL);
+  const [questionModels, setQuestionModels] = useState<Record<number, SurveyModel>>({});
   const [topic, setTopic] = useState('');
   const [purpose, setPurpose] = useState('');
   const [questionCount, setQuestionCount] = useState(8);
@@ -57,6 +61,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
 
   const aiDraft = useAiDraft();
   const regenQ = useRegenerateQuestion();
+  const busy = aiDraft.isPending || regenQ.isPending;
   const { data: usage } = useAiUsage();
 
   const toggleType = (t: GenType) =>
@@ -80,9 +85,11 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
   const hasSpecs = typeSpecs.length > 0;
 
   const handleGenerate = async (avoidTitles?: string[]) => {
-    if (!topic.trim()) return;
+    if (busy || topic.trim().length < 2) return;
+    regenQ.reset();
     try {
       const result = await aiDraft.mutateAsync({
+        model,
         topic,
         purpose: purpose.trim() || undefined,
         questionCount: hasSpecs ? undefined : questionCount,
@@ -90,6 +97,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
         typeSpecs: hasSpecs ? typeSpecs : undefined,
         avoidTitles,
       });
+      setQuestionModels({});
       setDraft(result);
     } catch (err) {
       console.warn('AI draft generation failed', err);
@@ -97,22 +105,21 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
   };
 
   const handleRegenOne = async (idx: number) => {
-    if (!draft) return;
+    if (!draft || busy) return;
+    aiDraft.reset();
     setRegenIdx(idx);
     try {
       const current = draft.questions[idx];
       const result = await regenQ.mutateAsync({
+        model,
         topic,
         purpose: purpose.trim() || undefined,
         currentTitle: current?.title ?? '',
         otherTitles: draft.questions.filter((_, i) => i !== idx).map((q) => q.title),
-        preferredType: current?.type as
-          | 'single_choice'
-          | 'multiple_choice'
-          | 'text'
-          | 'rating'
-          | undefined,
+        preferredType: current?.type === 'single_choice' || current?.type === 'multiple_choice'
+          || current?.type === 'text' || current?.type === 'rating' ? current.type : undefined,
       });
+      setQuestionModels(prev => ({ ...prev, [idx]: result.model }));
       setDraft({
         ...draft,
         questions: draft.questions.map((q, i) => (i === idx ? result.question : q)),
@@ -131,6 +138,8 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
   };
 
   const reset = () => {
+    aiDraft.reset();
+    regenQ.reset();
     setDraft(null);
     setOpen(false);
   };
@@ -147,6 +156,18 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
 
       {open && (
         <div className="mt-3 rounded-lg border border-border bg-muted/30 p-4 space-y-3">
+          <SurveyModelSelect
+            label="草稿模型"
+            value={model}
+            disabled={busy}
+            onChange={next => { setModel(next); aiDraft.reset(); regenQ.reset(); }}
+          />
+          <p className="text-xs text-slate-600">兩款模型皆免費。選擇會用於下一次生成或換題。</p>
+          {(aiDraft.error || regenQ.error) && (
+            <p role="alert" className="text-xs text-destructive">
+              {SURVEY_MODELS[model]} 未能生成題目，請確認額度後重試或切換模型。{draft && '原草稿已保留。'}
+            </p>
+          )}
           {usage && (
             <p className="text-xs text-muted-foreground">
               {usage.tier.toUpperCase()} 方案 · 今日 AI 出題剩餘{' '}
@@ -243,7 +264,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
                                 : 'border-border')
                             }
                           >
-                            {active ? '✓' : ''}
+                            {active && <InlineIcon icon={Check} size={12} />}
                           </span>
                           {opt.label}
                         </button>
@@ -291,15 +312,11 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
                 )}
               </div>
 
-              {aiDraft.error && (
-                <p className="text-xs text-destructive">生成失敗，請稍後再試。</p>
-              )}
-
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => handleGenerate()}
-                  disabled={aiDraft.isPending || !topic.trim()}
+                  disabled={busy || topic.trim().length < 2}
                   className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
                 >
                   {aiDraft.isPending ? (
@@ -313,6 +330,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
                 </button>
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={reset}
                   className="rounded-md border px-4 py-2 text-sm text-muted-foreground hover:bg-muted"
                 >
@@ -324,7 +342,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
                 <div className="space-y-1.5" aria-live="polite">
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <Spinner className="h-3 w-3 text-primary" />
-                    AI 生成中，約需 20–30 秒，請稍候…
+                    {SURVEY_MODELS[model]} 正在生成草稿，請稍候…
                   </p>
                   <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
                     <div className="q-progress-bar h-full w-1/3 rounded-full bg-primary" />
@@ -340,6 +358,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="text-sm font-semibold text-slate-900">{draft.title}</p>
+                  <p className="text-xs text-slate-500">草稿由 {SURVEY_MODELS[draft.model]} 生成</p>
                   {draft.description && (
                     <p className="text-xs text-slate-500">{draft.description}</p>
                   )}
@@ -375,6 +394,9 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
                         <p className="text-xs text-slate-800">
                           {i + 1}. {q.title}
                         </p>
+                        {questionModels[i] && (
+                          <p className="text-[11px] text-slate-500">已用 {SURVEY_MODELS[questionModels[i]]} 換題</p>
+                        )}
                         {q.options && q.options.length > 0 && (
                           <p className="mt-0.5 truncate text-[10px] text-slate-400">
                             {q.options.map((o) => o.label).join(' / ')}
@@ -389,7 +411,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
                       <button
                         type="button"
                         onClick={() => handleRegenOne(i)}
-                        disabled={regenQ.isPending}
+                        disabled={busy}
                         aria-label="換一題"
                         title="換一題"
                         className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted disabled:opacity-50"
@@ -404,21 +426,23 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={handleApply}
                   className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
                 >
-                  ✓ 套用到編輯器
+                  <InlineIcon icon={Check} size={14} /> 套用到編輯器
                 </button>
                 <button
                   type="button"
                   onClick={() => handleGenerate(draft.questions.map((q) => q.title))}
-                  disabled={aiDraft.isPending}
+                  disabled={busy}
                   className="rounded-md border border-primary/50 px-4 py-2 text-sm font-medium text-primary hover:bg-primary/10 disabled:opacity-60"
                 >
                   {aiDraft.isPending ? '重新生成中…' : '換個角度重新生成整份'}
                 </button>
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={reset}
                   className="rounded-md border px-4 py-2 text-sm text-muted-foreground hover:bg-muted"
                 >

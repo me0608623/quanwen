@@ -1,5 +1,7 @@
 'use client';
 
+import { Banknote, Coins } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import Link from 'next/link';
 import { useEarningsSummary, usePointsSummary } from '@/hooks/use-wallet';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
@@ -80,7 +82,7 @@ export default function EarningsPage() {
       {pointsSummary && (
         <div className="rounded-xl border border-amber-200 bg-gradient-to-br from-amber-50 to-orange-50 p-5">
           <div className="flex items-center gap-2 mb-3">
-            <span className="text-lg">🪙</span>
+            <span className="text-lg"><InlineIcon icon={Coins} /></span>
             <span className="text-sm font-semibold text-amber-800">平台積分</span>
             <span className="ml-auto text-xs text-amber-600">1 積分 ≈ NT$0.5</span>
           </div>
@@ -102,7 +104,7 @@ export default function EarningsPage() {
       {/* 現金收益（保留顯示但標記即將上線） */}
       <div className="rounded-lg border border-blue-200 bg-blue-50 p-4">
         <div className="flex items-center gap-2 mb-2">
-          <span className="text-lg">💵</span>
+          <span className="text-lg"><InlineIcon icon={Banknote} /></span>
           <span className="text-sm font-semibold text-blue-800">現金收益</span>
           <span className="ml-auto rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-600">即將上線</span>
         </div>

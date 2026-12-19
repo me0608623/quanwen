@@ -1,5 +1,7 @@
 'use client';
 
+import { ArrowDown, ArrowUp, X } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { ImageUploader } from './image-uploader';
 import { resolveAssetUrl } from '@/lib/resolve-asset-url';
 
@@ -59,7 +61,7 @@ export function WelcomeImagesEditor({ value, onChange, max = 12, disabled = fals
                     aria-label="上移"
                     className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted disabled:opacity-30"
                   >
-                    ↑
+                    <InlineIcon icon={ArrowUp} size={14} />
                   </button>
                   <button
                     type="button"
@@ -68,7 +70,7 @@ export function WelcomeImagesEditor({ value, onChange, max = 12, disabled = fals
                     aria-label="下移"
                     className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted disabled:opacity-30"
                   >
-                    ↓
+                    <InlineIcon icon={ArrowDown} size={14} />
                   </button>
                   <button
                     type="button"
@@ -76,7 +78,7 @@ export function WelcomeImagesEditor({ value, onChange, max = 12, disabled = fals
                     aria-label="移除"
                     className="rounded px-1.5 py-0.5 text-xs text-destructive hover:bg-destructive/10"
                   >
-                    ✕
+                    <InlineIcon icon={X} size={15} />
                   </button>
                 </div>
               )}

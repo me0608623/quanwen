@@ -1,16 +1,30 @@
 'use client';
 
+import {
+  Check,
+  Coins,
+  Eye,
+  FileInput,
+  GitBranch,
+  Handshake,
+  Link2,
+  ListOrdered,
+  PencilLine,
+  TriangleAlert,
+} from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCreateSurvey, SurveyQuestion, AiDraftResult, SURVEY_CATEGORY_LABELS, DEADLINE_TIER_OPTIONS, type SurveyCategory, type AudienceCriteria, type DeadlineTier } from '@/hooks/use-surveys';
 import { usePricingAdvice } from '@/hooks/use-pricing';
 import { CompletionTimeField, validMinutes } from '@/components/survey-editor/completion-time-field';
 import { duplicateAt, reindexQuestions } from '@/lib/editor-order';
-import { Coins, FileInput, Handshake, Link2,  Eye, GitBranch, ListOrdered, PencilLine } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { QuestionFlow } from '@/components/survey-editor/question-flow';
 import { cn } from '@/lib/utils';
 import { QuestionEditor } from '@/components/survey-editor/question-editor';
+import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
+import { DEFAULT_SURVEY_MODEL, type SurveyModel } from '@/lib/survey-models';
 import { AiDraftPanel } from '@/components/survey-editor/ai-draft-panel';
 import { SURVEY_TEMPLATES, type SurveyTemplate } from '@/lib/survey-templates';
 import { PricingAdviceCard } from '@/components/survey-editor/pricing-advice-card';
@@ -51,6 +65,7 @@ export default function NewSurveyPage() {
 
   const [type, setType] = useState<'standard' | 'mutual'>('standard');
   const [category, setCategory] = useState<SurveyCategory | ''>('');
+  const [reviewModel, setReviewModel] = useState<SurveyModel>(DEFAULT_SURVEY_MODEL);
   const [aiReviewEnabled, setAiReviewEnabled] = useState(true);
   const [externalUrl, setExternalUrl] = useState('');
   // 標準問卷：是否為「外部問卷」（Google 表單等，填答者跳轉填寫，站內不出題）
@@ -176,6 +191,7 @@ export default function NewSurveyPage() {
         type,
         category: category || undefined,
         aiReviewEnabled: type === 'mutual' ? true : aiReviewEnabled,
+        aiReviewModel: type === 'standard' && aiReviewEnabled && !isExternal ? reviewModel : undefined,
         externalUrl:
           (type === 'mutual' || (type === 'standard' && isExternal)) && externalUrl.trim()
             ? externalUrl.trim()
@@ -242,7 +258,7 @@ export default function NewSurveyPage() {
               <Coins aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" />
               <span className="font-semibold text-sm">標準（付費取樣）</span>
               {type === 'standard' && !isExternal && (
-                <span className="ml-auto text-xs font-medium text-primary">✓</span>
+                <span className="ml-auto text-xs font-medium text-primary"><InlineIcon icon={Check} size={14} /></span>
               )}
             </div>
             <p className="text-xs text-slate-600">
@@ -263,7 +279,7 @@ export default function NewSurveyPage() {
               <Handshake aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" />
               <span className="font-semibold text-sm">互惠（兩人互填）</span>
               {type === 'mutual' && (
-                <span className="ml-auto text-xs font-medium text-primary">✓</span>
+                <span className="ml-auto text-xs font-medium text-primary"><InlineIcon icon={Check} size={14} /></span>
               )}
             </div>
             <p className="text-xs text-muted-foreground">
@@ -284,7 +300,7 @@ export default function NewSurveyPage() {
               <span className="text-lg"><Link2 aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /></span>
               <span className="font-semibold text-sm">外部問卷連結</span>
               {type === 'standard' && isExternal && (
-                <span className="ml-auto text-xs font-medium text-primary">✓</span>
+                <span className="ml-auto text-xs font-medium text-primary"><InlineIcon icon={Check} size={14} /></span>
               )}
             </div>
             <p className="text-xs text-muted-foreground">
@@ -296,8 +312,8 @@ export default function NewSurveyPage() {
 
       {!(type === 'standard' && isExternal) && (<>
       {/* AI Draft */}
-      <div className="flex gap-3">
-        <div className="flex-1">
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="min-w-0 flex-[1_1_16rem]">
           <AiDraftPanel onApply={applyAiDraft} />
         </div>
         <button
@@ -617,7 +633,7 @@ export default function NewSurveyPage() {
           </>
         )}
 
-        {type === 'standard' && (
+        {type === 'standard' && !isExternal && (
           <div className="rounded-md border border-border bg-muted/20 px-3 py-3">
             <label className="flex items-start gap-2.5 cursor-pointer">
               <input
@@ -629,17 +645,21 @@ export default function NewSurveyPage() {
               <div>
                 <p className="text-sm font-medium">導入 AI 品質審核</p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  開啟後，受試者填答會經過 AI 三層品質審核（行為訊號 + 邏輯檢核 + AI 語意分析），
-                  過濾灌水 / 機器人。建議在題目中段安插 1–2 題「注意力檢核題」加強防呆
-                  — 上架後可在問卷詳情頁用「AI 反機器人題建議」自動產生。
+                  發布後用選定的模型掃描問卷，填答品質難以判斷時再交由模型分析。
+                  儲存草稿後，可在編輯器取得反作弊題目與上架前預審建議。
                 </p>
                 {!aiReviewEnabled && (
                   <p className="mt-1.5 rounded bg-amber-50 px-2 py-1 text-xs text-amber-700">
-                    ⚠️ 關閉後將不執行 AI 品質掃描與填答品質審核，填答品質需自行把關。
+                    <InlineIcon icon={TriangleAlert} size={15} /> 關閉後將不執行 AI 品質掃描與填答品質審核，填答品質需自行把關。
                   </p>
                 )}
               </div>
             </label>
+            {aiReviewEnabled && (
+              <div className="mt-3 pl-6">
+                <SurveyModelSelect label="審核模型" value={reviewModel} onChange={setReviewModel} />
+              </div>
+            )}
           </div>
         )}
       </section>

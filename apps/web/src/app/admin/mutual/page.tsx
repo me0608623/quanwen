@@ -1,5 +1,7 @@
 'use client';
 
+import { Check } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import { useAdminMutualPairs, useForceCancelMutualPair, useAdminMatchMutualNow, type AdminMutualPair } from '@/hooks/use-admin';
 import { extractApiError } from '@/lib/extract-error';
@@ -158,7 +160,7 @@ function SideCard({ label, side }: {
       </div>
       <p className="mt-1 text-[11px]">
         {side.filledAt ? (
-          <span className="text-emerald-700">✓ 已填 {new Date(side.filledAt).toLocaleString('zh-TW')}</span>
+          <span className="text-emerald-700"><InlineIcon icon={Check} size={14} /> 已填 {new Date(side.filledAt).toLocaleString('zh-TW')}</span>
         ) : (
           <span className="text-muted-foreground">未填</span>
         )}

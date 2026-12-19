@@ -1,5 +1,7 @@
 'use client';
 
+import { Check, CircleCheck, CircleX } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import { useReconciliation } from '@/hooks/use-admin-audit';
 import { extractApiError } from '@/lib/extract-error';
@@ -82,7 +84,7 @@ export default function AdminReconciliationPage() {
                       <div className="flex items-start justify-between gap-4">
                         <div>
                           <p className={`font-medium ${item.pass ? 'text-green-800' : 'text-red-800'}`}>
-                            {item.pass ? '✓' : '✕'} {item.label}
+                            {item.pass ? <InlineIcon icon={CircleCheck} size={15} /> : <InlineIcon icon={CircleX} size={15} />} {item.label}
                           </p>
                           {item.note && <p className="mt-1 text-sm text-muted-foreground">{item.note}</p>}
                         </div>
@@ -103,7 +105,7 @@ export default function AdminReconciliationPage() {
             <h2 className="mb-4 text-base font-semibold">不平衡交易</h2>
             {report.unbalancedTransactions.length === 0 ? (
               <div className="rounded-lg border-2 border-dashed border-border p-10 text-center">
-                <p className="text-muted-foreground">無不平衡交易 ✓</p>
+                <p className="text-muted-foreground">無不平衡交易 <InlineIcon icon={Check} size={14} /></p>
               </div>
             ) : (
               <div className="overflow-x-auto">

@@ -3,6 +3,8 @@
 export const dynamic = 'force-static';
 export const dynamicParams = false;
 
+import { Check, CircleCheck, CircleX, Clock3, Handshake, Lightbulb, Link2, Star, TimerOff } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -107,7 +109,7 @@ export default function MutualFillPage() {
     return (
       <main className="mx-auto max-w-3xl px-4 py-10 space-y-4">
       {toastNode}
-        <h1 className="text-2xl font-bold">⌛ 配對超時</h1>
+        <h1 className="text-2xl font-bold"><InlineIcon icon={TimerOff} /> 配對超時</h1>
         <p className="text-sm text-muted-foreground">
           這次配對超過 72 小時未完成，已自動失效。你的問卷沒有送出去，可以回列表重新發佈一份。
         </p>
@@ -139,7 +141,7 @@ export default function MutualFillPage() {
     return (
       <main className="mx-auto max-w-3xl px-4 py-10 space-y-4">
       {toastNode}
-        <h1 className="text-2xl font-bold">🚫 配對已取消</h1>
+        <h1 className="text-2xl font-bold"><InlineIcon icon={CircleX} /> 配對已取消</h1>
         <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
           <p className="font-semibold mb-1">原因：填答品質未通過 AI 審核</p>
           <p className="text-red-700">
@@ -317,7 +319,7 @@ function WaitingView({ pairId, createdAt }: { pairId: string; createdAt: string 
     return (
       <main className="mx-auto max-w-3xl px-4 py-10 space-y-4 text-center">
         <div className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-3xl">
-          🎉
+          <InlineIcon icon={Handshake} size={28} />
         </div>
         <h1 className="text-2xl font-bold text-emerald-700">配對成功！</h1>
         <p className="text-sm text-muted-foreground">
@@ -333,7 +335,7 @@ function WaitingView({ pairId, createdAt }: { pairId: string; createdAt: string 
         <Link href="/mutual" className="text-sm text-muted-foreground hover:underline">
           ← 回互惠列表
         </Link>
-        <h1 className="mt-2 text-2xl font-bold">⏳ 配對中</h1>
+        <h1 className="mt-2 text-2xl font-bold"><InlineIcon icon={Clock3} /> 配對中</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           系統正在幫你找另一個發了互惠問卷的人，每 30 秒掃描一次。
         </p>
@@ -490,7 +492,7 @@ function UnlockedView({ unlocked }: { unlocked: MutualUnlocked | null }) {
   if (!unlocked) {
     return (
       <main className="mx-auto max-w-3xl px-4 py-10 space-y-4">
-        <h1 className="text-2xl font-bold">✅ 已解鎖</h1>
+        <h1 className="text-2xl font-bold"><InlineIcon icon={CircleCheck} /> 已解鎖</h1>
         <p className="text-sm text-muted-foreground">資料載入中…</p>
         <Link href="/mutual" className="inline-block text-sm font-medium text-primary hover:underline">
           ← 回互惠列表
@@ -507,7 +509,7 @@ function UnlockedView({ unlocked }: { unlocked: MutualUnlocked | null }) {
         </Link>
         <div className="mt-2 flex items-center gap-2">
           <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
-            ✅ 已解鎖
+            <InlineIcon icon={CircleCheck} /> 已解鎖
           </span>
         </div>
         <h1 className="mt-2 text-2xl font-bold">{unlocked.mySurveyTitle}</h1>
@@ -531,7 +533,7 @@ function UnlockedView({ unlocked }: { unlocked: MutualUnlocked | null }) {
       </div>
 
       <div className="rounded-lg bg-muted/30 px-4 py-3 text-xs text-muted-foreground">
-        💡 你的填答（你寫在對方問卷上的）也已送出，對方可以看見。
+        <InlineIcon icon={Lightbulb} /> 你的填答（你寫在對方問卷上的）也已送出，對方可以看見。
       </div>
     </main>
   );
@@ -641,7 +643,7 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
         <Link href="/mutual" className="text-sm text-muted-foreground hover:underline">← 回互惠列表</Link>
         <h1 className="mt-2 text-2xl font-bold">{survey?.title}</h1>
         <span className="mt-1 inline-block rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-700">
-          🔗 外部連結互惠
+          <InlineIcon icon={Link2} /> 外部連結互惠
         </span>
       </div>
 
@@ -670,7 +672,7 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
             <p className="text-sm font-semibold">② 上傳你的完成截圖</p>
             {myProof ? (
               <div className="rounded-md border border-emerald-200 bg-emerald-50 p-2">
-                <p className="text-xs text-emerald-700">✓ 你已上傳截圖</p>
+                <p className="text-xs text-emerald-700"><InlineIcon icon={Check} size={14} /> 你已上傳截圖</p>
                 <a href={myProof} target="_blank" rel="noreferrer" className="text-xs text-primary underline break-all">{myProof}</a>
               </div>
             ) : (
@@ -692,7 +694,7 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
               </div>
             )}
             <p className="text-xs text-muted-foreground">
-              對方：{otherProof ? '✓ 已上傳' : '尚未上傳'}
+              對方：{otherProof ? '已上傳' : '尚未上傳'}
             </p>
           </section>
 
@@ -702,19 +704,21 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
             {!isDone ? (
               <p className="text-xs text-muted-foreground">雙方都上傳截圖後才能互評。</p>
             ) : myRating != null ? (
-              <p className="text-sm text-emerald-700">✓ 你已給對方 {myRating} 星</p>
+              <p className="text-sm text-emerald-700"><InlineIcon icon={Check} size={14} /> 你已給對方 {myRating} 星</p>
             ) : (
               <div className="space-y-2">
                 <div className="flex gap-1.5">
                   {[1, 2, 3, 4, 5].map((n) => (
                     <button
                       key={n}
+                      aria-label={`${n} 星`}
+                      aria-pressed={rating === n}
                       onClick={() => setRating(n)}
                       className={`flex h-10 w-10 items-center justify-center rounded-full border-2 text-sm font-bold ${
                         rating >= n ? 'border-amber-400 bg-amber-400 text-white' : 'border-border text-muted-foreground'
                       }`}
                     >
-                      ★
+                      <InlineIcon icon={Star} size={18} />
                     </button>
                   ))}
                 </div>

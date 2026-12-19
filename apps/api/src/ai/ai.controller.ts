@@ -12,7 +12,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { DEFAULT_INSIGHT_MODEL, reportSlot } from './insight-models';
+import { DEFAULT_SURVEY_MODEL, reportSlot } from './survey-models';
 import { z } from 'zod';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
@@ -88,11 +88,12 @@ export class AiController {
     @Body(new ZodValidationPipe(AiDraftSchema)) dto: AiDraftDto,
   ) {
     const userId = req.user.id;
-    const dedupeKey = this.dedupe.makeKey(userId, dto);
+    const draft = { ...dto, model: dto.model ?? DEFAULT_SURVEY_MODEL };
+    const dedupeKey = this.dedupe.makeKey(userId, draft);
     const cached = this.dedupe.get<unknown>(dedupeKey);
     if (cached !== undefined) return cached;
 
-    const result = await this.surveysService.generateAiDraft(dto);
+    const result = await this.surveysService.generateAiDraft(draft);
     await Promise.all([
       this.aiUsageService.incrementUsage(userId, 'generate_questions'),
       this.aiUsageService.incrementTokenUsage(userId, AiUsageService.estimateTokens(JSON.stringify(dto))),
@@ -109,7 +110,7 @@ export class AiController {
     @Body(new ZodValidationPipe(AiAnalyzeResponsesSchema)) dto: AiAnalyzeResponsesDto,
   ) {
     const userId = req.user.id;
-    const model = dto.model ?? DEFAULT_INSIGHT_MODEL;
+    const model = dto.model ?? DEFAULT_SURVEY_MODEL;
     const dedupeKey = this.dedupe.makeKey(userId, { ...dto, model });
     const cached = this.dedupe.get<unknown>(dedupeKey);
     if (cached !== undefined) return cached;

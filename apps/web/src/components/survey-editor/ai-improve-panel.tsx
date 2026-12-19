@@ -1,5 +1,7 @@
 'use client';
 
+import { ClipboardCheck } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import { useAiUsage, useSurveyAiImprove } from '@/hooks/use-surveys';
 
@@ -15,9 +17,7 @@ export function AiImprovePanel({ surveyId }: { surveyId: string }) {
       <div className="relative flex items-center justify-between gap-3 mb-3">
         <div className="flex items-center gap-2">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-[#126b8a] to-[#8B5CF6] text-white">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="m12 3-1.9 5.7a2 2 0 0 1-1.4 1.4L3 12l5.7 1.9a2 2 0 0 1 1.4 1.4L12 21l1.9-5.7a2 2 0 0 1 1.4-1.4L21 12l-5.7-1.9a2 2 0 0 1-1.4-1.4z" />
-            </svg>
+            <InlineIcon icon={ClipboardCheck} size={18} />
           </div>
           <div>
             <h2 className="text-base font-bold text-slate-900">AI 優化建議</h2>

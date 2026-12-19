@@ -3,6 +3,7 @@ import { eq, inArray } from 'drizzle-orm';
 import { DB } from '../db';
 import type { AppDb } from '../db';
 import { surveys, surveyQuestions, questionOptions } from '../db/schema';
+import { reviewModel } from '../ai/survey-models';
 import { ZaiClient } from './zai.client';
 import { NotificationsService } from '../notifications/notifications.service';
 
@@ -47,7 +48,7 @@ export class AiAuditService {
    * 純 LLM 評分（不寫 DB、不發通知），供 admin 諮詢用。
    * 不限定 survey status，任何狀態都能審。
    */
-  async evaluateSurvey(surveyId: string): Promise<AuditResult> {
+  async evaluateSurvey(surveyId: string, advisory = false): Promise<AuditResult> {
     const surveyRows = await this.db
       .select()
       .from(surveys)
@@ -84,7 +85,11 @@ export class AiAuditService {
       return await this.zai.jsonChat<AuditResult>(
         AUDIT_SYSTEM_PROMPT,
         surveyText,
-        { temperature: 0.1, model: this.zai.auditModel }, // 問卷 AI 審核：維持高品質模型
+        {
+          temperature: 0.1,
+          model: advisory && survey.status === 'published'
+            ? reviewModel(survey, this.zai.auditModel) : this.zai.auditModel,
+        },
       );
     } catch (err) {
       this.logger.error(`問卷 ${surveyId} AI 評分失敗`, err);
@@ -111,7 +116,7 @@ export class AiAuditService {
 
     let result: AuditResult;
     try {
-      result = await this.evaluateSurvey(surveyId);
+      result = await this.evaluateSurvey(surveyId, survey.status === 'published');
     } catch (err) {
       // Provider failures are not a quality decision. Keep the current review state.
       this.logger.warn(`問卷 ${surveyId} AI 品質掃描未完成，保留原狀態`);

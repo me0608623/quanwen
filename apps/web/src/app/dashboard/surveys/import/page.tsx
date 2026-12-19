@@ -1,5 +1,20 @@
 'use client';
 
+import {
+  CircleCheck,
+  ClipboardList,
+  ClipboardPaste,
+  Download,
+  FileJson,
+  FileSpreadsheet,
+  FileText,
+  FileType,
+  FolderOpen,
+  Sheet,
+  TriangleAlert,
+  type LucideIcon,
+} from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useCallback, useRef, useState } from 'react';
 import { useTabsKeyboard } from '@/hooks/use-tabs-keyboard';
 import { useRouter } from 'next/navigation';
@@ -23,14 +38,14 @@ import {
 
 type ImportTab = 'excel' | 'csv' | 'json' | 'google-forms' | 'google-sheets' | 'pdf' | 'surveycake';
 
-const TABS: { key: ImportTab; label: string; icon: string }[] = [
-  { key: 'excel', label: 'Excel (.xlsx)', icon: '📊' },
-  { key: 'csv', label: 'CSV', icon: '📃' },
-  { key: 'json', label: 'JSON', icon: '{ }' },
-  { key: 'google-forms', label: 'Google Forms', icon: '📋' },
-  { key: 'google-sheets', label: 'Google Sheets', icon: '📈' },
-  { key: 'pdf', label: 'PDF', icon: '📄' },
-  { key: 'surveycake', label: 'SurveyCake', icon: '🎂' },
+const TABS: { key: ImportTab; label: string; icon: LucideIcon }[] = [
+  { key: 'excel', label: 'Excel (.xlsx)', icon: FileSpreadsheet },
+  { key: 'csv', label: 'CSV', icon: FileText },
+  { key: 'json', label: 'JSON', icon: FileJson },
+  { key: 'google-forms', label: 'Google Forms', icon: ClipboardList },
+  { key: 'google-sheets', label: 'Google Sheets', icon: Sheet },
+  { key: 'pdf', label: 'PDF', icon: FileType },
+  { key: 'surveycake', label: 'SurveyCake', icon: ClipboardPaste },
 ];
 
 const IMPORT_TAB_KEYS = TABS.map((t) => t.key) as readonly ImportTab[];
@@ -78,7 +93,7 @@ export default function SurveyImportPage() {
                 : 'text-muted-foreground hover:bg-muted'
             }`}
           >
-            <span className="mr-1.5">{tab.icon}</span>
+            <InlineIcon icon={tab.icon} className="mr-1.5" />
             {tab.label}
           </button>
         ))}
@@ -180,7 +195,7 @@ function ImportAppealSection({ highlight }: { highlight: boolean }) {
   if (done) {
     return (
       <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-        <p className="font-semibold">✅ 申訴已送出</p>
+        <p className="font-semibold"><InlineIcon icon={CircleCheck} /> 申訴已送出</p>
         <p className="mt-1">管理員會盡快協助匯入，完成後你會收到通知，並可在「我的問卷」看到草稿。</p>
       </div>
     );
@@ -348,7 +363,7 @@ function CsvImportPanel({
           </div>
         ) : (
           <div>
-            <p className="text-lg">📃</p>
+            <p className="text-lg"><InlineIcon icon={FileText} size={22} /></p>
             <p className="mt-2 text-sm text-muted-foreground">
               拖曳 CSV 檔案到這裡，或點擊選擇檔案
             </p>
@@ -436,7 +451,7 @@ function ExcelImportPanel({
         disabled={downloadTemplate.isPending}
         className="inline-flex items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 text-sm hover:bg-accent"
       >
-        📥 下載 Excel 範本
+        <InlineIcon icon={Download} /> 下載 Excel 範本
       </button>
 
       {/* Drop zone */}
@@ -465,7 +480,7 @@ function ExcelImportPanel({
           </div>
         ) : (
           <div>
-            <p className="text-lg">📄</p>
+            <p className="text-lg"><InlineIcon icon={FileType} size={22} /></p>
             <p className="mt-2 text-sm text-muted-foreground">
               拖曳 Excel 檔案到這裡，或點擊選擇檔案
             </p>
@@ -552,7 +567,7 @@ function JsonImportPanel({
           onClick={() => inputRef.current?.click()}
           className="inline-flex items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 text-sm hover:bg-accent"
         >
-          📁 選擇 JSON 檔案
+          <InlineIcon icon={FolderOpen} /> 選擇 JSON 檔案
         </button>
         {file && <span className="text-sm text-muted-foreground">{file.name}</span>}
       </div>
@@ -810,7 +825,7 @@ function ImportResultCard({
   return (
     <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-4 space-y-3">
       <div className="flex items-center gap-2">
-        <span className="text-lg">✅</span>
+        <span className="text-lg"><InlineIcon icon={CircleCheck} /></span>
         <p className="font-semibold text-green-900">匯入成功</p>
       </div>
 
@@ -820,7 +835,7 @@ function ImportResultCard({
         </p>
         {result.warnings.length > 0 && (
           <div className="mt-2 rounded-md bg-yellow-50 border border-yellow-200 px-3 py-2">
-            <p className="font-medium text-yellow-800">⚠️ 匯入警告</p>
+            <p className="font-medium text-yellow-800"><InlineIcon icon={TriangleAlert} size={15} /> 匯入警告</p>
             <ul className="mt-1 list-inside list-disc space-y-0.5 text-xs text-yellow-700">
               {result.warnings.map((w, i) => (
                 <li key={i}>{w}</li>
@@ -950,7 +965,7 @@ function PdfImportPanel({
           </div>
         ) : (
           <div>
-            <p className="text-lg">📄</p>
+            <p className="text-lg"><InlineIcon icon={FileType} size={22} /></p>
             <p className="mt-2 text-sm text-muted-foreground">
               拖曳 PDF 檔案到這裡，或點擊選擇檔案
             </p>

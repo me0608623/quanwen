@@ -1,7 +1,7 @@
 import { Injectable, Logger, InternalServerErrorException } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { zaiTelemetry } from './telemetry';
-import { DEFAULT_INSIGHT_MODEL, INSIGHT_MODELS } from '../ai/insight-models';
+import { DEFAULT_SURVEY_MODEL, SURVEY_MODELS } from '../ai/survey-models';
 import { RedisCache } from './redis-cache';
 
 interface ZaiMessage {
@@ -229,7 +229,7 @@ export class ZaiClient {
   ): Promise<string> {
     // 預設用便宜的 routineModel；關鍵審核呼叫端傳 model: this.zai.auditModel 維持高品質
     const reqModel = process.env.QUANWEN_PREVIEW === '1'
-      ? INSIGHT_MODELS.find(model => model === options.model) ?? DEFAULT_INSIGHT_MODEL
+      ? SURVEY_MODELS.find(model => model === options.model) ?? DEFAULT_SURVEY_MODEL
       : options.model ?? this.routineModel;
     const telemetryOptions = { promptKey: options.promptKey, promptVersion: options.promptVersion, model: reqModel };
     if (!this.apiKey) {
@@ -460,6 +460,7 @@ export class ZaiClient {
     options: {
       temperature?: number;
       maxTokens?: number;
+      cache?: boolean;
       model?: string;        // per-call 覆寫模型（例行調用傳便宜模型）
       promptKey?: string;
       promptVersion?: string;

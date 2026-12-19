@@ -3,35 +3,40 @@
 export const dynamic = 'force-static';
 export const dynamicParams = false;
 
-import { useEffect, useState, useMemo } from 'react';
-import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   BarChart3,
-  CheckCircle2,
-  Download,
-  FileSpreadsheet,
-  Presentation,
-  ShieldCheck,
   ChartNoAxesCombined,
+  CheckCircle2,
   CircleAlert,
   ClipboardCheck,
+  Download,
+  FileSpreadsheet,
   Funnel,
   Link2,
   LockKeyhole,
   MessageSquareText,
+  PencilLine,
+  Presentation,
   Search,
+  ShieldCheck,
   Target,
   TriangleAlert,
   Users,
   X,
+  Zap,
   type LucideIcon,
 } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
+import { useEffect, useState, useMemo } from 'react';
+import Link from 'next/link';
+import { useParams, useRouter } from 'next/navigation';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { DEFAULT_SURVEY_MODEL, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
+import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
 import { api } from '@/lib/api';
 import { getToken } from '@/lib/token';
-import { useSurvey, useSurveyTrend, useSavedAiInsights, useGenerateAiInsights, useQuestionSentiment, useRespondents, useAiUsage, useSurveyLottery, useDrawSurveyLottery, useFulfillSurveyLottery, useFulfillSurveyLotteryWinner, usePauseSurvey, useCloseSurvey, usePublishSurvey, INSIGHT_MODELS, type InsightModel, type ReportType, type SurveyAiInsights } from '@/hooks/use-surveys';
+import { useSurvey, useSurveyTrend, useSavedAiInsights, useGenerateAiInsights, useQuestionSentiment, useRespondents, useAiUsage, useSurveyLottery, useDrawSurveyLottery, useFulfillSurveyLottery, useFulfillSurveyLotteryWinner, usePauseSurvey, useCloseSurvey, usePublishSurvey, type ReportType, type SurveyAiInsights } from '@/hooks/use-surveys';
 import { useSaveScaleSettings, useScaleReliability } from '@/hooks/use-analytics';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import type { BatchAnalysisResult } from '@/hooks/use-analytics';
@@ -454,7 +459,7 @@ export default function SurveyStatsPage() {
                 className="rounded-md border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20"
                 title="可修改標題、說明、圖片、樣式、感謝頁與受眾條件；題目與獎勵已鎖定"
               >
-                ✏️ 編輯問卷資訊
+                <InlineIcon icon={PencilLine} /> 編輯問卷資訊
               </Link>
               {survey?.status === 'paused' && (
                 <button
@@ -463,7 +468,7 @@ export default function SurveyStatsPage() {
                   disabled={republishSurvey.isPending}
                   className="rounded-md border border-green-300/60 bg-green-400/20 px-3 py-1.5 text-xs font-medium text-green-100 hover:bg-green-400/30 disabled:opacity-60"
                 >
-                  {republishSurvey.isPending ? '上架中…' : '▶ 重新上架'}
+                  {republishSurvey.isPending ? '上架中…' : '重新上架'}
                 </button>
               )}
               {survey?.status === 'published' && (
@@ -619,7 +624,7 @@ export default function SurveyStatsPage() {
             onClick={() => setBatchOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#126b8a]/40 bg-[#126b8a]/5 px-4 py-2 text-xs font-semibold text-[#126b8a] hover:bg-[#126b8a]/10"
           >
-            ⚡ 批次統計分析
+            <InlineIcon icon={Zap} /> 批次統計分析
           </button>
         </div>
         {batchResults && (
@@ -1105,7 +1110,7 @@ function ScaleReliabilityPanel({ surveyId }: { surveyId: string }) {
                         onClick={() => toggleItem(id)}
                         className="shrink-0 rounded p-0.5 text-slate-400 hover:text-red-500"
                       >
-                        ✕
+                        <InlineIcon icon={X} size={15} />
                       </button>
                     </div>
                     <label className="mt-1.5 flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-500">
@@ -1379,7 +1384,7 @@ function AiInsightsPanel({
   surveyTitle: string;
   totalResponses: number;
 }) {
-  const [model, setModel] = useState<InsightModel>('glm-4.7-flash');
+  const [model, setModel] = useState<SurveyModel>(DEFAULT_SURVEY_MODEL);
   const [reportType, setReportType] = useState<ReportType>('simple');
   const [presentationOpen, setPresentationOpen] = useState(false);
   // 已保存報告(DB 持久化,免費讀取);生成/重新生成才耗額度
@@ -1405,7 +1410,7 @@ function AiInsightsPanel({
   const error = generate.error;
   const busy = generate.isPending || savedLoading;
   const isLoading = generate.isPending;
-  const reportSource = data?.model ? `由 ${INSIGHT_MODELS[data.model]} 生成` : '舊版報告未記錄模型';
+  const reportSource = data?.model ? `由 ${SURVEY_MODELS[data.model]} 生成` : '舊版報告未記錄模型';
 
   return (
     <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
@@ -1430,22 +1435,12 @@ function AiInsightsPanel({
       </div>
 
       <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
-          分析模型
-          <select
-            className="min-h-10 rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-900"
-            value={model}
-            disabled={isLoading}
-            onChange={event => {
-              generate.reset();
-              setModel(event.target.value as InsightModel);
-            }}
-          >
-            {Object.entries(INSIGHT_MODELS).map(([key, name]) => (
-              <option key={key} value={key}>{name}</option>
-            ))}
-          </select>
-        </label>
+        <SurveyModelSelect
+          label="分析模型"
+          value={model}
+          disabled={isLoading}
+          onChange={next => { generate.reset(); setModel(next); }}
+        />
         <p className="text-xs text-slate-600">兩款模型皆免費，成功生成共用每日額度。</p>
       </div>
 
@@ -1486,7 +1481,7 @@ function AiInsightsPanel({
       {temporary && (
         <p role="status" className="mb-3 rounded-md bg-amber-50 p-3 text-sm text-amber-900">
           {unavailable
-            ? `${INSIGHT_MODELS[model]} 暫時無法完成分析，未扣額度。${keepPrevious ? '下方保留上次的報告。' : ''}可稍後重試或選擇另一款模型。`
+            ? `${SURVEY_MODELS[model]} 暫時無法完成分析，未扣額度。${keepPrevious ? '下方保留上次的報告。' : ''}可稍後重試或選擇另一款模型。`
             : '這次的報告未能儲存，請先匯出再離開或切換模型。'}
         </p>
       )}
@@ -1506,7 +1501,7 @@ function AiInsightsPanel({
             <div key={i} className="h-3 animate-pulse rounded bg-slate-200" style={{ width: `${100 - i * 8}%` }} />
           ))}
           <p className="text-xs text-slate-500 mt-2">
-            {INSIGHT_MODELS[model]} 正在分析，請稍候…
+            {SURVEY_MODELS[model]} 正在分析，請稍候…
           </p>
         </div>
       )}
@@ -1835,7 +1830,7 @@ function BatchResultsSummary({ results }: { results: BatchAnalysisResult }) {
   return (
     <section className="rounded-xl border border-[#126b8a]/30 bg-[#126b8a]/[0.03] p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-bold text-slate-900">⚡ 批次 AI 統計分析結果</h2>
+        <h2 className="text-sm font-bold text-slate-900"><InlineIcon icon={Zap} /> 批次 AI 統計分析結果</h2>
         <div className="flex gap-3 text-xs text-slate-500">
           <span>AI 額度：{results.aiUsed} 次</span>
           {results.pointsUsed > 0 && <span>積分：{results.pointsUsed}</span>}

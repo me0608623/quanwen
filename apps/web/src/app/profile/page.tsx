@@ -1,5 +1,7 @@
 'use client';
 
+import { ChartColumn, TriangleAlert } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -146,7 +148,7 @@ export default function ProfilePage() {
               </div>
             )}
             <p className={`text-sm truncate ${hasPlaceholder ? 'text-amber-600' : 'text-muted-foreground'}`}>
-              {hasPlaceholder ? '⚠ 尚未設定電子郵件' : me?.email}
+              {hasPlaceholder ? <> <InlineIcon icon={TriangleAlert} size={14} /> 尚未設定電子郵件</> : me?.email}
             </p>
             {hasPlaceholder && (
               <Link href="/settings/security" className="text-xs text-amber-600 underline">
@@ -385,7 +387,7 @@ function MyQualitySection({
       {toastNode}
       <div className="flex items-start justify-between gap-3 mb-3">
         <div>
-          <h2 className="text-sm font-bold text-slate-900">📊 我的填答品質</h2>
+          <h2 className="text-sm font-bold text-slate-900"><InlineIcon icon={ChartColumn} /> 我的填答品質</h2>
           <p className="text-[11px] text-slate-500">AI 品質審核管線給的分數，影響獎勵發放與後續媒合</p>
         </div>
         <div className="text-right">
@@ -426,8 +428,8 @@ function MyQualitySection({
                 已提交申訴：{appeals.find((a) => a.responseId === flagged.responseId)?.status === 'pending'
                   ? '等待管理員處理'
                   : appeals.find((a) => a.responseId === flagged.responseId)?.status === 'approved'
-                    ? '✓ 已通過'
-                    : '✗ 已駁回'}
+                    ? '已通過'
+                    : '已駁回'}
               </p>
             ) : (
               <button
@@ -459,7 +461,7 @@ function MyQualitySection({
                     a.status === 'dismissed' ? 'bg-red-100 text-red-700' :
                     'bg-amber-100 text-amber-700'
                   }`}>
-                    {a.status === 'approved' ? '✓ 通過' : a.status === 'dismissed' ? '✗ 駁回' : '… 待處理'}
+                    {a.status === 'approved' ? '通過' : a.status === 'dismissed' ? '駁回' : '… 待處理'}
                   </span>
                   <span className="text-slate-500">{new Date(a.createdAt).toLocaleDateString('zh-TW')}</span>
                 </div>

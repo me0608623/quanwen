@@ -10,6 +10,7 @@ import {
   responseAnswers,
   respondentProfiles,
 } from '../db/schema';
+import { reviewModel } from '../ai/survey-models';
 import { ZaiClient } from '../ai-audit/zai.client';
 import { parseHolisticJudge } from '../ai-audit/schemas';
 import { HOLISTIC_JUDGE, resolvePrompt } from '../ai-audit/prompts';
@@ -208,9 +209,10 @@ export class QualityAuditService {
     let llmEvidence: string[] = [];
     let llmRecommendation: 'approve' | 'manual_review' | 'reject' | null = null;
 
-    if (behaviorScore >= 40 && behaviorScore < 75) {
+    if (behaviorScore >= 40 && behaviorScore < 75 && (survey.aiReviewEnabled !== false || survey.type === 'mutual' || options.force)) {
       try {
         const llm = await this.callHolisticJudge({
+          model: options.force ? this.zai.auditModel : reviewModel(survey, this.zai.auditModel),
           survey,
           questions,
           totalQuestions: data.questions.length,
@@ -481,6 +483,7 @@ export class QualityAuditService {
   // ─── Layer 3 LLM：Holistic Judge ────────────────────────────────────────
 
   private async callHolisticJudge(input: {
+    model: string;
     survey: { title: string; description: string | null; estimatedMinutes: number | null };
     totalQuestions: number;
     options: Array<{ id: string; questionId: string; label: string }>;
@@ -552,7 +555,7 @@ export class QualityAuditService {
       userPrompt,
       {
         temperature: 0.3,
-        model: this.zai.auditModel, // 灰區品質裁決：維持高品質模型
+        model: input.model,
         promptKey: prompt.key,
         promptVersion: prompt.version,
       },

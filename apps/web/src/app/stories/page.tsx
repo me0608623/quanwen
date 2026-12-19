@@ -1,3 +1,4 @@
+import { Star } from 'lucide-react';
 import Link from "next/link";
 import { MarketingFooter } from "@/components/marketing/marketing-footer";
 import { MarketingNav } from "@/components/marketing/marketing-nav";
@@ -38,7 +39,9 @@ export default function StoriesPage() {
         <div className="mx-auto grid max-w-6xl gap-4 px-4 sm:px-6 lg:grid-cols-3 lg:px-8">
           {stories.map((story) => (
             <article key={story.author} className="rounded-xl bg-[var(--q-surface-card)] p-6">
-              <p className="text-[var(--q-accent-amber)]">★★★★★</p>
+              <div role="img" aria-label="五星評價" className="flex gap-0.5 text-[var(--q-accent-amber)]">
+                {[1, 2, 3, 4, 5].map(n => <Star aria-hidden="true" key={n} size={16} fill="currentColor" />)}
+              </div>
               <p className="mt-4 text-sm leading-relaxed text-[var(--q-body-strong)]">「{story.quote}」</p>
               <p className="mt-4 text-xs text-[var(--q-muted)]">— {story.author}</p>
             </article>

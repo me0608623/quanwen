@@ -1,16 +1,18 @@
 'use client';
 
+import { CircleCheck, CircleX, ClipboardList, Gift, Handshake, Megaphone, type LucideIcon } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useNotifications, useMarkRead, useMarkAllRead, AppNotification } from '@/hooks/use-notifications';
 import { relativeTime } from '@/lib/relative-time';
 
-const TYPE_ICONS: Record<AppNotification['type'], string> = {
-  survey_approved: '✅',
-  survey_rejected: '❌',
-  new_response: '📝',
-  reward_issued: '🎁',
-  system: '📢',
+const TYPE_ICONS: Record<AppNotification['type'], LucideIcon> = {
+  survey_approved: CircleCheck,
+  survey_rejected: CircleX,
+  new_response: ClipboardList,
+  reward_issued: Gift,
+  system: Megaphone,
 };
 
 export default function NotificationsPage() {
@@ -121,7 +123,7 @@ export default function NotificationsPage() {
           >
             <div className="flex items-start gap-3">
               <span className="text-xl shrink-0 mt-0.5">
-                {(n.metadata as Record<string, unknown> | undefined)?.pairId ? '🤝' : TYPE_ICONS[n.type]}
+                <InlineIcon size={20} icon={(n.metadata as Record<string, unknown> | undefined)?.pairId ? Handshake : TYPE_ICONS[n.type] ?? Megaphone} />
               </span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-2">

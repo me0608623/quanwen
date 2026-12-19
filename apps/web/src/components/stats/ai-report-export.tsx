@@ -1,5 +1,7 @@
 'use client';
 
+import { FileDown } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { jsPDF } from 'jspdf';
 import type { SurveyAiInsights } from '@/hooks/use-surveys';
 
@@ -121,9 +123,7 @@ export function AiReportExport({ insights, surveyTitle }: AiReportExportProps) {
       onClick={handleExport}
       className="inline-flex items-center gap-1.5 rounded-md bg-[#126b8a] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0e5a73] transition-colors"
     >
-      <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
-        <path fillRule="evenodd" d="M6 2a2 2 0 00-2 2v12a2 2 0 002 2h8a2 2 0 002-2V7.414A2 2 0 0015.414 6L12 2.586A2 2 0 0010.586 2H6zm5 6a1 1 0 10-2 0v3.586l-1.293-1.293a1 1 0 10-1.414 1.414l3 3a1 1 0 001.414 0l3-3a1 1 0 00-1.414-1.414L11 11.586V8z" clipRule="evenodd" />
-      </svg>
+      <InlineIcon icon={FileDown} />
       匯出 PDF
     </button>
   );

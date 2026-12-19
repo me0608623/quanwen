@@ -1,5 +1,7 @@
 'use client';
 
+import { ChartScatter } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import { useCorrelation } from '@/hooks/use-analytics';
 import { PanelSkeletonContent } from '@/components/stats/panel-skeleton';
@@ -46,7 +48,7 @@ export function CorrelationSection({
   return (
     <section className="rounded-lg border border-border p-5">
       <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-4">
-        📈 相關性分析（Pearson）
+        <InlineIcon icon={ChartScatter} /> 相關性分析（Pearson）
       </h2>
 
       <div className="flex flex-wrap items-end gap-3 mb-4">

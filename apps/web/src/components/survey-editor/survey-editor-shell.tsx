@@ -1,7 +1,7 @@
 'use client';
 
-import { TriangleAlert } from 'lucide-react';
-
+import { ArrowLeft, ListOrdered, TriangleAlert } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
@@ -140,10 +140,7 @@ export function SurveyEditorShell({
           className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
           aria-label="返回儀表板"
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M19 12H5" />
-            <path d="m12 19-7-7 7-7" />
-          </svg>
+          <InlineIcon icon={ArrowLeft} size={18} />
         </button>
 
         {/* Editable survey title */}
@@ -196,7 +193,7 @@ export function SurveyEditorShell({
             aria-expanded={mobileSidebarOpen}
             aria-label="開啟題目與設定面板"
           >
-            ☰ 題目
+            <InlineIcon icon={ListOrdered} /> 題目
           </button>
 
           {/* Preview toggle */}
@@ -257,7 +254,7 @@ export function SurveyEditorShell({
               aria-label="重新上架問卷"
               className="rounded-md border border-green-500 bg-green-50 px-3 py-1.5 text-xs font-medium text-green-700 hover:bg-green-100 disabled:opacity-60"
             >
-              {republishPending ? '上架中…' : '▶ 重新上架'}
+              {republishPending ? '上架中…' : '重新上架'}
             </button>
           )}
 

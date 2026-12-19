@@ -5,6 +5,8 @@
 //   teal  = 品牌/AI/連結/前進(肯定)動作/啟用狀態
 //   red   = 危險(拒絕/停權/標記無效)
 //   green/amber/red 徽章 = 資料語意分類（狀態/風險），非裝飾
+import { FileSearch } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 
 export const ADMIN_ACCENT = '#126b8a';
@@ -78,18 +80,10 @@ export function GhostButton(props: React.ButtonHTMLAttributes<HTMLButtonElement>
 }
 
 // ── AI 面板（取代三頁重複的紫色漸層）──────────────────────────────────────
-export function SparkleIcon({ size = 14 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="m12 3-1.9 5.7a2 2 0 0 1-1.4 1.4L3 12l5.7 1.9a2 2 0 0 1 1.4 1.4L12 21l1.9-5.7a2 2 0 0 1 1.4-1.4L21 12l-5.7-1.9a2 2 0 0 1-1.4-1.4z" />
-    </svg>
-  );
-}
-
 export function AiToggleButton({ open, onClick, label }: { open: boolean; onClick: () => void; label: string }) {
   return (
     <GhostButton onClick={onClick} className="border-[#126b8a]/30 bg-[#126b8a]/5">
-      <SparkleIcon size={13} />
+      <InlineIcon icon={FileSearch} size={14} />
       {open ? '收起' : label}
     </GhostButton>
   );
@@ -102,7 +96,7 @@ export function AiPanel({ children }: { children: React.ReactNode }) {
 export function AiPanelLabel({ children }: { children: React.ReactNode }) {
   return (
     <p className="inline-flex items-center gap-1 text-xs font-semibold text-[#126b8a]">
-      <SparkleIcon size={13} />
+      <InlineIcon icon={FileSearch} size={14} />
       {children}
     </p>
   );

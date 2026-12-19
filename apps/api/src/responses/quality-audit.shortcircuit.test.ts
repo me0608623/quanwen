@@ -159,11 +159,33 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     }
   });
 
+  it('honors the saved model only when ordinary response scoring needs AI', async () => {
+    const zai = new ZaiClient();
+    const chat = vi.spyOn(zai, 'jsonChat').mockResolvedValue({ sincerity_score: 80 });
+    const audit = new QualityAuditService(db as never, zai, antiCheat, new CryptoService());
+    vi.spyOn(audit as unknown as { weightedBehavior(): number }, 'weightedBehavior').mockReturnValue(60);
+    const change = (aiReviewEnabled: boolean, aiReviewModel: 'glm-4.5-flash' | null) =>
+      db.update(schema.surveys).set({ aiReviewEnabled, aiReviewModel }).where(eq(schema.surveys.id, SURVEY_ID));
+    try {
+      await change(true, 'glm-4.5-flash');
+      await audit.audit(RESPONSE_ID, { fillDurationSeconds: 60 });
+      expect(chat.mock.calls[0][2]?.model).toBe('glm-4.5-flash');
+      await audit.audit(RESPONSE_ID, { fillDurationSeconds: 60 }, { force: true });
+      expect(chat.mock.calls[1][2]?.model).toBe(zai.auditModel);
+      await change(false, 'glm-4.5-flash');
+      await audit.audit(RESPONSE_ID, { fillDurationSeconds: 60 });
+      expect(chat).toHaveBeenCalledTimes(2);
+    } finally {
+      await change(true, null);
+    }
+  });
+
   it('uses visible timing and redacted choice labels instead of internal IDs for the judge', async () => {
     const zai = new ZaiClient();
     const chat = vi.spyOn(zai, 'jsonChat').mockResolvedValue({ sincerity_score: 80 });
     const audit = new QualityAuditService(db as never, zai, antiCheat, new CryptoService());
     await audit['callHolisticJudge']({
+      model: 'glm-4.5-flash',
       survey: { title: '飲品 0912-345-678', description: 'shop@example.test', estimatedMinutes: 2 },
       totalQuestions: 6,
       questions: [
@@ -179,6 +201,7 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
       ],
       behavior: { fillDurationSeconds: 70 }, behaviorScore: 65,
     });
+    expect(chat.mock.calls[0][2]?.model).toBe('glm-4.5-flash');
     const prompt = chat.mock.calls[0][1];
     expect(prompt).toContain('60 秒');
     expect(prompt).toContain('拿鐵');

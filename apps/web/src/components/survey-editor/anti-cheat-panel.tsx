@@ -1,7 +1,10 @@
 'use client';
 
-import { Flag, ListPlus, Search, ShieldCheck } from 'lucide-react';
-
+import { CircleCheck, Flag, Info, ListPlus, Search, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
+import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
+import { SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
+import { reindexQuestions } from '@/lib/editor-order';
 import { useState } from 'react';
 import {
   useAntiCheatSuggestions,
@@ -13,6 +16,9 @@ import { Spinner } from '@/components/ui/spinner';
 
 interface Props {
   surveyId: string;
+  model: SurveyModel;
+  persistModel: boolean;
+  onModelChange: (model: SurveyModel) => void;
   questions: SurveyQuestion[];
   onApplyChecks: (next: SurveyQuestion[]) => void;
 }
@@ -23,13 +29,12 @@ const SEVERITY_LABELS: Record<string, string> = {
   low: '低',
 };
 
-export function AntiCheatPanel({ surveyId, questions, onApplyChecks }: Props) {
-  const [acEnabled, setAcEnabled] = useState(false);
-  const [prEnabled, setPrEnabled] = useState(false);
+export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, questions, onApplyChecks }: Props) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
-  const ac = useAntiCheatSuggestions(surveyId, acEnabled);
-  const pr = usePreReview(surveyId, prEnabled);
+  const ac = useAntiCheatSuggestions(surveyId);
+  const pr = usePreReview(surveyId);
+  const busy = ac.isPending || pr.isPending;
 
   const toggleSelect = (idx: number) => {
     setSelected((prev) => {
@@ -53,41 +58,53 @@ export function AntiCheatPanel({ surveyId, questions, onApplyChecks }: Props) {
       const insertPos = Math.min(c.insertAfterIndex, next.length);
       next = [...next.slice(0, insertPos), q, ...next.slice(insertPos)];
     }
-    // 重編 sortOrder
-    next = next.map((q, i) => ({ ...q, sortOrder: i }));
-    onApplyChecks(next);
+    // 插入後同步更新跳題目標與反向題索引。
+    onApplyChecks(reindexQuestions(next));
+    ac.reset();
+    pr.reset();
     setSelected(new Set());
   };
 
   return (
-    <section className="relative overflow-hidden rounded-xl border border-amber-300/40 bg-gradient-to-br from-amber-50/60 via-orange-50/40 to-rose-50/30 p-5">
-      <div className="pointer-events-none absolute -right-16 -top-16 h-32 w-32 rounded-full bg-amber-300/20 blur-2xl" />
-
-      <div className="relative flex items-center gap-2 mb-3">
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-amber-500 to-rose-500 text-white text-lg">
-          <ShieldCheck aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" />
-        </div>
-        <div>
-          <h2 className="text-base font-bold text-slate-900">AI 反作弊設計輔助</h2>
-          <p className="text-[11px] text-slate-500">事先設計好「亂填會被抓」的機制，提升樣本可信度</p>
-        </div>
+    <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+          <ShieldCheck aria-hidden="true" size={20} className="text-[#126b8a]" />
+          AI 反作弊設計輔助
+        </h2>
+        <SurveyModelSelect
+          label="審核模型"
+          value={model}
+          disabled={busy}
+          onChange={next => {
+            ac.reset();
+            pr.reset();
+            setSelected(new Set());
+            onModelChange(next);
+          }}
+        />
       </div>
+      <p className="mb-4 text-xs leading-relaxed text-slate-600">
+        兩款模型皆免費。建議與預審會使用最近儲存的題目。
+        {persistModel && '儲存後，發布掃描與填答品質分析也會使用這款模型。'}
+      </p>
 
       {/* ─── A：加注意力檢核題 ─── */}
       <div className="relative space-y-2 mb-4">
         <div className="flex items-center justify-between gap-3">
           <p className="text-sm font-semibold text-slate-700"><ListPlus aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> AI 加反作弊題</p>
           <button
-            onClick={() => (acEnabled ? ac.refetch() : setAcEnabled(true))}
-            disabled={ac.isLoading || ac.isFetching}
-            className="inline-flex items-center justify-center gap-1.5 rounded-md bg-amber-700 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-amber-800 disabled:opacity-60 disabled:hover:translate-y-0"
+            type="button"
+            onClick={() => { setSelected(new Set()); ac.mutate(model); }}
+            disabled={busy}
+            className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#126b8a] px-3 py-1.5 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#0f5d78] disabled:opacity-60 disabled:hover:translate-y-0"
           >
-            {ac.isLoading || ac.isFetching ? (
+            {ac.isPending ? (
               <>
                 <Spinner />
                 生成中…
               </>
-            ) : acEnabled ? (
+            ) : ac.isSuccess ? (
               '重新生成'
             ) : (
               '取得建議'
@@ -95,11 +112,11 @@ export function AntiCheatPanel({ surveyId, questions, onApplyChecks }: Props) {
           </button>
         </div>
 
-        {(ac.isLoading || ac.isFetching) && (
+        {(ac.isPending) && (
           <div className="space-y-1.5" aria-live="polite">
             <p className="flex items-center gap-1.5 text-xs text-amber-700">
               <Spinner className="h-3 w-3" />
-              AI 生成中，約需 20–30 秒，請稍候…
+              {SURVEY_MODELS[model]} 正在生成檢核題，請稍候…
             </p>
             <div className="h-1 w-full overflow-hidden rounded-full bg-amber-100">
               <div className="q-progress-bar h-full w-1/3 rounded-full bg-amber-600" />
@@ -107,13 +124,13 @@ export function AntiCheatPanel({ surveyId, questions, onApplyChecks }: Props) {
           </div>
         )}
 
-        {!acEnabled && (
+        {ac.isIdle && (
           <p className="text-xs text-slate-600">
             由 AI 為你產生 1~2 題注意力檢核題（指令型 / 常識型 / 計算型），偵測填問卷的人有沒有亂填。
           </p>
         )}
 
-        {(ac.isLoading || ac.isFetching) && (
+        {(ac.isPending) && (
           <div className="space-y-1.5">
             {[1, 2].map((i) => (
               <div key={i} className="h-12 animate-pulse rounded bg-slate-200/60" />
@@ -121,16 +138,17 @@ export function AntiCheatPanel({ surveyId, questions, onApplyChecks }: Props) {
           </div>
         )}
 
-        {ac.error && <p className="text-xs text-red-600">AI 暫時無法生成，請稍後重試</p>}
+        {ac.error && <p className="text-xs text-red-600">{SURVEY_MODELS[model]} 暫時無法生成，請重試或切換模型</p>}
 
         {ac.data?.note && (
           <p className="rounded bg-slate-100/80 px-3 py-2 text-xs text-slate-600">
-            ℹ️ {ac.data.note}
+            <InlineIcon icon={Info} /> {ac.data.note}
           </p>
         )}
 
         {ac.data && ac.data.checks.length > 0 && (
           <div className="space-y-2">
+            {ac.data.model && <p className="text-xs text-slate-500">檢核題由 {SURVEY_MODELS[ac.data.model]} 生成</p>}
             {ac.data.checks.map((c, i) => (
               <label
                 key={i}
@@ -174,9 +192,10 @@ export function AntiCheatPanel({ surveyId, questions, onApplyChecks }: Props) {
             ))}
             <div className="flex justify-end">
               <button
-                disabled={selected.size === 0}
+                type="button"
+                disabled={busy || selected.size === 0}
                 onClick={applySelected}
-                className="rounded-md bg-amber-700 px-4 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-amber-800 disabled:opacity-50"
+                className="rounded-md bg-[#126b8a] px-4 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-[#0f5d78] disabled:opacity-50"
               >
                 套用選中的 {selected.size} 題 →
               </button>
@@ -185,30 +204,31 @@ export function AntiCheatPanel({ surveyId, questions, onApplyChecks }: Props) {
         )}
       </div>
 
-      <div className="my-3 h-px bg-amber-200/50" />
+      <div className="my-3 h-px bg-slate-200" />
 
       {/* ─── B：上架前 AI 預審 ─── */}
       <div className="relative space-y-2">
         <div className="flex items-center justify-between gap-3">
           <p className="text-sm font-semibold text-slate-700"><Search aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 上架前 AI 預審</p>
           <button
-            onClick={() => (prEnabled ? pr.refetch() : setPrEnabled(true))}
-            disabled={pr.isLoading || pr.isFetching}
-            className="rounded-md bg-rose-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-rose-700 disabled:opacity-60 disabled:hover:translate-y-0"
+            type="button"
+            onClick={() => pr.mutate(model)}
+            disabled={busy}
+            className="rounded-md bg-[#126b8a] px-3 py-1.5 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#0f5d78] disabled:opacity-60 disabled:hover:translate-y-0"
           >
-            {pr.isLoading || pr.isFetching ? '審核中…' : prEnabled ? '重新預審' : '取得預審'}
+            {pr.isPending ? '審核中…' : pr.isSuccess ? '重新預審' : '取得預審'}
           </button>
         </div>
 
-        {!prEnabled && (
+        {pr.isIdle && (
           <p className="text-xs text-slate-600">
             送審前先讓 AI 把關紅線（個資、誘導性、敏感字），把退件風險降到最低。
           </p>
         )}
 
-        {pr.error && <p className="text-xs text-red-600">AI 暫時無法預審，請稍後重試</p>}
+        {pr.error && <p className="text-xs text-red-600">{SURVEY_MODELS[model]} 暫時無法預審，請重試或切換模型</p>}
 
-        {(pr.isLoading || pr.isFetching) && (
+        {(pr.isPending) && (
           <div className="space-y-1.5">
             {[1, 2, 3].map((i) => (
               <div key={i} className="h-3 animate-pulse rounded bg-slate-200/60" style={{ width: `${100 - i * 10}%` }} />
@@ -216,7 +236,12 @@ export function AntiCheatPanel({ surveyId, questions, onApplyChecks }: Props) {
           </div>
         )}
 
-        {pr.data && !pr.isLoading && !pr.isFetching && <PreReviewBlock result={pr.data} />}
+        {pr.data && (
+          <>
+            <p className="text-xs text-slate-500">預審由 {SURVEY_MODELS[pr.data.model]} 完成</p>
+            <PreReviewBlock result={pr.data} />
+          </>
+        )}
       </div>
     </section>
   );
@@ -238,7 +263,7 @@ function PreReviewBlock({ result }: { result: ReturnType<typeof usePreReview>['d
         : '建議勿送審';
 
   return (
-    <div className="space-y-3 rounded-lg bg-white p-3 border border-rose-200">
+    <div className="space-y-3 rounded-lg bg-white p-3 border border-slate-200">
       <div className="flex items-center gap-3">
         <div className="text-center">
           <div className={`text-3xl font-extrabold ${
@@ -263,7 +288,7 @@ function PreReviewBlock({ result }: { result: ReturnType<typeof usePreReview>['d
         </div>
         <div className="rounded bg-slate-50 p-1.5">
           <p className={`font-bold ${result.hasAntiCheatMechanism ? 'text-green-600' : 'text-amber-600'}`}>
-            {result.hasAntiCheatMechanism ? '✓ 已有' : '⚠ 缺少'}
+            {result.hasAntiCheatMechanism ? <><InlineIcon icon={CircleCheck} size={14} /> 已有</> : <><InlineIcon icon={TriangleAlert} size={14} /> 缺少</>}
           </p>
           <p className="text-[10px] text-slate-500">反作弊機制</p>
         </div>
@@ -303,7 +328,7 @@ function PreReviewBlock({ result }: { result: ReturnType<typeof usePreReview>['d
 
       {result.warnings.length > 0 && (
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-600 mb-1">⚠ 警告</p>
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-600 mb-1"><InlineIcon icon={TriangleAlert} size={15} /> 警告</p>
           <ul className="space-y-0.5">
             {result.warnings.map((w, i) => (
               <li key={i} className="text-xs text-slate-600 pl-3">· {w}</li>
@@ -314,7 +339,7 @@ function PreReviewBlock({ result }: { result: ReturnType<typeof usePreReview>['d
 
       {result.compliments.length > 0 && (
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-green-600 mb-1">✅ 加分項</p>
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-green-600 mb-1"><InlineIcon icon={CircleCheck} /> 加分項</p>
           <ul className="space-y-0.5">
             {result.compliments.map((c, i) => (
               <li key={i} className="text-xs text-slate-600 pl-3">· {c}</li>
@@ -327,7 +352,7 @@ function PreReviewBlock({ result }: { result: ReturnType<typeof usePreReview>['d
 }
 
 function labelForKind(kind: AttentionCheckSuggestion['question']['kind']): string {
-  return kind === 'instruction' ? '指令型' : kind === 'common_sense' ? '常識型' : '計算型';
+  return { instruction: '指令型', common_sense: '常識型', arithmetic: '計算型', situational: '情境型' }[kind];
 }
 
 function checkToSurveyQuestion(c: AttentionCheckSuggestion): SurveyQuestion {
@@ -335,7 +360,7 @@ function checkToSurveyQuestion(c: AttentionCheckSuggestion): SurveyQuestion {
     return {
       type: 'single_choice',
       title: c.question.title,
-      sortOrder: 0,
+      sortOrder: -1,
       isRequired: true,
       config: { isAttentionCheck: true, correctValue: c.question.correctValue, kind: c.question.kind },
       options: (c.question.options ?? []).map((o, i) => ({ label: o.label, sortOrder: i })),
@@ -344,7 +369,7 @@ function checkToSurveyQuestion(c: AttentionCheckSuggestion): SurveyQuestion {
   return {
     type: 'text',
     title: c.question.title,
-    sortOrder: 0,
+    sortOrder: -1,
     isRequired: true,
     config: { isAttentionCheck: true, correctValue: c.question.correctValue, kind: c.question.kind },
   };

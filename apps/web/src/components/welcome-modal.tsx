@@ -1,5 +1,7 @@
 'use client';
 
+import { ChartColumn, ClipboardList, Lightbulb, Target } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useEffect, useRef, useState } from 'react';
 import { useFocusTrap } from '@/components/ui/use-focus-trap';
 import { useLockBodyScroll } from '@/components/ui/use-lock-body-scroll';
@@ -59,7 +61,7 @@ export function WelcomeModal() {
         <div className="px-6 pt-6 pb-4 border-b border-gray-100">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#126b8a] to-[#0f5d78] text-white text-lg">
-              👋
+              <InlineIcon icon={ClipboardList} size={21} />
             </div>
             <div>
               <h2 id="welcome-modal-title" className="text-lg font-bold text-gray-900">
@@ -77,7 +79,7 @@ export function WelcomeModal() {
         >
           {/* Platform purpose */}
           <section>
-            <h3 className="font-semibold text-gray-900 mb-1.5">🎯 平台目的</h3>
+            <h3 className="font-semibold text-gray-900 mb-1.5"><InlineIcon icon={Target} /> 平台目的</h3>
             <p>
               券問是一個<strong>問卷雙邊媒合平台</strong>，專注於連結「需要受訪者」的問卷發布者，
               與「願意填答並獲得獎勵」的受訪者，大幅提升問卷的回收效率。
@@ -86,7 +88,7 @@ export function WelcomeModal() {
 
           {/* Features */}
           <section>
-            <h3 className="font-semibold text-gray-900 mb-1.5">📊 平台提供的功能</h3>
+            <h3 className="font-semibold text-gray-900 mb-1.5"><InlineIcon icon={ChartColumn} /> 平台提供的功能</h3>
             <ul className="space-y-1.5 pl-4 list-disc">
               <li><strong>建立問卷</strong>：自行編輯題目內容或從外部匯入</li>
               <li><strong>媒合受訪者</strong>：透過市集或互惠配對快速找到填答對象</li>
@@ -99,7 +101,7 @@ export function WelcomeModal() {
 
           {/* Positioning */}
           <section className="rounded-xl bg-blue-50 border border-blue-100 p-4">
-            <h3 className="font-semibold text-blue-900 mb-1.5">💡 我們的定位</h3>
+            <h3 className="font-semibold text-blue-900 mb-1.5"><InlineIcon icon={Lightbulb} /> 我們的定位</h3>
             <p className="text-blue-800">
               券問專注於「<strong>媒合效率 + 數據分析</strong>」。
               若你需要更完整的問卷設計工具（如複雜邏輯跳題、精美版型），

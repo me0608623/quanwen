@@ -1,5 +1,7 @@
 'use client';
 
+import { Clock3, Lightbulb, Link2, ListChecks, SearchX, Store, Target, Ticket, UsersRound, X, Zap } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import Link from 'next/link';
 import { useAvailableSurveys, useConfirmLotteryReceipt, useCreateAppeal, useLotteryResults, useMyAppeals, useMyResponses, useReportLotteryIssue, useRespondentAssistant, useTaskCategoryCounts, type LotteryResult, type LotteryWinning, type MyResponseRecord } from '@/hooks/use-responses';
 import { SURVEY_CATEGORY_LABELS, type SurveyCategory } from '@/hooks/use-surveys';
@@ -212,7 +214,7 @@ export default function TasksPage() {
                   : 'border-transparent text-muted-foreground hover:text-foreground',
             ].join(' ')}
           >
-            {key === 'brand' && <span className="mr-1">👑</span>}
+            {key === 'brand' && <span className="mr-1"><InlineIcon icon={Store} size={15} /></span>}
             {label}
             {key === 'available' && availableCount > 0 && (
               <span className="ml-1.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#126b8a]/10 px-1.5 text-[10px] font-semibold text-[#126b8a]">
@@ -245,7 +247,7 @@ export default function TasksPage() {
             className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
             aria-label="關閉提示"
           >
-            ✕
+            <InlineIcon icon={X} size={15} />
           </button>
         </div>
       )}
@@ -314,7 +316,7 @@ export default function TasksPage() {
                 : 'border-input bg-background text-muted-foreground hover:bg-muted'
             }`}
           >
-            ⚡ 只看加急
+            <InlineIcon icon={Zap} /> 只看加急
           </button>
           {(category || urgentOnly || query || sortBy !== 'recommended') && (
             <button
@@ -363,9 +365,7 @@ export default function TasksPage() {
           {!surveysLoading && !surveysError && surveys.length === 0 && (
             <div className="rounded-xl border-2 border-dashed border-border p-12 text-center">
               <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#126b8a]/10">
-                <svg className="h-6 w-6 text-[#126b8a]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
+                <InlineIcon icon={SearchX} size={24} className="text-[#126b8a]" />
               </div>
               <p className="text-muted-foreground">目前沒有符合條件的問卷</p>
               <p className="text-xs text-muted-foreground mt-1">完善個人資料可接收到更多問卷推薦</p>
@@ -432,21 +432,17 @@ export default function TasksPage() {
                 )}
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2.5 text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1">
-                    <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
-                    </svg>
+                    <InlineIcon icon={UsersRound} size={14} />
                     {s.completedCount}/{s.targetCount} 份
                   </span>
                   {(s.estimatedMinutes || (s.questionCount ?? 0) > 0) && (
                     <span className="inline-flex items-center gap-1">
-                      <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
+                      <InlineIcon icon={Clock3} size={14} />
                       約 {s.estimatedMinutes ?? estimateFillMinutes(s.questionCount ?? 0)} 分鐘
                     </span>
                   )}
                   {s.externalUrl && (
-                    <span className="rounded bg-sky-100 px-1.5 py-0.5 font-medium text-sky-700">🔗 外部問卷</span>
+                    <span className="rounded bg-sky-100 px-1.5 py-0.5 font-medium text-sky-700"><InlineIcon icon={Link2} /> 外部問卷</span>
                   )}
                   {s.expiresAt && (
                     <span>截止 {new Date(s.expiresAt).toLocaleDateString('zh-TW')}</span>
@@ -455,7 +451,7 @@ export default function TasksPage() {
                     <span className="rounded bg-muted px-1.5 py-0.5">匿名</span>
                   )}
                   {s.deadlineTier && s.deadlineTier !== 'standard' && (
-                    <span className="rounded bg-orange-100 px-1.5 py-0.5 font-medium text-orange-700">⚡ 加急</span>
+                    <span className="rounded bg-orange-100 px-1.5 py-0.5 font-medium text-orange-700"><InlineIcon icon={Zap} /> 加急</span>
                   )}
                   {s.publishedAt && Date.now() - new Date(s.publishedAt).getTime() < 86400000 && (
                     <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-medium text-emerald-700">新</span>
@@ -500,7 +496,7 @@ export default function TasksPage() {
           <div className="relative overflow-hidden rounded-xl border border-[#E5CF8C] bg-gradient-to-br from-[#FBF3DC] via-[#F8ECC8] to-[#F3E3AC] p-5">
             <div className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full bg-[#C9A227]/15 blur-2xl" />
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#A07D14]">企業品牌問卷專區</p>
-            <h2 className="mt-1.5 text-xl font-bold text-[#6B5408]">⚡ 1 分鐘填寫，賺優惠券</h2>
+            <h2 className="mt-1.5 text-xl font-bold text-[#6B5408]"><InlineIcon icon={Zap} /> 1 分鐘填寫，賺優惠券</h2>
             <p className="mt-1.5 text-sm text-[#8A6D0B]">
               這裡是企業品牌投放問卷的專屬空間。完成品牌問卷並通過品質審核，
               即可獲得該品牌提供的優惠券，自動存入你的「優惠券夾」。
@@ -519,7 +515,7 @@ export default function TasksPage() {
 
           {!surveysLoading && brandSurveys.length === 0 && (
             <div className="rounded-xl border-2 border-dashed border-[#E5CF8C] bg-[#FBF3DC]/30 p-12 text-center">
-              <p className="text-3xl">👑</p>
+              <InlineIcon icon={Store} size={30} />
               <p className="mt-2 font-semibold text-[#8A6D0B]">目前還沒有進行中的品牌問卷</p>
               <p className="mt-1 text-xs text-[#A07D14]">品牌活動上線時會出現在這裡，記得常回來看看</p>
             </div>
@@ -536,10 +532,10 @@ export default function TasksPage() {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="rounded-full bg-[#F3E3AC] px-2 py-0.5 text-[10px] font-semibold text-[#8A6D0B]">
-                        👑 {s.couponBrand ?? '品牌活動'}
+                        <InlineIcon icon={Store} size={15} /> {s.couponBrand ?? '品牌活動'}
                       </span>
                       <span className="rounded bg-[#C9A227]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#A07D14]">
-                        ⚡ 約 {s.estimatedMinutes ?? estimateFillMinutes(s.questionCount ?? 0)} 分鐘
+                        <InlineIcon icon={Clock3} size={14} /> 約 {s.estimatedMinutes ?? estimateFillMinutes(s.questionCount ?? 0)} 分鐘
                       </span>
                     </div>
                     <p className="mt-1.5 truncate font-semibold text-[#5C470A]">{s.title}</p>
@@ -548,7 +544,7 @@ export default function TasksPage() {
                     )}
                   </div>
                   <div className="shrink-0 text-right">
-                    <span className="text-sm font-extrabold text-[#A07D14]">🎟️ {s.couponTitle ?? '優惠券'}</span>
+                    <span className="text-sm font-extrabold text-[#A07D14]"><InlineIcon icon={Ticket} /> {s.couponTitle ?? '優惠券'}</span>
                     <p className="mt-0.5 text-[10px] uppercase tracking-wide text-[#B8962E]">填寫即賺</p>
                   </div>
                 </div>
@@ -849,9 +845,7 @@ function AssistantPanel() {
       <div className="relative flex items-start justify-between gap-3 mb-3">
         <div className="flex items-center gap-2">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-[#126b8a] to-[#8B5CF6] text-white">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="m12 3-1.9 5.7a2 2 0 0 1-1.4 1.4L3 12l5.7 1.9a2 2 0 0 1 1.4 1.4L12 21l1.9-5.7a2 2 0 0 1 1.4-1.4L21 12l-5.7-1.9a2 2 0 0 1-1.4-1.4z" />
-            </svg>
+            <InlineIcon icon={ListChecks} size={18} />
           </div>
           <div>
             <h2 className="text-base font-bold text-slate-900">AI 推薦</h2>
@@ -892,7 +886,7 @@ function AssistantPanel() {
               <div className="flex items-start justify-between gap-3">
                 <div className="flex-1 min-w-0">
                   <p className="text-[10px] font-semibold uppercase tracking-wide text-[#126b8a] mb-1">
-                    🎯 最適合你的問卷
+                    <InlineIcon icon={Target} /> 最適合你的問卷
                   </p>
                   <p className="text-base font-bold text-slate-900">{data.topPick.title}</p>
                   <p className="text-sm text-slate-700 mt-1 leading-relaxed">{data.topPick.reason}</p>
@@ -931,7 +925,7 @@ function AssistantPanel() {
           {data.tips.length > 0 && (
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
-                💡 賺更多的技巧
+                <InlineIcon icon={Lightbulb} /> 賺更多的技巧
               </p>
               <ul className="space-y-1">
                 {data.tips.map((t, i) => (

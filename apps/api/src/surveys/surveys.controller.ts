@@ -6,6 +6,7 @@ import {
   Delete,
   Body,
   Param,
+  Query,
   UseGuards,
   UseInterceptors,
   UploadedFile,
@@ -41,6 +42,7 @@ import { RegenerateQuestionSchema, RegenerateQuestionDto } from './dto/ai-regene
 import { PricingAdviceSchema, PricingAdviceDto } from './pricing/pricing-advice.dto';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import { z } from 'zod';
+import { DesignModelQuery } from '../ai/survey-models';
 
 const FulfillLotterySchema = z.object({ note: z.string().trim().min(5).max(1000) });
 type FulfillLotteryDto = z.infer<typeof FulfillLotterySchema>;
@@ -81,16 +83,24 @@ export class SurveysController {
 
   /** GET /surveys/:id/ai-design/anti-cheat — AI 建議插入注意力檢核題（Phase 4）*/
   @Get(':id/ai-design/anti-cheat')
-  suggestAntiCheat(@Param('id') id: string, @Req() req: Request) {
+  suggestAntiCheat(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Query(new ZodValidationPipe(DesignModelQuery)) query: z.infer<typeof DesignModelQuery>,
+  ) {
     const user = req.user as AuthenticatedUser;
-    return this.surveysService.suggestAttentionChecks(id, user.id);
+    return this.surveysService.suggestAttentionChecks(id, user.id, query.model);
   }
 
   /** GET /surveys/:id/ai-design/pre-review — 上架前 AI 預審（Phase 4）*/
   @Get(':id/ai-design/pre-review')
-  preReview(@Param('id') id: string, @Req() req: Request) {
+  preReview(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Query(new ZodValidationPipe(DesignModelQuery)) query: z.infer<typeof DesignModelQuery>,
+  ) {
     const user = req.user as AuthenticatedUser;
-    return this.surveysService.preReview(id, user.id);
+    return this.surveysService.preReview(id, user.id, query.model);
   }
 
   // ─── POST /surveys ─────────────────────────────────────────────────────────

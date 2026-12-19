@@ -1,5 +1,7 @@
 'use client';
 
+import { Check } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import { useAdminKycList, useApproveKyc, useRejectKyc, AdminKycRow } from '@/hooks/use-admin';
 import { extractApiError } from '@/lib/extract-error';
@@ -96,7 +98,7 @@ export default function AdminKycPage() {
                 onClick={() => { setTarget({ row, action: 'approve' }); setNote(''); }}
                 className="rounded bg-green-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-700"
               >
-                ✓ 通過
+                <InlineIcon icon={Check} size={14} /> 通過
               </button>
             </div>
           </div>

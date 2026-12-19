@@ -1,5 +1,7 @@
 'use client';
 
+import { ChartLine, MessageSquareText } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import { useRegression, useInterpretStatistics } from '@/hooks/use-analytics';
 import { AiInterpretBlock } from './group-comparison-panel';
@@ -54,7 +56,7 @@ export function RegressionSection({
   return (
     <section className="rounded-lg border border-border p-5">
       <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">
-        📉 迴歸分析（多元線性迴歸）
+        <InlineIcon icon={ChartLine} /> 迴歸分析（多元線性迴歸）
       </h2>
       <p className="mb-4 text-xs text-slate-500">選一個要預測的評分題（應變數），再勾選用來預測它的其他評分題（自變數）。</p>
 
@@ -158,7 +160,7 @@ export function RegressionSection({
                 disabled={interpret.isPending}
                 className="inline-flex items-center gap-1 rounded-md border border-[#126b8a]/30 bg-[#126b8a]/5 px-3 py-1.5 text-xs font-medium text-[#126b8a] hover:bg-[#126b8a]/10 disabled:opacity-50"
               >
-                ✨ {interpret.isPending ? 'AI 解讀中…' : 'AI 白話解讀'}
+                <InlineIcon icon={MessageSquareText} /> {interpret.isPending ? 'AI 解讀中…' : 'AI 白話解讀'}
               </button>
               <AiInterpretBlock interpret={interpret} />
             </div>

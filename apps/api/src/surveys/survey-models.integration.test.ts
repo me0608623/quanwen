@@ -1,0 +1,94 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { PGlite } from '@electric-sql/pglite';
+import { drizzle } from 'drizzle-orm/pglite';
+import { eq } from 'drizzle-orm';
+import * as schema from '../db/schema';
+import type { AppDb } from '../db';
+import { FULL_SCHEMA_DDL } from '../test-helpers/pglite-ddl';
+import { AiAuditService } from '../ai-audit/ai-audit.service';
+import type { ZaiClient } from '../ai-audit/zai.client';
+import { DEFAULT_SURVEY_MODEL, DesignModelQuery, reviewModel, SURVEY_MODELS } from '../ai/survey-models';
+import { CreateSurveySchema } from './dto/create-survey.dto';
+import { AiDraftSchema } from './dto/ai-draft.dto';
+import { RegenerateQuestionSchema } from './dto/ai-regenerate.dto';
+import { UpdateSurveySchema } from './dto/update-survey.dto';
+import { SurveysService } from './surveys.service';
+
+const owner = '22222222-2222-4222-8222-222222222222';
+const topic = '咖啡店滿意度';
+const question = { type: 'text', title: '建議' };
+const check = { insertAfterIndex: 2, question: {
+  type: 'single_choice', title: '拿鐵加了什麼？', options: ['牛奶', '茶'], correctValue: '牛奶', kind: 'situational',
+} };
+const preReview = {
+  summaryForSurveyor: '問題清楚', score: 85, decision: 'approve', estimatedCompletionRate: 90,
+  redFlags: [], warnings: [], compliments: [], hasAntiCheatMechanism: false,
+};
+
+describe('survey model selection', () => {
+  const client = new PGlite();
+  const db = drizzle(client, { schema }) as unknown as AppDb;
+  const jsonChat = vi.fn();
+  const zai = { jsonChat, auditModel: 'platform' } as unknown as ZaiClient;
+  const audit = new AiAuditService(db, zai, { create: vi.fn() } as never);
+  const service = new SurveysService(db, zai, audit, {} as never, {} as never);
+  let id: string;
+
+  beforeAll(async () => {
+    await client.exec(FULL_SCHEMA_DDL);
+    await client.exec(`INSERT INTO users (id, email, role, display_name)
+      VALUES ('${owner}', 'models@example.test', 'surveyor', 'Tester')`);
+    const created = await service.create(owner, CreateSurveySchema.parse({
+      title: topic, aiReviewModel: 'glm-4.5-flash',
+      questions: Array.from({ length: 5 }, (_, i) => ({ ...question, title: '問題 ' + i, sortOrder: i })),
+    }));
+    expect(created.aiReviewModel).toBe('glm-4.5-flash');
+    id = created.id;
+  });
+  afterAll(() => client.close());
+
+  it('rejects unsupported models for every client input', () => {
+    const model = 'glm-4.7-flashx';
+    expect(DesignModelQuery.parse({}).model).toBe(DEFAULT_SURVEY_MODEL);
+    expect(DesignModelQuery.safeParse({ model }).success).toBe(false);
+    expect(AiDraftSchema.safeParse({ topic, model }).success).toBe(false);
+    expect(RegenerateQuestionSchema.safeParse({ topic, currentTitle: '題目', model }).success).toBe(false);
+    expect(UpdateSurveySchema.safeParse({ aiReviewModel: model }).success).toBe(false);
+    expect(CreateSurveySchema.safeParse({ title: topic, aiReviewModel: model }).success).toBe(false);
+    expect(reviewModel({ type: 'mutual', aiReviewEnabled: true, aiReviewModel: 'glm-4.5-flash' }, 'server')).toBe('server');
+  });
+
+  it.each(SURVEY_MODELS)('uses %s for all four author actions', async model => {
+    jsonChat.mockClear().mockResolvedValueOnce({ title: topic, questions: [question] })
+      .mockResolvedValueOnce(question).mockResolvedValueOnce({ checks: [check] }).mockResolvedValueOnce(preReview);
+    expect(await service.generateAiDraft(AiDraftSchema.parse({ topic, model }))).toMatchObject({ model });
+    expect(await service.regenerateQuestion(RegenerateQuestionSchema.parse({ topic, currentTitle: '舊題', model })))
+      .toMatchObject({ model, question });
+    expect(await service.suggestAttentionChecks(id, owner, model)).toMatchObject({ model, checks: [{ question: { correctValue: '牛奶' } }] });
+    expect(await service.preReview(id, owner, model)).toMatchObject({ model, score: 85 });
+    expect(jsonChat.mock.calls.map(args => args[2].model)).toEqual(Array(4).fill(model));
+  });
+
+  it('protects the original draft and review against invalid responses', async () => {
+    jsonChat.mockResolvedValueOnce({ questions: [] }).mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ checks: [{ ...check, question: { ...check.question, correctValue: '其他' } }] })
+      .mockResolvedValueOnce({});
+    await expect(service.generateAiDraft(AiDraftSchema.parse({ topic }))).rejects.toThrow();
+    await expect(service.regenerateQuestion(RegenerateQuestionSchema.parse({ topic, currentTitle: '原題' }))).rejects.toThrow();
+    await expect(service.suggestAttentionChecks(id, owner)).rejects.toThrow();
+    await expect(service.preReview(id, owner)).rejects.toThrow();
+    await expect(service.preReview(id, 'another-owner')).rejects.toThrow('無權');
+  });
+
+  it('persists changes, locks them after publication and keeps admin review separate', async () => {
+    await service.update(id, owner, { aiReviewModel: 'glm-4.7-flash' });
+    expect((await service.findOneDetailed(id, owner)).aiReviewModel).toBe('glm-4.7-flash');
+    expect((await service.duplicate(id, owner)).aiReviewModel).toBe('glm-4.7-flash');
+    await db.update(schema.surveys).set({ status: 'published' }).where(eq(schema.surveys.id, id));
+    await expect(service.update(id, owner, { aiReviewModel: 'glm-4.5-flash' })).rejects.toThrow('不可修改');
+    jsonChat.mockClear().mockResolvedValue({ score: 90, passed: true, issues: [], suggestion: '' });
+    await audit.auditSurveyAsync(id);
+    await audit.evaluateSurvey(id);
+    expect(jsonChat.mock.calls.map(args => args[2].model)).toEqual(['glm-4.7-flash', 'platform']);
+  });
+});

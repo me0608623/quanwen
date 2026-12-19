@@ -1,5 +1,7 @@
 'use client';
 
+import { Check } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useMe, useSecurityInfo, useChangeEmail, useSetPassword, useChangePassword, useSendVerificationEmail } from '@/hooks/use-auth';
@@ -331,13 +333,13 @@ export default function SecurityPage() {
           <div className="flex items-center gap-2">
             <span className={`h-2 w-2 rounded-full ${security?.hasPassword ? 'bg-green-500' : 'bg-muted'}`} />
             <span className={security?.hasPassword ? '' : 'text-muted-foreground'}>
-              電子郵件 / 密碼{security?.hasPassword ? ' ✓' : ' （未設定）'}
+              電子郵件 / 密碼{security?.hasPassword ? <InlineIcon icon={Check} size={14} className="ml-1" /> : ' （未設定）'}
             </span>
           </div>
           {security?.linkedProviders.map((p) => (
             <div key={p.provider} className="flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-green-500" />
-              <span>{p.provider.charAt(0).toUpperCase() + p.provider.slice(1)} ✓</span>
+              <span>{p.provider.charAt(0).toUpperCase() + p.provider.slice(1)} <InlineIcon icon={Check} size={14} /></span>
             </div>
           ))}
         </div>

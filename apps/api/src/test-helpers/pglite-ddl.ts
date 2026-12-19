@@ -71,6 +71,7 @@ export const SURVEYS_DDL = `
     type              survey_type NOT NULL DEFAULT 'standard',
     category          survey_category,
     ai_review_enabled BOOLEAN      NOT NULL DEFAULT true,
+    ai_review_model VARCHAR(32),
     external_url      TEXT,
     estimated_minutes INTEGER,
     reward_type       reward_type  NOT NULL DEFAULT 'cash',

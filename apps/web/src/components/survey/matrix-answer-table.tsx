@@ -1,5 +1,7 @@
 'use client';
 
+import { Circle, CircleDot, Square, SquareCheck } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import {
   matrixConfigParts,
   parseMatrixAnswer,
@@ -92,7 +94,7 @@ export function MatrixAnswerTable({
                         }`}
                         aria-label={`${row}：${col}${checked ? '（已選）' : ''}`}
                       >
-                        {checked ? (multiple ? '☑' : '●') : multiple ? '☐' : '○'}
+                        <InlineIcon icon={multiple ? (checked ? SquareCheck : Square) : (checked ? CircleDot : Circle)} />
                       </span>
                     )}
                   </td>

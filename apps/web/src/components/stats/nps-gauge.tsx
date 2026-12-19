@@ -62,9 +62,9 @@ function NpsBar({ promoters, passives, detractors, total }: {
         )}
       </div>
       <div className="mt-2 flex justify-between text-xs">
-        <span className="text-red-700">😟 貶損者 {detractors}</span>
-        <span className="text-slate-600">😐 被動者 {passives}</span>
-        <span className="text-green-700">😊 推薦者 {promoters}</span>
+        <span className="text-red-700">貶損者 {detractors}</span>
+        <span className="text-slate-600">被動者 {passives}</span>
+        <span className="text-green-700">推薦者 {promoters}</span>
       </div>
     </div>
   );

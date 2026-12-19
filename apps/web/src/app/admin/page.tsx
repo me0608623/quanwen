@@ -1,5 +1,7 @@
 'use client';
 
+import { ChartNoAxesCombined, ChevronRight } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { usePlatformStats, usePlatformHealth } from '@/hooks/use-admin';
@@ -24,9 +26,7 @@ function Reveal({ children, delay = 0 }: { children: React.ReactNode; delay?: nu
 
 function ChevronGlyph() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="transition-transform group-hover:translate-x-0.5">
-      <path d="m9 18 6-6-6-6" />
-    </svg>
+    <InlineIcon icon={ChevronRight} size={14} />
   );
 }
 
@@ -258,7 +258,7 @@ function PlatformHealthPanel() {
       <div className="relative mb-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#126b8a] text-white">
-            <SparkleIcon />
+            <InlineIcon icon={ChartNoAxesCombined} size={18} />
           </div>
           <div>
             <h2 className="text-base font-bold text-foreground">AI 平台健康摘要</h2>
@@ -357,13 +357,5 @@ function HealthCol({ label, items, accent }: {
         ))}
       </ul>
     </div>
-  );
-}
-
-function SparkleIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="m12 3-1.9 5.7a2 2 0 0 1-1.4 1.4L3 12l5.7 1.9a2 2 0 0 1 1.4 1.4L12 21l1.9-5.7a2 2 0 0 1 1.4-1.4L21 12l-5.7-1.9a2 2 0 0 1-1.4-1.4z" />
-    </svg>
   );
 }

@@ -73,6 +73,7 @@ export const surveys = pgTable(
     category: surveyCategoryEnum('category'),
     // Phase C-2: 發問卷方可決定要不要導入 AI 品質審核 (standard 才有意義)
     aiReviewEnabled: boolean('ai_review_enabled').notNull().default(true),
+    aiReviewModel: varchar('ai_review_model', { length: 32 }).$type<import('../../ai/survey-models').SurveyModel>(),
     // Phase C-3: 外部平台連結 (Google Forms / SurveyMonkey 等)。
     // 非空 → 此問卷不在站內填答，填答者改為「跳轉至外部頁面」(standard 與 mutual 皆適用)
     externalUrl: text('external_url'),

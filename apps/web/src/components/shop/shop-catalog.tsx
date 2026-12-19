@@ -1,5 +1,7 @@
 'use client';
 
+import { Banknote, LockKeyhole, ShoppingCart } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRedeem, useShopItems, CATEGORY_BADGE, CATEGORY_LABEL, type ShopItem } from '@/hooks/use-shop';
@@ -62,7 +64,7 @@ export function ShopCatalog({
       {showHeader && (
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 className="text-2xl font-bold text-slate-950">🛒 積分商城</h2>
+            <h2 className="text-2xl font-bold text-slate-950"><InlineIcon icon={ShoppingCart} /> 積分商城</h2>
             <p className="mt-1 text-sm text-slate-500">完成問卷累積積分，在這裡直接換禮券。</p>
           </div>
           {showMyRedemptionsLink && (
@@ -97,7 +99,7 @@ export function ShopCatalog({
           </div>
           <div className="flex aspect-square w-full flex-col items-center justify-center rounded-md bg-gradient-to-br from-blue-500 to-cyan-400 text-white">
             <span className="text-xs font-semibold uppercase tracking-wide opacity-90">現金提領</span>
-            <span className="mt-1 text-4xl font-extrabold">💵</span>
+            <span className="mt-1 text-4xl font-extrabold"><InlineIcon icon={Banknote} size={36} /></span>
             <span className="mt-2 text-[10px] opacity-80">法規處理中</span>
           </div>
           <div className="flex items-start justify-between gap-2">
@@ -118,7 +120,7 @@ export function ShopCatalog({
             disabled
             className="w-full cursor-not-allowed rounded-md border border-blue-300 bg-white/60 py-2 text-sm font-semibold text-blue-400"
           >
-            🔒 即將上線
+            <InlineIcon icon={LockKeyhole} /> 即將上線
           </button>
         </div>
 

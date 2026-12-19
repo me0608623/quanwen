@@ -1,15 +1,16 @@
+import type { SurveyModel } from '@/lib/survey-models';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { type ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import { api } from '@/lib/api';
-import { useGenerateAiInsights, useSavedAiInsights, type InsightModel, type ReportType } from './use-surveys';
+import { useGenerateAiInsights, useSavedAiInsights, type ReportType } from './use-surveys';
 
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
 it('reads each model and report type independently without generating on switch', async () => {
   const client = new QueryClient();
-  const initialProps: { model: InsightModel; reportType: ReportType } = {
+  const initialProps: { model: SurveyModel; reportType: ReportType } = {
     model: 'glm-4.7-flash', reportType: 'simple',
   };
   const other = { ...initialProps, model: 'glm-4.5-flash' as const };

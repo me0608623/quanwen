@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SurveyModelSchema } from '../../ai/survey-models';
 
 /**
  * Phase II.14: AI 單題重生。
@@ -6,6 +7,7 @@ import { z } from 'zod';
  */
 export const RegenerateQuestionSchema = z.object({
   topic: z.string().min(2).max(200),
+  model: SurveyModelSchema.optional(),
   purpose: z.string().max(500).optional(),
   // 要重生的原題目文字（讓 AI 知道在替換哪一題）
   currentTitle: z.string().max(1000),

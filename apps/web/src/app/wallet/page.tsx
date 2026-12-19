@@ -1,8 +1,9 @@
 'use client';
 
+import { Banknote, Clock, Coins, LockKeyhole, Store, Ticket, TrendingUp } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Coins, Banknote, TrendingUp, Clock, Ticket } from 'lucide-react';
 import {
   useWallet,
   useWalletTransactions,
@@ -507,10 +508,10 @@ function CouponFolder() {
 
       {coupons.length === 0 ? (
         <div className="rounded-xl border-2 border-dashed border-[#E5CF8C] bg-[#FBF3DC]/30 p-10 text-center">
-          <p className="text-3xl">🎟️</p>
+          <InlineIcon icon={Ticket} size={30} />
           <p className="mt-2 text-sm font-semibold text-[#8A6D0B]">還沒有優惠券</p>
           <p className="mt-1 text-xs text-[#A07D14]">
-            到任務頁的「👑 企業品牌問卷」分頁，1 分鐘填寫即可賺優惠券
+            到任務頁的「企業品牌問卷」分頁，1 分鐘填寫即可賺優惠券
           </p>
           <a href="/tasks" className="mt-3 inline-block text-sm font-semibold text-[#A07D14] underline hover:text-[#6B5408]">
             去看看品牌問卷 →
@@ -536,10 +537,10 @@ function CouponFolder() {
                 <div className="flex items-center justify-between gap-3 pl-2 pr-2">
                   <div className="min-w-0 flex-1">
                     {c.brandName && (
-                      <p className="text-[11px] font-semibold text-[#B8962E]">👑 {c.brandName}</p>
+                      <p className="text-[11px] font-semibold text-[#B8962E]"><InlineIcon icon={Store} size={15} /> {c.brandName}</p>
                     )}
                     <p className={cn('truncate text-sm font-bold', inactive ? 'text-muted-foreground' : 'text-[#5C470A]')}>
-                      🎟️ {c.title}
+                      <InlineIcon icon={Ticket} /> {c.title}
                     </p>
                     <p className="mt-0.5 text-[11px] text-[#A07D14]">
                       {new Date(c.acquiredAt).toLocaleDateString('zh-TW')} 取得
@@ -552,7 +553,7 @@ function CouponFolder() {
                       onClick={() => copyCode(c.id, c.code!)}
                       className="shrink-0 rounded-md border border-dashed border-[#C9A227] bg-white/70 px-3 py-1.5 font-mono text-xs font-bold text-[#8A6D0B] transition hover:bg-white"
                     >
-                      {copiedId === c.id ? '已複製 ✓' : c.code}
+                      {copiedId === c.id ? '已複製' : c.code}
                     </button>
                   )}
                 </div>
@@ -682,7 +683,7 @@ function WalletContent() {
                   className="cursor-not-allowed rounded-md border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-600"
                   title="現金提領功能即將上線"
                 >
-                  🔒 現金提領（即將上線）
+                  <InlineIcon icon={LockKeyhole} /> 現金提領（即將上線）
                 </button>
               )}
             </div>

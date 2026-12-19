@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SurveyModelSchema } from '../../ai/survey-models';
 import { LogicRuleSchema } from './logic-rule.dto';
 
 export const QuestionOptionSchema = z.object({
@@ -105,6 +106,7 @@ export const CreateSurveyBaseSchema = z.object({
   category: z.enum(SURVEY_CATEGORIES).optional(),
   // Phase C-2: 是否導入 AI 品質審核 (預設 true)
   aiReviewEnabled: z.boolean().default(true),
+  aiReviewModel: SurveyModelSchema.optional(),
   // Phase C-3: 外部平台 (Google Forms / SurveyMonkey 等) 連結。
   // standard 與 mutual 皆可：非空 → 填答者跳轉至外部頁面，不在站內作答
   externalUrl: z.string().url().max(1000).refine(u => /^https?:\/\//i.test(u), { message: 'URL 必須使用 http 或 https 協議' }).optional(),

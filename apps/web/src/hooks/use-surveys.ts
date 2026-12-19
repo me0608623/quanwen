@@ -1,25 +1,21 @@
 'use client';
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import type { SurveyModel } from '@/lib/survey-models';
 import { api } from '@/lib/api';
 
 // ─── AI Insights ──────────────────────────────────────────────────────────────
 
 export type ReportType = 'simple' | 'detailed';
 
-export const INSIGHT_MODELS = {
-  'glm-4.7-flash': 'GLM-4.7-Flash',
-  'glm-4.5-flash': 'GLM-4.5-Flash',
-} as const;
-export type InsightModel = keyof typeof INSIGHT_MODELS;
-type InsightOptions = { reportType: ReportType; model: InsightModel };
+type InsightOptions = { reportType: ReportType; model: SurveyModel };
 
 function insightKey(surveyId: string, options: InsightOptions) {
   return ['surveys', surveyId, 'ai-insights-saved', options.reportType, options.model] as const;
 }
 
 export interface SurveyAiInsights {
-  model?: InsightModel;
+  model?: SurveyModel;
   fallbackReason?: 'low_sample' | 'unavailable';
   reportType: ReportType;
   summary: string;
@@ -211,6 +207,7 @@ export interface Survey {
   type?: 'standard' | 'mutual';
   category?: SurveyCategory | null;
   aiReviewEnabled?: boolean;
+  aiReviewModel?: SurveyModel | null;
   externalUrl?: string | null;
   estimatedMinutes?: number | null;
   rewardPoints: number;
@@ -293,6 +290,7 @@ export interface LotteryPlatformIntervention {
 }
 
 export interface AiDraftResult {
+  model: SurveyModel;
   title: string;
   description?: string;
   questions: SurveyQuestion[];
@@ -487,6 +485,7 @@ export function useAiDraft() {
 
   return useMutation({
     mutationFn: async (dto: {
+      model: SurveyModel;
       topic: string;
       purpose?: string;
       questionCount?: number;
@@ -525,6 +524,7 @@ export function useAiDraft() {
 
 // Phase II.14: 單題重生
 export interface RegenerateQuestionResult {
+  model: SurveyModel;
   question: SurveyQuestion;
   notes: string[];
 }
@@ -532,6 +532,7 @@ export interface RegenerateQuestionResult {
 export function useRegenerateQuestion() {
   return useMutation({
     mutationFn: async (dto: {
+      model: SurveyModel;
       topic: string;
       purpose?: string;
       currentTitle: string;
@@ -715,29 +716,27 @@ export interface AttentionCheckSuggestion {
     title: string;
     options?: Array<{ label: string }>;
     correctValue: string;
-    kind: 'instruction' | 'common_sense' | 'arithmetic';
+    kind: 'instruction' | 'common_sense' | 'arithmetic' | 'situational';
     reasoning: string;
   };
 }
 
 export interface AntiCheatSuggestionResult {
+  model?: SurveyModel;
   checks: AttentionCheckSuggestion[];
   note?: string;
 }
 
-export function useAntiCheatSuggestions(surveyId: string, enabled = false) {
-  return useQuery<AntiCheatSuggestionResult>({
-    queryKey: ['surveys', surveyId, 'ai-design', 'anti-cheat'],
-    queryFn: async () => {
+export function useAntiCheatSuggestions(surveyId: string) {
+  return useMutation({
+    mutationFn: async (model: SurveyModel) => {
       const { data } = await api.get<AntiCheatSuggestionResult>(
         `/surveys/${surveyId}/ai-design/anti-cheat`,
-        { timeout: 120_000 },
+        { params: { model }, timeout: 120_000 },
       );
       return data;
     },
-    enabled: enabled && !!surveyId,
-    staleTime: 5 * 60 * 1000,
-    retry: 0,
+    retry: false,
   });
 }
 
@@ -749,6 +748,7 @@ export interface PreReviewRedFlag {
 }
 
 export interface PreReviewResult {
+  model: SurveyModel;
   decision: 'approve' | 'approve_with_changes' | 'reject';
   score: number;
   redFlags: PreReviewRedFlag[];
@@ -759,18 +759,16 @@ export interface PreReviewResult {
   summaryForSurveyor: string;
 }
 
-export function usePreReview(surveyId: string, enabled = false) {
-  return useQuery<PreReviewResult>({
-    queryKey: ['surveys', surveyId, 'ai-design', 'pre-review'],
-    queryFn: async () => {
+export function usePreReview(surveyId: string) {
+  return useMutation({
+    mutationFn: async (model: SurveyModel) => {
       const { data } = await api.get<PreReviewResult>(
         `/surveys/${surveyId}/ai-design/pre-review`,
+        { params: { model }, timeout: 120_000 },
       );
       return data;
     },
-    enabled: enabled && !!surveyId,
-    staleTime: 5 * 60 * 1000,
-    retry: 0,
+    retry: false,
   });
 }
 

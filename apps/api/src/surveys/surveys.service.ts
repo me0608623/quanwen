@@ -7,6 +7,7 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { eq, desc, inArray } from 'drizzle-orm';
 import { DB } from '../db';
@@ -15,6 +16,10 @@ import { surveys, surveyQuestions, questionOptions, surveyLogicRules, mutualPair
 import type { CreateSurveyDto, SurveyQuestionDto } from './dto/create-survey.dto';
 import type { UpdateSurveyDto } from './dto/update-survey.dto';
 import type { LogicRuleDto } from './dto/logic-rule.dto';
+import { DEFAULT_SURVEY_MODEL, type SurveyModel } from '../ai/survey-models';
+import type { AiDraftDto } from './dto/ai-draft.dto';
+import type { RegenerateQuestionDto } from './dto/ai-regenerate.dto';
+import { AttentionChecksSchema, PreReviewSchema } from './dto/ai-design.dto';
 import { ZaiClient } from '../ai-audit/zai.client';
 import { AiAuditService } from '../ai-audit/ai-audit.service';
 import { WalletService } from '../wallet/wallet.service';
@@ -86,6 +91,7 @@ export class SurveysService {
           type: dto.type ?? 'standard',
           category: dto.category,
           aiReviewEnabled: dto.aiReviewEnabled ?? true,
+          aiReviewModel: dto.type === 'mutual' ? null : dto.aiReviewModel,
           externalUrl: dto.externalUrl,
           estimatedMinutes: dto.estimatedMinutes,
           rewardPoints: effectivePoints,
@@ -191,6 +197,7 @@ export class SurveysService {
       type: src.type,
       category: src.category ?? undefined,
       aiReviewEnabled: src.aiReviewEnabled,
+      aiReviewModel: src.aiReviewModel ?? undefined,
       // 用 base（create 會依 deadlineTier 重新套加急倍率）
       rewardPoints: src.baseRewardPoints ?? src.rewardPoints,
       rewardMode: src.rewardMode ?? 'fixed',
@@ -277,6 +284,7 @@ export class SurveysService {
     questions: '題目',
     logicRules: '邏輯規則',
     aiReviewEnabled: 'AI 品質審核',
+    aiReviewModel: 'AI 審核模型',
     rewardPoints: '獎勵金額',
     baseRewardPoints: '基礎獎勵',
     rewardMode: '獎勵方式',
@@ -387,6 +395,9 @@ export class SurveysService {
     if (surveyFields.title !== undefined) updateData.title = surveyFields.title;
     if (surveyFields.description !== undefined) updateData.description = surveyFields.description;
     if (surveyFields.category !== undefined) updateData.category = surveyFields.category;
+    if (surveyFields.aiReviewModel !== undefined && survey.type === 'standard') {
+      updateData.aiReviewModel = surveyFields.aiReviewModel;
+    }
     if (surveyFields.aiReviewEnabled !== undefined) updateData.aiReviewEnabled = surveyFields.aiReviewEnabled;
     // 加急倍率：editor 送的 rewardPoints 為基準值，依 deadlineTier 套倍率算實際值（與 create 一致）
     if (surveyFields.deadlineTier !== undefined) {
@@ -654,32 +665,8 @@ export class SurveysService {
    * 回傳的 questions 結構直接相容 CreateSurveySchema，前端可一鍵存成 draft。
    * notes 是 normalize 過程的修正提醒，給前端顯示「AI 草稿已自動調整 X」。
    */
-  async generateAiDraft(dto: {
-    topic: string;
-    questionCount: number;
-    language: string;
-    targetAudience?: string;
-    purpose?: string;
-    preferredTypes?: Array<'single_choice' | 'multiple_choice' | 'text' | 'rating'>;
-    // Phase II.15: 逐題型指定題數（含學術量表變體）
-    typeSpecs?: Array<{
-      type:
-        | 'single_choice'
-        | 'multiple_choice'
-        | 'text'
-        | 'rating'
-        | 'scale_agreement'
-        | 'scale_frequency';
-      count: number;
-    }>;
-    // Phase II.14: 換個角度再生 — 避開前一版題目 + 換切入角度
-    avoidTitles?: string[];
-  }): Promise<{
-    title: string;
-    description?: string;
-    questions: SurveyQuestionDto[];
-    notes: string[];
-  }> {
+  async generateAiDraft(dto: AiDraftDto) {
+    const model = dto.model ?? DEFAULT_SURVEY_MODEL;
     const TYPE_LABELS: Record<string, string> = {
       single_choice: '單選',
       multiple_choice: '多選',
@@ -724,6 +711,8 @@ export class SurveysService {
 
     const prompt = resolvePrompt(SURVEY_DRAFT);
     const raw = await this.zai.jsonChat<unknown>(prompt.system, userPrompt, {
+      model,
+      cache: false,
       temperature: 0.7,
       promptKey: prompt.key,
       promptVersion: prompt.version,
@@ -732,9 +721,11 @@ export class SurveysService {
     const parsed = parseAiSurveyDraft(raw);
     const normalized = normalizeSurveyDraft(parsed, { maxQuestions: totalQuestions });
 
+    if (!normalized.questions.length) throw new ServiceUnavailableException('模型沒有回傳可用題目，請重試');
     // normalized.questions 已是 {type,title,sortOrder,isRequired,config?,options?}
     // 直接當 SurveyQuestionDto[] 回（options 內含 sortOrder）
     return {
+      model,
       title: normalized.title,
       description: normalized.description,
       questions: normalized.questions as unknown as SurveyQuestionDto[],
@@ -747,14 +738,7 @@ export class SurveysService {
    * 給問卷上下文 + 要重生的題 + 調整方向 → AI 回一題新的（normalize 後）。
    * 用於前端「🔄 換一題」：保留其他題，只替換這一題。
    */
-  async regenerateQuestion(dto: {
-    topic: string;
-    purpose?: string;
-    currentTitle: string;
-    otherTitles: string[];
-    direction?: string;
-    preferredType?: 'single_choice' | 'multiple_choice' | 'text' | 'rating';
-  }): Promise<{ question: SurveyQuestionDto; notes: string[] }> {
+  async regenerateQuestion(dto: RegenerateQuestionDto) {
     const TYPE_LABELS: Record<string, string> = {
       single_choice: '單選',
       multiple_choice: '多選',
@@ -776,6 +760,8 @@ export class SurveysService {
 
     const prompt = resolvePrompt(SURVEY_QUESTION_REGEN);
     const raw = await this.zai.jsonChat<unknown>(prompt.system, userPrompt, {
+      model: dto.model ?? DEFAULT_SURVEY_MODEL,
+      cache: false,
       temperature: 0.8, // 重生要更多變化
       promptKey: prompt.key,
       promptVersion: prompt.version,
@@ -783,19 +769,8 @@ export class SurveysService {
 
     const parsed = parseAiQuestion(raw);
     const { question, notes } = normalizeOneQuestion(parsed, 0);
-    if (!question) {
-      // AI 回了無效題（空 title 等）→ 回退一個最簡單的開放題佔位，附 note
-      return {
-        question: {
-          type: 'text',
-          title: dto.currentTitle,
-          sortOrder: 0,
-          isRequired: true,
-        } as unknown as SurveyQuestionDto,
-        notes: ['AI 重生結果無效，已保留原題目文字，請手動調整或再試一次'],
-      };
-    }
-    return { question: question as unknown as SurveyQuestionDto, notes };
+    if (!question) throw new ServiceUnavailableException('模型未回傳有效題目，已保留原題');
+    return { model: dto.model ?? DEFAULT_SURVEY_MODEL, question, notes };
   }
 
   /**
@@ -856,7 +831,7 @@ export class SurveysService {
    * AI 建議插入注意力檢核題（基於 prompts/attention-check.md）
    * 不寫 DB；前端取得後讓問券方手動勾選要採用的題
    */
-  async suggestAttentionChecks(surveyId: string, surveyorId: string) {
+  async suggestAttentionChecks(surveyId: string, surveyorId: string, model: SurveyModel = DEFAULT_SURVEY_MODEL) {
     const survey = await this.findOneDetailed(surveyId, surveyorId);
 
     if (survey.questions.length < 5) {
@@ -900,19 +875,7 @@ export class SurveysService {
       '}',
     ].join('\n');
 
-    return this.zai.jsonChat<{
-      checks: Array<{
-        insertAfterIndex: number;
-        question: {
-          type: 'single_choice' | 'text';
-          title: string;
-          options?: Array<{ label: string }>;
-          correctValue: string;
-          kind: 'instruction' | 'common_sense' | 'arithmetic' | 'situational';
-          reasoning: string;
-        };
-      }>;
-    }>(
+    const raw = await this.zai.jsonChat<unknown>(
       // v2（2026-06-06）：偏向常識/情境推理型 — 傳統「請選第三個選項」指令題與反向題
       // 對腳本掛 LLM 代填毫無攔截力（LLM 一樣讀得懂指令）。優先出需要把「本問卷
       // 主題情境 + 生活常識」結合起來推理的題目，並讓正解依附於前後題脈絡。
@@ -924,19 +887,23 @@ export class SurveysService {
         + '檢核題應該：認真讀就答得對、風格融入原問卷、不要刁難真人。'
         + 'correctValue 必須與其中一個 option label 完全一致。繁體中文，JSON 回覆。',
       prompt,
-      { temperature: 0.4 },
+      { temperature: 0.4, model, promptKey: 'attention-check', cache: false },
     );
+    const result = AttentionChecksSchema.safeParse(raw);
+    if (!result.success) throw new ServiceUnavailableException('模型回傳的格式不完整，請重試');
+    return { ...result.data, model };
   }
 
   /**
    * 上架前 AI 預審（基於 prompts/pre-review.md）
    * 不寫 DB，純諮詢。檢查紅線、警告、加分項
    */
-  async preReview(surveyId: string, surveyorId: string) {
+  async preReview(surveyId: string, surveyorId: string, model: SurveyModel = DEFAULT_SURVEY_MODEL) {
     const survey = await this.findOneDetailed(surveyId, surveyorId);
 
     // 偵測本地反作弊機制（簡易啟發式：題目標題含「請選」「請輸入」等指令）
     const hasInstructionCheck = survey.questions.some((q) =>
+      (q.config as { isAttentionCheck?: boolean } | null)?.isAttentionCheck === true ||
       /請(於此題)?選擇|請輸入.*[0-9]|請填寫「/.test(q.title),
     );
     const ratingCount = survey.questions.filter((q) => q.type === 'rating').length;
@@ -985,26 +952,15 @@ export class SurveysService {
       '【加分項】題目分組清楚、有資料使用聲明、含注意力檢核',
     ].join('\n');
 
-    return this.zai.jsonChat<{
-      decision: 'approve' | 'approve_with_changes' | 'reject';
-      score: number;
-      redFlags: Array<{
-        severity: 'high' | 'medium' | 'low';
-        issue: string;
-        questionIndex: number | null;
-        suggestedFix: string;
-      }>;
-      warnings: string[];
-      compliments: string[];
-      estimatedCompletionRate: number;
-      hasAntiCheatMechanism: boolean;
-      summaryForSurveyor: string;
-    }>(
+    const raw = await this.zai.jsonChat<unknown>(
       '你是台灣的問卷上架審核員（pre-review 階段），負責在問券方送審前先提醒問題。'
         + '要嚴謹但友善：明確指出問題、給具體修法。繁體中文 JSON 回覆。temperature 低。',
       prompt,
-      { temperature: 0.2 },
+      { temperature: 0.2, model, promptKey: 'pre-review', cache: false },
     );
+    const result = PreReviewSchema.safeParse(raw);
+    if (!result.success) throw new ServiceUnavailableException('模型回傳的格式不完整，請重試');
+    return { ...result.data, model };
   }
 
   // ─── Private helpers ───────────────────────────────────────────────────────

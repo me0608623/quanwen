@@ -1,10 +1,10 @@
 'use client';
 
-import { Clock3, Flag, Gift } from 'lucide-react';
-
 export const dynamic = 'force-static';
 export const dynamicParams = false;
 
+import { Check, Clock3, Flag, Gift, PencilLine, TriangleAlert } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -22,6 +22,7 @@ import {
   useSurvey,
   useUpdateSurvey,
 } from '@/hooks/use-surveys';
+import { DEFAULT_SURVEY_MODEL, type SurveyModel } from '@/lib/survey-models';
 import { AiDraftPanel } from '@/components/survey-editor/ai-draft-panel';
 import { AiImprovePanel } from '@/components/survey-editor/ai-improve-panel';
 import { AntiCheatPanel } from '@/components/survey-editor/anti-cheat-panel';
@@ -112,6 +113,7 @@ export default function SurveyDetailPage() {
   const [autoCloseAt, setAutoCloseAt] = useState('');
   const [autoCloseAfterN, setAutoCloseAfterN] = useState<number | ''>('');
   const [audience, setAudience] = useState<AudienceCriteria>({});
+  const [reviewModel, setReviewModel] = useState<SurveyModel>(DEFAULT_SURVEY_MODEL);
   const [theme, setTheme] = useState<SurveyTheme>({});
   const [coverImageUrl, setCoverImageUrl] = useState<string | undefined>(undefined);
   const [welcomeImages, setWelcomeImages] = useState<string[]>([]);
@@ -158,6 +160,7 @@ export default function SurveyDetailPage() {
     setAutoCloseAt(isoToLocalInput(survey.autoCloseAt));
     setAutoCloseAfterN(survey.autoCloseAfterN ?? '');
     setAudience(survey.audienceCriteria ?? {});
+    setReviewModel(survey.aiReviewModel ?? DEFAULT_SURVEY_MODEL);
     setTheme(survey.theme ?? {});
     setCoverImageUrl(survey.coverImageUrl ?? undefined);
     setWelcomeImages(survey.welcomeImages ?? []);
@@ -270,6 +273,7 @@ export default function SurveyDetailPage() {
       } else {
         await updateSurvey.mutateAsync({
           title, description, questions, audienceCriteria, theme, coverImageUrl, welcomeImages,
+          aiReviewModel: survey?.type === 'standard' && survey.aiReviewEnabled && !survey.externalUrl ? reviewModel : undefined,
           estimatedMinutes: survey?.externalUrl ? undefined : minutes ? Number(minutes) : null,
           thankYouMessage: thankYouMessage.trim() || undefined,
           thankYouImages,
@@ -779,7 +783,7 @@ export default function SurveyDetailPage() {
         {/* 已發布資訊編輯模式提示 */}
         {isPublishedEditing && (
           <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-            ✏️ <span className="font-semibold">資訊編輯模式</span> —
+            <InlineIcon icon={PencilLine} /> <span className="font-semibold">資訊編輯模式</span> —
             可修改標題、說明、圖片、樣式、感謝頁與受眾條件；
             <span className="font-semibold">題目與獎勵已鎖定</span>（修改會使既有填答失效）。
             改完按右上角「儲存變更」立即生效。
@@ -812,7 +816,14 @@ export default function SurveyDetailPage() {
         {/* Anti-cheat */}
         {canEdit && questions.length > 0 && (
           <AntiCheatPanel
+            key={survey.updatedAt}
             surveyId={survey.id}
+            model={reviewModel}
+            persistModel={survey.type === 'standard' && !!survey.aiReviewEnabled && !survey.externalUrl}
+            onModelChange={next => {
+              setReviewModel(next);
+              if (survey.type === 'standard' && survey.aiReviewEnabled && !survey.externalUrl) markDirty();
+            }}
             questions={questions}
             onApplyChecks={(next) => {
               setQuestions(next);
@@ -1047,10 +1058,10 @@ export default function SurveyDetailPage() {
                     發布即代表你承諾於開獎後 7 日內交付獎品；填答者會在填答頁看到以上抽獎資訊，平台將追蹤履約。
                   </p>
                   {descriptionMentionsLottery ? (
-                    <p className="mt-2 text-emerald-700">✓ 問卷說明已提及抽獎資訊。</p>
+                    <p className="mt-2 text-emerald-700"><InlineIcon icon={Check} size={14} /> 問卷說明已提及抽獎資訊。</p>
                   ) : (
                     <div className="mt-2 rounded-md border border-amber-300 bg-white/70 px-2.5 py-2">
-                      <p className="font-semibold">⚠️ 問卷說明尚未提及抽獎</p>
+                      <p className="font-semibold"><InlineIcon icon={TriangleAlert} size={15} /> 問卷說明尚未提及抽獎</p>
                       <p className="mt-0.5">
                         請在問卷說明寫明：<b>此問卷為抽獎項目、獎項是什麼、共幾份、如何抽出</b>，讓填答者一眼看懂。
                       </p>

@@ -1,11 +1,13 @@
 'use client';
 
+import { ChartColumn, Coins, FerrisWheel, PenLine } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 
 const STEPS = [
   {
-    icon: '📝',
+    icon: PenLine,
     title: '填問卷賺回報',
     desc: '填寫精準媒合的問卷，賺取現金、超商禮券與積分',
     bgGradient: 'from-blue-500 to-cyan-500',
@@ -14,7 +16,7 @@ const STEPS = [
     shadowStrong: 'shadow-blue-500/30',
   },
   {
-    icon: '💰',
+    icon: Coins,
     title: '付費發問卷',
     desc: '設定受眾與獎勵，系統自動媒合適合的填答者',
     bgGradient: 'from-amber-500 to-orange-500',
@@ -23,7 +25,7 @@ const STEPS = [
     shadowStrong: 'shadow-amber-500/30',
   },
   {
-    icon: '📊',
+    icon: ChartColumn,
     title: '數據分析',
     desc: '即時統計與圖表，讓你快速掌握問卷結果',
     bgGradient: 'from-emerald-500 to-green-500',
@@ -32,7 +34,7 @@ const STEPS = [
     shadowStrong: 'shadow-emerald-500/30',
   },
   {
-    icon: '🎡',
+    icon: FerrisWheel,
     title: '轉盤抽獎',
     desc: '完成問卷獲得抽獎機會，最高可得 200 積分',
     bgGradient: 'from-rose-500 to-pink-500',
@@ -106,11 +108,9 @@ export default function IntroPage() {
         {/* 圖示 */}
         <div className="mb-8 flex justify-center">
           <div
-            className={`relative flex h-32 w-32 items-center justify-center rounded-3xl bg-gradient-to-br ${current.bgGradient} shadow-2xl ${current.shadowSoft}`}
+            className={`relative flex h-24 w-24 items-center justify-center rounded-3xl bg-gradient-to-br ${current.bgGradient} shadow-2xl ${current.shadowSoft}`}
           >
-            <span className="text-7xl">{current.icon}</span>
-            {/* 裝飾光暈 */}
-            <div className="absolute inset-0 rounded-3xl bg-white/20 backdrop-blur-sm" />
+            <InlineIcon icon={current.icon} size={54} className="text-white" />
           </div>
         </div>
 

@@ -1,5 +1,7 @@
 'use client';
 
+import { TriangleAlert } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -136,7 +138,7 @@ export default function SurveyorProfilePage() {
               </div>
             )}
             <p className={`text-sm truncate ${hasPlaceholder ? 'text-amber-600' : 'text-muted-foreground'}`}>
-              {hasPlaceholder ? '⚠ 尚未設定電子郵件' : me?.email}
+              {hasPlaceholder ? <> <InlineIcon icon={TriangleAlert} size={14} /> 尚未設定電子郵件</> : me?.email}
             </p>
             {hasPlaceholder && (
               <Link href="/settings/security" className="text-xs text-amber-600 underline">

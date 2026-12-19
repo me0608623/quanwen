@@ -1,5 +1,7 @@
 'use client';
 
+import { CircleAlert } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useEffect } from 'react';
 
 export default function GlobalError({
@@ -29,7 +31,7 @@ export default function GlobalError({
         }}
       >
         <div>
-          <p style={{ fontSize: '3rem', margin: 0 }}>😵</p>
+          <p style={{ fontSize: '3rem', margin: 0 }}><InlineIcon icon={CircleAlert} size={44} /></p>
           <h1 style={{ fontSize: '1.25rem', fontWeight: 600, marginTop: '0.75rem' }}>系統發生嚴重錯誤</h1>
           <p style={{ color: '#666', fontSize: '0.875rem', marginTop: '0.5rem' }}>
             請重試，或稍後再回來。

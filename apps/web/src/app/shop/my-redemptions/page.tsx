@@ -1,5 +1,7 @@
 'use client';
 
+import { Gift, TriangleAlert } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useMyRedemptions, useMarkRedemptionUsed, CATEGORY_LABEL, CATEGORY_BADGE } from '@/hooks/use-shop';
@@ -45,7 +47,7 @@ export default function MyRedemptionsPage() {
     <main className="mx-auto max-w-2xl px-4 py-8 space-y-6">
       {toastNode}
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">🎁 我的兌換</h1>
+        <h1 className="text-2xl font-bold"><InlineIcon icon={Gift} /> 我的兌換</h1>
         <Link href="/shop" className="text-sm text-primary hover:underline">← 回商城</Link>
       </div>
 
@@ -112,7 +114,7 @@ export default function MyRedemptionsPage() {
                     )}
                   </div>
                 ) : (
-                  <p className="text-xs text-amber-700">⚠️ PIN 無法解密；請聯絡客服</p>
+                  <p className="text-xs text-amber-700"><InlineIcon icon={TriangleAlert} size={15} /> PIN 無法解密；請聯絡客服</p>
                 )}
               </div>
 

@@ -1,5 +1,7 @@
 'use client';
 
+import { FerrisWheel, Gift, Ticket } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import gsap from 'gsap';
@@ -190,14 +192,14 @@ export default function SpinPage() {
         <div className="relative">
           <div data-spin-title>
             <h1 className="bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 bg-clip-text text-3xl font-black tracking-tight text-transparent sm:text-4xl">
-              🎡 轉盤抽獎
+              <InlineIcon icon={FerrisWheel} /> 轉盤抽獎
             </h1>
             <p className="mt-2 text-sm text-slate-600">
               每完成一份問卷 +1 次抽獎機會，最高可得{' '}
               <span className="font-bold text-amber-600">200 點</span>！
             </p>
             <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-amber-300 bg-amber-100 px-5 py-2 text-sm font-bold text-amber-700 shadow-inner">
-              🎟️ 剩餘抽獎次數：{status?.availableChances ?? 0}
+              <InlineIcon icon={Ticket} /> 剩餘抽獎次數：{status?.availableChances ?? 0}
             </div>
             {status && (status.earnedTotal > 0 || status.spentTotal > 0) && (
               <p className="mt-2 text-xs text-slate-500">
@@ -293,7 +295,7 @@ export default function SpinPage() {
           {result && (
             <div ref={resultRef} className="mt-8 rounded-2xl border border-amber-300 bg-amber-50 p-3 sm:p-5">
               <p className="text-lg font-extrabold text-amber-700 sm:text-xl">
-                {result.points > 0 ? `🎉 恭喜！${result.label}` : `😅 ${result.label}`}
+                {result.points > 0 && <> <InlineIcon icon={Gift} size={20} /> 恭喜！</>}{result.label}
               </p>
               {result.points > 0 && (
                 <>
@@ -315,7 +317,7 @@ export default function SpinPage() {
                 disabled={spinning}
                 className="rounded-full border border-amber-200/70 bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 px-12 py-4 text-lg font-black text-amber-950 shadow-[0_10px_30px_rgba(202,138,4,0.4),inset_0_2px_6px_rgba(255,255,255,0.6)] transition-transform hover:-translate-y-0.5 disabled:opacity-60"
               >
-                {spinning ? '✨ 轉動中…' : `轉一次（剩 ${status.availableChances} 次）`}
+                {spinning ? '轉動中…' : `轉一次（剩 ${status.availableChances} 次）`}
               </button>
             ) : (
               <div className="space-y-3">

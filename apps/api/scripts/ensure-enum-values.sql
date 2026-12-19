@@ -252,3 +252,6 @@ ALTER TYPE logic_condition ADD VALUE IF NOT EXISTS 'is_not_empty';
 ALTER TYPE logic_action ADD VALUE IF NOT EXISTS 'show';
 ALTER TYPE logic_action ADD VALUE IF NOT EXISTS 'hide';
 ALTER TYPE logic_action ADD VALUE IF NOT EXISTS 'skip';
+
+-- Optional per-survey model. Existing rows keep the server default.
+ALTER TABLE surveys ADD COLUMN IF NOT EXISTS ai_review_model VARCHAR(32);

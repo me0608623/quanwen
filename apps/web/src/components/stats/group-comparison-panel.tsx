@@ -1,5 +1,7 @@
 'use client';
 
+import { ChartColumn, MessageSquareText } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useGroupComparison, useInterpretStatistics } from '@/hooks/use-analytics';
@@ -53,7 +55,7 @@ export function GroupComparisonSection({
   return (
     <section className="rounded-lg border border-border p-5">
       <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">
-        🧪 差異性分析（t 檢定 / 單因子變異數分析）
+        <InlineIcon icon={ChartColumn} /> 差異性分析（t 檢定 / 單因子變異數分析）
       </h2>
       <p className="mb-4 text-xs text-slate-500">選一個分組（單選題）與一個評分題，檢定不同組別的平均分是否有顯著差異。</p>
 
@@ -145,7 +147,7 @@ export function GroupComparisonSection({
                 disabled={interpret.isPending}
                 className="inline-flex items-center gap-1 rounded-md border border-[#126b8a]/30 bg-[#126b8a]/5 px-3 py-1.5 text-xs font-medium text-[#126b8a] hover:bg-[#126b8a]/10 disabled:opacity-50"
               >
-                ✨ {interpret.isPending ? 'AI 解讀中…' : 'AI 白話解讀'}
+                <InlineIcon icon={MessageSquareText} /> {interpret.isPending ? 'AI 解讀中…' : 'AI 白話解讀'}
               </button>
               <AiInterpretBlock interpret={interpret} />
             </div>
@@ -175,7 +177,7 @@ export function AiInterpretBlock({
   if (!interpret.data) return null;
   return (
     <div className="mt-3 rounded-lg border border-[#126b8a]/30 bg-gradient-to-br from-[#126b8a]/[0.04] to-[#8B5CF6]/[0.03] p-4">
-      <p className="text-[10px] font-semibold uppercase tracking-wide text-[#126b8a]">✨ AI 解讀</p>
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-[#126b8a]"><InlineIcon icon={MessageSquareText} /> AI 解讀</p>
       <p className="mt-1.5 text-sm leading-relaxed text-slate-800">{interpret.data.interpretation}</p>
       {interpret.data.caveats.length > 0 && (
         <ul className="mt-3 space-y-1">

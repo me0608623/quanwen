@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SurveyModelSchema } from '../../ai/survey-models';
 
 // 生成可指定的題型（含學術量表變體）。
 // scale_agreement / scale_frequency 最終會 normalize 成帶固定錨點的 rating 題。
@@ -13,6 +14,7 @@ export const GenQuestionTypeEnum = z.enum([
 
 export const AiDraftSchema = z.object({
   topic: z.string().min(2).max(200),
+  model: SurveyModelSchema.optional(),
   // Phase II.12: 使用者想達成的目的 / 想了解什麼（讓 AI 生得更貼題）
   purpose: z.string().max(500).optional(),
   questionCount: z.number().int().min(3).max(20).default(8),

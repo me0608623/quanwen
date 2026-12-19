@@ -1,5 +1,7 @@
 'use client';
 
+import { CircleCheck, CircleX, Clock3, Handshake, Star, Timer, TimerOff } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -142,7 +144,7 @@ export default function MutualPage() {
       )}
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold">🤝 互惠問卷</h1>
+          <h1 className="text-2xl font-bold"><InlineIcon icon={Handshake} /> 互惠問卷</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             兩個人都有問卷，互相填寫對方的，AI 審過就同時解鎖看對方填答。
           </p>
@@ -242,31 +244,31 @@ export default function MutualPage() {
       </Section>
 
       {active.length > 0 && (
-        <Section title="🔥 進行中" subtitle="配對成功，至少有一方該動作">
+        <Section title={<> <InlineIcon icon={Timer} /> 進行中</>} subtitle="配對成功，至少有一方該動作">
           {active.map((p) => <PairCard key={p.id} pair={p} />)}
         </Section>
       )}
 
       {waiting.length > 0 && (
-        <Section title="⏳ 配對中" subtitle="等系統幫你找到對手（每 30 秒掃一次）">
+        <Section title={<> <InlineIcon icon={Clock3} /> 配對中</>} subtitle="等系統幫你找到對手（每 30 秒掃一次）">
           {waiting.map((p) => <PairCard key={p.id} pair={p} />)}
         </Section>
       )}
 
       {done.length > 0 && (
-        <Section title="✅ 已解鎖" subtitle="雙方都已完成，可看對方填答">
+        <Section title={<> <InlineIcon icon={CircleCheck} /> 已解鎖</>} subtitle="雙方都已完成，可看對方填答">
           {done.map((p) => <PairCard key={p.id} pair={p} />)}
         </Section>
       )}
 
       {cancelled.length > 0 && (
-        <Section title="🚫 AI 退件" subtitle="填答品質未通過 AI 審核, 配對取消">
+        <Section title={<> <InlineIcon icon={CircleX} /> AI 退件</>} subtitle="填答品質未通過 AI 審核, 配對取消">
           {cancelled.map((p) => <PairCard key={p.id} pair={p} />)}
         </Section>
       )}
 
       {expired.length > 0 && (
-        <Section title="⌛ 超時" subtitle="72 小時內未完成">
+        <Section title={<> <InlineIcon icon={TimerOff} /> 超時</>} subtitle="72 小時內未完成">
           {expired.map((p) => <PairCard key={p.id} pair={p} />)}
         </Section>
       )}
@@ -274,7 +276,7 @@ export default function MutualPage() {
   );
 }
 
-function Section({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
+function Section({ title, subtitle, children }: { title: React.ReactNode; subtitle: string; children: React.ReactNode }) {
   return (
     <section className="space-y-3">
       <div>
@@ -359,7 +361,7 @@ function PairCard({ pair }: { pair: MutualPair }) {
                 對方 ({pair.other.displayName}) 的問卷
                 {pair.other.reputationScore !== null && (
                   <span className="ml-2 inline-flex items-center gap-0.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
-                    ⭐ {pair.other.reputationScore}
+                    <InlineIcon icon={Star} /> {pair.other.reputationScore}
                   </span>
                 )}
               </p>
@@ -461,7 +463,7 @@ function EmptyState() {
   return (
     <div className="rounded-2xl border-2 border-dashed border-border bg-muted/30 p-10 text-center">
       <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-primary/10 text-2xl">
-        🤝
+        <InlineIcon icon={Handshake} size={26} />
       </div>
       <h2 className="mb-2 text-base font-bold">還沒有互惠配對</h2>
       <p className="mx-auto mb-6 max-w-sm text-sm text-muted-foreground">

@@ -119,8 +119,8 @@ export default function AdminAppealsPage() {
                   className="rounded bg-green-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-700"
                 >
                   {a.rewardMode === 'lottery'
-                    ? '✓ 通過（恢復抽獎資格 + 信譽分 +5）'
-                    : '✓ 通過（補發獎勵 + 信譽分 +5）'}
+                    ? '通過（恢復抽獎資格 + 信譽分 +5）'
+                    : '通過（補發獎勵 + 信譽分 +5）'}
                 </button>
               </div>
             )}

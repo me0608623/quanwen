@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DEFAULT_INSIGHT_MODEL, type InsightModel } from '../ai/insight-models';
+import { DEFAULT_SURVEY_MODEL, type SurveyModel } from '../ai/survey-models';
 import { ZaiClient } from '../ai-audit/zai.client';
 import {
   insightsCacheKey,
@@ -19,7 +19,7 @@ function withoutBenchmarkClaims(text: string): string {
 export type ReportType = 'simple' | 'detailed';
 
 export interface SurveyInsights {
-  model?: InsightModel;
+  model?: SurveyModel;
   fallbackReason?: 'low_sample' | 'unavailable';
   reportType: ReportType;
   summary: string;
@@ -104,7 +104,7 @@ export class AiInsightsService {
   async analyze(
     input: SurveyStatsInput,
     reportType: ReportType = 'simple',
-    model: InsightModel = DEFAULT_INSIGHT_MODEL,
+    model: SurveyModel = DEFAULT_SURVEY_MODEL,
   ): Promise<SurveyInsights> {
     // 先遮蔽再截斷，讓模型、引文、快取與備援報告共用同一份去識別化資料。
     const stats: SurveyStatsInput = {

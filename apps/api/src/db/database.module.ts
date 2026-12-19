@@ -533,6 +533,7 @@ export { DB_TOKEN as DB };
             ALTER TABLE surveys ADD COLUMN type survey_type NOT NULL DEFAULT 'standard';
             ALTER TABLE surveys ADD COLUMN category survey_category;
             ALTER TABLE surveys ADD COLUMN ai_review_enabled BOOLEAN NOT NULL DEFAULT true;
+            ALTER TABLE surveys ADD COLUMN ai_review_model VARCHAR(32);
             ALTER TABLE surveys ADD COLUMN external_url TEXT;
             ALTER TABLE surveys ADD COLUMN estimated_minutes INTEGER;
 

@@ -1,5 +1,7 @@
 'use client';
 
+import { Group } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import { useSegmentation } from '@/hooks/use-analytics';
 import { PanelSkeletonContent } from '@/components/stats/panel-skeleton';
@@ -47,7 +49,7 @@ export function SegmentationSection({ surveyId, questionStats }: { surveyId: str
   return (
     <section className="rounded-lg border border-border p-5">
       <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">
-        🧩 回應者分群分析（K-means）
+        <InlineIcon icon={Group} /> 回應者分群分析（K-means）
       </h2>
       <p className="text-xs text-muted-foreground mb-4 leading-relaxed">
         自動把作答模式相似的填答者分成幾個族群，幫你看出「不同類型的受眾各是什麼樣子」——

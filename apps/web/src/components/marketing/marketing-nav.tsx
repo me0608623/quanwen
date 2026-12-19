@@ -1,5 +1,7 @@
 "use client";
 
+import { Menu, X } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
@@ -60,9 +62,10 @@ export function MarketingNav() {
           type="button"
           onClick={() => setOpen((prev) => !prev)}
           className="inline-flex h-11 w-11 items-center justify-center rounded-md border border-[var(--q-hairline)] text-[var(--q-ink)] md:hidden"
-          aria-label="開啟導覽選單"
+          aria-expanded={open}
+          aria-label={open ? "關閉導覽選單" : "開啟導覽選單"}
         >
-          <span className="text-lg">{open ? "✕" : "☰"}</span>
+          {open ? <InlineIcon icon={X} size={20} /> : <InlineIcon icon={Menu} size={20} />}
         </button>
       </div>
 
