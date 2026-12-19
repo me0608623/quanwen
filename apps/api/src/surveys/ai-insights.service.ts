@@ -92,9 +92,20 @@ export class AiInsightsService {
    * 當樣本 < 3 或 LLM 失敗時，回退到 deterministic 規則生成的 fallback insights。
    */
   async analyze(
-    stats: SurveyStatsInput,
+    input: SurveyStatsInput,
     reportType: ReportType = 'simple',
   ): Promise<SurveyInsights> {
+    // 先遮蔽再截斷，讓模型、引文、快取與備援報告共用同一份去識別化資料。
+    const stats: SurveyStatsInput = {
+      ...input,
+      title: redactPii(input.title),
+      questionStats: input.questionStats.map(q => ({
+        ...q,
+        title: redactPii(q.title),
+        optionCounts: q.optionCounts?.map(o => ({ ...o, label: redactPii(o.label) })),
+        sampleTexts: q.sampleTexts?.map(redactPii),
+      })),
+    };
     const sampleSize = stats.totalResponses;
 
     // 樣本太少時跳過 LLM call，避免浪費 token
@@ -137,7 +148,6 @@ export class AiInsightsService {
         { temperature: 0.3, maxTokens: detailed ? 14000 : 8000, jsonMode: true },
       );
 
-      this.logger.debug(`Raw insights (${reportType}, first 300): ${raw.slice(0, 300)}`);
       const parsed = this.parseJson(raw);
 
       const base: SurveyInsights = {
@@ -243,9 +253,9 @@ export class AiInsightsService {
       };
     }
 
-    const enumerated = texts.slice(0, 30).map((t, i) => `${i + 1}. "${t.slice(0, 200)}"`).join('\n');
+    const enumerated = texts.slice(0, 30).map((t, i) => `${i + 1}. "${redactPii(t).slice(0, 200)}"`).join('\n');
     const prompt = [
-      `題目：「${question}」`,
+      `題目：「${redactPii(question)}」`,
       `共 ${texts.length} 筆回答（最多顯示 30 筆）：`,
       enumerated,
       '',
@@ -535,15 +545,14 @@ export class AiInsightsService {
     const breakdown: Array<{ question: string; insight: string }> = [];
     stats.questionStats.forEach((q) => {
       let qInsight = '';
-      // 選擇題：找出最多人選的選項
-      if (q.optionCounts && q.optionCounts.length > 0) {
-        const totalVotes = q.optionCounts.reduce((s, o) => s + o.count, 0);
-        if (totalVotes > 0) {
-          const sorted = [...q.optionCounts].sort((a, b) => b.count - a.count);
-          const top = sorted[0];
-          const pct = Math.round((top.count / totalVotes) * 100);
-          findings.push(`「${q.title}」最多人選「${top.label}」（${pct}%）`);
-          qInsight = `最多人選「${top.label}」（${pct}%），共 ${totalVotes} 票`;
+      // 多選可一人多票，與圖表及模型提示一致，以本題實際作答人數為分母。
+      if (q.optionCounts?.length && q.totalAnswers > 0) {
+        const top = q.optionCounts.reduce((best, o) => o.count > best.count ? o : best);
+        if (top.count > 0) {
+          const pct = Math.round((top.count / q.totalAnswers) * 100);
+          const finding = `最多人選「${top.label}」（${pct}%）`;
+          findings.push(`「${q.title}」${finding}`);
+          qInsight = `${finding}，共 ${q.totalAnswers} 人作答`;
         }
       }
       // 評分題：平均分

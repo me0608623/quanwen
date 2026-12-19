@@ -491,6 +491,25 @@ describe('ExportService accuracy (QUA-45 AC3)', () => {
     }
   });
 
+  it('exports every rating label from zero through the configured maximum for JASP/SPSS', async () => {
+    await client.exec('BEGIN');
+    try {
+      await client.query(
+        'UPDATE survey_questions SET type = $1, config = $2 WHERE id = $3',
+        ['rating', JSON.stringify({ scaleStart: 0, maxRating: 10 }), Q_OPTIONAL_TEXT],
+      );
+      const buf = await service.generateStatSoftwareExcel(SURVEY_ID, SURVEYOR_ID);
+      const XLSX = require('xlsx');
+      const sheet = XLSX.read(buf, { type: 'buffer' }).Sheets['Value Labels'];
+      const rows: unknown[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+      expect(rows.filter(row => row[0] === 'q003')).toEqual(
+        Array.from({ length: 11 }, (_, value) => ['q003', value, String(value)]),
+      );
+    } finally {
+      await client.exec('ROLLBACK');
+    }
+  });
+
   it('JASP/SPSS Excel uses numeric codes, value labels, and dummy columns for multiple choice', async () => {
     const buf = await service.generateStatSoftwareExcel(SURVEY_ID, SURVEYOR_ID);
 

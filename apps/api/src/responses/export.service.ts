@@ -844,12 +844,14 @@ export class ExportService {
 
     if (question.type === 'rating') {
       const config = this.recordFromUnknown(question.config);
-      const maxRating = typeof config.max_rating === 'number' && Number.isFinite(config.max_rating)
-        ? Math.max(1, Math.floor(config.max_rating))
+      const rawMax = config.maxRating ?? config.max_rating;
+      const maxRating = typeof rawMax === 'number' && Number.isFinite(rawMax)
+        ? Math.max(2, Math.min(10, Math.round(rawMax)))
         : 5;
-      return Array.from({ length: maxRating }, (_value, index) => ({
-        value: index + 1,
-        label: String(index + 1),
+      const minRating = config.scaleStart === 0 ? 0 : 1;
+      return Array.from({ length: maxRating - minRating + 1 }, (_, index) => ({
+        value: minRating + index,
+        label: String(minRating + index),
       }));
     }
 

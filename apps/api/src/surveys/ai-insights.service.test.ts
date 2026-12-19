@@ -41,6 +41,43 @@ describe('AiInsightsService — 簡單/詳細報告分級', () => {
     clearInsightsCache();
   });
 
+  const contactStats = {
+    ...stats,
+    title: '調查 survey@example.test',
+    questionStats: [
+      { questionId: 'open', type: 'text', totalAnswers: 1, title: '留言 0912-345-678',
+        sampleTexts: [null, '喜歡服務 user@example.test', '甲'.repeat(115) + ' contact@example.test'] },
+      { ...stats.questionStats[0], optionCounts: [{ label: '門市 0922-222-222', count: 1 }] },
+    ],
+  };
+
+  it.each(['simple', 'detailed'] as const)('masks contact details before truncating %s prompts and quoting answers', async report => {
+    const { svc, zai } = makeService(async () => JSON.stringify({ summary: '摘要', keyFindings: ['服務好'] }));
+    const result = await svc.analyze(contactStats, report);
+    const prompt = vi.mocked(zai.chat).mock.calls[0][0][1].content;
+    expect(prompt).not.toMatch(/@example|0912|0922|cont/);
+    expect(prompt).toContain('喜歡服務 [已遮蔽]');
+    expect(result.keyFindings[0]).toContain('喜歡服務 [已遮蔽]');
+    expect(contactStats.questionStats[0].sampleTexts?.[1]).toBe('喜歡服務 user@example.test');
+  });
+
+  it('masks open answers and labels in the low-sample report without calling a model', async () => {
+    const { svc, zai } = makeService(async () => '{}');
+    const result = await svc.analyze({ ...contactStats, totalResponses: 2 }, 'detailed');
+    expect(zai.chat).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).not.toMatch(/@example|0912|0922/);
+    expect(result.keyFindings[0]).toContain('喜歡服務 [已遮蔽]');
+  });
+
+  it('masks contact details in aggregate sentiment prompts before truncating answers', async () => {
+    const jsonChat = vi.fn(async (_system: string, _prompt: string) => ({ positive: 1 }));
+    const svc = new AiInsightsService({ jsonChat } as unknown as ZaiClient);
+    await svc.analyzeTextSentiment('服務 0912-345-678', ['喜歡服務 user@example.test', '乙'.repeat(195) + ' contact@example.test']);
+    const prompt = jsonChat.mock.calls[0][1];
+    expect(prompt).not.toMatch(/@example|0912|cont/);
+    expect(prompt).toContain('喜歡服務 [已遮蔽]');
+  });
+
   it('simple：LLM 成功 → reportType=simple，無 detailed 區塊', async () => {
     const { svc } = makeService(async () =>
       JSON.stringify({
@@ -85,6 +122,22 @@ describe('AiInsightsService — 簡單/詳細報告分級', () => {
     const { svc } = makeService(async () => JSON.stringify({ summary: 's', keyFindings: [], concerns: [], recommendations: [] }));
     const r = await svc.analyze(stats);
     expect(r.reportType).toBe('simple');
+  });
+
+  it.each([2, 4])('多選題備援報告以該題作答人數計算比例（整份問卷 %i 人）', async totalResponses => {
+    const { svc, zai } = makeService(async () => { throw new Error('offline'); });
+    const result = await svc.analyze({
+      title: '飲品調查',
+      totalResponses,
+      questionStats: [{
+        questionId: 'drinks', title: '偏好的飲品', type: 'multiple_choice', totalAnswers: 2,
+        optionCounts: [{ label: '紅茶', count: 1 }, { label: '咖啡', count: 2 }],
+      }],
+    }, 'detailed');
+    expect(zai.chat).toHaveBeenCalledTimes(totalResponses < 3 ? 0 : 1);
+    expect(result.keyFindings[0]).toContain('「咖啡」（100%）');
+    expect(result.questionBreakdown?.[0].insight).toContain('「咖啡」（100%）');
+    expect(result.questionBreakdown?.[0].insight).toContain('2 人作答');
   });
 
   it('樣本 < 3 → fallback，保留 reportType；detailed 仍給逐題 + 方法', async () => {
