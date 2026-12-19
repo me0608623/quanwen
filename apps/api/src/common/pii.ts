@@ -8,7 +8,8 @@ const rules: [string, RegExp][] = [
   ['BANK', /(?<![\da-z])\d{10,19}(?![\da-z])/gi],
   ['ACCOUNT', /(?:銀行帳號|匯款帳號|帳戶號碼|信用卡號|卡號)[ :]*(?:\d[ -]?){8,22}/g],
   ['ACCOUNT', /(?:\bline[ _-]*id|賴的?帳號|社群帳號|微信號|IG[ ]*帳號)[ :=]+@?[\w.-]{2,64}/gi],
-  ['NAME', /(?:姓名|真實姓名|聯絡人|收件人|我的名字|我叫|本人名叫|full name)[ ]*(?:[:=]|是|為)?[ ]*(?:[\p{Script=Han}·]{2,8}|[a-z][a-z.'-]*(?: [a-z][a-z.'-]*){0,3})/giu],
+  ['NAME', /(?:姓名|真實姓名|(?:聯絡人|收件人)名字|(?:聯絡人|收件人)(?![ ]*(?:姓名|名字|電話|地址))|我的名字|我叫|本人名叫|full name)[ ]*(?:[:=]|是|為)?[ ]*(?:[\p{Script=Han}·]{2,8}|[a-z][a-z.'-]*(?: [a-z][a-z.'-]*){0,3})/giu],
+  ['DOB', /(?:出生日期|出生年月日|生日|date of birth|dob)[ ]*(?:[:=]|是|為)?[ ]*(?:民國)?\d{2,4}[年./-]\d{1,2}[月./-]\d{1,2}日?/gi],
   ['ADDRESS', /我住在[ ]*[^,，。;；\n"{}]{3,90}/g],
   ['ADDRESS', /(?:通訊地址|寄送地址|居住地址|住址|地址)[ ]*(?:[:=]|是|為)[ ]*[^,，。;；\n"{}]{3,90}/g],
   ['ADDRESS', /(?:台北|臺北|新北|台中|臺中|台南|臺南|高雄|基隆|新竹|桃園|嘉義|彰化|苗栗|南投|雲林|屏東|宜蘭|花蓮|台東|臺東|澎湖|金門|連江)[縣市][\p{Script=Han}\d-]{1,40}(?:路|街|巷|段|弄|村|里)[\p{Script=Han}\d-]{0,20}號(?:之?\d+樓?(?:之\d+)?)?/gu],
@@ -56,5 +57,5 @@ export function redactPayload<T>(value: T): T {
 
 /** A bare name or street address cannot reliably be recognized by shape alone. */
 export function isContactField(title: string): boolean {
-  return /姓名|收件人|聯絡人|真實名字|您的名字|你的名字|住址|地址|身分證|身份證|居留證|護照號|聯絡方式|手機號|電話號|聯絡電話|聯絡手機|電子郵件|電子信箱|銀行帳號|匯款帳號|信用卡號|line[ _-]*id|e-?mail|full name|phone number|^(?:姓名|名字|電話|手機|信箱|帳號|name|address)$/i.test(title.trim());
+  return /姓名|收件人|聯絡人|出生日期|出生年月日|生日|date of birth|birthdate|真實名字|您的名字|你的名字|住址|地址|身分證|身份證|居留證|護照號|聯絡方式|手機號|電話號|聯絡電話|聯絡手機|電子郵件|電子信箱|銀行帳號|匯款帳號|信用卡號|line[ _-]*id|e-?mail|full name|phone number|^(?:姓名|名字|電話|手機|信箱|帳號|name|address)$/i.test(title.trim());
 }

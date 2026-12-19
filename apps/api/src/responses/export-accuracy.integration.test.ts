@@ -223,12 +223,12 @@ describe('ExportService accuracy (QUA-45 AC3)', () => {
         check(cells);
         expect(cells).toContain('已加密');
       }
-      // The redacted title no longer identifies the question as a name field.
-      await client.query('UPDATE survey_questions SET title=$1, config=NULL WHERE id=$2', ['收件人姓名', Q_TEXT]);
+      // Classify private fields using the original title even when it includes a sample name.
+      await client.query('UPDATE survey_questions SET title=$1, config=NULL WHERE id=$2', ['姓名：林測試', Q_TEXT]);
       const stat = XLSX.read(await service.generateStatSoftwareExcel(SURVEY_ID, SURVEYOR_ID), { type: 'buffer' });
       const exported = JSON.stringify(XLSX.utils.sheet_to_json(stat.Sheets[stat.SheetNames[0]], { header: 1 }));
       expect(exported).toContain('[已遮蔽]');
-      expect(exported).not.toMatch(/Hello world|Bad/);
+      expect(exported).not.toMatch(/Hello world|Bad|林測試/);
     } finally {
       await client.exec('ROLLBACK');
     }
