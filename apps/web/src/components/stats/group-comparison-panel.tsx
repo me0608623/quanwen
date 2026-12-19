@@ -1,5 +1,7 @@
 'use client';
 
+import { modelSwitchNote, SURVEY_MODELS } from '@/lib/survey-models';
+
 import { ChartColumn, MessageSquareText } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
@@ -178,6 +180,10 @@ export function AiInterpretBlock({
   return (
     <div className="mt-3 rounded-lg border border-[#126b8a]/30 bg-gradient-to-br from-[#126b8a]/[0.04] to-[#8B5CF6]/[0.03] p-4">
       <p className="text-[10px] font-semibold uppercase tracking-wide text-[#126b8a]"><InlineIcon icon={MessageSquareText} /> AI 解讀</p>
+      <p className="mt-1 text-xs text-teal-800" role="status">
+        {interpret.data.unavailable ? '本次未扣除 AI 額度。' : modelSwitchNote(interpret.data)
+          || (interpret.data.model && '由 ' + SURVEY_MODELS[interpret.data.model] + ' 解讀')}
+      </p>
       <p className="mt-1.5 text-sm leading-relaxed text-slate-800">{interpret.data.interpretation}</p>
       {interpret.data.caveats.length > 0 && (
         <ul className="mt-3 space-y-1">

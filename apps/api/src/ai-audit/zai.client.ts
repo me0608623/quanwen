@@ -79,6 +79,7 @@ export class ZaiError extends Error {
     attempts: number,
     status?: number,
     readonly providerCode?: string,
+    readonly retryAfterMs = 0,
   ) {
     super(message);
     this.name = 'ZaiError';
@@ -238,6 +239,7 @@ export class ZaiClient {
       jsonMode?: boolean;
       cache?: boolean;
       totalTimeoutMs?: number;
+      maxRetries?: number;
       thinking?: 'enabled' | 'disabled';  // 覆寫全域 ZAI_ENABLE_THINKING 設定
       model?: string;        // per-call 覆寫模型（例行調用傳便宜模型）
       promptKey?: string;     // Phase II.5: telemetry 用
@@ -299,12 +301,13 @@ export class ZaiClient {
       body.thinking = { type: 'disabled' };
     }
 
+    const retries = Math.min(options.maxRetries ?? this.maxRetries, this.maxRetries);
     const startedAt = Date.now();
     const deadline = startedAt + (options.totalTimeoutMs ?? Infinity);
     let lastError: ZaiError | null = null;
 
     try {
-    for (let attempt = 1; attempt <= this.maxRetries + 1; attempt++) {
+    for (let attempt = 1; attempt <= retries + 1; attempt++) {
       const timeoutMs = Math.min(this.timeoutMs, deadline - Date.now());
       if (timeoutMs <= 0) throw new ZaiError('timeout', 'request deadline exceeded', attempt - 1);
       let retryAfterMs = 0;
@@ -333,15 +336,6 @@ export class ZaiClient {
                 : 'http_4xx';
           const code = providerErrorCode(errorText);
           const message = code ? `HTTP ${status} (Z.ai ${code})` : `HTTP ${status}`;
-          const err = new ZaiError(kind, message, attempt, status, code);
-
-          if (!err.retryable || attempt > this.maxRetries) {
-            this.logger.error(
-              `Z.ai ${message} (attempt ${attempt}/${this.maxRetries + 1}, kind=${kind})`,
-            );
-            throw err;
-          }
-
           if (status === 429) {
             const header = response.headers?.get('retry-after')?.trim();
             if (header) {
@@ -349,6 +343,15 @@ export class ZaiClient {
               if (ms > 0) retryAfterMs = ms;
             }
           }
+          const err = new ZaiError(kind, message, attempt, status, code, retryAfterMs);
+
+          if (!err.retryable || attempt > retries) {
+            this.logger.error(
+              `Z.ai ${message} (attempt ${attempt}/${retries + 1}, kind=${kind})`,
+            );
+            throw err;
+          }
+
           lastError = err;
         } else {
           const data = (await response.json()) as ZaiChatResponse;
@@ -403,17 +406,17 @@ export class ZaiClient {
 
         // 已是 ZaiError（內層 throw），按其 retryable 邏輯處理
         if (err instanceof ZaiError) {
-          if (!err.retryable || attempt > this.maxRetries) throw err;
+          if (!err.retryable || attempt > retries) throw err;
           lastError = err;
         } else {
           // AbortError / network error
-          const isAbort = (err as Error)?.name === 'AbortError';
+          const isAbort = controller.signal.aborted || (err as Error)?.name === 'AbortError';
           const kind: ZaiErrorKind = isAbort ? 'timeout' : 'network';
           const message = isAbort
             ? `request exceeded ${timeoutMs}ms`
             : 'network error';
           const wrapped = new ZaiError(kind, message, attempt);
-          if (attempt > this.maxRetries) {
+          if (attempt > retries) {
             this.logger.error(`Z.ai ${kind} after ${attempt} attempts: ${message}`);
             throw wrapped;
           }
@@ -429,7 +432,7 @@ export class ZaiClient {
         : RETRY_BASE_MS * 2 ** (attempt - 1);
       if (retryAfterMs > 60_000 || Date.now() + delay >= deadline) throw lastError;
       this.logger.warn(
-        `Z.ai retry in ${delay}ms (attempt ${attempt}/${this.maxRetries + 1}, last=${lastError?.kind})`,
+        `Z.ai retry in ${delay}ms (attempt ${attempt}/${retries + 1}, last=${lastError?.kind})`,
       );
       await new Promise((r) => setTimeout(r, delay));
     }
@@ -495,6 +498,7 @@ export class ZaiClient {
       maxTokens?: number;
       cache?: boolean;
       totalTimeoutMs?: number;
+      maxRetries?: number;
       model?: string;        // per-call 覆寫模型（例行調用傳便宜模型）
       promptKey?: string;
       promptVersion?: string;

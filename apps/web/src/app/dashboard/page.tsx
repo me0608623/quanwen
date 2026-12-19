@@ -7,6 +7,7 @@ import gsap from 'gsap';
 import { relativeTime } from '@/lib/relative-time';
 import { toCsv } from '@/lib/to-csv';
 import Link from 'next/link';
+import { useMe } from '@/hooks/use-auth';
 import { useMySurveys, useDeleteSurvey, useDuplicateSurvey, useSurveyorAssistant, SURVEY_CATEGORY_LABELS } from '@/hooks/use-surveys';
 
 const PAGE_SIZE = 20;
@@ -31,6 +32,7 @@ const STATUS_BG: Record<string, string> = {
 
 export default function DashboardPage() {
   const { data: surveys = [], isLoading, isError, refetch: refetchSurveys } = useMySurveys();
+  const { data: me } = useMe();
   const deleteSurvey = useDeleteSurvey();
   const duplicateSurvey = useDuplicateSurvey();
   const [query, setQuery] = useState('');
@@ -131,6 +133,11 @@ export default function DashboardPage() {
             >
               匯出 CSV
             </button>
+          )}
+          {(me?.role === 'surveyor' || me?.role === 'admin') && (
+            <Link href="/dashboard/promotions" className="rounded-[10px] border border-[#126b8a]/40 px-4 py-2.5 text-sm font-semibold text-[#126b8a] hover:bg-[#126b8a]/5">
+              企業廣告
+            </Link>
           )}
           <Link
             href="/dashboard/surveys/import"

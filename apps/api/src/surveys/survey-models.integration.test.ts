@@ -149,13 +149,30 @@ describe('survey model selection', () => {
   it('ignores any supplied answer, checks the insertion range and handles overload', async () => {
     jsonChat.mockResolvedValueOnce({ checks: [{ ...check, detail: 'time', correctValue: '錯誤' }] })
       .mockResolvedValueOnce({ checks: [{ ...check, insertAfterIndex: 99 }] })
-      .mockRejectedValueOnce(new ZaiError('http_4xx', 'HTTP 429', 3, 429, '1305'));
+      .mockRejectedValueOnce(new ZaiError('http_4xx', 'HTTP 429', 1, 429, '1305'));
     const result = await service.suggestAttentionChecks(id, owner);
     const item = result.checks[0].question;
     expect(item.correctValue).not.toBe('錯誤');
     expect(item.title).toContain(item.correctValue);
     await expect(service.suggestAttentionChecks(id, owner)).rejects.toThrow('格式不完整');
-    await expect(service.preReview(id, owner)).rejects.toThrow('模型忙碌');
+    await expect(service.preReview(id, owner, 'glm-4.5-flash')).rejects.toThrow('模型忙碌');
+    jsonChat.mockReset();
+  });
+
+  it('switches free models for each design operation without resending contact info', async () => {
+    const call = vi.fn();
+    const instance = new SurveysService(db, { jsonChat: call } as never, audit, {} as never, {} as never);
+    for (const response of [{ title: topic, questions: [question] }, question, { checks: [check] }, preReview]) {
+      call.mockRejectedValueOnce(new ZaiError('http_5xx', '503', 1, 503)).mockResolvedValueOnce(response);
+    }
+    const fromBackup = { model: 'glm-4.5-flash', requestedModel: 'glm-4.7-flash' };
+    expect(await instance.generateAiDraft(AiDraftSchema.parse({ topic: topic + ' user@example.test' }))).toMatchObject(fromBackup);
+    expect(await instance.regenerateQuestion(RegenerateQuestionSchema.parse({ topic, currentTitle: '舊題' }))).toMatchObject(fromBackup);
+    expect(await instance.suggestAttentionChecks(id, owner)).toMatchObject(fromBackup);
+    expect(await instance.preReview(id, owner)).toMatchObject(fromBackup);
+    expect(call.mock.calls.map(c => c[2].model)).toEqual(Array(4).fill(SURVEY_MODELS).flat());
+    expect(call.mock.calls[0][1]).toBe(call.mock.calls[1][1]);
+    expect(call.mock.calls[1][1]).not.toMatch(/@example/);
   });
 
   it('persists changes, locks them after publication and keeps admin review separate', async () => {
@@ -168,5 +185,12 @@ describe('survey model selection', () => {
     await audit.auditSurveyAsync(id);
     await audit.evaluateSurvey(id);
     expect(jsonChat.mock.calls.map(args => args[2].model)).toEqual(['glm-4.7-flash', 'platform']);
+    jsonChat.mockClear().mockRejectedValueOnce(new ZaiError('timeout', 'timeout', 1));
+    await audit.auditSurveyAsync(id);
+    expect(jsonChat.mock.calls.map(args => args[2].model)).toEqual(SURVEY_MODELS);
+    const saved = await service.findOneDetailed(id, owner);
+    expect(saved.aiReviewModel).toBe('glm-4.7-flash');
+    expect(saved.aiRejectReason).toContain('GLM-4.5-Flash');
+    expect(saved.status).toBe('published');
   });
 });

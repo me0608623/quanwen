@@ -1,5 +1,7 @@
 'use client';
 
+import { PromotionSlot } from '@/components/promotions/promotion-card';
+
 export const dynamic = 'force-static';
 export const dynamicParams = false;
 
@@ -440,6 +442,7 @@ export default function SurveyFillPage() {
             )}
           </div>
         </GlassCard>
+        {justSubmitted && <div className="mx-auto max-w-lg"><PromotionSlot placement="complete" /></div>}
       </GlassShell>
     );
   }

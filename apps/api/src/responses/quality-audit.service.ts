@@ -1,3 +1,4 @@
+import { withModelFallback } from '../ai/model-fallback';
 import { isContactField, redactPayload } from '../common/pii';
 import { BadRequestException, Injectable, Logger, Inject } from '@nestjs/common';
 import { eq, inArray } from 'drizzle-orm';
@@ -55,6 +56,8 @@ export interface QualityBreakdown {
 
   // Layer 3: LLM 分數（只在灰色地帶才有）
   llmScore: number | null;
+  llmModel?: string;
+  llmRequestedModel?: string;
   llmReasoning: string | null;
   llmEvidence: string[];
 
@@ -212,6 +215,8 @@ export class QualityAuditService {
 
     // ── Layer 3：LLM 評分（灰色地帶才呼叫，省 token）──────────────────────
     let llmScore: number | null = null;
+    let llmModel: string | undefined;
+    let llmRequestedModel: string | undefined;
     let llmReasoning: string | null = null;
     let llmEvidence: string[] = [];
     let llmRecommendation: 'approve' | 'manual_review' | 'reject' | null = null;
@@ -230,6 +235,8 @@ export class QualityAuditService {
           respondentProfile,
         });
         llmScore = llm.sincerity_score;
+        llmModel = llm.model;
+        llmRequestedModel = llm.requestedModel;
         llmReasoning = llm.summary ?? llm.primary_concern ?? '';
         llmEvidence = llm.evidence ?? [];
         llmRecommendation = llm.recommendation ?? null;
@@ -251,6 +258,8 @@ export class QualityAuditService {
       behaviorScore,
       signalScores,
       llmScore,
+      llmModel,
+      llmRequestedModel,
       llmReasoning,
       llmEvidence,
       finalScore,
@@ -517,6 +526,8 @@ export class QualityAuditService {
       totalCompleted: number;
     };
   }): Promise<{
+    model: string;
+    requestedModel?: string;
     sincerity_score: number;
     primary_concern?: string;
     evidence?: string[];
@@ -572,17 +583,17 @@ export class QualityAuditService {
 
     // Phase II.5/II.6: prompt 從 registry 取，env feature flag 可切換版本
     const prompt = resolvePrompt(HOLISTIC_JUDGE);
-    const raw = await this.zai.jsonChat<unknown>(
+    const { value: raw, ...source } = await withModelFallback(this.zai, input.model, options => this.zai.jsonChat<unknown>(
       prompt.system,
       userPrompt,
       {
         temperature: 0.3,
-        model: input.model,
+        ...options,
         promptKey: prompt.key,
         promptVersion: prompt.version,
       },
-    );
-    return parseHolisticJudge(redactPayload(raw));
+    ));
+    return { ...parseHolisticJudge(redactPayload(raw)), ...source };
   }
 
   // ─── Default fallback ──────────────────────────────────────────────────

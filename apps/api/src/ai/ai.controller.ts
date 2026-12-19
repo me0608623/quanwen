@@ -8,6 +8,7 @@ import {
   Post,
   Query,
   Req,
+  ServiceUnavailableException,
   UnprocessableEntityException,
   UseGuards,
 } from '@nestjs/common';
@@ -128,7 +129,7 @@ export class AiController {
       result.fallbackReason ? undefined : this.aiUsageService.incrementTokenUsage(
         userId, AiUsageService.estimateTokens(JSON.stringify(dto)),
       ),
-      shouldSave ? this.aiReportStore.save(dto.surveyId, reportSlot(dto.reportType, model), result) : undefined,
+      shouldSave ? this.aiReportStore.save(dto.surveyId, reportSlot(dto.reportType, result.model ?? model), result) : undefined,
     ]);
     if (usageResult.status === 'rejected') {
       this.logger.error('incrementUsage failed (non-fatal)', usageResult.reason);
@@ -167,10 +168,10 @@ export class AiController {
       '問卷',
       prepared.result,
     );
-    await this.aiUsageService.incrementUsage(req.user.id, 'analyze_responses');
+    if (!interpretation.unavailable) await this.aiUsageService.incrementUsage(req.user.id, 'analyze_responses');
     return {
       analysisType: dto.analysisType,
-      chargedFeature: 'analyze_responses' as const,
+      chargedFeature: interpretation.unavailable ? null : 'analyze_responses' as const,
       result: prepared.result,
       ...interpretation,
     };
@@ -287,10 +288,13 @@ export class AiController {
       ),
     );
 
+    if (interpretations.some(item => item.unavailable)) {
+      throw new ServiceUnavailableException('本批 AI 解讀未完成，未扣除額度或點數。');
+    }
     await this.aiUsageService.deductBatchCost(userId, preview.aiCovered, preview.pointsCovered);
 
     const results = dto.analyses.map((analysis, i) => {
-      const { interpretation, caveats, generatedAt } = interpretations[i];
+      const { interpretation, caveats, generatedAt, model, requestedModel } = interpretations[i];
       const summaryMatch = interpretation.match(/^[^。.！!？?]+[。.！!？?]?/);
       const summary = summaryMatch ? summaryMatch[0].trim() : interpretation.slice(0, 80);
       return {
@@ -298,6 +302,8 @@ export class AiController {
         params: analysis,
         result: prepared[i].result,
         interpretation,
+        model,
+        requestedModel,
         summary,
         caveats,
         generatedAt,

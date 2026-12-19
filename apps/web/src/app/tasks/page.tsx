@@ -1,11 +1,13 @@
 'use client';
 
+import { PromotionSlot } from '@/components/promotions/promotion-card';
+
 import { Clock3, Lightbulb, Link2, ListChecks, SearchX, Store, Target, Ticket, UsersRound, X, Zap } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import Link from 'next/link';
 import { useAvailableSurveys, useConfirmLotteryReceipt, useCreateAppeal, useLotteryResults, useMyAppeals, useMyResponses, useReportLotteryIssue, useRespondentAssistant, useTaskCategoryCounts, type LotteryResult, type LotteryWinning, type MyResponseRecord } from '@/hooks/use-responses';
 import { SURVEY_CATEGORY_LABELS, type SurveyCategory } from '@/hooks/use-surveys';
-import { useState, useEffect } from 'react';
+import { Fragment, useState, useEffect } from 'react';
 import { useTabsKeyboard } from '@/hooks/use-tabs-keyboard';
 import { resolveAssetUrl } from '@/lib/resolve-asset-url';
 import { lotteryDisclosure } from '@/lib/lottery-display';
@@ -382,9 +384,9 @@ export default function TasksPage() {
             </p>
           )}
 
-          {displayedSurveys.slice(0, availableLimit).map((s) => (
+          {displayedSurveys.slice(0, availableLimit).map((s, index) => (
+            <Fragment key={s.id}>
             <Link
-              key={s.id}
               href={`/tasks/${s.id}`}
               className="block rounded-xl border border-border bg-background overflow-hidden transition-all hover:-translate-y-0.5 hover:border-[#126b8a]/40 hover:shadow-md"
             >
@@ -476,7 +478,10 @@ export default function TasksPage() {
                 )}
               </div>
             </Link>
+            {index === Math.min(3, displayedSurveys.length) - 1 && <PromotionSlot placement="list" />}
+            </Fragment>
           ))}
+          {!surveysLoading && !surveysError && surveys.length === 0 && <PromotionSlot placement="list" />}
 
           {availableLimit < displayedSurveys.length && (
             <button
@@ -1020,6 +1025,9 @@ function QualityBreakdownDetail({ breakdown }: { breakdown: MyResponseRecord['qu
           )}
         </div>
       ))}
+      {breakdown.llmRequestedModel === 'glm-4.7-flash' && breakdown.llmModel === 'glm-4.5-flash' && (
+        <p className="text-xs text-teal-800">本次 AI 複評已自動改用免費 GLM-4.5-Flash。</p>
+      )}
       {breakdown.llmReasoning && (
         <p className="border-t border-border pt-1.5 text-muted-foreground">
           AI 複評意見：{breakdown.llmReasoning}

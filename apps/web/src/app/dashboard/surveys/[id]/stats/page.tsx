@@ -34,7 +34,7 @@ import { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { DEFAULT_SURVEY_MODEL, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
+import { FREE_MODEL_HINT, modelSwitchNote, DEFAULT_SURVEY_MODEL, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
 import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
 import { api } from '@/lib/api';
 import { getToken } from '@/lib/token';
@@ -67,6 +67,8 @@ interface QuestionStat {
   variant?: string;
   totalAnswers: number;
   optionCounts?: OptionCount[];
+  multiple?: boolean;
+  matrixRows?: Array<{ label: string; answered: number; cells: Array<{ label: string; count: number }> }>;
   averageRating?: number | null;
   ratingMin?: number;
   ratingMax?: number;
@@ -418,7 +420,7 @@ export default function SurveyStatsPage() {
     ? stats.qualityDistribution.total - stats.qualityDistribution.unaudited
     : 0;
   const chartQuestions = stats.questionStats.filter((q) =>
-    (q.optionCounts && q.optionCounts.length > 0) || q.averageRating !== undefined,
+    q.optionCounts?.length || q.matrixRows?.length || q.averageRating !== undefined,
   ).length;
 
   return (
@@ -712,6 +714,27 @@ export default function SurveyStatsPage() {
           {/* 單選 / 多選 — Phase V: recharts BarChart */}
           {q.optionCounts && q.optionCounts.length > 0 && (
             <OptionBarChart data={q.optionCounts} totalAnswers={q.totalAnswers} />
+          )}
+
+          {q.matrixRows && q.matrixRows.length > 0 && (
+            <div className="min-w-0 space-y-3">
+              <p className="text-xs text-slate-600">
+                {q.multiple ? '複選矩陣，每列可選多項，合計可能超過 100%。' : '單選矩陣。'}比例以該列實際回答人數計算。
+              </p>
+              {q.matrixRows.map((row, idx) => (
+                <div className="space-y-1.5 rounded-lg bg-slate-50 p-3" key={idx}>
+                  <h4 className="break-words text-sm font-semibold">{row.label} · {row.answered} 人</h4>
+                  {row.cells.map((cell, j) => {
+                    const percent = row.answered ? Math.round(cell.count * 100 / row.answered) : null;
+                    return <div key={j} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-3 text-xs">
+                      <span className="break-words">{cell.label}</span>
+                      <span aria-hidden className="h-2 overflow-hidden rounded-full bg-slate-200"><span className="block h-full rounded-full bg-[#126b8a]" style={{ width: (percent ?? 0) + '%' }} /></span>
+                      <span className="tabular-nums">{cell.count} 人 · {percent === null ? '—' : percent + '%'}</span>
+                    </div>;
+                  })}
+                </div>
+              ))}
+            </div>
           )}
 
           {/* 評分 */}
@@ -1410,8 +1433,10 @@ function AiInsightsPanel({
   const temporary = generate.data?.persisted === false ? generate.data : undefined;
   const unavailable = temporary?.fallbackReason === 'unavailable';
   const keepPrevious = unavailable && !!saved?.report && !saved.report.fallbackReason;
-  const data = keepPrevious ? saved.report : temporary ?? saved?.report;
-  const generatedAt = temporary && !keepPrevious ? undefined : saved?.generatedAt;
+  // Keep the preference and previous report intact when the backup supplied this result.
+  const switched = generate.data?.requestedModel && generate.data.persisted ? generate.data : undefined;
+  const data = keepPrevious ? saved.report : temporary ?? switched ?? saved?.report;
+  const generatedAt = temporary && !keepPrevious ? undefined : switched?.generatedAt ?? saved?.generatedAt;
   const enabled = Boolean(data);
   const error = generate.error;
   const busy = generate.isPending || savedLoading;
@@ -1461,6 +1486,12 @@ function AiInsightsPanel({
         </p>
       )}
 
+      <p className="mb-3 text-xs leading-5 text-slate-600">{FREE_MODEL_HINT}</p>
+      {data?.requestedModel && (
+        <p role="status" className="mb-3 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">
+          {modelSwitchNote(data)}{!temporary && '已存入 4.5 的報告清單。'}
+        </p>
+      )}
       {/* 簡單 / 詳細 報告切換 */}
       <div className="relative mb-3 inline-flex rounded-lg border border-[#126b8a]/20 bg-white/60 p-0.5 text-xs">
         {([

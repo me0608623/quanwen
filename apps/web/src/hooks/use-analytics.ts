@@ -1,6 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { SurveyModel } from '@/lib/survey-models';
 import { api } from '@/lib/api';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -234,7 +235,10 @@ export type AdvancedAnalysisType =
 
 export interface StatisticsInterpretation {
   analysisType: AdvancedAnalysisType;
-  chargedFeature: 'analyze_responses';
+  chargedFeature: 'analyze_responses' | null;
+  model?: SurveyModel;
+  requestedModel?: SurveyModel;
+  unavailable?: boolean;
   result: unknown;
   interpretation: string;
   caveats: string[];
@@ -289,9 +293,11 @@ export type InterpretPayload =
   | { surveyId: string; analysisType: 'segmentation'; k?: number };
 
 export function useInterpretStatistics() {
+  const queryClient = useQueryClient();
   return useMutation<StatisticsInterpretation, unknown, InterpretPayload>({
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['user', 'ai-usage'] }),
     mutationFn: async (payload) => {
-      const { data } = await api.post('/ai/interpret-statistics', payload);
+      const { data } = await api.post('/ai/interpret-statistics', payload, { timeout: 120_000 });
       return data;
     },
   });
@@ -345,7 +351,7 @@ export function useBatchInterpretStatistics() {
   return useMutation<BatchAnalysisResult, BatchAnalysisError, BatchAnalysisPayload>({
     mutationFn: async (payload) => {
       try {
-        const { data } = await api.post<BatchAnalysisResult>('/ai/interpret-statistics/batch', payload);
+        const { data } = await api.post<BatchAnalysisResult>('/ai/interpret-statistics/batch', payload, { timeout: 120_000 });
         return data;
       } catch (err) {
         const axiosErr = err as { response?: { status?: number; data?: { message?: string; needed?: number; available?: number } } };

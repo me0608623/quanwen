@@ -149,3 +149,19 @@ it('inserts two checks at 48, preserves numbering and prevents repeat applicatio
   expect(screen.queryByRole('button', { name: /套用選中的/ })).toBeNull();
   client.clear();
 });
+
+it('shows automatic fallback while keeping the selected review model', async () => {
+  const client = new QueryClient();
+  const change = vi.fn();
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { model: m45, requestedModel: m47,
+    checks: [{ insertAfterIndex: 1, question: { type: 'text', title: '請填 2', correctValue: '2', kind: 'instruction' } }],
+  } });
+  render(<QueryClientProvider client={client}>
+    <AntiCheatPanel surveyId="s" model={m47} onModelChange={change} persistModel questions={[]} onApplyChecks={vi.fn()} />
+  </QueryClientProvider>);
+  click('生成檢核題');
+  await screen.findByText(/已自動切換至免費 GLM-4.5-Flash/);
+  expect(change).not.toHaveBeenCalled();
+  expect((screen.getByRole('combobox', { name: '審核模型' }) as HTMLSelectElement).value).toBe(m47);
+  client.clear();
+});

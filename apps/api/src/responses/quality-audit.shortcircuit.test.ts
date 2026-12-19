@@ -23,7 +23,7 @@ process.env.PII_KDF_SALT = 'phase-ii8-salt';
 
 import * as schema from '../db/schema';
 import { CryptoService } from '../common/crypto.service';
-import { ZaiClient } from '../ai-audit/zai.client';
+import { ZaiClient, ZaiError } from '../ai-audit/zai.client';
 import { AntiCheatService } from './anti-cheat.service';
 import { QualityAuditService } from './quality-audit.service';
 
@@ -177,6 +177,22 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
       expect(chat).toHaveBeenCalledTimes(2);
     } finally {
       await change(true, null);
+    }
+  });
+
+  it('performs a single quality judgment with the backup after a timeout', async () => {
+    const zai = new ZaiClient();
+    const chat = vi.spyOn(zai, 'jsonChat').mockRejectedValueOnce(new ZaiError('timeout', 'timeout', 1))
+      .mockResolvedValueOnce({ sincerity_score: 80, recommendation: 'approve', summary: '回答清晰' });
+    const audit = new QualityAuditService(db as never, zai, antiCheat, new CryptoService());
+    vi.spyOn(audit as unknown as { weightedBehavior(): number }, 'weightedBehavior').mockReturnValue(60);
+    try {
+      await db.update(schema.surveys).set({ aiReviewEnabled: true, aiReviewModel: 'glm-4.7-flash' }).where(eq(schema.surveys.id, SURVEY_ID));
+      const result = await audit.audit(RESPONSE_ID, { fillDurationSeconds: 60 });
+      expect(result).toMatchObject({ llmScore: 80, finalScore: 72, llmModel: 'glm-4.5-flash', llmRequestedModel: 'glm-4.7-flash' });
+      expect(chat.mock.calls.map(c => c[2]?.model)).toEqual(['glm-4.7-flash', 'glm-4.5-flash']);
+    } finally {
+      await db.update(schema.surveys).set({ aiReviewModel: null }).where(eq(schema.surveys.id, SURVEY_ID));
     }
   });
 

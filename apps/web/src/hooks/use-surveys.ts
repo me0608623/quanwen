@@ -15,6 +15,7 @@ function insightKey(surveyId: string, options: InsightOptions) {
 }
 
 export interface SurveyAiInsights {
+  requestedModel?: SurveyModel;
   model?: SurveyModel;
   fallbackReason?: 'low_sample' | 'unavailable';
   reportType: ReportType;
@@ -95,7 +96,7 @@ export function useGenerateAiInsights(surveyId: string) {
     onSuccess: (data, options) => {
       queryClient.invalidateQueries({ queryKey: ['user', 'ai-usage'] });
       if (!data.persisted) return;
-      queryClient.setQueryData(insightKey(surveyId, options), {
+      queryClient.setQueryData(insightKey(surveyId, { ...options, model: data.model ?? options.model }), {
         report: data,
         generatedAt: data.generatedAt,
       });
@@ -290,6 +291,7 @@ export interface LotteryPlatformIntervention {
 }
 
 export interface AiDraftResult {
+  requestedModel?: SurveyModel;
   model: SurveyModel;
   title: string;
   description?: string;
@@ -524,6 +526,7 @@ export function useAiDraft() {
 
 // Phase II.14: 單題重生
 export interface RegenerateQuestionResult {
+  requestedModel?: SurveyModel;
   model: SurveyModel;
   question: SurveyQuestion;
   notes: string[];
@@ -725,6 +728,7 @@ export interface AttentionCheckSuggestion {
 }
 
 export interface AntiCheatSuggestionResult {
+  requestedModel?: SurveyModel;
   model?: SurveyModel;
   checks: AttentionCheckSuggestion[];
   note?: string;
@@ -751,6 +755,7 @@ export interface PreReviewRedFlag {
 }
 
 export interface PreReviewResult {
+  requestedModel?: SurveyModel;
   model: SurveyModel;
   decision: 'approve' | 'approve_with_changes' | 'reject';
   score: number;

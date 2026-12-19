@@ -116,6 +116,17 @@ describe('AiController.analyzeResponses', () => {
     expect(reportStore.getSaved.mock.calls.map(args => args[2])).toEqual(['simple', 'simple', 'simple:45']);
   });
 
+  it('records a switched report under its actual model, counts one operation and protects the primary slot', async () => {
+    const { controller, aiInsights, usage, reportStore } = makeAnalyzeController();
+    aiInsights.analyze.mockResolvedValue({ ...STUB_INSIGHTS, model: 'glm-4.5-flash', requestedModel: 'glm-4.7-flash' });
+    const dto = { surveyId: SURVEY, reportType: 'simple' as const };
+    const result = await controller.analyzeResponses(req, dto);
+    await controller.analyzeResponses(req, dto);
+    expect(result).toMatchObject({ model: 'glm-4.5-flash' });
+    expect(reportStore.save.mock.calls.map(args => args[1])).toEqual(['simple:45']);
+    expect(usage.incrementUsage).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['{}', '{"summary":"  "}', '{"summary":{}}', 'invalid JSON'])(
     'preview retries unusable GLM output without spending free quota (%s)',
     async invalid => {
@@ -212,6 +223,14 @@ describe('AiController.analyzeResponses', () => {
 });
 
 describe('AiController.interpretStatistics', () => {
+  it('does not spend analysis quota for unavailable plain-language interpretation', async () => {
+    const { controller, aiInsights, usage } = makeController();
+    aiInsights.interpretStatistics.mockResolvedValueOnce({ unavailable: true, caveats: [] });
+    const result = await controller.interpretStatistics(req, { surveyId: SURVEY, analysisType: 'nps', questionId: QA });
+    expect(result.chargedFeature).toBeNull();
+    expect(usage.incrementUsage).not.toHaveBeenCalled();
+  });
+
   it('prepares cross-tab values server-side before AI interpretation and charges analyze quota', async () => {
     const { controller, analytics, aiInsights, usage } = makeController();
 

@@ -5,6 +5,7 @@
  * timeout / retry 用 fake timers 避免真等。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { withModelFallback } from '../ai/model-fallback';
 import { zaiTelemetry } from './telemetry';
 import { ZaiClient, ZaiError } from './zai.client';
 
@@ -142,6 +143,49 @@ describe('ZaiClient', () => {
     }
     expect(fetchSpy).toHaveBeenCalledTimes(3);
   }, 10_000);
+
+  it('switches after a single 429, observes Retry-After and resumes the preferred model', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchSpy.mockResolvedValueOnce(new Response('{"error":{"code":"1305"}}', {
+        status: 429, headers: { 'Retry-After': '60' },
+      })).mockReturnValue(mockOk('{"ok":true}'));
+      const run = () => withModelFallback(client, 'glm-4.7-flash', options =>
+        client.jsonChat('system', 'user', { ...options, cache: false }));
+      expect(await run()).toEqual({ value: { ok: true }, requestedModel: 'glm-4.7-flash', model: 'glm-4.5-flash' });
+      await vi.advanceTimersByTimeAsync(50_000);
+      await run();
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect((await run()).model).toBe('glm-4.7-flash');
+      expect(fetchSpy.mock.calls.map((c: [unknown, RequestInit]) => JSON.parse(String(c[1].body)).model)).toEqual([
+        'glm-4.7-flash', 'glm-4.5-flash', 'glm-4.5-flash', 'glm-4.7-flash',
+      ]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('aborts a slow primary and uses only the remaining deadline for the second model', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchSpy.mockImplementationOnce((_: unknown, init?: RequestInit) => new Promise((_, reject) =>
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('timeout', 'AbortError')))))
+        .mockReturnValueOnce(mockOk('backup'));
+      const calls: number[] = [];
+      const pending = withModelFallback(client, 'glm-4.7-flash', options => {
+        calls.push(options.totalTimeoutMs!);
+        return client.chat([{ role: 'user', content: 'hello' }], options);
+      }, 800);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(await pending).toMatchObject({ value: 'backup', model: 'glm-4.5-flash' });
+      expect(calls).toEqual([400, 400]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([['glm-4.5-flash', 503], ['platform', 429], ['glm-4.7-flash', 401], ['glm-4.7-flash', 400]] as const)(
+    'does not switch recursively or on configuration errors (%s, %i)', async (model, status) => {
+      const run = vi.fn().mockRejectedValue(new ZaiError('http_4xx', 'failed', 1, status));
+      await expect(withModelFallback(client, model, run)).rejects.toThrow('failed');
+      expect(run).toHaveBeenCalledTimes(1);
+    });
 
   it.each(['1305', 1305])('retries transient overload code %s', async code => {
     fetchSpy

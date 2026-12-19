@@ -17,3 +17,4 @@ export * from './daily-usage';
 export * from './lottery';
 export * from './system-config';
 export * from './pending-notifications';
+export * from './promotions';

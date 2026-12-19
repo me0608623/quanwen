@@ -3,7 +3,7 @@
 import { CircleCheck, Flag, Info, ListPlus, Search, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
-import { SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
+import { FREE_MODEL_HINT, modelSwitchNote, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
 import { MAX_SURVEY_QUESTIONS, reindexQuestions } from '@/lib/editor-order';
 import { useState } from 'react';
 import {
@@ -88,7 +88,7 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
         />
       </div>
       <p className="mb-4 text-xs leading-relaxed text-slate-600">
-        兩款模型皆免費。建議與預審會使用最近儲存的題目。
+        {FREE_MODEL_HINT}建議與預審會使用最近儲存的題目。
         {persistModel && '儲存後，發布掃描與填答品質分析也會使用這款模型。'}
       </p>
 
@@ -155,6 +155,7 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
 
         {ac.data && ac.data.checks.length > 0 && (
           <div className="space-y-2">
+            {ac.data.requestedModel && <p role="status" className="text-xs leading-5 text-teal-800">{modelSwitchNote(ac.data)}</p>}
             {ac.data.model && <p className="text-xs text-slate-500">檢核題由 {SURVEY_MODELS[ac.data.model]} 生成</p>}
             {ac.data.checks.map((c, i) => (
               <label
@@ -248,6 +249,7 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
 
         {pr.data && (
           <>
+            {pr.data.requestedModel && <p role="status" className="text-xs leading-5 text-teal-800">{modelSwitchNote(pr.data)}</p>}
             <p className="text-xs text-slate-500">預審由 {SURVEY_MODELS[pr.data.model]} 完成</p>
             <PreReviewBlock result={pr.data} />
           </>

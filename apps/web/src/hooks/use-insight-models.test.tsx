@@ -41,6 +41,12 @@ it('reads each model and report type independently without generating on switch'
   vi.mocked(api.post).mockResolvedValueOnce({ data: { fallbackReason: 'unavailable', persisted: false } });
   await act(async () => { await result.current.generate.mutateAsync(other); });
   expect(result.current.saved.data?.report?.summary).toBe('第二款模型');
+  vi.mocked(api.post).mockResolvedValueOnce({ data: { ...other, requestedModel: initialProps.model, summary: '備援報告', persisted: true } });
+  rerender(initialProps);
+  await act(async () => { await result.current.generate.mutateAsync(initialProps); });
+  expect(result.current.saved.data?.report).toBeNull();
+  rerender(other);
+  expect(result.current.saved.data?.report?.summary).toBe('備援報告');
   unmount();
   client.clear();
 });

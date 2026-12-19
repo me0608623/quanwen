@@ -3,7 +3,7 @@
 import { Check, FilePenLine, Minus, Plus, RefreshCw } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
-import { DEFAULT_SURVEY_MODEL, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
+import { FREE_MODEL_HINT, modelSwitchNote, DEFAULT_SURVEY_MODEL, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
 import { useState } from 'react';
 import {
   useAiDraft,
@@ -47,7 +47,7 @@ const DEFAULT_TYPE_COUNT = 3;
 
 export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
   const [model, setModel] = useState<SurveyModel>(DEFAULT_SURVEY_MODEL);
-  const [questionModels, setQuestionModels] = useState<Record<number, SurveyModel>>({});
+  const [questionModels, setQuestionModels] = useState<Record<number, { model: SurveyModel; requestedModel?: SurveyModel }>>({});
   const [topic, setTopic] = useState('');
   const [purpose, setPurpose] = useState('');
   const [questionCount, setQuestionCount] = useState(8);
@@ -119,7 +119,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
         preferredType: current?.type === 'single_choice' || current?.type === 'multiple_choice'
           || current?.type === 'text' || current?.type === 'rating' ? current.type : undefined,
       });
-      setQuestionModels(prev => ({ ...prev, [idx]: result.model }));
+      setQuestionModels(prev => ({ ...prev, [idx]: { model: result.model, requestedModel: result.requestedModel } }));
       setDraft({
         ...draft,
         questions: draft.questions.map((q, i) => (i === idx ? result.question : q)),
@@ -162,7 +162,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
             disabled={busy}
             onChange={next => { setModel(next); aiDraft.reset(); regenQ.reset(); }}
           />
-          <p className="text-xs text-slate-600">兩款模型皆免費。選擇會用於下一次生成或換題。</p>
+          <p className="text-xs text-slate-600">{FREE_MODEL_HINT}</p>
           {(aiDraft.error || regenQ.error) && (
             <p role="alert" className="text-xs text-destructive">
               {SURVEY_MODELS[model]} 未能生成題目，請確認額度，稍後重試或切換模型。{draft && '原草稿已保留。'}
@@ -363,6 +363,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="text-sm font-semibold text-slate-900">{draft.title}</p>
+                  {draft.requestedModel && <p role="status" className="text-xs leading-5 text-teal-800">{modelSwitchNote(draft)}</p>}
                   <p className="text-xs text-slate-500">草稿由 {SURVEY_MODELS[draft.model]} 生成</p>
                   {draft.description && (
                     <p className="text-xs text-slate-500">{draft.description}</p>
@@ -400,7 +401,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
                           {i + 1}. {q.title}
                         </p>
                         {questionModels[i] && (
-                          <p className="text-[11px] text-slate-500">已用 {SURVEY_MODELS[questionModels[i]]} 換題</p>
+                          <p className="text-[11px] text-slate-500">{modelSwitchNote(questionModels[i])}已用 {SURVEY_MODELS[questionModels[i].model]} 換題</p>
                         )}
                         {q.options && q.options.length > 0 && (
                           <p className="mt-0.5 truncate text-[10px] text-slate-400">

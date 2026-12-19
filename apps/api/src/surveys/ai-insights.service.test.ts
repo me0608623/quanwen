@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AiInsightsService } from './ai-insights.service';
-import type { ZaiClient } from '../ai-audit/zai.client';
+import { ZaiError, type ZaiClient } from '../ai-audit/zai.client';
 import { clearInsightsCache } from './analysis/insights-cache';
 
 // 最小 stats 輸入（3 份以上才會打 LLM）
@@ -223,4 +223,22 @@ it('masks statistics inputs and skips prompts for direct identifiers', async () 
   await svc.analyzeTextSentiment('請輸入姓名', ['林測試']);
   expect(jsonChat).toHaveBeenCalledTimes(1);
   expect(JSON.stringify([result, jsonChat.mock.calls])).not.toMatch(/abc@example|0912|林測試/);
+});
+
+it('switches reports and statistics to the free backup, preserving masked input and server results', async () => {
+  clearInsightsCache();
+  const busy = () => new ZaiError('http_4xx', 'limited', 1, 429, '1305');
+  const chat = vi.fn().mockRejectedValueOnce(busy()).mockResolvedValueOnce('{"summary":"摘要"}');
+  const jsonChat = vi.fn().mockRejectedValueOnce(busy()).mockResolvedValueOnce({ interpretation: '差異不顯著', caveats: ['樣本不多'] });
+  const report = await new AiInsightsService({ chat } as never).analyze(stats);
+  const numbers = { label: '測試 abc@example.test', n: 4, p: 0.5 };
+  const info = await new AiInsightsService({ jsonChat } as never).interpretStatistics('差異', '測試', numbers);
+  for (const result of [report, info]) {
+    expect(result).toMatchObject({ requestedModel: 'glm-4.7-flash', model: 'glm-4.5-flash' });
+  }
+  expect(jsonChat.mock.calls[0][1]).toEqual(jsonChat.mock.calls[1][1]);
+  expect(jsonChat.mock.calls[1][1]).not.toContain('@example.test');
+  expect(jsonChat.mock.calls[1][1]).toContain('0.5');
+  expect(report.fallbackReason).toBeUndefined();
+  clearInsightsCache();
 });

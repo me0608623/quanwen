@@ -1,3 +1,4 @@
+import { withModelFallback } from '../ai/model-fallback';
 import { redactPayload } from '../common/pii';
 import { Injectable, Logger, Inject, ServiceUnavailableException } from '@nestjs/common';
 import { eq, inArray } from 'drizzle-orm';
@@ -11,6 +12,8 @@ import { ZaiClient } from './zai.client';
 import { NotificationsService } from '../notifications/notifications.service';
 
 export interface AuditResult {
+  model?: string;
+  requestedModel?: string;
   score: number;         // 0-100
   passed: boolean;       // score >= 60
   issues: string[];      // 問題列表
@@ -85,15 +88,19 @@ export class AiAuditService {
     const surveyText = buildSurveyText(survey, questions, options);
 
     try {
-      return redactPayload(await this.zai.jsonChat<AuditResult>(
-        AUDIT_SYSTEM_PROMPT,
-        redactPii(surveyText),
-        {
-          temperature: 0.1,
-          model: advisory && survey.status === 'published'
-            ? reviewModel(survey, this.zai.auditModel) : this.zai.auditModel,
-        },
-      ));
+      const selected = advisory && survey.status === 'published'
+        ? reviewModel(survey, this.zai.auditModel) : this.zai.auditModel;
+      const { value, ...source } = await withModelFallback(this.zai, selected, options =>
+        this.zai.jsonChat<AuditResult>(AUDIT_SYSTEM_PROMPT, redactPii(surveyText), {
+          ...options, temperature: 0.1, promptKey: 'survey-quality',
+        }));
+      if (!Number.isFinite(value.score) || value.score < 0 || value.score > 100 ||
+          !Array.isArray(value.issues) || !value.issues.every(issue => typeof issue === 'string') ||
+          typeof value.suggestion !== 'string' || typeof value.passed !== 'boolean') {
+        throw new Error('Invalid survey quality result');
+      }
+      return redactPayload({ score: value.score, passed: value.passed, issues: value.issues,
+        suggestion: value.suggestion, ...source });
     } catch {
       this.logger.error(`問卷 ${surveyId} AI 評分失敗`);
       throw new ServiceUnavailableException('AI 品質掃描暫時無法使用，請稍後重試');
@@ -133,6 +140,7 @@ export class AiAuditService {
       // 因為發布即上架後不再有 AI 自動退件），不動上架狀態
       const adviceParts = [...result.issues];
       if (result.suggestion) adviceParts.push(`建議：${result.suggestion}`);
+      if (result.requestedModel) adviceParts.push('本次品質掃描已從 GLM-4.7-Flash 自動切換至免費 GLM-4.5-Flash');
       const adviceText = adviceParts.length > 0 ? adviceParts.join('；') : null;
 
       await this.db

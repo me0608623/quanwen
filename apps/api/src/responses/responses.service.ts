@@ -1,3 +1,4 @@
+import { matrixStats } from './matrix-stats';
 import { scaleBounds } from '../surveys/scale';
 import { respondentConfig } from '../surveys/respondent-config';
 import { validateSubmission } from './validate-submission';
@@ -1326,8 +1327,11 @@ export class ResponsesService {
     // 逐題彙整統計
     const questionStats = questions.map((q) => {
       const qAnswers = answers.filter((a) => a.questionId === q.id);
-      const qOptions = options.filter((o) => o.questionId === q.id);
+      const qOptions = options.filter((o) => o.questionId === q.id).sort((a, b) => a.sortOrder - b.sortOrder);
 
+      if (q.type === 'matrix') {
+        return { questionId: q.id, title: redactPii(q.title), type: q.type, ...matrixStats(q.config, qAnswers) };
+      }
       if (q.type === 'single_choice' || q.type === 'multiple_choice') {
         const answeredChoices = qAnswers.filter((answer) => {
           const ids = answer.selectedOptionIds as string[] | null;
@@ -1401,7 +1405,7 @@ export class ResponsesService {
     return {
       surveyId,
       title: redactPii(survey.title),
-      totalResponses: survey.completedCount,
+      totalResponses: qualityRows.filter(row => row.status === 'submitted' || row.status === 'rewarded').length,
       targetCount: survey.targetCount,
       rewardMode: survey.rewardMode,
       lotteryPrize: survey.lotteryPrize,

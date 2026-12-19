@@ -2,6 +2,7 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema';
+import { PROMOTIONS_DDL } from './preview-promotions';
 
 // 共用型別（node-postgres 和 pglite 的 query interface 相同）
 export type AppDb = ReturnType<typeof drizzle<typeof schema>>;
@@ -693,6 +694,7 @@ export { DB_TOKEN as DB };
           interface BcryptShape { hash: (s: string, rounds: number) => Promise<string> }
           const bcryptMod = (await import('bcryptjs')) as unknown as BcryptShape & { default?: BcryptShape };
           const bcrypt: BcryptShape = bcryptMod.default ?? bcryptMod;
+          await client.exec(PROMOTIONS_DDL);
           // Phase A 後：帳號與 seed.ts / e2e helper 同步 — 統一 user/user1/user2@quanwen.com，密碼皆 '000'
           // （UUID 維持不變，下方所有 demo 資料引用照舊）
           const devHash = await bcrypt.hash('000', 4);

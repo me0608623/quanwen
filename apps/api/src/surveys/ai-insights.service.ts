@@ -1,3 +1,4 @@
+import { withModelFallback } from '../ai/model-fallback';
 import { redactPayload, isContactField } from '../common/pii';
 import { Injectable, Logger } from '@nestjs/common';
 import { DEFAULT_SURVEY_MODEL, type SurveyModel } from '../ai/survey-models';
@@ -21,6 +22,7 @@ export type ReportType = 'simple' | 'detailed';
 
 export interface SurveyInsights {
   model?: SurveyModel;
+  requestedModel?: SurveyModel;
   fallbackReason?: 'low_sample' | 'unavailable';
   reportType: ReportType;
   summary: string;
@@ -72,6 +74,9 @@ interface QuestionStatInput {
   type: string;
   totalAnswers: number;
   optionCounts?: Array<{ label: string; count: number }>;
+  matrixRows?: Array<{ label: string; answered: number; cells: Array<{ label: string; count: number }> }>;
+  multiple?: boolean;
+  variant?: unknown;
   averageRating?: number | null;
   ratingMax?: number;
   sampleTexts?: Array<string | null>;
@@ -114,6 +119,7 @@ export class AiInsightsService {
       questionStats: input.questionStats.map(q => ({
         ...q,
         title: redactPii(q.title),
+        matrixRows: redactPayload(q.matrixRows),
         optionCounts: q.optionCounts?.map(o => ({ ...o, label: redactPii(o.label) })),
         sampleTexts: q.type === 'text' && isContactField(q.title) ? [] : q.sampleTexts?.map(redactPii),
       })),
@@ -150,14 +156,14 @@ export class AiInsightsService {
         'concerns (string array), recommendations (string array)。';
 
     try {
-      const raw = await this.zai.chat(
+      const { value: raw, ...source } = await withModelFallback(this.zai, model, options => this.zai.chat(
         [
           { role: 'system', content: system },
           { role: 'user', content: prompt },
         ],
         // Only cache validated reports below. Caching raw output would replay malformed JSON on retry.
-        { model, temperature: 0.3, maxTokens: detailed ? 14000 : 8000, jsonMode: true, cache: false },
-      );
+        { ...options, promptKey: 'survey-insights', temperature: 0.3, maxTokens: detailed ? 14000 : 8000, jsonMode: true, cache: false },
+      ));
 
       const parsed = redactPayload(this.parseJson(raw));
       const summary = typeof parsed.summary === 'string' ? withoutBenchmarkClaims(parsed.summary) : '';
@@ -167,7 +173,7 @@ export class AiInsightsService {
 
       const claims = (value: unknown) => this.toArray(value).map(withoutBenchmarkClaims).filter(Boolean);
       const base: SurveyInsights = {
-        model,
+        ...source,
         reportType,
         summary: summary.slice(0, detailed ? 600 : 300),
         keyFindings: this.withEvidenceQuotes(
@@ -191,7 +197,8 @@ export class AiInsightsService {
       }
 
       // 僅快取成功結果（fallback 不快取，方便下次 retry）
-      await setCachedInsight(cacheKey, base);
+      // A temporary switch must not pin future 4.7 requests to a 4.5 report.
+      if (!source.requestedModel) await setCachedInsight(cacheKey, base);
       return base;
     } catch (err) {
       this.logger.error(`Z.ai AI insights (${reportType}) failed, returning fallback`);
@@ -223,14 +230,15 @@ export class AiInsightsService {
     analysisLabel: string,
     surveyTitle: string,
     result: unknown,
-  ): Promise<{ interpretation: string; caveats: string[]; generatedAt: string }> {
+  ): Promise<{ interpretation: string; caveats: string[]; generatedAt: string; model?: SurveyModel; requestedModel?: SurveyModel; unavailable?: boolean }> {
     const fallback = (note: string) => ({
+      unavailable: true,
       interpretation: note,
       caveats: ['AI 解讀暫時不可用，請直接參考上方統計數字，或稍後重試。'],
       generatedAt: new Date().toISOString(),
     });
     try {
-      const r = await this.zai.jsonChat<{ interpretation: string; caveats: string[] }>(
+      const { value: r, ...source } = await withModelFallback(this.zai, DEFAULT_SURVEY_MODEL, options => this.zai.jsonChat<{ interpretation: string; caveats: string[] }>(
         '你是資深問卷統計分析師，為非統計背景的問卷建立者解讀「已經算好的」統計結果。' +
           '所有數字都是後端精確計算的事實，你不可重算、不可更改、不可編造任何數字。' +
           '用繁體中文，平實白話，避免艱澀術語（必要時用括號簡短說明）。' +
@@ -245,9 +253,11 @@ export class AiInsightsService {
           '',
           '請用白話解讀這個結果，並列出解讀時該注意的限制。p < 0.05 視為統計顯著。',
         ].join('\n'),
-        { temperature: 0.3, model: 'glm-4.6' },
-      );
+        { ...options, temperature: 0.3, promptKey: 'statistics-interpretation' },
+      ));
+      if (typeof r.interpretation !== 'string' || !r.interpretation.trim()) return fallback('無法產生解讀，請參考統計數字。');
       return {
+        ...source,
         interpretation: redactPii(String(r.interpretation ?? '')).slice(0, 800) || '無法產生解讀，請參考統計數字。',
         caveats: (Array.isArray(r.caveats) ? r.caveats.map((c) => redactPii(String(c))) : []).filter(Boolean).slice(0, 4),
         generatedAt: new Date().toISOString(),
@@ -300,7 +310,7 @@ export class AiInsightsService {
     ].join('\n');
 
     try {
-      const r = await this.zai.jsonChat<{
+      const { value: r } = await withModelFallback(this.zai, DEFAULT_SURVEY_MODEL, options => this.zai.jsonChat<{
         positive: number; neutral: number; negative: number;
         themes: Array<{ label: string; frequency: 'high' | 'medium' | 'low'; examples: string[] }>;
       }>(
@@ -308,8 +318,8 @@ export class AiInsightsService {
           'positive/neutral/negative 是整數計數，3 者加總 ≤ 樣本數。' +
           'themes 抓出反覆出現的關鍵主題。禁編造。',
         prompt,
-        { temperature: 0.2 },
-      );
+        { ...options, promptKey: 'sentiment', temperature: 0.2 },
+      ));
       return {
         question,
         sampleSize: texts.length,
@@ -383,13 +393,13 @@ export class AiInsightsService {
 
       const byIndex = new Map<number, ResponseSentiment['sentiment']>();
       try {
-        const r = await this.zai.jsonChat<
+        const { value: r } = await withModelFallback(this.zai, DEFAULT_SURVEY_MODEL, options => this.zai.jsonChat<
           Array<{ idx: number; sentiment: 'positive' | 'neutral' | 'negative' }>
         >(
           '你是文字情緒分類專家。請回傳 JSON array，為每筆回答標注情緒。繁體中文判斷。',
           prompt,
-          { temperature: 0.1 },
-        );
+          { ...options, promptKey: 'response-sentiment', temperature: 0.1 },
+        ));
 
         if (Array.isArray(r)) for (const item of r) {
           if (!Number.isInteger(item?.idx) || item.idx < 1 || item.idx > batch.length) continue;
@@ -432,6 +442,14 @@ export class AiInsightsService {
     stats.questionStats.forEach((q, i) => {
       lines.push(`Q${i + 1}（${this.translateType(q.type)}）：${q.title}`);
       lines.push(`  作答人數：${q.totalAnswers}`);
+      if (q.variant === 'ranking') lines.push('  排序題僅統計第一名次數。');
+      if (q.matrixRows?.length) {
+        lines.push(q.multiple ? '  複選矩陣，列內選項人數可以重疊。' : '  單選矩陣');
+        for (const row of q.matrixRows.slice(0, 12)) {
+          lines.push('  ' + row.label.slice(0, 60) + '（' + row.answered + ' 人）：' +
+            row.cells.slice(0, 12).map(cell => cell.label.slice(0, 40) + ' ' + cell.count).join('、'));
+        }
+      }
       if (q.optionCounts && q.optionCounts.length > 0) {
         const total = q.totalAnswers || 1;
         q.optionCounts.forEach((o) => {
