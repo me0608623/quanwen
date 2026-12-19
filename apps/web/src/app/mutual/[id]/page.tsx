@@ -3,7 +3,7 @@
 export const dynamic = 'force-static';
 export const dynamicParams = false;
 
-import { Check, CircleCheck, CircleX, Clock3, Handshake, Lightbulb, Link2, Star, TimerOff } from 'lucide-react';
+import { ArrowUpRight, Check, Circle, CircleDot, CircleCheck, Square, SquareCheck, CircleX, Clock3, Handshake, Lightbulb, Link2, Star, TimerOff } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -567,7 +567,8 @@ function AnswerDisplay({ q }: { q: MutualUnlocked['questions'][number] }) {
                   : 'text-muted-foreground'
               }`}
             >
-              <span className="text-xs">{picked ? '●' : '○'}</span>
+              <InlineIcon icon={q.type === 'multiple_choice' ? (picked ? SquareCheck : Square) : (picked ? CircleDot : Circle)} />
+              <span className="sr-only">{picked ? '已選取' : '未選取'}</span>
               <span>{opt.label}</span>
             </div>
           );
@@ -662,7 +663,7 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
               rel="noreferrer"
               className="inline-block rounded-md bg-primary px-4 py-2 text-sm font-bold text-primary-foreground hover:bg-primary/90"
             >
-              開啟外部問卷 ↗
+              開啟外部問卷 <InlineIcon icon={ArrowUpRight} size={14} />
             </a>
             <p className="text-xs text-muted-foreground break-all">{survey?.externalUrl}</p>
           </section>

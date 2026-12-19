@@ -5,6 +5,7 @@ export const dynamicParams = false;
 
 import {
   ArrowLeft,
+  ArrowUpRight,
   BarChart3,
   ChartNoAxesCombined,
   CheckCircle2,
@@ -16,6 +17,7 @@ import {
   Link2,
   LockKeyhole,
   MessageSquareText,
+  Pause,
   PencilLine,
   Presentation,
   Search,
@@ -434,7 +436,7 @@ export default function SurveyStatsPage() {
             </p>
             {survey?.status === 'paused' && (
               <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-yellow-400/20 px-3 py-1 text-xs font-semibold text-yellow-200">
-                ⏸ 問卷已暫停，填答者目前無法作答
+                <InlineIcon icon={Pause} /> 問卷已暫停，填答者目前無法作答
               </div>
             )}
             <div className="mt-4 flex flex-wrap gap-2">
@@ -451,7 +453,7 @@ export default function SurveyStatsPage() {
                   rel="noopener noreferrer"
                   className="rounded-md border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20"
                 >
-                  開啟填答頁 ↗
+                  開啟填答頁 <InlineIcon icon={ArrowUpRight} size={14} />
                 </a>
               )}
               <Link
@@ -477,7 +479,7 @@ export default function SurveyStatsPage() {
                   onClick={() => setShowPauseConfirm(true)}
                   className="rounded-md border border-yellow-300/60 bg-yellow-400/20 px-3 py-1.5 text-xs font-medium text-yellow-100 hover:bg-yellow-400/30"
                 >
-                  ⏸ 下架/暫停
+                  <InlineIcon icon={Pause} /> 下架/暫停
                 </button>
               )}
               {(survey?.status === 'published' || survey?.status === 'paused') && (

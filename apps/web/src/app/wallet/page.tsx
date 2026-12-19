@@ -1,6 +1,6 @@
 'use client';
 
-import { Banknote, Clock, Coins, LockKeyhole, Store, Ticket, TrendingUp } from 'lucide-react';
+import { Banknote, Clock, Coins, Info, LockKeyhole, Store, Ticket, TrendingUp } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -662,7 +662,7 @@ function WalletContent() {
             </p>
             {isRespondent && (
               <p className="mt-1 text-[10px] text-slate-400">
-                ⓘ 款項由綠界託管，平台不持有現金
+                <InlineIcon icon={Info} /> 款項由綠界託管，平台不持有現金
               </p>
             )}
             {(wallet?.lockedCash ?? 0) > 0 && (
@@ -689,7 +689,7 @@ function WalletContent() {
             </div>
             {isRespondent && (wallet?.cashBalance ?? 0) > 0 && (
               <p className="mt-3 rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-700">
-                ⓘ 您目前有待領取現金 NT${(wallet?.cashBalance ?? 0).toLocaleString()}，現金提領功能完成法規處理後即可使用。如需提前領取請聯絡客服。
+                <InlineIcon icon={Info} /> 您目前有待領取現金 NT${(wallet?.cashBalance ?? 0).toLocaleString()}，現金提領功能完成法規處理後即可使用。如需提前領取請聯絡客服。
               </p>
             )}
           </div>

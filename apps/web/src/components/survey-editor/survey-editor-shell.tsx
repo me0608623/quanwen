@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowLeft, ListOrdered, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, ListOrdered, Pause, TriangleAlert } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
@@ -241,7 +241,7 @@ export function SurveyEditorShell({
               aria-label="下架/暫停問卷"
               className="rounded-md border border-yellow-400 bg-yellow-50 px-3 py-1.5 text-xs font-medium text-yellow-700 hover:bg-yellow-100 disabled:opacity-60"
             >
-              {pausePending ? '處理中…' : '⏸ 下架/暫停'}
+              {pausePending ? '處理中…' : <><InlineIcon icon={Pause} /> 下架/暫停</>}
             </button>
           )}
 

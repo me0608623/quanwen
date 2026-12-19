@@ -1,6 +1,6 @@
 'use client';
 
-import { ChartColumn, TriangleAlert } from 'lucide-react';
+import { ChartColumn, Info, TriangleAlert } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -476,7 +476,7 @@ function MyQualitySection({
       )}
 
       <p className="mt-2 text-[10px] text-slate-400">
-        ⓘ 累積過多低分填答可能影響信譽分與接案資格
+        <InlineIcon icon={Info} /> 累積過多低分填答可能影響信譽分與接案資格
       </p>
 
       {/* 申訴對話框 */}

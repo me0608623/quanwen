@@ -1,5 +1,7 @@
 'use client';
 
+import { ArrowUpRight } from 'lucide-react';
+import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useAdminImportAppeals, useResolveImportAppeal, useDismissImportAppeal } from '@/hooks/use-import-appeals';
@@ -42,7 +44,7 @@ export default function AdminImportAppealsPage() {
                   <p className="font-semibold">{a.title || '（未填主題）'}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">{a.requesterEmail}</p>
                   <a href={a.surveyUrl} target="_blank" rel="noopener noreferrer" className="mt-1 block break-all text-xs text-primary hover:underline">
-                    {a.surveyUrl} ↗
+                    {a.surveyUrl} <InlineIcon icon={ArrowUpRight} size={14} />
                   </a>
                   {a.note && <p className="mt-2 text-sm text-muted-foreground">{a.note}</p>}
                   <p className="mt-1 text-[11px] text-muted-foreground">{new Date(a.createdAt).toLocaleString('zh-TW')}</p>

@@ -146,15 +146,16 @@ export function CrossTabSection({ questionStats, surveyId }: { questionStats: Qu
         選擇兩個單選題，查看它們之間的關聯
       </p>
 
-      <div className="flex flex-wrap gap-3">
+      <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:gap-3">
         <select
+          aria-label="交叉分析題目 A"
           value={qA}
           onChange={(e) => {
             const next = e.target.value;
             setQA(next);
             if (next === qB) setQB('');
           }}
-          className="rounded-md border border-input bg-background px-3 py-1.5 text-sm"
+          className="min-h-10 w-full min-w-0 max-w-full truncate rounded-md border border-input bg-background px-3 py-1.5 text-sm"
         >
           <option value="">— 選擇題目 A —</option>
           {singleChoiceQuestions.map((q) => (
@@ -163,11 +164,12 @@ export function CrossTabSection({ questionStats, surveyId }: { questionStats: Qu
             </option>
           ))}
         </select>
-        <span className="self-center text-sm text-muted-foreground">×</span>
+        <span aria-hidden="true" className="hidden self-center text-sm text-muted-foreground sm:block">×</span>
         <select
+          aria-label="交叉分析題目 B"
           value={qB}
           onChange={(e) => setQB(e.target.value)}
-          className="rounded-md border border-input bg-background px-3 py-1.5 text-sm"
+          className="min-h-10 w-full min-w-0 max-w-full truncate rounded-md border border-input bg-background px-3 py-1.5 text-sm"
         >
           <option value="">— 選擇題目 B —</option>
           {singleChoiceQuestions
