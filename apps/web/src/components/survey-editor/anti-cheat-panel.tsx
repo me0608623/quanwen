@@ -119,7 +119,7 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
           <div className="space-y-1.5" aria-live="polite">
             <p className="flex items-center gap-1.5 text-xs text-amber-700">
               <Spinner className="h-3 w-3" />
-              {SURVEY_MODELS[model]} 正在生成檢核題，請稍候…
+              AI 正在生成檢核題，請稍候…
             </p>
             <div className="h-1 w-full overflow-hidden rounded-full bg-amber-100">
               <div className="q-progress-bar h-full w-1/3 rounded-full bg-amber-600" />
@@ -240,7 +240,7 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
 
         {pr.isPending && (
           <div className="space-y-1.5" role="status">
-            <p className="text-xs text-slate-600">{SURVEY_MODELS[model]} 正在預審，請稍候…</p>
+            <p className="text-xs text-slate-600">AI 正在預審，請稍候…</p>
             {[1, 2, 3].map((i) => (
               <div key={i} className="h-3 animate-pulse rounded bg-slate-200/60" style={{ width: `${100 - i * 10}%` }} />
             ))}

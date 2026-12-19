@@ -347,7 +347,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
                 <div className="space-y-1.5" aria-live="polite">
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <Spinner className="h-3 w-3 text-primary" />
-                    {SURVEY_MODELS[model]} 正在生成草稿，請稍候…
+                    AI 正在生成草稿，請稍候…
                   </p>
                   <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
                     <div className="q-progress-bar h-full w-1/3 rounded-full bg-primary" />

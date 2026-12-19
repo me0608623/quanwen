@@ -1,7 +1,7 @@
 import { matrixStats } from './matrix-stats';
 import { scaleBounds } from '../surveys/scale';
 import { respondentConfig } from '../surveys/respondent-config';
-import { validateSubmission } from './validate-submission';
+import { qualityQuestionIds, validateSubmission } from './validate-submission';
 import { elapsedSeconds, startTimer, TIME_REVIEW, timingFlag } from './completion-time';
 import { meetsQualityMinimum, qualityDistributionFor } from './quality-distribution';
 import {
@@ -461,9 +461,9 @@ export class ResponsesService {
 
     dto.answers = await visibleAnswers();
 
-    // Match the background audit for text fields. Keep each row for completion
-    // counts and preserve free-form “other” answers on choice questions.
-    const qualityAnswers = dto.answers.map(answer => {
+    const scored = qualityQuestionIds(surveyQRows, visibleIds, dto.answers);
+    if (!scored.size) throw new BadRequestException('請至少回答一題再送出');
+    const qualityAnswers = dto.answers.filter(a => scored.has(a.questionId)).map(answer => {
       const question = questionsById.get(answer.questionId)!;
       return question.type === 'matrix' || (question.type === 'text' && !isProse(question))
         ? { ...answer, textAnswer: undefined }
@@ -471,7 +471,7 @@ export class ResponsesService {
     });
     const antiCheatResult = this.antiCheat.evaluate(
       qualityAnswers,
-      visibleIds.size,
+      scored.size,
       fillDurationSeconds,
       dto.behaviorLog,
     );
@@ -487,7 +487,7 @@ export class ResponsesService {
     const hasOpenTextOverThreshold = qualityAnswers.some(
       (a) => typeof a.textAnswer === 'string' && a.textAnswer.trim().length > 10,
     );
-    const timeFlag = baseline ? timingFlag(baseline, fillDurationSeconds, visibleIds.size, surveyQRows.length) : null;
+    const timeFlag = baseline ? timingFlag(baseline, fillDurationSeconds, scored.size, surveyQRows.length) : null;
     if (timeFlag) antiCheatResult.flags.push(timeFlag);
     const finalStatus = antiCheatResult.score >= 80
       ? 'rejected'

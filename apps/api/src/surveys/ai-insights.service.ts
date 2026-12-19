@@ -2,7 +2,7 @@ import { withModelFallback } from '../ai/model-fallback';
 import { redactPayload, isContactField } from '../common/pii';
 import { Injectable, Logger } from '@nestjs/common';
 import { DEFAULT_SURVEY_MODEL, type SurveyModel } from '../ai/survey-models';
-import { ZaiClient } from '../ai-audit/zai.client';
+import { ZaiClient, ZaiError } from '../ai-audit/zai.client';
 import {
   insightsCacheKey,
   getCachedInsight,
@@ -12,10 +12,24 @@ import { redactPii } from './analysis/anonymizer';
 
 // SurveyStatsInput has no population benchmark or historical comparison group.
 // Drop the whole claim, never reverse its meaning or substitute a guessed baseline.
-function withoutBenchmarkClaims(text: string): string {
+function reportClaimFilter(stats: SurveyStatsInput) {
+  // The prompt supplies rounded percentages for individual options only. Do
+  // not let the model combine overlapping groups or invent thresholds.
+  const percentages = stats.questionStats.flatMap(q => q.totalAnswers
+    ? (q.optionCounts ?? []).map(o => ({
+        label: o.label.trim().toLowerCase(),
+        value: Math.round((o.count / q.totalAnswers) * 100),
+      }))
+    : []);
   const unsupported = /(?:高於|低於|超過|不及)\s*(?:業界|行業|市場|同業|全國|全體|一般|歷史)?\s*(?:平均|常模)|(?:above|below)[ -](?:(?:industry|national) )?average/i;
-  return text.split(/(?<=[。！？!?\n])|(?<=\.)(?=\s)/u)
-    .filter(sentence => !unsupported.test(sentence)).join('').trim();
+  const threshold = /(?:超過|高於|低於|不足|多於|少於|至少|至多|[<>≥≤]|(?:more|less) than|over|under)\s*\d+(?:\.\d+)?\s*[%％]/i;
+  return (text: string) => text.split(/(?<=[。！？!?\n])|(?<=\.)(?=\s)/u)
+    .filter(sentence => {
+      if (unsupported.test(sentence) || threshold.test(sentence)) return false;
+      const claims = sentence.matchAll(/(\d+(?:\.\d+)?)\s*[%％]/g);
+      return Array.from(claims).every(([, pct]) => percentages.some(o =>
+        o.value === Number(pct) && o.label && sentence.toLowerCase().includes(o.label)));
+    }).join('').trim();
 }
 
 export type ReportType = 'simple' | 'detailed';
@@ -156,22 +170,28 @@ export class AiInsightsService {
         'concerns (string array), recommendations (string array)。';
 
     try {
-      const { value: raw, ...source } = await withModelFallback(this.zai, model, options => this.zai.chat(
-        [
-          { role: 'system', content: system },
-          { role: 'user', content: prompt },
-        ],
-        // Only cache validated reports below. Caching raw output would replay malformed JSON on retry.
-        { ...options, promptKey: 'survey-insights', temperature: 0.3, maxTokens: detailed ? 14000 : 8000, jsonMode: true, cache: false },
-      ));
-
-      const parsed = redactPayload(this.parseJson(raw));
-      const summary = typeof parsed.summary === 'string' ? withoutBenchmarkClaims(parsed.summary) : '';
+      const { value: parsed, ...source } = await withModelFallback(this.zai, model, async options => {
+        const raw = await this.zai.chat(
+          [
+            { role: 'system', content: system },
+            { role: 'user', content: prompt },
+          ],
+          // Only cache validated reports below. Never replay malformed JSON on retry.
+          { ...options, promptKey: 'survey-insights', temperature: 0.3, maxTokens: detailed ? 14000 : 8000, jsonMode: true, cache: false },
+        );
+        try {
+          return redactPayload(this.parseJson(raw));
+        } catch {
+          throw new ZaiError('parse', 'Invalid insight report JSON', 1);
+        }
+      });
+      const cleanClaim = reportClaimFilter(stats);
+      const summary = typeof parsed.summary === 'string' ? cleanClaim(parsed.summary) : '';
       if (!summary) {
         throw new Error('AI report has no usable summary');
       }
 
-      const claims = (value: unknown) => this.toArray(value).map(withoutBenchmarkClaims).filter(Boolean);
+      const claims = (value: unknown) => this.toArray(value).map(cleanClaim).filter(Boolean);
       const base: SurveyInsights = {
         ...source,
         reportType,
@@ -188,11 +208,11 @@ export class AiInsightsService {
 
       if (detailed) {
         base.questionBreakdown = this.toBreakdown(parsed.questionBreakdown)
-          .map(item => ({ ...item, insight: withoutBenchmarkClaims(item.insight) }))
+          .map(item => ({ ...item, insight: cleanClaim(item.insight) }))
           .filter(item => item.insight)
           .slice(0, 30);
         base.crossFindings = claims(parsed.crossFindings).slice(0, 8);
-        const m = typeof parsed.methodology === 'string' ? withoutBenchmarkClaims(parsed.methodology) : '';
+        const m = typeof parsed.methodology === 'string' ? cleanClaim(parsed.methodology) : '';
         base.methodology = m ? m.slice(0, 600) : undefined;
       }
 
@@ -241,6 +261,7 @@ export class AiInsightsService {
       const { value: r, ...source } = await withModelFallback(this.zai, DEFAULT_SURVEY_MODEL, options => this.zai.jsonChat<{ interpretation: string; caveats: string[] }>(
         '你是資深問卷統計分析師，為非統計背景的問卷建立者解讀「已經算好的」統計結果。' +
           '所有數字都是後端精確計算的事實，你不可重算、不可更改、不可編造任何數字。' +
+          '沿用輸入的分析類型。組間差異檢定不可稱為相關性分析。' +
           '用繁體中文，平實白話，避免艱澀術語（必要時用括號簡短說明）。' +
           'JSON 必含：interpretation (string，3-5 句白話結論，說明這個結果代表什麼、實務上怎麼看)、' +
           'caveats (string array，2-4 點解讀注意事項，例如樣本量、相關不等於因果、顯著性的意義)。',
@@ -259,7 +280,9 @@ export class AiInsightsService {
       return {
         ...source,
         interpretation: redactPii(String(r.interpretation ?? '')).slice(0, 800) || '無法產生解讀，請參考統計數字。',
-        caveats: (Array.isArray(r.caveats) ? r.caveats.map((c) => redactPii(String(c))) : []).filter(Boolean).slice(0, 4),
+        caveats: (Array.isArray(r.caveats) ? r.caveats.map((c) => redactPii(String(c))) : [])
+          .filter(c => c && !(/差異|檢定|ANOVA/.test(analysisLabel) && /(?:這|本次|此)(?:是|為|屬於)?(?:相關性?|相關係數)分析/.test(c)))
+          .slice(0, 4),
         generatedAt: new Date().toISOString(),
       };
     } catch {
@@ -471,6 +494,7 @@ export class AiInsightsService {
 
     lines.push('---');
     lines.push('結論只限本次樣本，不可推論所有人。沒有外部比較基準，評分只列本題平均分及滿分，不評為高於或低於平均。');
+    lines.push('摘要用文字歸納。引用百分比時須附選項原名並原樣引用該選項比例，不得自行合併選項、改用門檻或加上「超過」等推算。');
     lines.push('只有直接相關的文字觀察才可引用原文，數字與比例不附個別留言。');
     if (detailed) {
       lines.push('請產生一份「詳細分析報告」，回傳 JSON，格式為：');

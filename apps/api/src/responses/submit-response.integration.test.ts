@@ -745,6 +745,14 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     await expect(service.submitResponse(surveyId, respondentId, {
       answers: [{ questionId: optionalQuestionId, textAnswer: 'optional only' }],
     })).rejects.toThrow('尚有必填題目未作答');
+
+    const evaluate = vi.spyOn(service['antiCheat'], 'evaluate');
+    const answer = { questionId: requiredQuestionId, textAnswer: '偏好中焙' };
+    await service.submitResponse(surveyId, respondentId, {
+      answers: [answer, { questionId: optionalQuestionId, textAnswer: '  ' }],
+    });
+    expect(evaluate.mock.calls[0].slice(0, 2)).toEqual([[answer], 1]);
+    evaluate.mockRestore();
   });
 
   it('rejects option ids that belong to another question', async () => {

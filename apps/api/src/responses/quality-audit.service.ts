@@ -17,6 +17,7 @@ import { ZaiClient } from '../ai-audit/zai.client';
 import { parseHolisticJudge } from '../ai-audit/schemas';
 import { HOLISTIC_JUDGE, resolvePrompt } from '../ai-audit/prompts';
 import { validateAnswerFormat } from './answer-format';
+import { qualityQuestionIds } from './validate-submission';
 import { applyEditorSkips } from './editor-skip';
 import { CryptoService, ENCRYPTED_ANSWER_PLACEHOLDER, looksEncryptedCipher } from '../common/crypto.service';
 import { AntiCheatService } from './anti-cheat.service';
@@ -185,13 +186,15 @@ export class QualityAuditService {
       selectedOptionIds: Array.isArray(a.selectedOptionIds) ? a.selectedOptionIds : undefined,
       ratingValue: a.ratingValue ?? undefined,
     }])), questionOpts, visible);
+    const scored = qualityQuestionIds(data.questions, visible, data.answers);
+    if (!scored.size) return this.defaultBreakdown();
     // AI evidence must refer to the same numbers as the original survey and exports.
     const questions = data.questions
       .map((q, index) => ({ ...q, number: index + 1 }))
-      .filter(q => visible.has(q.id));
+      .filter(q => scored.has(q.id));
     const encrypted = new Set(questions.filter(q =>
       (q.config as { encrypted?: boolean } | null)?.encrypted).map(q => q.id));
-    const answers = data.answers.filter(a => visible.has(a.questionId)).map(a =>
+    const answers = data.answers.filter(a => scored.has(a.questionId)).map(a =>
       a.textAnswer && (encrypted.has(a.questionId) || looksEncryptedCipher(a.textAnswer))
         ? { ...a, textAnswer: ENCRYPTED_ANSWER_PLACEHOLDER } : a);
     const proseIds = new Set(questions.filter(isProse).map(q => q.id));
@@ -568,6 +571,7 @@ export class QualityAuditService {
       redact(input.survey.title),
       redact(input.survey.description ?? ''),
       '',
+      '僅列出應評分題目，跳題或選填留白不扣分。不得從題號間隔推論漏答，基本填答時間為參考值。',
       '=== 題目與答案 ===',
       qaList,
       '',

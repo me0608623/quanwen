@@ -9,13 +9,31 @@ import type { AnswerDto } from './dto/submit-response.dto';
 
 type Question = { id: string; sortOrder: number; type: string; config: unknown; isRequired: boolean };
 
-function hasAnswerValue(questionType: string, answer?: AnswerDto): boolean {
+type AnswerValue = {
+  textAnswer?: string | null;
+  ratingValue?: number | null;
+  selectedOptionIds?: unknown;
+};
+
+function hasAnswerValue(questionType: string, answer?: AnswerValue): boolean {
   if (!answer) return false;
   if (questionType === 'rating') return typeof answer.ratingValue === 'number';
   if (questionType === 'single_choice' || questionType === 'multiple_choice') {
     return Array.isArray(answer.selectedOptionIds) && answer.selectedOptionIds.length > 0;
   }
   return typeof answer.textAnswer === 'string' && answer.textAnswer.trim().length > 0;
+}
+
+// The DTO and stored rows have different nullability. Both phases must use
+// the same denominator and never mark an omitted optional item as a failure.
+export function qualityQuestionIds(
+  questions: Question[],
+  visible: Set<string>,
+  answers: Array<AnswerValue & { questionId: string }>,
+): Set<string> {
+  const byId = new Map(answers.map(a => [a.questionId, a]));
+  return new Set(questions.filter(q => visible.has(q.id) &&
+    (q.isRequired || hasAnswerValue(q.type, byId.get(q.id)))).map(q => q.id));
 }
 
 // Standard and mutual forms share the same answer rules. The standard form can

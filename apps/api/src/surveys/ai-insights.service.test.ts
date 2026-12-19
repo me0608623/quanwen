@@ -66,6 +66,29 @@ describe('AiInsightsService — 簡單/詳細報告分級', () => {
     expect(r.methodology).toBe('未提供外部基準。');
   });
 
+  it('keeps percentages tied to actual options and drops invented thresholds and aggregates', async () => {
+    const { svc } = makeService(async () => JSON.stringify({
+      summary: '共六人參與。超過80%每週點外送。',
+      keyFindings: ['每週一次為 40%。', '每週一次為 80%。', '每週一次與兩次合計80%。', '少於40％每週一次。'],
+      questionBreakdown: [{ question: '頻率', insight: '近90%每週一次。每週兩次佔40%。' }],
+    }));
+    const r = await svc.analyze({ ...stats, totalResponses: 6, questionStats: [{
+      ...stats.questionStats[0], totalAnswers: 5, optionCounts: [
+        { label: '每週一次', count: 2 }, { label: '每週兩次', count: 2 }, { label: '其他', count: 1 },
+      ],
+    }] }, 'detailed');
+    expect(r.summary).toBe('共六人參與。');
+    expect(r.keyFindings).toEqual(['每週一次為 40%。']);
+    expect(r.questionBreakdown?.[0].insight).toBe('每週兩次佔40%。');
+  });
+
+  it('tries the free backup for malformed report JSON', async () => {
+    const chat = vi.fn().mockResolvedValueOnce('{"summary":').mockResolvedValueOnce('{"summary":"有效報告"}');
+    const result = await new AiInsightsService({ chat } as never).analyze(stats);
+    expect(result).toMatchObject({ summary: '有效報告', model: 'glm-4.5-flash', requestedModel: 'glm-4.7-flash' });
+    expect(chat).toHaveBeenCalledTimes(2);
+  });
+
   it('does not cache or charge for a summary consisting only of an unsupported comparison', async () => {
     const { svc, zai } = makeService(async () => JSON.stringify({ summary: '滿意度高於平均。' }));
     expect((await svc.analyze(stats)).fallbackReason).toBe('unavailable');
@@ -223,6 +246,14 @@ it('masks statistics inputs and skips prompts for direct identifiers', async () 
   await svc.analyzeTextSentiment('請輸入姓名', ['林測試']);
   expect(jsonChat).toHaveBeenCalledTimes(1);
   expect(JSON.stringify([result, jsonChat.mock.calls])).not.toMatch(/abc@example|0912|林測試/);
+});
+
+it('does not describe a group difference test as correlation', async () => {
+  const jsonChat = vi.fn().mockResolvedValue({
+    interpretation: '組間差異未達顯著。', caveats: ['每組僅兩份。', '這是相關性分析，不能說明因果。'],
+  });
+  const r = await new AiInsightsService({ jsonChat } as never).interpretStatistics('差異性分析', '滿意度', { p: 0.29 });
+  expect(r.caveats).toEqual(['每組僅兩份。']);
 });
 
 it('switches reports and statistics to the free backup, preserving masked input and server results', async () => {

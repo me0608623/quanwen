@@ -311,6 +311,42 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     expect(chat).toHaveBeenCalledTimes(2);
   });
 
+  it('does not penalize optional blanks in timing, completion, text or AI review', async () => {
+    const zai = new ZaiClient();
+    const chat = vi.spyOn(zai, 'jsonChat').mockResolvedValue({ sincerity_score: 75 });
+    const audit = new QualityAuditService(db as never, zai, antiCheat, new CryptoService());
+    const [survey] = await db.insert(schema.surveys).values({
+      surveyorId: SURVEYOR_ID, title: '咖啡', estimatedMinutes: 1, aiReviewEnabled: true,
+    }).returning();
+    const [blank, score] = await db.insert(schema.surveyQuestions).values([
+      { surveyId: survey.id, type: 'text', title: '附註', sortOrder: 0, isRequired: false },
+      { surveyId: survey.id, type: 'rating', title: '給分', sortOrder: 1 },
+      { surveyId: survey.id, type: 'text', title: '額外建議', sortOrder: 2, isRequired: false },
+    ]).returning();
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId: survey.id, respondentId: RESPONDENT_ID, status: 'submitted',
+    }).returning();
+    const ids = { surveyId: survey.id, responseId: response.id };
+    await db.insert(schema.responseAnswers).values([
+      { ...ids, questionId: score.id, ratingValue: 0 },
+      { ...ids, questionId: blank.id, textAnswer: '  ' },
+    ]);
+    const run = () => audit.audit(response.id, { fillDurationSeconds: 12 });
+    expect(await run()).toMatchObject({
+      status: 'passed', flags: [], llmScore: null,
+      signalScores: { textQuality: 70, timing: 100, choicePattern: 100 },
+    });
+    expect(chat).not.toHaveBeenCalled();
+    vi.spyOn(audit as unknown as { weightedBehavior(): number }, 'weightedBehavior').mockReturnValue(60);
+    await run();
+    expect(chat.mock.calls[0][1]).toContain('Q2 (rating): 給分');
+    expect(chat.mock.calls[0][1]).not.toMatch(/附註|額外建議|未答/);
+    await db.update(schema.responseAnswers).set({ textAnswer: '偏好產地與焙度標示詳細的中焙咖啡' })
+      .where(eq(schema.responseAnswers.questionId, blank.id));
+    expect((await run()).signalScores.textQuality).toBe(100);
+    expect(chat.mock.calls[1][1]).toContain('Q1 (text): 附註');
+  });
+
   it('excludes skipped questions and protects encrypted text in quality scoring', async () => {
     const original = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee1';
     await client.exec(`

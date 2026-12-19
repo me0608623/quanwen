@@ -1538,7 +1538,7 @@ function AiInsightsPanel({
             <div key={i} className="h-3 animate-pulse rounded bg-slate-200" style={{ width: `${100 - i * 8}%` }} />
           ))}
           <p className="text-xs text-slate-500 mt-2">
-            {SURVEY_MODELS[model]} 正在分析，請稍候…
+            AI 正在分析，請稍候…
           </p>
         </div>
       )}
