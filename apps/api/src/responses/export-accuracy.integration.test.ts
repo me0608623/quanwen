@@ -133,6 +133,36 @@ describe('ExportService accuracy (QUA-45 AC3)', () => {
 
   // ── AC3.1: Excel export contains all submitted responses ──────────────────
 
+  it.each(['xlsx', 'ods', 'stream-xlsx', 'stream-csv'] as const)(
+    'preserves choice labels and masked other comments in %s', async format => {
+      const setComment = (value: string | null) => client.query(
+        'UPDATE response_answers SET text_answer=$1 WHERE response_id=$2 AND question_id IN ($3,$4)',
+        [value, RESP_1, Q_CHOICE, Q_MULTI],
+      );
+      try {
+        await setComment('補充 sample@example.test');
+        const out = new SlowWritable(1);
+        let buf: Buffer;
+        if (format === 'xlsx') buf = await service.generateResponsesExcel(SURVEY_ID, SURVEYOR_ID);
+        else if (format === 'ods') buf = await service.generateResponsesOds(SURVEY_ID, SURVEYOR_ID);
+        else {
+          if (format === 'stream-xlsx') await service.streamResponsesXlsx(SURVEY_ID, SURVEYOR_ID, out);
+          else await service.streamResponsesCsv(SURVEY_ID, SURVEYOR_ID, out);
+          buf = out.result;
+        }
+        const XLSX = require('xlsx');
+        const data = format === 'stream-csv' ? buf.toString('utf8') : JSON.stringify(
+          XLSX.utils.sheet_to_json(XLSX.read(buf, { type: 'buffer' }).Sheets.Responses, { header: 1 }),
+        );
+        expect(data).not.toContain('sample@example.test');
+        expect(data).toContain('Yes（補充：補充 [已遮蔽]）');
+        expect(data).toContain((format.startsWith('stream') ? '報表 | 匯出' : '報表; 匯出') + '（補充：補充 [已遮蔽]）');
+      } finally {
+        await setComment(null);
+      }
+    },
+  );
+
   it.each(['xlsx', 'ods', 'stat'] as const)('redacts contact details in %s answer cells', async (format) => {
     const generate = {
       xlsx: service.generateResponsesExcel,
@@ -273,6 +303,42 @@ describe('ExportService accuracy (QUA-45 AC3)', () => {
     expect(lines).toHaveLength(2); // header + 1 clean row
   });
 
+  it.each(['csv', 'xlsx', 'stream-xlsx', 'ods', 'stat'])(
+    'clean %s export distinguishes a real zero from missing scores', async format => {
+      await client.exec('BEGIN');
+      try {
+        await client.query('UPDATE survey_responses SET quality_score = 0 WHERE id = $1', [RESP_1]);
+        await client.query('UPDATE survey_responses SET quality_score = NULL WHERE id = $1', [RESP_2]);
+        const opts = { cleanOnly: true, minQualityScore: 0 };
+        const args = [SURVEY_ID, SURVEYOR_ID] as const;
+        const out = new SlowWritable(1);
+        let buf: Buffer;
+        if (format === 'xlsx') buf = await service.generateResponsesExcel(...args, opts);
+        else if (format === 'ods') buf = await service.generateResponsesOds(...args, opts);
+        else if (format === 'stat') buf = await service.generateStatSoftwareExcel(...args, opts);
+        else {
+          if (format === 'csv') await service.streamResponsesCsv(...args, out, opts);
+          else await service.streamResponsesXlsx(...args, out, opts);
+          buf = out.result;
+        }
+        const XLSX = require('xlsx');
+        const rows = format === 'csv' ? buf.toString('utf8') : JSON.stringify(
+          XLSX.utils.sheet_to_json(XLSX.read(buf, { type: 'buffer' }).Sheets[format === 'stat' ? 'Data' : 'Responses']),
+        );
+        expect(rows).toContain(RESP_1);
+        expect(rows).not.toContain(RESP_2);
+      } finally {
+        await client.exec('ROLLBACK');
+      }
+    },
+  );
+
+  it('an invalid minimum must not silently include all streamed rows', async () => {
+    const out = new SlowWritable(1);
+    await service.streamResponsesCsv(SURVEY_ID, SURVEYOR_ID, out, { cleanOnly: true, minQualityScore: NaN });
+    expect(out.result.toString('utf8')).not.toContain(RESP_2);
+  });
+
   // ── AC3.3: Summary sheet totals are consistent ───────────────────────────
 
   it.each(['xlsx', 'ods'] as const)('excludes unaudited rows from %s average quality', async (format) => {
@@ -403,6 +469,26 @@ describe('ExportService accuracy (QUA-45 AC3)', () => {
     sheet.eachRow((_row: unknown, idx: number) => { if (idx > 1) rows.push(idx); });
     // Only score=85 survives the >=70 filter
     expect(rows).toHaveLength(1);
+  });
+
+  it.each(['skipped', 'empty'])('JASP/SPSS keeps %s multiple choice missing and actual unchecked options zero', async mode => {
+    await client.exec('BEGIN');
+    try {
+      await client.query(mode === 'skipped'
+        ? 'DELETE FROM response_answers WHERE response_id=$1 AND question_id=$2'
+        : "UPDATE response_answers SET selected_option_ids='[]' WHERE response_id=$1 AND question_id=$2",
+        [RESP_1, Q_MULTI]);
+      const buf = await service.generateStatSoftwareExcel(SURVEY_ID, SURVEYOR_ID);
+      const XLSX = require('xlsx');
+      const sheet = XLSX.read(buf, { type: 'buffer' }).Sheets.Data;
+      const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+      expect(rows).toEqual(expect.arrayContaining([
+        expect.objectContaining({ response_id: RESP_1, q005_opt001: '', q005_opt002: '' }),
+        expect.objectContaining({ response_id: RESP_2, q005_opt001: 0, q005_opt002: 1 }),
+      ]));
+    } finally {
+      await client.exec('ROLLBACK');
+    }
   });
 
   it('JASP/SPSS Excel uses numeric codes, value labels, and dummy columns for multiple choice', async () => {

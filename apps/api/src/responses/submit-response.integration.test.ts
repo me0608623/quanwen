@@ -834,6 +834,17 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
         { optionId: 'no', label: '否', count: 0 },
       ],
     });
+
+    for (const [id, label] of [['yes', '是'], ['no', '否']]) {
+      if (id === 'no') {
+        await db.update(schema.responseAnswers).set({ selectedOptionIds: [id] })
+          .where(eq(schema.responseAnswers.questionId, questionId));
+      }
+      const json = await service.exportSurveyResponsesJson(surveyId, SURVEYOR_ID);
+      const csv = await service.exportSurveyResponsesCsv(surveyId, SURVEYOR_ID);
+      expect.soft(json.responses[0]).toMatchObject({ answers: [{ questionId, value: [label] }] });
+      expect.soft(csv.trim().split(',').pop()).toBe(label);
+    }
   });
   it('does not send matrix JSON to manual review as long free text', async () => {
     const surveyId = '33333333-3333-4333-8333-333333333399';
@@ -857,6 +868,112 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     expect(stats.qualityDistribution).toMatchObject({ total: 1, suspicious: 1, rejected: 0 });
     expect(result.flagged).toBe(false);
   });
+
+  it('excludes structured and encrypted text from immediate prose checks without dropping answers', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: 'Structured fields', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 10, rewardPoints: 0,
+    }).returning();
+    const fields = [
+      { config: { inputType: 'numeric' }, value: '12345678901' },
+      { config: { inputType: 'date' }, value: '2026-12-18' },
+      { config: { inputType: 'time' }, value: '12:30' },
+      { config: { encrypted: true }, value: 'synthetic-private' },
+      { config: { inputType: 'short' }, value: '紅茶' },
+    ];
+    const questions = await db.insert(schema.surveyQuestions).values(fields.map(({ config }, sortOrder) => ({
+      surveyId: survey.id, type: 'text' as const, title: 'Field', config, sortOrder, isRequired: true,
+    }))).returning();
+    const evaluate = vi.spyOn(service['antiCheat'], 'evaluate');
+    try {
+      const result = await service.submitResponse(survey.id, RESPONDENT_ID, {
+        answers: questions.map(q => ({ questionId: q.id, textAnswer: fields[q.sortOrder].value })),
+      });
+      await vi.waitFor(async () => {
+        const [row] = await db.select().from(schema.surveyResponses)
+          .where(eq(schema.surveyResponses.id, result.responseId));
+        expect(row.qualityScore).not.toBeNull();
+      });
+      expect(result.flagged).toBe(false);
+      const [checked] = evaluate.mock.calls[0];
+      expect(checked).toHaveLength(fields.length);
+      expect(checked.map(a => a.textAnswer).filter(Boolean)).toEqual(['紅茶']);
+      const stored = await db.select().from(schema.responseAnswers)
+        .where(eq(schema.responseAnswers.responseId, result.responseId));
+      expect(stored).toHaveLength(fields.length);
+      expect(stored.map(a => a.textAnswer)).toContain('12345678901');
+    } finally {
+      evaluate.mockRestore();
+    }
+  });
+
+  it('keeps the full CSV header without phantom rows for empty and filtered surveys', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: 'Empty CSV', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 1, rewardPoints: 0,
+    }).returning();
+    await db.insert(schema.surveyQuestions).values({
+      surveyId: survey.id, type: 'text', title: '留言', sortOrder: 0,
+    });
+    const header = 'response_id,submitted_at,fill_duration_sec,anti_cheat_score,quality_score,Q1_留言';
+    expect.soft(await service.exportSurveyResponsesCsv(survey.id, SURVEYOR_ID)).toBe(header);
+    await db.insert(schema.surveyResponses).values({
+      surveyId: survey.id, respondentId: RESPONDENT_ID, status: 'submitted', qualityScore: 60,
+    });
+    const raw = await service.exportSurveyResponsesCsv(survey.id, SURVEYOR_ID);
+    expect(raw.split('\n')).toEqual([header, expect.any(String)]);
+    expect.soft(await service.exportSurveyResponsesCsv(survey.id, SURVEYOR_ID, { cleanOnly: true })).toBe(header);
+  });
+
+  it('escapes multiline headers, quoted options and formula-like text in creator CSV', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: 'CSV formatting', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 1, rewardPoints: 0,
+    }).returning();
+    const [choice, text] = await db.insert(schema.surveyQuestions).values([
+      { surveyId: survey.id, type: 'single_choice', title: '品牌"甲"\n系列', sortOrder: 0 },
+      { surveyId: survey.id, type: 'text', title: '留言', sortOrder: 1 },
+    ]).returning();
+    const [option] = await db.insert(schema.questionOptions).values({
+      questionId: choice.id, label: '+季節,"限定"', sortOrder: 0,
+    }).returning();
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId: survey.id, respondentId: RESPONDENT_ID, status: 'submitted', qualityScore: 90,
+    }).returning();
+    const ids = { surveyId: survey.id, responseId: response.id };
+    await db.insert(schema.responseAnswers).values([
+      { ...ids, questionId: choice.id, selectedOptionIds: [option.id] },
+      { ...ids, questionId: text.id, textAnswer: '=1+1' },
+    ]);
+    for (const cleanOnly of [false, true]) {
+      const csv = await service.exportSurveyResponsesCsv(survey.id, SURVEYOR_ID, { cleanOnly });
+      expect(csv).toContain('"Q1_品牌""甲""\n系列",Q2_留言\n');
+      expect(csv).toContain(`,"'+季節,""限定""",'=1+1`);
+    }
+  });
+
+  it.each(['single_choice', 'multiple_choice'] as const)('keeps %s labels alongside redacted other text in creator exports', async type => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: 'Other export', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 1, rewardPoints: 0,
+    }).returning();
+    const [question] = await db.insert(schema.surveyQuestions).values({
+      surveyId: survey.id, type, title: '來源', sortOrder: 0,
+    }).returning();
+    const labels = type === 'multiple_choice' ? ['朋友', '其他（請填寫）'] : ['其他（請填寫）'];
+    const options = await db.insert(schema.questionOptions).values(labels.map((label, sortOrder) => ({
+      questionId: question.id, label, sortOrder,
+    }))).returning();
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId: survey.id, respondentId: RESPONDENT_ID, status: 'submitted', qualityScore: 88,
+    }).returning();
+    await db.insert(schema.responseAnswers).values({
+      responseId: response.id, surveyId: survey.id, questionId: question.id,
+      selectedOptionIds: options.map(o => o.id), textAnswer: '社群, sample@example.test',
+    });
+    const json = await service.exportSurveyResponsesJson(survey.id, SURVEYOR_ID);
+    const csv = await service.exportSurveyResponsesCsv(survey.id, SURVEYOR_ID, { cleanOnly: true });
+    expect.soft(json.responses[0]).toMatchObject({ answers: [{ value: labels, otherText: '社群, [已遮蔽]' }] });
+    expect.soft(csv).toContain(`"${labels.join('|')}（補充：社群, [已遮蔽]）"`);
+    expect(JSON.stringify(json) + csv).not.toContain('sample@example.test');
+  });
+
   it.each(['Json', 'Csv'] as const)('masks encrypted answers in creator %s exports', async format => {
     const [survey] = await db.insert(schema.surveys).values({
       title: 'Protected export', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 1, rewardPoints: 0,

@@ -18,7 +18,7 @@ import { CryptoService, ENCRYPTED_ANSWER_PLACEHOLDER, looksEncryptedCipher } fro
 import { AntiCheatService } from './anti-cheat.service';
 import type { AnswerDto } from './dto/submit-response.dto';
 
-function isProse(q: { type: string; config: unknown }) {
+export function isProse(q: { type: string; config: unknown }) {
   const cfg = q.config as { encrypted?: boolean; inputType?: string } | null;
   return q.type === 'text' && !cfg?.encrypted && !['numeric', 'date', 'time'].includes(cfg?.inputType ?? '');
 }

@@ -17,3 +17,8 @@ export function qualityDistributionFor(rows: Array<{ status: string; qualityScor
   return { total: rows.length, passed, suspicious, rejected, unaudited,
     avgScore: scored ? Math.round(sum / scored) : null };
 }
+
+/** Only scored responses can qualify, including when the requested minimum is zero. */
+export function meetsQualityMinimum(score: number | null, minimum: number): boolean {
+  return score !== null && Number.isFinite(minimum) && score >= minimum;
+}

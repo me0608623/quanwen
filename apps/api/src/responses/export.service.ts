@@ -14,10 +14,11 @@ import {
 } from '../db/schema';
 import {
   questionHeaders,
-  pivotAnswerCells,
+  pivotCell,
+  type PivotQuestion,
   type OptionLabelMap,
 } from '../surveys/export/response-pivoter';
-import { qualityDistributionFor } from './quality-distribution';
+import { meetsQualityMinimum, qualityDistributionFor } from './quality-distribution';
 import { redactExportAnswer } from './redact-export-answer';
 import { toCsvLine } from '../surveys/export/csv-util';
 
@@ -30,6 +31,30 @@ const dynamicImport = new Function(
   'modulePath',
   'return import(modulePath)',
 ) as (modulePath: string) => Promise<unknown>;
+
+function choiceCell(labels: string, comment?: string | null): string {
+  return comment ? labels + '（補充：' + redactExportAnswer(comment) + '）' : labels;
+}
+
+function streamAnswerCells(
+  questions: PivotQuestion[],
+  answers: (typeof responseAnswers.$inferSelect)[],
+  optionLabels: OptionLabelMap,
+) {
+  const byQuestion = new Map(answers.map(a => [a.questionId, a]));
+  return questions.map(q => {
+    const a = byQuestion.get(q.id);
+    if (!a) return '';
+    const cell = pivotCell(q, {
+      questionId: a.questionId,
+      textAnswer: a.textAnswer,
+      selectedOptionIds: a.selectedOptionIds as string[] | null,
+      ratingValue: a.ratingValue,
+    }, optionLabels);
+    if (q.type === 'single_choice' || q.type === 'multiple_choice') return choiceCell(cell, a.textAnswer);
+    return q.type === 'rating' ? cell : redactExportAnswer(cell);
+  });
+}
 
 function qualitySummaryRows(responses: Array<{ status: string; qualityScore: number | null }>): (string | number)[][] {
   const quality = qualityDistributionFor(responses);
@@ -303,7 +328,7 @@ export class ExportService {
 
     if (options.cleanOnly) {
       const minScore = options.minQualityScore ?? 70;
-      responses = responses.filter((r) => (r.qualityScore ?? 0) >= minScore);
+      responses = responses.filter((r) => meetsQualityMinimum(r.qualityScore, minScore));
     }
 
     const respIds = responses.map((r) => r.id);
@@ -346,7 +371,7 @@ export class ExportService {
         else if (q.type === 'single_choice' || q.type === 'multiple_choice') {
           const ids = Array.isArray(a.selectedOptionIds) ? a.selectedOptionIds as string[] : [];
           const labels = ids.map((id) => optionLabelById.get(id) ?? id);
-          row.push(labels.join('; '));
+          row.push(choiceCell(labels.join('; '), a.textAnswer));
         }
         else row.push('');
       }
@@ -403,7 +428,7 @@ export class ExportService {
 
     if (options.cleanOnly) {
       const minScore = options.minQualityScore ?? 70;
-      responses = responses.filter((r) => (r.qualityScore ?? 0) >= minScore);
+      responses = responses.filter((r) => meetsQualityMinimum(r.qualityScore, minScore));
     }
 
     const respIds = responses.map((r) => r.id);
@@ -436,7 +461,7 @@ export class ExportService {
         else if (q.type === 'rating') row.push(a.ratingValue ?? '');
         else if (q.type === 'single_choice' || q.type === 'multiple_choice') {
           const ids = Array.isArray(a.selectedOptionIds) ? a.selectedOptionIds as string[] : [];
-          row.push(ids.map((id) => optionLabelById.get(id) ?? id).join('; '));
+          row.push(choiceCell(ids.map((id) => optionLabelById.get(id) ?? id).join('; '), a.textAnswer));
         }
         else row.push('');
       }
@@ -565,7 +590,7 @@ export class ExportService {
       ['JASP', 'Open → Computer → Browse → 選擇此 .xlsx，使用 Data 工作表。'],
       ['SPSS', 'File → Import Data → Excel，勾選 Read variable names from the first row，使用 Data 工作表。'],
       ['變數說明', 'Variables 工作表記錄題目、題型與量尺；Value Labels 工作表記錄數值代碼。'],
-      ['多選題', '每個選項拆成 0/1 欄位，1=有勾選，0=未勾選。'],
+      ['多選題', '每個選項各自一欄。已作答時，1 代表勾選，0 代表未勾選。跳題或整題未答時，各欄留白。'],
       ['缺漏值', '空白代表沒有作答或未審核。'],
     ]);
     guideSheet.getRow(1).font = { bold: true };
@@ -707,7 +732,7 @@ export class ExportService {
 
     if (options.cleanOnly) {
       const minScore = options.minQualityScore ?? 70;
-      responses = responses.filter((response) => (response.qualityScore ?? 0) >= minScore);
+      responses = responses.filter((response) => meetsQualityMinimum(response.qualityScore, minScore));
     }
 
     const responseIds = responses.map((response) => response.id);
@@ -776,20 +801,17 @@ export class ExportService {
     question: StatExportQuestion,
     answer: typeof responseAnswers.$inferSelect | undefined,
   ): StatExportCell[] {
-    if (!answer) {
-      return question.type === 'multiple_choice'
-        ? question.statOptions.map(() => 0)
-        : [''];
+    if (question.type === 'multiple_choice') {
+      const selectedIds = new Set(this.stringArrayFromUnknown(answer?.selectedOptionIds));
+      if (!selectedIds.size) return question.statOptions.map(() => '');
+      return question.statOptions.map((option) => selectedIds.has(option.id) ? 1 : 0);
     }
+
+    if (!answer) return [''];
 
     if (question.type === 'single_choice') {
       const selectedId = this.stringArrayFromUnknown(answer.selectedOptionIds)[0];
       return [this.optionCode(question, selectedId) ?? ''];
-    }
-
-    if (question.type === 'multiple_choice') {
-      const selectedIds = new Set(this.stringArrayFromUnknown(answer.selectedOptionIds));
-      return question.statOptions.map((option) => selectedIds.has(option.id) ? 1 : 0);
     }
 
     if (question.type === 'rating') {
@@ -901,7 +923,6 @@ export class ExportService {
     for (const option of SYNTHETIC_YES_NO_OPTIONS) optionLabels[option.id] = option.label;
 
     const minScore = exportOpts.minQualityScore ?? 70;
-    const TEXT_TYPES = new Set<string>(['text', 'matrix']);
 
     const write = async (chunk: string): Promise<void> => {
       if (!out.write(chunk)) await once(out, 'drain');
@@ -952,18 +973,8 @@ export class ExportService {
       }
 
       for (const r of batch) {
-        if (exportOpts.cleanOnly && (r.qualityScore ?? 0) < minScore) continue;
-        const pivotAnswers = (byResp.get(r.id) ?? []).map((a) => ({
-          questionId: a.questionId,
-          textAnswer: a.textAnswer,
-          selectedOptionIds: (a.selectedOptionIds as string[] | null) ?? null,
-          ratingValue: a.ratingValue,
-        }));
-        const cells = pivotAnswerCells(questions, pivotAnswers, optionLabels).map((c, i) =>
-          TEXT_TYPES.has(questions[i].type)
-            ? redactExportAnswer(c)
-            : c,
-        );
+        if (exportOpts.cleanOnly && !meetsQualityMinimum(r.qualityScore, minScore)) continue;
+        const cells = streamAnswerCells(questions, byResp.get(r.id) ?? [], optionLabels);
         await write(
           toCsvLine([
             r.id,
@@ -1062,7 +1073,6 @@ export class ExportService {
     for (const option of SYNTHETIC_YES_NO_OPTIONS) optionLabels[option.id] = option.label;
 
     const minScore = exportOpts.minQualityScore ?? 70;
-    const TEXT_TYPES = new Set<string>(['text', 'matrix']);
 
     // 動態 require 避免 boot 時若未安裝立刻爆
     const ExcelJS = require('exceljs');
@@ -1115,18 +1125,8 @@ export class ExportService {
       }
 
       for (const r of batch) {
-        if (exportOpts.cleanOnly && (r.qualityScore ?? 0) < minScore) continue;
-        const pivotAnswers = (byResp.get(r.id) ?? []).map((a) => ({
-          questionId: a.questionId,
-          textAnswer: a.textAnswer,
-          selectedOptionIds: (a.selectedOptionIds as string[] | null) ?? null,
-          ratingValue: a.ratingValue,
-        }));
-        const cells = pivotAnswerCells(questions, pivotAnswers, optionLabels).map((c, i) =>
-          TEXT_TYPES.has(questions[i].type)
-            ? redactExportAnswer(c)
-            : c,
-        );
+        if (exportOpts.cleanOnly && !meetsQualityMinimum(r.qualityScore, minScore)) continue;
+        const cells = streamAnswerCells(questions, byResp.get(r.id) ?? [], optionLabels);
         sheet
           .addRow([
             r.id,

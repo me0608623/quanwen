@@ -1,6 +1,6 @@
 import { validateAnswerFormat } from './answer-format';
 import { elapsedSeconds, startTimer, TIME_REVIEW, timingFlag } from './completion-time';
-import { qualityDistributionFor } from './quality-distribution';
+import { meetsQualityMinimum, qualityDistributionFor } from './quality-distribution';
 import { applyEditorSkips, needsOptionLabels } from './editor-skip';
 import {
   Injectable,
@@ -29,16 +29,39 @@ import {
 } from '../db/schema';
 import type { AnswerDto, BehaviorLogDto, SubmitResponseDto } from './dto/submit-response.dto';
 import { AntiCheatService } from './anti-cheat.service';
-import { QualityAuditService } from './quality-audit.service';
+import { isProse, QualityAuditService } from './quality-audit.service';
 import { ReputationService } from './reputation.service';
 import { WalletService } from '../wallet/wallet.service';
 import { CouponsService } from '../wallet/coupons.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SpinService } from '../spin/spin.service';
+import { toCsvLine } from '../surveys/export/csv-util';
 import { redactExportAnswer } from './redact-export-answer';
 import { CryptoService, looksEncryptedCipher, ENCRYPTED_ANSWER_PLACEHOLDER } from '../common/crypto.service';
 import { shuffleOptions, generateSeed, type ShuffleOption } from '../surveys/shuffle';
 import { SurveyLotteryService } from '../surveys/survey-lottery.service';
+
+const YES_NO_OPTIONS = [{ id: 'yes', label: '是' }, { id: 'no', label: '否' }];
+
+// Yes/no answers use synthetic IDs and have no question_options rows.
+function exportOptionLabels(options: { id: string; label: string }[]) {
+  return new Map([...options, ...YES_NO_OPTIONS].map(o => [o.id, o.label]));
+}
+
+function creatorAnswer(answer: typeof responseAnswers.$inferSelect | undefined, labels: Map<string, string>): {
+  value: string[] | string | number | null;
+  otherText?: string;
+} {
+  if (!answer) return { value: null };
+  const { selectedOptionIds, textAnswer, ratingValue } = answer;
+  if (Array.isArray(selectedOptionIds) && selectedOptionIds.length) {
+    return {
+      value: selectedOptionIds.map((id: string) => labels.get(id) ?? id),
+      ...(textAnswer ? { otherText: redactExportAnswer(textAnswer) } : {}),
+    };
+  }
+  return { value: textAnswer ? redactExportAnswer(textAnswer) : ratingValue ?? null };
+}
 
 @Injectable()
 export class ResponsesService {
@@ -524,13 +547,14 @@ export class ResponsesService {
       validateAnswerFormat(questionsById.get(answer.questionId)!, answer.textAnswer);
     }
 
-    // Matrix answers are serialized JSON, not respondent prose. Keep the row
-    // for completion counts but exclude it from free-text quality checks.
-    const qualityAnswers = dto.answers.map(answer =>
-      questionsById.get(answer.questionId)?.type === 'matrix'
+    // Match the background audit for text fields. Keep each row for completion
+    // counts and preserve free-form “other” answers on choice questions.
+    const qualityAnswers = dto.answers.map(answer => {
+      const question = questionsById.get(answer.questionId)!;
+      return question.type === 'matrix' || (question.type === 'text' && !isProse(question))
         ? { ...answer, textAnswer: undefined }
-        : answer,
-    );
+        : answer;
+    });
     const antiCheatResult = this.antiCheat.evaluate(
       qualityAnswers,
       visibleIds.size,
@@ -1393,7 +1417,7 @@ export class ResponsesService {
           ? q.config as Record<string, unknown>
           : {};
         const statOptions = q.type === 'single_choice' && config.variant === 'yes_no'
-          ? [{ id: 'yes', label: '是' }, { id: 'no', label: '否' }]
+          ? YES_NO_OPTIONS
           : qOptions;
         const optionCounts = statOptions.map((o) => ({
           optionId: o.id,
@@ -1713,7 +1737,7 @@ export class ResponsesService {
       .where(and(eq(surveyResponses.surveyId, surveyId), inArray(surveyResponses.status, ['submitted', 'rewarded'])))
       .orderBy(surveyResponses.submittedAt);
     if (exportOpts.cleanOnly) {
-      responses = responses.filter((r) => (r.qualityScore ?? 0) >= minScore);
+      responses = responses.filter((r) => meetsQualityMinimum(r.qualityScore, minScore));
     }
 
     const responseIds = responses.map((r) => r.responseId);
@@ -1725,17 +1749,7 @@ export class ResponsesService {
       ? await this.db.select().from(questionOptions).where(inArray(questionOptions.questionId, qIds))
       : [];
 
-    const toValue = (a: typeof allAnswers[number] | undefined): unknown => {
-      if (!a) return null;
-      if (a.textAnswer) return redactExportAnswer(a.textAnswer);
-      if (a.ratingValue !== null && a.ratingValue !== undefined) return a.ratingValue;
-      if (a.selectedOptionIds) {
-        const ids = a.selectedOptionIds as string[];
-        return ids.map((id) => options.find((o) => o.id === id)?.label ?? id);
-      }
-      return null;
-    };
-
+    const labelsById = exportOptionLabels(options);
     return {
       survey: { id: surveyId, title: surveyRows[0].title },
       exportedAt: new Date().toISOString(),
@@ -1751,7 +1765,7 @@ export class ResponsesService {
           answers: questions.map((q) => ({
             questionId: q.id,
             title: q.title,
-            value: toValue(answers.find((a) => a.questionId === q.id)),
+            ...creatorAnswer(answers.find((a) => a.questionId === q.id), labelsById),
           })),
         };
       }),
@@ -1795,10 +1809,16 @@ export class ResponsesService {
       .where(and(eq(surveyResponses.surveyId, surveyId), inArray(surveyResponses.status, ['submitted', 'rewarded'])))
       .orderBy(surveyResponses.submittedAt);
     if (exportOpts.cleanOnly) {
-      responses = responses.filter((r) => (r.qualityScore ?? 0) >= minScore);
+      responses = responses.filter((r) => meetsQualityMinimum(r.qualityScore, minScore));
     }
 
-    if (responses.length === 0) return 'response_id,submitted_at\n（無填答資料）';
+    // CSV header
+    const header = toCsvLine([
+      'response_id', 'submitted_at', 'fill_duration_sec', 'anti_cheat_score', 'quality_score',
+      ...questions.map((q) => `Q${q.sortOrder + 1}_${q.title.replace(/,/g, '；').slice(0, 30)}`),
+    ]);
+
+    if (responses.length === 0) return header;
 
     const responseIds = responses.map((r) => r.responseId);
     const allAnswers = await this.db
@@ -1812,40 +1832,28 @@ export class ResponsesService {
         ? await this.db.select().from(questionOptions).where(inArray(questionOptions.questionId, qIds))
         : [];
 
-    // CSV header
-    const headers = [
-      'response_id', 'submitted_at', 'fill_duration_sec', 'anti_cheat_score', 'quality_score',
-      ...questions.map((q) => `Q${q.sortOrder + 1}_${q.title.replace(/,/g, '；').slice(0, 30)}`),
-    ];
-
+    const labelsById = exportOptionLabels(options);
     const rows = responses.map((r) => {
       const answers = allAnswers.filter((a) => a.responseId === r.responseId);
       const qCells = questions.map((q) => {
         const a = answers.find((ans) => ans.questionId === q.id);
-        if (!a) return '';
-        if (a.textAnswer) return `"${redactExportAnswer(a.textAnswer).replace(/"/g, '""')}"`;
-        if (a.ratingValue !== null && a.ratingValue !== undefined) return String(a.ratingValue);
-        if (a.selectedOptionIds) {
-          const ids = a.selectedOptionIds as string[];
-          const labels = ids
-            .map((id) => options.find((o) => o.id === id)?.label ?? id)
-            .join('|');
-          return `"${labels}"`;
-        }
-        return '';
+        const { value, otherText } = creatorAnswer(a, labelsById);
+        if (!Array.isArray(value)) return value ?? '';
+        const selected = value.join('|');
+        return otherText ? `${selected}（補充：${otherText}）` : selected;
       });
 
-      return [
+      return toCsvLine([
         r.responseId,
         r.submittedAt ? new Date(r.submittedAt).toISOString() : '',
         r.fillDurationSeconds ?? '',
         r.antiCheatScore ?? '',
         r.qualityScore ?? '',
         ...qCells,
-      ].join(',');
+      ]);
     });
 
-    return [headers.join(','), ...rows].join('\n');
+    return [header, ...rows].join('\n');
   }
 
   async analyzeSentimentCrossTab(surveyId: string, surveyorId: string, field: 'gender' | 'ageRange') {
