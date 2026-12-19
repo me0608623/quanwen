@@ -208,6 +208,8 @@ export class QualityAuditService {
         const llm = await this.callHolisticJudge({
           survey,
           questions,
+          totalQuestions: data.questions.length,
+          options: questionOpts,
           answers,
           behavior,
           behaviorScore,
@@ -473,7 +475,9 @@ export class QualityAuditService {
   // ─── Layer 3 LLM：Holistic Judge ────────────────────────────────────────
 
   private async callHolisticJudge(input: {
-    survey: { title: string; description: string | null };
+    survey: { title: string; description: string | null; estimatedMinutes: number | null };
+    totalQuestions: number;
+    options: Array<{ id: string; questionId: string; label: string }>;
     questions: Array<{ id: string; title: string; type: string }>;
     answers: Array<{ questionId: string; textAnswer: string | null; ratingValue: number | null; selectedOptionIds: unknown }>;
     behavior: BehaviorMetrics;
@@ -489,36 +493,40 @@ export class QualityAuditService {
     recommendation?: 'approve' | 'manual_review' | 'reject';
     summary?: string;
   }> {
+    const redact = (value: string) => this.cryptoSvc.redactPii(value);
     const qaList = input.questions.map((q, i) => {
       const a = input.answers.find((x) => x.questionId === q.id);
-      let answerText = '(未答)';
-      if (a) {
-        if (a.textAnswer) {
-          // Phase B.7: 受試者開放題內容送 LLM 前先 redact PII
-          answerText = this.cryptoSvc.redactPii(a.textAnswer.slice(0, 200));
-        }
-        else if (a.ratingValue != null) answerText = `${a.ratingValue}`;
-        else if (a.selectedOptionIds && Array.isArray(a.selectedOptionIds)) {
-          answerText = (a.selectedOptionIds as string[]).join(', ');
+      const parts: string[] = [];
+      if (Array.isArray(a?.selectedOptionIds)) {
+        for (const id of a.selectedOptionIds) {
+          const label = id === 'yes' ? '是' : id === 'no' ? '否'
+            : input.options.find(o => o.questionId === q.id && o.id === id)?.label;
+          if (label) parts.push(redact(label).slice(0, 200));
         }
       }
-      return `Q${i + 1} (${q.type}): ${q.title}\n  答: ${answerText}`;
+      if (a?.ratingValue != null) parts.push(String(a.ratingValue));
+      if (a?.textAnswer) parts.push(redact(a.textAnswer).slice(0, 200));
+      return `Q${i + 1} (${q.type}): ${redact(q.title)}\n  答: ${parts.join('、') || '(未答)'}`;
     }).join('\n');
 
+    const baseline = input.survey.estimatedMinutes && input.totalQuestions > 0
+      ? Math.round(input.survey.estimatedMinutes * 60 * input.questions.length / input.totalQuestions)
+      : null;
     const userPrompt = [
       '=== 受試者資料 ===',
       `信譽分：${input.respondentProfile?.reputationScore ?? 60}`,
       `歷史完成數：${input.respondentProfile?.totalCompleted ?? 0}`,
       '',
       '=== 行為訊號 ===',
-      `總填答時長：${input.behavior.fillDurationSeconds ?? 'N/A'} 秒（預估應為 ${input.questions.length * 30} 秒）`,
+      `總填答時長：${input.behavior.fillDurationSeconds ?? 'N/A'} 秒`,
+      baseline === null ? '未設定基本填答時間' : `依可見題數換算的基本填答時間：${baseline} 秒`,
       `視窗切換次數：${input.behavior.windowSwitchCount ?? '未蒐集'}`,
       `複製貼上次數：${input.behavior.pasteEventCount ?? '未蒐集'}`,
       `行為加權分：${input.behaviorScore} / 100`,
       '',
       `=== 問卷主題 ===`,
-      input.survey.title,
-      input.survey.description ?? '',
+      redact(input.survey.title),
+      redact(input.survey.description ?? ''),
       '',
       '=== 題目與答案 ===',
       qaList,

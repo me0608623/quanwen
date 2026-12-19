@@ -86,6 +86,10 @@ describe('AntiCheatService', () => {
       expect(r.flags.some((f) => f.includes('亂碼'))).toBe(false);
     });
 
+    it.each(['早晨出門前喝咖啡有助於提神。', '早餐搭配拿鐵較順口'])('正常中文不因缺少常用字而被視為亂碼：%s', value => {
+      expect(svc.evaluate([text('q1', value)], 1, 140).score).toBe(0);
+    });
+
     it('特殊符號過多被偵測為亂碼', () => {
       const answers = [text('q1', '!!!@@@###$$$')];
       const r = svc.evaluate(answers, 1, 60);

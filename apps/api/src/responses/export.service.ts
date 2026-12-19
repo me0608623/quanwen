@@ -32,6 +32,31 @@ const dynamicImport = new Function(
   'return import(modulePath)',
 ) as (modulePath: string) => Promise<unknown>;
 
+export function reportQuestionLabel(type: string, config: Record<string, unknown>): string {
+  switch (type) {
+    case 'single_choice':
+      if (config.variant === 'yes_no') return '是／否';
+      return config.renderAs === 'dropdown' ? '下拉選單' : '單選';
+    case 'multiple_choice': return '多選';
+    case 'rating': return '評分';
+    case 'matrix': {
+      const matrix = config.matrix;
+      return matrix && typeof matrix === 'object' && 'multiple' in matrix && matrix.multiple === true
+        ? '複選矩陣' : '單選矩陣';
+    }
+    case 'text':
+      if (config.encrypted === true) return '個資加密題';
+      switch (config.inputType) {
+        case 'short': return '簡答';
+        case 'date': return '日期';
+        case 'time': return '時間';
+        case 'numeric': return '數字';
+        default: return '長答';
+      }
+    default: return type;
+  }
+}
+
 function choiceCell(labels: string, comment?: string | null): string {
   return comment ? labels + '（補充：' + redactExportAnswer(comment) + '）' : labels;
 }
@@ -215,13 +240,6 @@ export class ExportService {
       };
     };
 
-    const typeLabel: Record<string, string> = {
-      single_choice: '單選題',
-      multiple_choice: '多選題',
-      text: '文字題',
-      rating: '評分題',
-      matrix: '矩陣題',
-    };
     const palette = ['#0F2A5C', '#126b8a', '#0a8f8f', '#f59e0b', '#fb7185', '#a78bfa', '#34d399', '#94a3b8'];
 
     const docDefinition = {
@@ -261,18 +279,18 @@ export class ExportService {
         { text: '題目分析', style: 'sectionHeader' },
         ...stats.questionStats.map((q, i) => ({
           stack: [
-            { text: `Q${i + 1}（${typeLabel[q.type] ?? q.type}）：${q.title}`, bold: true, margin: [0, 8, 0, 4] as [number, number, number, number] },
+            { text: `Q${i + 1}（${q.typeLabel}）：${q.title}`, bold: true, margin: [0, 8, 0, 4] as [number, number, number, number] },
             q.type === 'single_choice' || q.type === 'multiple_choice'
               ? (q.optionCounts.length > 0
                   ? barChart(q.optionCounts.map((o, idx) => ({ label: o.label, value: o.count, color: palette[idx % palette.length] })))
                   : { text: '尚無作答', color: '#999', fontSize: 9 })
               : q.type === 'rating'
               ? { text: `平均評分：${q.avgRating?.toFixed(2) ?? '-'}　/　回覆數：${q.responseCount}`, color: '#444' }
-              : { text: `開放文字題 — 共 ${q.responseCount} 則回覆（完整內容請用 Excel 匯出）`, color: '#444' },
+              : { text: `共 ${q.responseCount} 則回覆${q.encrypted ? '（加密原文不開放匯出）' : ''}`, color: '#444' },
           ],
           unbreakable: true,
         })),
-        { text: '備註：本報表為統計摘要；完整逐筆回覆請使用 Excel 匯出。', fontSize: 8, italics: true, color: '#999', margin: [0, 20, 0, 0] as [number, number, number, number] },
+        { text: '備註：本報表為統計摘要；逐筆回覆可匯出至 Excel，加密原文除外。', fontSize: 8, italics: true, color: '#999', margin: [0, 20, 0, 0] as [number, number, number, number] },
       ].filter(Boolean),
       styles: {
         header: { fontSize: 20, bold: true, color: '#0F2A5C' },
@@ -654,6 +672,8 @@ export class ExportService {
         questionId: q.id,
         type: q.type,
         title: q.title,
+        typeLabel: reportQuestionLabel(q.type, config),
+        encrypted: config.encrypted === true,
         responseCount,
         optionCounts,
         avgRating,

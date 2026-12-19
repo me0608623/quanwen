@@ -140,6 +140,34 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     expect(antiCheatCallCount).toBe(1);
     expect(result.finalScore).toBeGreaterThanOrEqual(0);
   });
+  it('uses visible timing and redacted choice labels instead of internal IDs for the judge', async () => {
+    const zai = new ZaiClient();
+    const chat = vi.spyOn(zai, 'jsonChat').mockResolvedValue({ sincerity_score: 80 });
+    const audit = new QualityAuditService(db as never, zai, antiCheat, new CryptoService());
+    await audit['callHolisticJudge']({
+      survey: { title: '飲品 0912-345-678', description: 'shop@example.test', estimatedMinutes: 2 },
+      totalQuestions: 6,
+      questions: [
+        { id: 'drink', title: '飲品', type: 'multiple_choice' },
+        { id: 'again', title: '再購', type: 'single_choice' },
+        { id: 'why', title: '理由', type: 'text' },
+      ],
+      options: [{ questionId: 'drink', id: 'internal-id', label: '拿鐵 abc@example.test' }],
+      answers: [
+        { questionId: 'drink', selectedOptionIds: ['internal-id'], ratingValue: null, textAnswer: '少糖' },
+        { questionId: 'again', selectedOptionIds: ['no'], ratingValue: null, textAnswer: null },
+        { questionId: 'why', selectedOptionIds: null, ratingValue: null, textAnswer: '甲'.repeat(195) + ' hello@example.test' },
+      ],
+      behavior: { fillDurationSeconds: 70 }, behaviorScore: 65,
+    });
+    const prompt = chat.mock.calls[0][1];
+    expect(prompt).toContain('60 秒');
+    expect(prompt).toContain('拿鐵');
+    expect(prompt).toContain('少糖');
+    expect(prompt).toContain('答: 否');
+    expect(prompt).not.toMatch(/internal-id|0912|@example|hell/);
+  });
+
   it('excludes skipped questions and protects encrypted text in quality scoring', async () => {
     const original = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee1';
     await client.exec(`

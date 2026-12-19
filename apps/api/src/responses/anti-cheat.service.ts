@@ -176,10 +176,8 @@ export class AntiCheatService {
       return true;
     }
 
-    // 2. 無意義隨機序列（特徵：多種不常見的字元組合，無元音/常用字）
-    const hasCommonChars = /[aeiouAEIOU的你了是我不在]/.test(cleanText);
-    if (!hasCommonChars && cleanText.length > 5) {
-      // 無常用字且長度 > 5，檢查隨機性
+    // 無母音的隨機字串檢查只適用於拉丁字母。漢字間的碼位距離與語意無關。
+    if (/^[a-z]+$/i.test(cleanText) && !/[aeiou]/i.test(cleanText) && cleanText.length > 5) {
       const randomLikeScore = this.calculateRandomScore(cleanText);
       if (randomLikeScore > 0.65) {
         return true;
@@ -210,7 +208,7 @@ export class AntiCheatService {
     }
     const avgDiff = totalDiff / (text.length - 1);
 
-    // 正常中文平均差異 ~100-500，英文 ~10-50，隨機亂碼差異較大（>300）
+    // 碼位差異僅作輔助訊號
     const diffScore = Math.min(avgDiff / 500, 1);
 
     // 2. 字元種類分布是否均勻（隨機串較均勻）

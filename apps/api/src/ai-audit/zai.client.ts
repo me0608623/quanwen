@@ -40,6 +40,18 @@ export type ZaiErrorKind =
   | 'network'
   | 'parse';
 
+function providerErrorCode(body: string): string | undefined {
+  try {
+    const code: unknown = JSON.parse(body)?.error?.code;
+    if ((typeof code === 'string' || typeof code === 'number') && /^\d{4}$/.test(String(code))) {
+      return String(code);
+    }
+  } catch {
+    // A gateway may send HTML instead of a Z.ai error.
+  }
+  return undefined;
+}
+
 export class ZaiError extends Error {
   readonly kind: ZaiErrorKind;
   readonly status?: number;
@@ -50,6 +62,7 @@ export class ZaiError extends Error {
     message: string,
     attempts: number,
     status?: number,
+    readonly providerCode?: string,
   ) {
     super(message);
     this.name = 'ZaiError';
@@ -58,8 +71,9 @@ export class ZaiError extends Error {
     this.attempts = attempts;
   }
 
-  /** kind 是否該被 retry */
+  /** 429 只重試暫時過載，不重試額度或方案限制。 */
   get retryable(): boolean {
+    if (this.status === 429) return this.providerCode === '1305';
     return this.kind === 'timeout' || this.kind === 'http_5xx' || this.kind === 'network';
   }
 }
@@ -293,12 +307,13 @@ export class ZaiClient {
               : status >= 500
                 ? 'http_5xx'
                 : 'http_4xx';
-          const err = new ZaiError(kind, `HTTP ${status}: ${errorText.slice(0, 200)}`, attempt, status);
+          const code = providerErrorCode(errorText);
+          const message = code ? `HTTP ${status} (Z.ai ${code})` : `HTTP ${status}`;
+          const err = new ZaiError(kind, message, attempt, status, code);
 
-          // 4xx 不 retry，馬上失敗
           if (!err.retryable || attempt > this.maxRetries) {
             this.logger.error(
-              `Z.ai HTTP ${status} (attempt ${attempt}/${this.maxRetries + 1}, kind=${kind}): ${errorText.slice(0, 200)}`,
+              `Z.ai ${message} (attempt ${attempt}/${this.maxRetries + 1}, kind=${kind})`,
             );
             throw err;
           }

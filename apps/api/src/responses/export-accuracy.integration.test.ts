@@ -17,7 +17,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { PassThrough, Writable } from 'node:stream';
 import * as schema from '../db/schema';
 import { FULL_SCHEMA_DDL } from '../test-helpers/pglite-ddl';
-import { ExportService } from './export.service';
+import { ExportService, reportQuestionLabel } from './export.service';
 
 /**
  * A Writable that simulates a slow client: each chunk write completes
@@ -53,6 +53,24 @@ const OPT_MULTI_A = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeee03';
 const OPT_MULTI_B = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeee04';
 const RESP_1 = 'ffffffff-ffff-ffff-ffff-fffffffffff1';
 const RESP_2 = 'ffffffff-ffff-ffff-ffff-fffffffffff2';
+
+it.each<[string, Record<string, unknown>, string]>([
+  ['single_choice', {}, '單選'],
+  ['multiple_choice', {}, '多選'],
+  ['single_choice', { renderAs: 'dropdown' }, '下拉選單'],
+  ['single_choice', { variant: 'yes_no' }, '是／否'],
+  ['text', { inputType: 'short' }, '簡答'],
+  ['text', {}, '長答'],
+  ['text', { encrypted: true, inputType: 'short' }, '個資加密題'],
+  ['text', { inputType: 'numeric' }, '數字'],
+  ['text', { inputType: 'date' }, '日期'],
+  ['text', { inputType: 'time' }, '時間'],
+  ['rating', {}, '評分'],
+  ['matrix', {}, '單選矩陣'],
+  ['matrix', { matrix: { multiple: true } }, '複選矩陣'],
+])('reports the editor question type for %s %j', (type, config, expected) => {
+  expect(reportQuestionLabel(type, config)).toBe(expected);
+});
 
 describe('ExportService accuracy (QUA-45 AC3)', () => {
   let client: PGlite;

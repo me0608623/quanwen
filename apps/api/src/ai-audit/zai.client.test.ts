@@ -95,6 +95,24 @@ describe('ZaiClient', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(3);
   }, 10_000);
 
+  it.each(['1305', 1305])('retries transient overload code %s', async code => {
+    fetchSpy
+      .mockReturnValueOnce(mockHttp(429, JSON.stringify({ error: { code } })))
+      .mockReturnValueOnce(mockOk('{"ok":true}'));
+    await expect(client.jsonChat('sys', 'usr')).resolves.toEqual({ ok: true });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['{"error":{"code":"1113"}}', '{"error":{"code":1308}}', 'busy'])(
+    'does not retry quota or unrecognized 429 responses (%s)', async body => {
+      fetchSpy.mockReturnValue(mockHttp(429, body));
+      await expect(client.chat([{ role: 'user', content: 'hi' }])).rejects.toMatchObject({
+        status: 429, retryable: false, attempts: 1,
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('4. 4xx 不 retry → 立即 throw ZaiError(http_4xx)', async () => {
     fetchSpy.mockReturnValueOnce(mockHttp(400, 'bad request'));
 
