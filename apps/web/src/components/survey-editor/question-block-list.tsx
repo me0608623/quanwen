@@ -160,6 +160,7 @@ export function QuestionBlockList({
                   value={section?.name ?? ''}
                   onChange={(e) => setSection(index, { name: e.target.value, color: section?.color ?? SECTION_COLORS[0], description: section?.description })}
                   maxLength={50}
+                  aria-label="區段名稱"
                   placeholder="區段名稱（如：基本資料）"
                   className="w-full rounded border border-input bg-background px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
                 />
@@ -168,6 +169,7 @@ export function QuestionBlockList({
                   value={section?.description ?? ''}
                   onChange={(e) => setSection(index, { name: section?.name ?? '新區段', color: section?.color ?? SECTION_COLORS[0], description: e.target.value || undefined })}
                   maxLength={200}
+                  aria-label="區段說明（選填）"
                   placeholder="區段說明（選填）"
                   className="w-full rounded border border-input bg-background px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
                 />
@@ -203,7 +205,7 @@ export function QuestionBlockList({
             onKeyDown={e => {
               if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                 e.preventDefault();
-                onSelect?.(index);
+                e.currentTarget.click();
               }
             }}
             draggable={canEdit}
@@ -260,7 +262,7 @@ export function QuestionBlockList({
                     'shrink-0 rounded p-0.5 transition-opacity',
                     section
                       ? 'opacity-100'
-                      : 'text-muted-foreground opacity-0 group-hover:opacity-100 max-sm:opacity-60 hover:text-primary',
+                      : 'text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-60 [@media(hover:none)]:opacity-100 hover:text-primary',
                   )}
                   style={section ? { color: section.color } : undefined}
                   aria-label={section ? '編輯區段設定' : `從第 ${index + 1} 題開始新區段`}
@@ -281,7 +283,7 @@ export function QuestionBlockList({
                     e.stopPropagation();
                     onDuplicate(index);
                   }}
-                  className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 group-hover:opacity-100 max-sm:opacity-60 hover:text-primary transition-opacity"
+                  className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-60 [@media(hover:none)]:opacity-100 hover:text-primary transition-opacity"
                   aria-label={`複製第 ${index + 1} 題`}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -299,7 +301,7 @@ export function QuestionBlockList({
                     e.stopPropagation();
                     onDelete(index);
                   }}
-                  className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 group-hover:opacity-100 max-sm:opacity-60 hover:text-destructive transition-opacity"
+                  className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-60 [@media(hover:none)]:opacity-100 hover:text-destructive transition-opacity"
                   aria-label={`刪除第 ${index + 1} 題`}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

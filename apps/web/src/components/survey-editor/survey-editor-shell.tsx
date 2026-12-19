@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -95,6 +95,8 @@ export function SurveyEditorShell({
   const [activeTab, setActiveTab] = useState<SidebarTab>('questions');
   // 手機：側欄改抽屜（固定 w-56 在小螢幕會吃掉一半寬度，壓爛中間編輯區）
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const sidebarToggle = useRef<HTMLButtonElement>(null);
+  const editor = useRef<HTMLElement>(null);
   const [showPauseConfirm, setShowPauseConfirm] = useState(false);
   const [showCloseConfirm, setShowCloseConfirm] = useState(false);
 
@@ -151,6 +153,7 @@ export function SurveyEditorShell({
               onChange={(e) => onTitleChange(e.target.value)}
               maxLength={200}
               className="w-full max-w-sm truncate rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-foreground hover:border-input focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              aria-label="問卷標題"
               placeholder="未命名問卷"
             />
           ) : (
@@ -182,6 +185,10 @@ export function SurveyEditorShell({
           {/* 手機：開啟題目/樣式/獎勵/設定抽屜 */}
           <button
             type="button"
+            ref={sidebarToggle}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setMobileSidebarOpen(false);
+            }}
             onClick={() => setMobileSidebarOpen((v) => !v)}
             className="rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors md:hidden"
             aria-expanded={mobileSidebarOpen}
@@ -280,6 +287,14 @@ export function SurveyEditorShell({
 
         {/* Left sidebar with tabs（手機 = 抽屜，桌機 = 常駐） */}
         <aside
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !e.defaultPrevented && mobileSidebarOpen &&
+              window.matchMedia('(max-width: 767px)').matches) {
+              e.stopPropagation();
+              setMobileSidebarOpen(false);
+              sidebarToggle.current?.focus();
+            }
+          }}
           className={cn(
             'flex w-64 shrink-0 flex-col border-r border-border bg-slate-50/50',
             'max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-72 max-md:bg-slate-50 max-md:shadow-xl',
@@ -322,6 +337,7 @@ export function SurveyEditorShell({
                 (e.target as Element).closest('[data-select-question]')
               ) {
                 setMobileSidebarOpen(false);
+                editor.current?.focus({ preventScroll: true });
               }
             }}
           >
@@ -330,7 +346,7 @@ export function SurveyEditorShell({
         </aside>
 
         {/* Center content area */}
-        <main className="min-w-0 flex-1 overflow-y-auto bg-background">
+        <main ref={editor} tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto bg-background">
           <div className="mx-auto max-w-2xl p-2 sm:p-4">{children}</div>
         </main>
 
