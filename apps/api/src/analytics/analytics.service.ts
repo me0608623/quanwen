@@ -1,3 +1,4 @@
+import { maskIdentifiers } from '../common/pii';
 import { scaleBounds } from '../surveys/scale';
 import { BadRequestException, ForbiddenException, Injectable, Inject, Logger, NotFoundException } from '@nestjs/common';
 import { DB, type AppDb } from '../db';
@@ -347,7 +348,7 @@ export class AnalyticsService {
     );
     const availableItems = allItems.map((item) => ({
       questionId: item.id,
-      title: item.title,
+      title: maskIdentifiers(item.title),
       reverseScored: reversed.has(item.id),
       selectedForScale: selected ? selectedItemIds.has(item.id) : isSelectedForScale(item),
     }));
@@ -369,7 +370,7 @@ export class AnalyticsService {
         availableItems,
         items: items.map((item) => ({
           questionId: item.id,
-          title: item.title,
+          title: maskIdentifiers(item.title),
           mean: null,
           rawMean: null,
           reverseScored: reversed.has(item.id),
@@ -457,7 +458,7 @@ export class AnalyticsService {
         const totalsWithoutItem = rowsWithoutItem.map((row) => row.reduce((sum, value) => sum + value, 0));
         return {
           questionId: item.id,
-          title: item.title,
+          title: maskIdentifiers(item.title),
           reverseScored: reversed.has(item.id),
           selectedForScale: selected ? selectedItemIds.has(item.id) : isSelectedForScale(item),
           correctedItemTotalCorrelation: calculatePearsonCorrelation(values, totalsWithoutItem),
@@ -541,8 +542,8 @@ export class AnalyticsService {
     const optsA = questionConfig(qA[0].config).variant === 'yes_no' ? SYNTHETIC_YES_NO_OPTIONS : persistedOptsA;
     const optsB = questionConfig(qB[0].config).variant === 'yes_no' ? SYNTHETIC_YES_NO_OPTIONS : persistedOptsB;
 
-    const labelsA = optsA.map((o: { label: string }) => o.label);
-    const labelsB = optsB.map((o: { label: string }) => o.label);
+    const labelsA = optsA.map((o: { label: string }) => maskIdentifiers(o.label));
+    const labelsB = optsB.map((o: { label: string }) => maskIdentifiers(o.label));
 
     // 取所有回答（每個 response 同時有 A 和 B 的答案）
     const answersA = await this.db
@@ -622,8 +623,8 @@ export class AnalyticsService {
     }
 
     return {
-      questionA: { id: questionAId, title: qA[0].title },
-      questionB: { id: questionBId, title: qB[0].title },
+      questionA: { id: questionAId, title: maskIdentifiers(qA[0].title) },
+      questionB: { id: questionBId, title: maskIdentifiers(qB[0].title) },
       rows: labelsA,
       cols: labelsB,
       matrix,
@@ -677,7 +678,7 @@ export class AnalyticsService {
 
     return {
       questionId,
-      title: qRow[0].title,
+      title: maskIdentifiers(qRow[0].title),
       promoters,
       passives,
       detractors,
@@ -738,8 +739,8 @@ export class AnalyticsService {
 
     if (n < 2) {
       return {
-        questionA: { id: questionAId, title: qA[0].title },
-        questionB: { id: questionBId, title: qB[0].title },
+        questionA: { id: questionAId, title: maskIdentifiers(qA[0].title) },
+        questionB: { id: questionBId, title: maskIdentifiers(qB[0].title) },
         pearsonR: null,
         n,
         interpretation: '樣本數不足（需至少 2 筆配對）',
@@ -749,8 +750,8 @@ export class AnalyticsService {
     const rawR = row?.pearsonr;
     if (rawR === null || rawR === undefined) {
       return {
-        questionA: { id: questionAId, title: qA[0].title },
-        questionB: { id: questionBId, title: qB[0].title },
+        questionA: { id: questionAId, title: maskIdentifiers(qA[0].title) },
+        questionB: { id: questionBId, title: maskIdentifiers(qB[0].title) },
         pearsonR: null,
         n,
         interpretation: '回答沒有變異，無法計算相關係數',
@@ -766,8 +767,8 @@ export class AnalyticsService {
       '幾乎無相關';
 
     return {
-      questionA: { id: questionAId, title: qA[0].title },
-      questionB: { id: questionBId, title: qB[0].title },
+      questionA: { id: questionAId, title: maskIdentifiers(qA[0].title) },
+      questionB: { id: questionBId, title: maskIdentifiers(qB[0].title) },
       pearsonR,
       n,
       interpretation,
@@ -1007,7 +1008,7 @@ export class AnalyticsService {
           : observedValues.reduce((sum: number, value: number) => sum + value, 0) / observedValues.length;
         const originalScaleAverage = relativeAvg === null ? null : min + relativeAvg * (max - min);
         avgRatings[qIds[d]] = {
-          questionTitle: ratingQuestions[d].title,
+          questionTitle: maskIdentifiers(ratingQuestions[d].title),
           avg: originalScaleAverage === null ? null : Math.round(originalScaleAverage * 100) / 100,
           scaleMin: min,
           scaleMax: max,
@@ -1031,11 +1032,11 @@ export class AnalyticsService {
             const pct = memberRows.length > 0
               ? memberRows.reduce((s: number, row: number[]) => s + row[dimIdx], 0) / memberRows.length
               : 0;
-            return { label: o.label, pct: Math.round(pct * 1000) / 1000, lift: pct - (overallOptionPct.get(o.id) ?? 0) };
+            return { label: maskIdentifiers(o.label), pct: Math.round(pct * 1000) / 1000, lift: pct - (overallOptionPct.get(o.id) ?? 0) };
           })
           .sort((a, b) => b.pct - a.pct);
         choiceProfiles[q.id] = {
-          questionTitle: q.title,
+          questionTitle: maskIdentifiers(q.title),
           topOptions: ranked.slice(0, 2).map(({ label, pct }) => ({ label, pct })),
         };
         // 區辨力 = 本群選取率 − 全體選取率，取最大者當群標籤
@@ -1098,7 +1099,7 @@ export class AnalyticsService {
 
     const persistedOpts = await this.db.select().from(questionOptions).where(eq(questionOptions.questionId, groupQuestionId)).orderBy(questionOptions.sortOrder);
     const groupOpts = questionConfig(groupQ[0].config).variant === 'yes_no' ? SYNTHETIC_YES_NO_OPTIONS : persistedOpts;
-    const labelById = new Map(groupOpts.map((o: { id: string; label: string }) => [o.id, o.label]));
+    const labelById = new Map(groupOpts.map((o: { id: string; label: string }) => [o.id, maskIdentifiers(o.label)]));
 
     const [ratingAnswers, groupAnswers] = await Promise.all([
       this.db
@@ -1148,8 +1149,8 @@ export class AnalyticsService {
       .filter((g) => g.n >= 2);
 
     const base = {
-      ratingQuestion: { id: ratingQuestionId, title: ratingQ[0].title },
-      groupQuestion: { id: groupQuestionId, title: groupQ[0].title },
+      ratingQuestion: { id: ratingQuestionId, title: maskIdentifiers(ratingQ[0].title) },
+      groupQuestion: { id: groupQuestionId, title: maskIdentifiers(groupQ[0].title) },
       groups: groups.map(({ values, ...rest }) => rest),
     };
 
@@ -1229,11 +1230,11 @@ export class AnalyticsService {
       xRows.push(uniqueIndependents.map((id) => row.get(id)!));
     }
 
-    const predictorMeta = uniqueIndependents.map((id) => ({ id, title: byId.get(id)!.title }));
+    const predictorMeta = uniqueIndependents.map((id) => ({ id, title: maskIdentifiers(byId.get(id)!.title) }));
     const result = multipleLinearRegression(xRows, y);
     if (!result) {
       return {
-        dependent: { id: dependentId, title: byId.get(dependentId)!.title },
+        dependent: { id: dependentId, title: maskIdentifiers(byId.get(dependentId)!.title) },
         predictors: predictorMeta.map((p) => ({ ...p, coefficient: null, standardizedBeta: null, tStat: null, p: null })),
         intercept: null,
         rSquared: null,
@@ -1257,7 +1258,7 @@ export class AnalyticsService {
     const fitLabel = result.rSquared >= 0.5 ? '強' : result.rSquared >= 0.25 ? '中等' : '弱';
     const sigPredictors = predictors.filter((p) => p.p !== null && p.p < 0.05);
     return {
-      dependent: { id: dependentId, title: byId.get(dependentId)!.title },
+      dependent: { id: dependentId, title: maskIdentifiers(byId.get(dependentId)!.title) },
       predictors,
       intercept: result.intercept,
       rSquared: result.rSquared,

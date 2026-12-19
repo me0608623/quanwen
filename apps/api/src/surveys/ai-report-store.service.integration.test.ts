@@ -41,6 +41,18 @@ describe('AiReportStoreService (integration)', () => {
     expect(saved?.generatedAt).toBeInstanceOf(Date);
   });
 
+  it('masks new and historical reports without modifying the original or breaking question IDs', async () => {
+    const data = { questionId: OTHER, summary: '通知 qa@example.test', keyFindings: ['0912-345-678'] };
+    const masked = { questionId: OTHER, summary: '通知 [已遮蔽]', keyFindings: ['[已遮蔽]'] };
+    await service.save(SURVEY, 'simple', data);
+    const [stored] = await db.select().from(schema.surveyAiReports);
+    expect(stored.payload).toEqual(masked);
+    expect(data.summary).toContain('qa@example.test');
+    await db.update(schema.surveyAiReports).set({ payload: data });
+    expect((await service.getSaved(SURVEYOR, SURVEY, 'simple'))?.payload).toEqual(masked);
+    expect((await db.select().from(schema.surveyAiReports))[0].payload).toEqual(data);
+  });
+
   it('simple / detailed 各自獨立保存', async () => {
     await service.save(SURVEY, 'simple', { summary: 's' });
     await service.save(SURVEY, 'detailed', { summary: 'd' });

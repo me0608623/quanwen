@@ -184,17 +184,20 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     const zai = new ZaiClient();
     const chat = vi.spyOn(zai, 'jsonChat').mockResolvedValue({ sincerity_score: 80 });
     const audit = new QualityAuditService(db as never, zai, antiCheat, new CryptoService());
-    await audit['callHolisticJudge']({
+    chat.mockResolvedValueOnce({ sincerity_score: 80, summary: '聯絡 user@example.test', evidence: ['Q4 0912-345-678'] });
+    const verdict = await audit['callHolisticJudge']({
       model: 'glm-4.5-flash',
       survey: { title: '飲品 0912-345-678', description: 'shop@example.test', estimatedMinutes: 2 },
-      totalQuestions: 6,
+      totalQuestions: 8,
       questions: [
+        { id: 'name', number: 4, title: '請輸入姓名', type: 'text' },
         { id: 'drink', number: 1, title: '飲品', type: 'multiple_choice' },
         { id: 'again', number: 2, title: '再購', type: 'single_choice' },
         { id: 'why', number: 3, title: '理由', type: 'text' },
       ],
       options: [{ questionId: 'drink', id: 'internal-id', label: '拿鐵 abc@example.test' }],
       answers: [
+        { questionId: 'name', selectedOptionIds: null, ratingValue: null, textAnswer: '林測試' },
         { questionId: 'drink', selectedOptionIds: ['internal-id'], ratingValue: null, textAnswer: '少糖' },
         { questionId: 'again', selectedOptionIds: ['no'], ratingValue: null, textAnswer: null },
         { questionId: 'why', selectedOptionIds: null, ratingValue: null, textAnswer: '甲'.repeat(195) + ' hello@example.test' },
@@ -207,7 +210,8 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     expect(prompt).toContain('拿鐵');
     expect(prompt).toContain('少糖');
     expect(prompt).toContain('答: 否');
-    expect(prompt).not.toMatch(/internal-id|0912|@example|hell/);
+    expect(prompt).not.toMatch(/internal-id|0912|@example|hell|林測試/);
+    expect(verdict).toMatchObject({ summary: '聯絡 [已遮蔽]', evidence: ['Q4 [已遮蔽]'] });
   });
 
   it('excludes unanswerable attention checks without excusing wrong or missing valid answers', () => {

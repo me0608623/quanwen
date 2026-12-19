@@ -192,3 +192,35 @@ describe('AiInsightsService — 簡單/詳細報告分級', () => {
   });
 
 });
+
+it('masks nested model output before truncation and cache, including escaped contact details', async () => {
+  clearInsightsCache();
+  const content = { summary: '甲'.repeat(296) + ' leak@example.test', concerns: ['0912-345-678'],
+    questionBreakdown: [{ question: '姓名：林測試', insight: '信箱 leak@example.test' }] };
+  const { svc, zai } = makeService(async () => JSON.stringify(content));
+  const report = await svc.analyze(stats, 'detailed');
+  expect(JSON.stringify(report)).not.toMatch(/lea|@example|0912|林測試/);
+  expect(report.questionBreakdown?.[0].insight).toContain('[已遮蔽]');
+  expect(await svc.analyze(stats, 'detailed')).toEqual(report);
+  expect(zai.chat).toHaveBeenCalledTimes(1);
+});
+
+it('keeps response IDs local and masks text in successful and fallback sentiment badges', async () => {
+  const jsonChat = vi.fn().mockResolvedValueOnce([{ idx: 1, sentiment: 'positive' }]).mockRejectedValueOnce(new Error('offline'));
+  const svc = new AiInsightsService({ jsonChat } as unknown as ZaiClient);
+  const rows = [{ responseId: 'local-row-id', text: '喜歡！ test@example.test' }];
+  for (const sentiment of ['positive', 'neutral']) {
+    const result = await svc.analyzeResponseSentiments('survey', 'field', rows);
+    expect(result.sentiments).toEqual([{ responseId: 'local-row-id', questionId: 'field', text: '喜歡！ [已遮蔽]', sentiment }]);
+  }
+  expect(JSON.stringify(jsonChat.mock.calls)).not.toMatch(/local-row-id|test@example/);
+});
+
+it('masks statistics inputs and skips prompts for direct identifiers', async () => {
+  const jsonChat = vi.fn().mockResolvedValue({ interpretation: '結果 0912345678', caveats: ['abc@example.test'] });
+  const svc = new AiInsightsService({ jsonChat } as unknown as ZaiClient);
+  const result = await svc.interpretStatistics('差異分析', 'abc@example.test', { groups: [{ label: '手機 0912345678' }] });
+  await svc.analyzeTextSentiment('請輸入姓名', ['林測試']);
+  expect(jsonChat).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify([result, jsonChat.mock.calls])).not.toMatch(/abc@example|0912|林測試/);
+});

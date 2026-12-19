@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Inject, NotFoundException, Logger, ConflictException, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { eq, and, desc, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { maskIdentifiers, redactPayload } from '../common/pii';
 import { DB } from '../db';
 import type { AppDb } from '../db';
 import { surveys, surveyResponses, users, transactions, mutualPairs, surveyLotteryResults } from '../db/schema';
@@ -500,7 +501,6 @@ export class AdminService {
         id: surveyResponses.id,
         surveyId: surveyResponses.surveyId,
         surveyTitle: surveys.title,
-        respondentId: surveyResponses.respondentId,
         status: surveyResponses.status,
         antiCheatScore: sql<number>`COALESCE(${surveyResponses.antiCheatScore}, 0)::int`,
         suspiciousFlags: sql<string[]>`COALESCE(${surveyResponses.suspiciousFlags}, '[]'::jsonb)`,
@@ -516,7 +516,11 @@ export class AdminService {
       .orderBy(desc(surveyResponses.antiCheatScore))
       .limit(100);
 
-    return rows;
+    return rows.map(row => ({
+      ...row,
+      surveyTitle: maskIdentifiers(row.surveyTitle),
+      suspiciousFlags: redactPayload(row.suspiciousFlags),
+    }));
   }
 
   async rejectResponse(responseId: string) {

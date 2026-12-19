@@ -1,3 +1,4 @@
+import { redactPayload, isContactField } from '../common/pii';
 import { Injectable, Logger } from '@nestjs/common';
 import { DEFAULT_SURVEY_MODEL, type SurveyModel } from '../ai/survey-models';
 import { ZaiClient } from '../ai-audit/zai.client';
@@ -114,7 +115,7 @@ export class AiInsightsService {
         ...q,
         title: redactPii(q.title),
         optionCounts: q.optionCounts?.map(o => ({ ...o, label: redactPii(o.label) })),
-        sampleTexts: q.sampleTexts?.map(redactPii),
+        sampleTexts: q.type === 'text' && isContactField(q.title) ? [] : q.sampleTexts?.map(redactPii),
       })),
     };
     const sampleSize = stats.totalResponses;
@@ -130,7 +131,7 @@ export class AiInsightsService {
     const hit = await getCachedInsight<SurveyInsights>(cacheKey);
     if (hit) {
       this.logger.log(`AI insights cache hit (${reportType})`);
-      return hit;
+      return redactPayload(hit);
     }
 
     const detailed = reportType === 'detailed';
@@ -158,7 +159,7 @@ export class AiInsightsService {
         { model, temperature: 0.3, maxTokens: detailed ? 14000 : 8000, jsonMode: true, cache: false },
       );
 
-      const parsed = this.parseJson(raw);
+      const parsed = redactPayload(this.parseJson(raw));
       const summary = typeof parsed.summary === 'string' ? withoutBenchmarkClaims(parsed.summary) : '';
       if (!summary) {
         throw new Error('AI report has no usable summary');
@@ -193,7 +194,7 @@ export class AiInsightsService {
       await setCachedInsight(cacheKey, base);
       return base;
     } catch (err) {
-      this.logger.error(`Z.ai AI insights (${reportType}) failed, returning fallback`, err);
+      this.logger.error(`Z.ai AI insights (${reportType}) failed, returning fallback`);
       return this.fallback(stats, 'AI 服務暫時不可用，以下為基本統計摘要', reportType);
     }
   }
@@ -236,22 +237,23 @@ export class AiInsightsService {
           'JSON 必含：interpretation (string，3-5 句白話結論，說明這個結果代表什麼、實務上怎麼看)、' +
           'caveats (string array，2-4 點解讀注意事項，例如樣本量、相關不等於因果、顯著性的意義)。',
         [
-          `問卷標題：${surveyTitle}`,
-          `分析類型：${analysisLabel}`,
+          `問卷標題：${redactPii(surveyTitle)}`,
+          `分析類型：${redactPii(analysisLabel)}`,
           '統計結果（JSON）：',
-          JSON.stringify(result),
+          JSON.stringify(redactPayload(result), (key, value) =>
+            /^(?:id|[a-zA-Z]+Ids?)$/.test(key) ? undefined : value),
           '',
           '請用白話解讀這個結果，並列出解讀時該注意的限制。p < 0.05 視為統計顯著。',
         ].join('\n'),
         { temperature: 0.3, model: 'glm-4.6' },
       );
       return {
-        interpretation: String(r.interpretation ?? '').slice(0, 800) || '無法產生解讀，請參考統計數字。',
-        caveats: (Array.isArray(r.caveats) ? r.caveats.map((c) => String(c)) : []).filter(Boolean).slice(0, 4),
+        interpretation: redactPii(String(r.interpretation ?? '')).slice(0, 800) || '無法產生解讀，請參考統計數字。',
+        caveats: (Array.isArray(r.caveats) ? r.caveats.map((c) => redactPii(String(c))) : []).filter(Boolean).slice(0, 4),
         generatedAt: new Date().toISOString(),
       };
-    } catch (err) {
-      this.logger.error('Statistics interpretation failed', err);
+    } catch {
+      this.logger.error('Statistics interpretation failed');
       return fallback('AI 解讀暫時不可用，請直接參考上方統計數字。');
     }
   }
@@ -262,6 +264,8 @@ export class AiInsightsService {
     question: string,
     texts: string[],
   ): Promise<TextSentimentResult> {
+    if (isContactField(question)) texts = [];
+    question = redactPii(question);
     if (texts.length === 0) {
       return {
         question,
@@ -312,11 +316,11 @@ export class AiInsightsService {
         positive: r.positive ?? 0,
         neutral: r.neutral ?? 0,
         negative: r.negative ?? 0,
-        themes: (r.themes ?? []).slice(0, 5),
+        themes: redactPayload(r.themes ?? []).slice(0, 5),
         generatedAt: new Date().toISOString(),
       };
     } catch (err) {
-      this.logger.error('Sentiment analysis failed', err);
+      this.logger.error('Sentiment analysis failed');
       return {
         question,
         sampleSize: texts.length,
@@ -349,7 +353,7 @@ export class AiInsightsService {
     if (answers.length === 0) return empty;
 
     // 過濾掉空白回答
-    const valid = answers.filter((a) => a.text.trim().length > 0);
+    const valid = answers.filter(a => a.text.trim()).map(a => ({ ...a, text: redactPii(a.text) }));
     if (valid.length === 0) return empty;
 
     const sentiments: ResponseSentiment[] = [];
@@ -359,7 +363,7 @@ export class AiInsightsService {
     for (let offset = 0; offset < valid.length; offset += BATCH) {
       const batch = valid.slice(offset, offset + BATCH);
       const enumerated = batch
-        .map((a, i) => `${offset + i + 1}. [id:${a.responseId}] "${redactPii(a.text).slice(0, 200)}"`)
+        .map((a, i) => (i + 1) + '. ' + JSON.stringify(a.text.slice(0, 200)))
         .join('\n');
 
       const prompt = [
@@ -367,7 +371,7 @@ export class AiInsightsService {
         enumerated,
         '',
         '請回傳 JSON array，每個元素：',
-        '{ "idx": <編號從1開始>, "responseId": "<id>", "sentiment": "positive|neutral|negative" }',
+        '{ "idx": <編號從1開始>, "sentiment": "positive|neutral|negative" }',
         '',
         '規則：',
         '- 每筆都要標，不可遺漏',
@@ -377,43 +381,27 @@ export class AiInsightsService {
         '- 不可編造，只根據文字內容判斷',
       ].join('\n');
 
+      const byIndex = new Map<number, ResponseSentiment['sentiment']>();
       try {
         const r = await this.zai.jsonChat<
-          Array<{ idx: number; responseId: string; sentiment: 'positive' | 'neutral' | 'negative' }>
+          Array<{ idx: number; sentiment: 'positive' | 'neutral' | 'negative' }>
         >(
           '你是文字情緒分類專家。請回傳 JSON array，為每筆回答標注情緒。繁體中文判斷。',
           prompt,
           { temperature: 0.1 },
         );
 
-        if (Array.isArray(r)) {
-          for (const item of r) {
-            const s = item?.sentiment;
-            const sentiment: 'positive' | 'neutral' | 'negative' =
-              s === 'positive' || s === 'negative' ? s : 'neutral';
-            const original = batch.find((a) => a.responseId === item?.responseId);
-            if (original) {
-              sentiments.push({
-                responseId: original.responseId,
-                questionId,
-                text: original.text,
-                sentiment,
-              });
-            }
-          }
+        if (Array.isArray(r)) for (const item of r) {
+          if (!Number.isInteger(item?.idx) || item.idx < 1 || item.idx > batch.length) continue;
+          const label = item.sentiment;
+          byIndex.set(item.idx, label === 'positive' || label === 'negative' ? label : 'neutral');
         }
-      } catch (err) {
-        this.logger.error('Per-response sentiment analysis batch failed, falling back to neutral', err);
-        // fallback: 全標 neutral
-        for (const a of batch) {
-          sentiments.push({
-            responseId: a.responseId,
-            questionId,
-            text: a.text,
-            sentiment: 'neutral',
-          });
-        }
+      } catch {
+        this.logger.warn('Per-response sentiment analysis unavailable, falling back to neutral');
       }
+      batch.forEach((answer, i) => sentiments.push({
+        ...answer, questionId, sentiment: byIndex.get(i + 1) ?? 'neutral',
+      }));
     }
 
     return {

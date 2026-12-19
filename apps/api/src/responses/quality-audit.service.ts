@@ -1,3 +1,4 @@
+import { isContactField, redactPayload } from '../common/pii';
 import { BadRequestException, Injectable, Logger, Inject } from '@nestjs/common';
 import { eq, inArray } from 'drizzle-orm';
 import { DB } from '../db';
@@ -167,11 +168,11 @@ export class QualityAuditService {
         this.logger.log(
           `audit DB_HIT response=${responseId} finalScore=${cached.finalScore} status=${cached.status}`,
         );
-        return cached as QualityBreakdown;
+        return redactPayload(cached) as QualityBreakdown;
       }
       // cache 不完整 → fall through 重跑（log 為觀察用）
       this.logger.warn(
-        `audit DB cache incomplete for ${responseId}, recomputing. cached=${JSON.stringify(cached).slice(0, 200)}`,
+        `audit DB cache incomplete for ${responseId}, recomputing.`,
       );
     }
 
@@ -232,8 +233,8 @@ export class QualityAuditService {
         llmReasoning = llm.summary ?? llm.primary_concern ?? '';
         llmEvidence = llm.evidence ?? [];
         llmRecommendation = llm.recommendation ?? null;
-      } catch (err) {
-        this.logger.error(`Holistic-judge LLM failed for ${responseId}`, err);
+      } catch {
+        this.logger.error(`Holistic-judge LLM failed for ${responseId}`);
       }
     }
 
@@ -254,7 +255,7 @@ export class QualityAuditService {
       llmEvidence,
       finalScore,
       status,
-      flags,
+      flags: redactPayload(flags),
     };
   }
 
@@ -534,7 +535,8 @@ export class QualityAuditService {
         }
       }
       if (a?.ratingValue != null) parts.push(String(a.ratingValue));
-      if (a?.textAnswer) parts.push(redact(a.textAnswer).slice(0, 200));
+      if (a?.textAnswer) parts.push(q.type === 'text' && isContactField(q.title)
+        ? '[已遮蔽]' : redact(a.textAnswer).slice(0, 200));
       return `Q${q.number} (${q.type}): ${redact(q.title)}\n  答: ${parts.join('、') || '(未答)'}`;
     }).join('\n');
 
@@ -580,7 +582,7 @@ export class QualityAuditService {
         promptVersion: prompt.version,
       },
     );
-    return parseHolisticJudge(raw);
+    return parseHolisticJudge(redactPayload(raw));
   }
 
   // ─── Default fallback ──────────────────────────────────────────────────

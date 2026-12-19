@@ -4,7 +4,10 @@
  * 題型用「type → handler」策略表；新增題型只加 handler，不改主流程。
  */
 
+import { redactPii } from '../analysis/anonymizer';
+
 export interface PivotQuestion {
+  config?: unknown;
   id: string;
   type: string;
   title: string;
@@ -24,7 +27,7 @@ const MULTI_SEP = ' | ';
 
 /** 把題目標題清成適合當欄名（去換行/逗號/引號）。 */
 export function sanitizeHeader(title: string): string {
-  return (title ?? '').replace(/[\r\n,"]+/g, ' ').trim().slice(0, 60);
+  return redactPii(title).replace(/[\r\n,"]+/g, ' ').trim().slice(0, 60);
 }
 
 /** 寬表的「題目欄」header：Q1_標題、Q2_標題…（meta 欄由呼叫端另外前置）。 */
@@ -35,7 +38,7 @@ export function questionHeaders(questions: PivotQuestion[]): string[] {
 type CellHandler = (a: PivotAnswer | undefined, opts: OptionLabelMap) => string;
 
 const optionLabels = (ids: string[] | null | undefined, opts: OptionLabelMap): string[] =>
-  (ids ?? []).map((id) => opts[id] ?? id);
+  (ids ?? []).map((id) => opts[id] ?? redactPii(id));
 
 const HANDLERS: Record<string, CellHandler> = {
   single_choice: (a, opts) => optionLabels(a?.selectedOptionIds, opts)[0] ?? '',

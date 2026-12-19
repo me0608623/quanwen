@@ -20,6 +20,7 @@ import { DEFAULT_SURVEY_MODEL, type SurveyModel } from '../ai/survey-models';
 import type { AiDraftDto } from './dto/ai-draft.dto';
 import type { RegenerateQuestionDto } from './dto/ai-regenerate.dto';
 import { reviewQuestion, REVIEW_FORMAT_HINT } from '../ai-audit/review-question';
+import { redactPii } from './analysis/anonymizer';
 import { AttentionChecksSchema, PreReviewSchema } from './dto/ai-design.dto';
 import { ZaiClient, ZaiError } from '../ai-audit/zai.client';
 import { AiAuditService } from '../ai-audit/ai-audit.service';
@@ -276,6 +277,7 @@ export class SurveysService {
 
     return {
       ...survey,
+      aiRejectReason: survey.aiRejectReason ? redactPii(survey.aiRejectReason) : null,
       questions: questions.map((q) => ({
         ...q,
         options: options.filter((o) => o.questionId === q.id),
@@ -721,7 +723,7 @@ export class SurveysService {
       .join('\n');
 
     const prompt = resolvePrompt(SURVEY_DRAFT);
-    const raw = await this.zai.jsonChat<unknown>(prompt.system, userPrompt, {
+    const raw = await this.zai.jsonChat<unknown>(prompt.system, redactPii(userPrompt), {
       model,
       ...designRequest,
       temperature: 0.7,
@@ -770,7 +772,7 @@ export class SurveysService {
       .join('\n');
 
     const prompt = resolvePrompt(SURVEY_QUESTION_REGEN);
-    const raw = await this.zai.jsonChat<unknown>(prompt.system, userPrompt, {
+    const raw = await this.zai.jsonChat<unknown>(prompt.system, redactPii(userPrompt), {
       model: dto.model ?? DEFAULT_SURVEY_MODEL,
       ...designRequest,
       temperature: 0.8, // 重生要更多變化
@@ -831,7 +833,7 @@ export class SurveysService {
       wordingTips: string[];
     }>(
       '你是專業問卷設計顧問。給具體可行的改進建議，繁體中文，禁編造。',
-      prompt,
+      redactPii(prompt),
       { temperature: 0.4 },
     );
   }
@@ -854,7 +856,11 @@ export class SurveysService {
 
     const count = survey.questions.length >= 20 ? 2 : 1;
     const prompt = [
-      JSON.stringify({ title: survey.title, questions: survey.questions.map((q, i) => [i + 1, q.title.slice(0, 80)]) }),
+      JSON.stringify({
+        title: redactPii(survey.title),
+        // 先遮蔽再截字，避免留下無法辨識的部分信箱或電話。
+        questions: survey.questions.map((q, i) => [i + 1, redactPii(q.title).slice(0, 80)]),
+      }),
       `設計 ${count} 個情境，選擇適合的插入位置 insertAfterIndex（1 至 ${survey.questions.length}，表示插在哪一題之後）。`,
       'event 是和主題相關的虛構活動名稱，限 2 到 20 個中文字，不含標點。detail 選 room（地點）或 time（時間）。',
       '只回傳 JSON，格式範例 {"checks":[{"insertAfterIndex":3,"event":"社區讀書會","detail":"room"}]}',
@@ -939,7 +945,7 @@ export class SurveysService {
     const raw = await this.zai.jsonChat<unknown>(
       '你是台灣的問卷上架審核員（pre-review 階段），負責在問券方送審前先提醒問題。'
         + '要嚴謹但友善：明確指出問題、給具體修法。繁體中文 JSON 回覆。temperature 低。',
-      prompt,
+      redactPii(prompt),
       { temperature: 0.2, model, promptKey: 'pre-review', ...designRequest },
     ).catch(handleModelBusy);
     const result = PreReviewSchema.safeParse(raw);

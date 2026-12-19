@@ -1,8 +1,23 @@
+import { maskIdentifiers, redactPayload } from '../common/pii';
 import { Injectable, Logger, InternalServerErrorException } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { zaiTelemetry } from './telemetry';
 import { DEFAULT_SURVEY_MODEL, SURVEY_MODELS } from '../ai/survey-models';
 import { RedisCache } from './redis-cache';
+
+// Decode JSON escapes before masking. Do not cache malformed JSON or include its contents in errors.
+function safeCompletion(content: string, json: boolean) {
+  if (!json) return { text: maskIdentifiers(content), cacheable: true };
+  const match = content.match(/^\s*(?:\x60\x60\x60(?:json)?\s*)?([\[{][\s\S]*[\]}])(?:\s*\x60\x60\x60)?\s*$/i);
+  if (match) {
+    try {
+      const parsed = JSON.parse(match[1]);
+      const cleaned = JSON.stringify(redactPayload(parsed));
+      return { text: cleaned === JSON.stringify(parsed) ? content : cleaned, cacheable: true };
+    } catch { /* The caller handles invalid output. */ }
+  }
+  return { text: maskIdentifiers(content), cacheable: false };
+}
 
 interface ZaiMessage {
   role: 'system' | 'user' | 'assistant';
@@ -198,6 +213,7 @@ export class ZaiClient {
     const payload = JSON.stringify({
       model: options.model ?? this.model,
       temperature: options.temperature ?? 0.3,
+      privacyVersion: 2,
       jsonMode: options.jsonMode ?? false,
       messages,
     });
@@ -239,6 +255,8 @@ export class ZaiClient {
       throw e;
     }
 
+    // Last line of defense for auxiliary callers. Never change the caller's data.
+    messages = messages.map(message => ({ ...message, content: maskIdentifiers(message.content) }));
     // Cache lookup（caller 可用 cache:false 旁路）
     const useCache = this.cacheEnabled && options.cache !== false;
     const cacheK = useCache ? this.cacheKey(messages, { ...options, model: reqModel }) : null;
@@ -336,7 +354,7 @@ export class ZaiClient {
           const data = (await response.json()) as ZaiChatResponse;
           if (Date.now() >= deadline) throw new ZaiError('timeout', 'request deadline exceeded', attempt);
           const choice = data.choices[0];
-          const content = choice?.message?.content ?? '';
+          const { text: content, cacheable } = safeCompletion(choice?.message?.content ?? '', !!options.jsonMode);
           const finishReason = choice?.finish_reason ?? 'unknown';
           const telemetry: ZaiTelemetry = {
             model: reqModel,
@@ -371,7 +389,7 @@ export class ZaiClient {
           }
 
           // Cache write — 不快取 truncated output（不完整資料快取會 mislead 後續查詢）
-          if (cacheK && finishReason !== 'length') {
+          if (cacheK && cacheable && finishReason !== 'length') {
             this.cache.set(cacheK, content);
             // L2 寫入 fire-and-forget — Redis 慢/掛不能拖累主流程
             if (this.l2) {
@@ -393,7 +411,7 @@ export class ZaiClient {
           const kind: ZaiErrorKind = isAbort ? 'timeout' : 'network';
           const message = isAbort
             ? `request exceeded ${timeoutMs}ms`
-            : `network error: ${(err as Error)?.message ?? 'unknown'}`;
+            : 'network error';
           const wrapped = new ZaiError(kind, message, attempt);
           if (attempt > this.maxRetries) {
             this.logger.error(`Z.ai ${kind} after ${attempt} attempts: ${message}`);
@@ -497,23 +515,14 @@ export class ZaiClient {
       { ...options, maxTokens: options.maxTokens ?? 8000, jsonMode: true },
     );
 
-    const jsonMatch =
-      content.match(/```json\n?([\s\S]*?)\n?```/) ?? content.match(/(\{[\s\S]*\})/);
-
-    if (!jsonMatch) {
-      // 完整 log 內容（PII redact 在 caller 端做；這層只看 LLM raw output）
-      this.logger.error(`Z.ai JSON parse failed. Full content (${content.length} chars): ${content}`);
-      throw new ZaiError('parse', 'AI 回應無法解析為 JSON', 1);
-    }
-
+    const text = content.trim();
+    const json = text.startsWith('[') || text.startsWith('{') ? text
+      : text.match(/\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60/i)?.[1] ?? text.match(/[\[{][\s\S]*[\]}]/)?.[0];
     try {
-      return JSON.parse(jsonMatch[1]!) as T;
-    } catch (err) {
-      this.logger.error(
-        `Z.ai JSON.parse threw on matched content: ${jsonMatch[1]?.slice(0, 500)}; err: ${(err as Error).message}`,
-      );
-      throw new ZaiError('parse', `JSON.parse 失敗：${(err as Error).message}`, 1);
-    }
+      if (json) return redactPayload(JSON.parse(json)) as T;
+    } catch { /* Parse exceptions may contain snippets of the original completion. */ }
+    this.logger.error('Z.ai JSON parse failed (' + content.length + ' chars)');
+    throw new ZaiError('parse', 'AI 回應無法解析為 JSON', 1);
   }
 }
 

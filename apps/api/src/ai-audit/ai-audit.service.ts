@@ -1,3 +1,4 @@
+import { redactPayload } from '../common/pii';
 import { Injectable, Logger, Inject, ServiceUnavailableException } from '@nestjs/common';
 import { eq, inArray } from 'drizzle-orm';
 import { DB } from '../db';
@@ -5,6 +6,7 @@ import type { AppDb } from '../db';
 import { surveys, surveyQuestions, questionOptions } from '../db/schema';
 import { reviewModel } from '../ai/survey-models';
 import { reviewQuestion, REVIEW_FORMAT_HINT } from './review-question';
+import { redactPii } from '../surveys/analysis/anonymizer';
 import { ZaiClient } from './zai.client';
 import { NotificationsService } from '../notifications/notifications.service';
 
@@ -83,17 +85,17 @@ export class AiAuditService {
     const surveyText = buildSurveyText(survey, questions, options);
 
     try {
-      return await this.zai.jsonChat<AuditResult>(
+      return redactPayload(await this.zai.jsonChat<AuditResult>(
         AUDIT_SYSTEM_PROMPT,
-        surveyText,
+        redactPii(surveyText),
         {
           temperature: 0.1,
           model: advisory && survey.status === 'published'
             ? reviewModel(survey, this.zai.auditModel) : this.zai.auditModel,
         },
-      );
-    } catch (err) {
-      this.logger.error(`問卷 ${surveyId} AI 評分失敗`, err);
+      ));
+    } catch {
+      this.logger.error(`問卷 ${surveyId} AI 評分失敗`);
       throw new ServiceUnavailableException('AI 品質掃描暫時無法使用，請稍後重試');
     }
   }
@@ -143,7 +145,7 @@ export class AiAuditService {
         await this.notifications.create({
           userId: survey.surveyorId,
           type: 'system',
-          title: `問卷「${survey.title}」AI 品質提醒`,
+          title: `問卷「${redactPii(survey.title)}」AI 品質提醒`,
           body: `AI 品質評分 ${result.score} 分（偏低）。問卷仍維持上架，但建議改善：${issuesText}。${result.suggestion ? `建議：${result.suggestion}` : ''}`,
           metadata: { surveyId, aiScore: result.score, advisory: true },
         });
@@ -174,8 +176,8 @@ export class AiAuditService {
       userId: survey.surveyorId,
       type: result.passed ? 'survey_approved' : 'survey_rejected',
       title: result.passed
-        ? `問卷「${survey.title}」已審核通過`
-        : `問卷「${survey.title}」審核未通過`,
+        ? `問卷「${redactPii(survey.title)}」已審核通過`
+        : `問卷「${redactPii(survey.title)}」審核未通過`,
       body: result.passed
         ? `AI 品質評分 ${result.score} 分，問卷已上架，受試者現在可填答。`
         : `原因：${rejectReason}。${result.suggestion ? `建議：${result.suggestion}` : ''}`,

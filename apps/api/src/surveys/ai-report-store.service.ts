@@ -1,3 +1,4 @@
+import { redactPayload } from '../common/pii';
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { DB } from '../db';
@@ -35,11 +36,12 @@ export class AiReportStoreService {
         ),
       )
       .limit(1);
-    return row ?? null;
+    return row ? { ...row, payload: redactPayload(row.payload) } : null;
   }
 
   /** upsert:同 survey + reportType 覆寫,並更新 generatedAt */
   async save(surveyId: string, reportType: string, payload: unknown): Promise<void> {
+    payload = redactPayload(payload);
     await this.db
       .insert(surveyAiReports)
       .values({ surveyId, reportType, payload })

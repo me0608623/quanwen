@@ -1,3 +1,4 @@
+import { redactPayload } from '../common/pii';
 import { Injectable, Logger } from '@nestjs/common';
 import { ZaiClient } from '../ai-audit/zai.client';
 
@@ -23,18 +24,19 @@ export class SuspiciousAnalyzerService {
   constructor(private readonly zai: ZaiClient) {}
 
   async analyze(input: AnalyzeInput): Promise<SuspiciousAnalysis> {
+    input = redactPayload(input);
     const prompt = this.buildPrompt(input);
     try {
-      return await this.zai.jsonChat<SuspiciousAnalysis>(
+      return redactPayload(await this.zai.jsonChat<SuspiciousAnalysis>(
         '你是反作弊分析師。基於可疑填答的訊號，用繁體中文給出白話分析。' +
           '回傳 JSON 包含 severity (low/medium/high)、reasoning (1-2 句解釋)、' +
           'signals (string array, 具體訊號)、recommendation (reject/review_more/accept)、' +
           'recommendationReason (理由)。',
         prompt,
         { temperature: 0.3 },
-      );
-    } catch (err) {
-      this.logger.error('AI 可疑分析失敗', err);
+      ));
+    } catch {
+      this.logger.error('AI 可疑分析失敗');
       return this.fallback(input);
     }
   }

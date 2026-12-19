@@ -84,6 +84,31 @@ describe('ZaiClient', () => {
     }
   });
 
+  it('masks the outgoing request, decoded provider output, cache and parse errors', async () => {
+    const contact = 'tester@example.test';
+    fetchSpy.mockReturnValueOnce(mockOk('{"summary":"tester\\u0040example.test"}'));
+    for (let i = 0; i < 2; i++) {
+      const result = await client.jsonChat('sys', '您好 ' + contact);
+      expect(result).toEqual({ summary: '[已遮蔽]' });
+    }
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0][1].body).not.toContain(contact);
+    expect(fetchSpy.mock.calls[0][1].body).toContain('您好 [已遮蔽]');
+    const log = vi.spyOn(client['logger'], 'error').mockImplementation(() => {});
+    try {
+      fetchSpy.mockReturnValueOnce(mockOk('{"summary": secretMarker ' + contact + '}'));
+      await expect(client.jsonChat('sys', 'invalid')).rejects.toMatchObject({ kind: 'parse', message: 'AI 回應無法解析為 JSON' });
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/secretMarker|tester/);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('returns arrays without silently dropping the outer list', async () => {
+    fetchSpy.mockReturnValueOnce(mockOk('[{"idx":1,"sentiment":"positive"},{"idx":2,"sentiment":"negative"}]'));
+    expect(await client.jsonChat('sys', 'sentiments')).toHaveLength(2);
+  });
+
   it('1. happy path：合法 JSON 回應一次成功', async () => {
     fetchSpy.mockReturnValueOnce(mockOk('{"k":"v"}'));
     const result = await client.jsonChat<{ k: string }>('sys', 'usr');

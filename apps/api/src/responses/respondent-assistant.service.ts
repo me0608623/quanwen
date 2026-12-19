@@ -3,6 +3,7 @@ import { eq, sql, and, desc } from 'drizzle-orm';
 import { DB } from '../db';
 import type { AppDb } from '../db';
 import { surveys, surveyResponses, respondentProfiles, wallets } from '../db/schema';
+import { redactPii } from '../surveys/analysis/anonymizer';
 import { ZaiClient } from '../ai-audit/zai.client';
 
 export interface RespondentRecommendation {
@@ -190,7 +191,7 @@ export class RespondentAssistantService {
     lines.push('可填問卷清單：');
     list.forEach((s) => {
       lines.push(`- ID: ${s.id} ｜ 「${s.title}」 ｜ 獎勵 NT$${s.rewardPoints}`);
-      if (s.description) lines.push(`    說明：${s.description.slice(0, 80)}`);
+      if (s.description) lines.push(`    說明：${redactPii(s.description).slice(0, 80)}`);
     });
     lines.push('');
     lines.push('請回傳 JSON：');

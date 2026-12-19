@@ -41,3 +41,16 @@ describe('pseudonym', () => {
     expect(p).not.toContain('respondent-xyz');
   });
 });
+
+it.each([
+  '+886 912 345 678', '(02) 2345-6789 分機 321', '０９１２－３４５－６７８',
+  'Ｎａｍｅ＠ｅｘａｍｐｌｅ．ｔｅｓｔ', 'a123456789', 'A812345678',
+  '4111 1111 1111 1111', '12345678901', 'LINE ID: green_test',
+  '台北市中正區測試路123號5樓', '姓名：林測試', '我住在測試區大街2號', 'qa @ example.test',
+])('redacts %s without changing the surrounding answer', input => {
+  expect(redactPii('很好，' + input + '。')).toBe('很好，[已遮蔽]。');
+});
+it('keeps dates, numeric choices and normal punctuation', () => {
+  const value = '第 17 題，2026-12-22 11:30，0–10 分，滿意度 85%';
+  expect(redactPii(value)).toBe(value);
+});

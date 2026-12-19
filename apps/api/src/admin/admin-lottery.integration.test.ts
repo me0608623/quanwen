@@ -452,15 +452,16 @@ describe('AdminService lottery guarantee (integration)', () => {
   it('lists pending manual reviews even when the anti-cheat score is below the threshold', async () => {
     await client.exec(`
       INSERT INTO surveys (id, surveyor_id, title, reward_mode, status)
-      VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', '11111111-1111-1111-1111-111111111111', '人工待審問卷', 'fixed', 'published');
+      VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', '11111111-1111-1111-1111-111111111111', '人工待審問卷 qa@example.test', 'fixed', 'published');
       INSERT INTO survey_responses (id, survey_id, respondent_id, status, anti_cheat_score)
       VALUES ('99999999-9999-9999-9999-999999999999', 'ffffffff-ffff-ffff-ffff-ffffffffffff', '22222222-2222-2222-2222-222222222222', 'pending_review', 10);
     `);
 
     const rows = await service.getSuspiciousResponses();
+    expect(rows[0]).not.toHaveProperty('respondentId');
     expect(rows).toContainEqual(expect.objectContaining({
       id: '99999999-9999-9999-9999-999999999999',
-      surveyTitle: '人工待審問卷',
+      surveyTitle: '人工待審問卷 [已遮蔽]',
       status: 'pending_review',
       suspiciousFlags: [],
     }));

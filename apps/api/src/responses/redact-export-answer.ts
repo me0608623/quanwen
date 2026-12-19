@@ -1,7 +1,25 @@
-import { redactPii } from '../surveys/analysis/anonymizer';
+import { isContactField, maskIdentifiers, redactPayload } from '../common/pii';
 import { looksEncryptedCipher, ENCRYPTED_ANSWER_PLACEHOLDER } from '../common/crypto.service';
 
-export function redactExportAnswer(text: string | null): string {
+type Field = { title: string; type: string; config?: unknown };
+
+export function privateField(question: Field): string | null {
+  if ((question.config as { encrypted?: boolean } | null)?.encrypted === true) return ENCRYPTED_ANSWER_PLACEHOLDER;
+  return question.type === 'text' && isContactField(question.title) ? '[已遮蔽]' : null;
+}
+
+export function redactExportAnswer(text: string | null, question?: Field): string {
   if (!text) return '';
-  return looksEncryptedCipher(text) ? ENCRYPTED_ANSWER_PLACEHOLDER : redactPii(text);
+  if (looksEncryptedCipher(text)) return ENCRYPTED_ANSWER_PLACEHOLDER;
+  const placeholder = question && privateField(question);
+  if (placeholder) return placeholder;
+  if (question?.type === 'matrix') {
+    // Mask row and column labels too. Keep the JSON valid and preserve colliding labels.
+    try {
+      return JSON.stringify(redactPayload(JSON.parse(text)));
+    } catch {
+      return '[已遮蔽]';
+    }
+  }
+  return maskIdentifiers(text);
 }

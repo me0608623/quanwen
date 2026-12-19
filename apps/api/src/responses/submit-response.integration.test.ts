@@ -962,6 +962,41 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     expect(await service.exportSurveyResponsesCsv(surveyId, SURVEYOR_ID)).toContain(',乙|甲,,85,0');
   });
 
+  it('masks titles, labels, unencrypted names and legacy private fields in statistics, JSON, CSV and sentiments', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: '回饋 meta@example.test', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 2, rewardPoints: 0,
+    }).returning();
+    const surveyId = survey.id;
+    const [name, legacy, feedback, choice] = await db.insert(schema.surveyQuestions).values([
+      { surveyId, type: 'text', title: '請輸入姓名', sortOrder: 0 },
+      { surveyId, type: 'text', title: '私密欄位', sortOrder: 1, config: { encrypted: true } },
+      { surveyId, type: 'text', title: '甲'.repeat(24) + ' boundary@example.test', sortOrder: 2 },
+      { surveyId, type: 'single_choice', title: '門市 0912-345-678', sortOrder: 3 },
+    ]).returning();
+    const [option] = await db.insert(schema.questionOptions).values({ questionId: choice.id, label: '台北 store@example.test', sortOrder: 0 }).returning();
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId, respondentId: RESPONDENT_ID, status: 'submitted', qualityScore: 90,
+    }).returning();
+    const ids = { surveyId, responseId: response.id };
+    await db.insert(schema.responseAnswers).values([
+      { ...ids, questionId: name.id, textAnswer: '林測試' },
+      { ...ids, questionId: legacy.id, textAnswer: '私密代碼' },
+      { ...ids, questionId: feedback.id, textAnswer: '喜歡 +886 912 345 678' },
+      { ...ids, questionId: choice.id, selectedOptionIds: [option.id], textAnswer: '其他 other@example.test' },
+    ]);
+    for (const data of [await service.exportSurveyResponsesCsv(surveyId, SURVEYOR_ID),
+      await service.exportSurveyResponsesJson(surveyId, SURVEYOR_ID), await service.getSurveyStats(surveyId, SURVEYOR_ID)]) {
+      expect(JSON.stringify(data)).not.toMatch(/@example|bound|0912|林測試|私密代碼|886 912/);
+      expect(JSON.stringify(data)).toContain('喜歡 [已遮蔽]');
+      expect(JSON.stringify(data)).toContain(ENCRYPTED_ANSWER_PLACEHOLDER);
+    }
+    for (const field of [name, legacy]) expect(await service.getTextAnswersForQuestion(surveyId, field.id, SURVEYOR_ID)).toEqual([]);
+    expect(await service.getTextAnswersForQuestion(surveyId, feedback.id, SURVEYOR_ID))
+      .toEqual([{ responseId: response.id, text: '喜歡 [已遮蔽]' }]);
+    const original = await db.select().from(schema.responseAnswers).where(eq(schema.responseAnswers.questionId, feedback.id));
+    expect(original[0].textAnswer).toBe('喜歡 +886 912 345 678');
+  });
+
   it('keeps the full CSV header without phantom rows for empty and filtered surveys', async () => {
     const [survey] = await db.insert(schema.surveys).values({
       title: 'Empty CSV', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 1, rewardPoints: 0,

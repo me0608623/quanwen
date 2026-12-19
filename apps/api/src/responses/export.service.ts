@@ -20,7 +20,8 @@ import {
   type OptionLabelMap,
 } from '../surveys/export/response-pivoter';
 import { meetsQualityMinimum, qualityDistributionFor } from './quality-distribution';
-import { redactExportAnswer } from './redact-export-answer';
+import { redactPii } from '../surveys/analysis/anonymizer';
+import { privateField, redactExportAnswer } from './redact-export-answer';
 import { toCsvLine } from '../surveys/export/csv-util';
 
 const SYNTHETIC_YES_NO_OPTIONS = [
@@ -72,6 +73,8 @@ function streamAnswerCells(
   return questions.map(q => {
     const a = byQuestion.get(q.id);
     if (!a) return '';
+    const hidden = privateField(q);
+    if (hidden) return hidden;
     // Excel needs a numeric cell for formulas. CSV stringifies at write time.
     if (q.type === 'rating') return a.ratingValue ?? '';
     const cell = pivotCell(q, {
@@ -81,7 +84,7 @@ function streamAnswerCells(
       ratingValue: a.ratingValue,
     }, optionLabels);
     if (q.type === 'single_choice' || q.type === 'multiple_choice') return choiceCell(cell, a.textAnswer);
-    return redactExportAnswer(cell);
+    return redactExportAnswer(cell, q);
   });
 }
 
@@ -366,7 +369,7 @@ export class ExportService {
       'Quality Score',
       'Status',
       'Fill Duration (s)',
-      ...questions.map((q, i) => `Q${i + 1}: ${q.title}`),
+      ...questions.map((q, i) => `Q${i + 1}: ${redactPii(q.title)}`),
     ];
     sheet.addRow(headers);
     sheet.getRow(1).font = { bold: true };
@@ -388,11 +391,13 @@ export class ExportService {
       for (const q of questions) {
         const a = answerByResponseQuestion.get(this.answerKey(r.id, q.id));
         if (!a) { row.push(''); continue; }
-        if (q.type === 'text' || q.type === 'matrix') row.push(redactExportAnswer(a.textAnswer));
+        const hidden = privateField(q);
+        if (hidden) { row.push(hidden); continue; }
+        if (q.type === 'text' || q.type === 'matrix') row.push(redactExportAnswer(a.textAnswer, q));
         else if (q.type === 'rating') row.push(a.ratingValue ?? '');
         else if (q.type === 'single_choice' || q.type === 'multiple_choice') {
           const ids = Array.isArray(a.selectedOptionIds) ? a.selectedOptionIds as string[] : [];
-          const labels = ids.map((id) => optionLabelById.get(id) ?? id);
+          const labels = ids.map((id) => optionLabelById.get(id) ?? redactPii(id));
           row.push(choiceCell(labels.join('; '), a.textAnswer));
         }
         else row.push('');
@@ -465,7 +470,7 @@ export class ExportService {
       'Quality Score',
       'Status',
       'Fill Duration (s)',
-      ...questions.map((q, i) => `Q${i + 1}: ${q.title}`),
+      ...questions.map((q, i) => `Q${i + 1}: ${redactPii(q.title)}`),
     ];
 
     const body: (string | number)[][] = responses.map((r) => {
@@ -479,11 +484,13 @@ export class ExportService {
       for (const q of questions) {
         const a = answerByResponseQuestion.get(this.answerKey(r.id, q.id));
         if (!a) { row.push(''); continue; }
-        if (q.type === 'text' || q.type === 'matrix') row.push(redactExportAnswer(a.textAnswer));
+        const hidden = privateField(q);
+        if (hidden) { row.push(hidden); continue; }
+        if (q.type === 'text' || q.type === 'matrix') row.push(redactExportAnswer(a.textAnswer, q));
         else if (q.type === 'rating') row.push(a.ratingValue ?? '');
         else if (q.type === 'single_choice' || q.type === 'multiple_choice') {
           const ids = Array.isArray(a.selectedOptionIds) ? a.selectedOptionIds as string[] : [];
-          row.push(choiceCell(ids.map((id) => optionLabelById.get(id) ?? id).join('; '), a.textAnswer));
+          row.push(choiceCell(ids.map((id) => optionLabelById.get(id) ?? redactPii(id)).join('; '), a.textAnswer));
         }
         else row.push('');
       }
@@ -628,7 +635,7 @@ export class ExportService {
     const s = rows[0];
     if (!s) throw new NotFoundException('問卷不存在');
     if (s.surveyorId !== surveyorId) throw new ForbiddenException('無權存取');
-    return s;
+    return { ...s, title: redactPii(s.title), description: redactPii(s.description) };
   }
 
   private async computeStats(surveyId: string) {
@@ -664,7 +671,7 @@ export class ExportService {
             count += 1;
           }
         }
-        return { id: o.id, label: o.label, count };
+        return { id: o.id, label: redactPii(o.label), count };
       });
       const ratingValues = qAnswers.filter((a) => a.ratingValue != null).map((a) => a.ratingValue!);
       const avgRating = ratingValues.length > 0 ? ratingValues.reduce((s, v) => s + v, 0) / ratingValues.length : null;
@@ -676,7 +683,7 @@ export class ExportService {
       return {
         questionId: q.id,
         type: q.type,
-        title: q.title,
+        title: redactPii(q.title),
         typeLabel: reportQuestionLabel(q.type, config),
         encrypted: config.encrypted === true,
         responseCount,
@@ -713,7 +720,7 @@ export class ExportService {
   private buildOptionLabelById(
     options: Array<typeof questionOptions.$inferSelect>,
   ): Map<string, string> {
-    return new Map(options.map((option) => [option.id, option.label]));
+    return new Map(options.map((option) => [option.id, redactPii(option.label)]));
   }
 
   private async getStatExportRows(
@@ -782,7 +789,7 @@ export class ExportService {
     }
     return options.map((option) => ({
       id: option.id,
-      label: option.label,
+      label: redactPii(option.label),
       sortOrder: option.sortOrder,
     }));
   }
@@ -797,7 +804,7 @@ export class ExportService {
         question.statOptions.forEach((option, optionIndex) => {
           variables.push({
             name: this.statVariableName(qNumber, optionIndex + 1),
-            label: `Q${qNumber}: ${question.title} — ${option.label}`,
+            label: `Q${qNumber}: ${redactPii(question.title)} — ${option.label}`,
             questionId: question.id,
             questionType: question.type,
             measure: ranking ? 'ordinal' : 'nominal',
@@ -812,7 +819,7 @@ export class ExportService {
 
       variables.push({
         name: this.statVariableName(qNumber),
-        label: `Q${qNumber}: ${question.title}`,
+        label: `Q${qNumber}: ${redactPii(question.title)}`,
         questionId: question.id,
         questionType: question.type,
         measure: this.measureForQuestion(question.type),
@@ -827,6 +834,10 @@ export class ExportService {
     question: StatExportQuestion,
     answer: typeof responseAnswers.$inferSelect | undefined,
   ): StatExportCell[] {
+    const hidden = privateField(question);
+    if (answer && hidden) {
+      return question.type === 'multiple_choice' ? question.statOptions.map(() => hidden) : [hidden];
+    }
     if (question.type === 'multiple_choice') {
       const order = this.stringArrayFromUnknown(answer?.selectedOptionIds);
       if (this.recordFromUnknown(question.config).variant === 'ranking')
@@ -847,7 +858,7 @@ export class ExportService {
       return [answer.ratingValue ?? ''];
     }
 
-    return [redactExportAnswer(answer.textAnswer)];
+    return [redactExportAnswer(answer.textAnswer, question)];
   }
 
   private statVariableName(questionNumber: number, optionNumber?: number): string {
@@ -867,7 +878,7 @@ export class ExportService {
     if (question.type === 'single_choice') {
       return question.statOptions.map((option, index) => ({
         value: index + 1,
-        label: option.label,
+        label: redactPii(option.label),
       }));
     }
 
@@ -936,7 +947,7 @@ export class ExportService {
     await this.assertOwnedSurvey(surveyId, surveyorId);
 
     const questions = await this.db
-      .select({ id: surveyQuestions.id, type: surveyQuestions.type, title: surveyQuestions.title })
+      .select({ id: surveyQuestions.id, type: surveyQuestions.type, title: surveyQuestions.title, config: surveyQuestions.config })
       .from(surveyQuestions)
       .where(eq(surveyQuestions.surveyId, surveyId))
       .orderBy(surveyQuestions.sortOrder);
@@ -946,7 +957,7 @@ export class ExportService {
       ? await this.db.select().from(questionOptions).where(inArray(questionOptions.questionId, qIds))
       : [];
     const optionLabels: OptionLabelMap = {};
-    for (const o of optionRows) optionLabels[o.id] = o.label;
+    for (const o of optionRows) optionLabels[o.id] = redactPii(o.label);
     for (const option of SYNTHETIC_YES_NO_OPTIONS) optionLabels[option.id] = option.label;
 
     const minScore = exportOpts.minQualityScore ?? 70;
@@ -1086,7 +1097,7 @@ export class ExportService {
     await this.assertOwnedSurvey(surveyId, surveyorId);
 
     const questions = await this.db
-      .select({ id: surveyQuestions.id, type: surveyQuestions.type, title: surveyQuestions.title })
+      .select({ id: surveyQuestions.id, type: surveyQuestions.type, title: surveyQuestions.title, config: surveyQuestions.config })
       .from(surveyQuestions)
       .where(eq(surveyQuestions.surveyId, surveyId))
       .orderBy(surveyQuestions.sortOrder);
@@ -1096,7 +1107,7 @@ export class ExportService {
       ? await this.db.select().from(questionOptions).where(inArray(questionOptions.questionId, qIds))
       : [];
     const optionLabels: OptionLabelMap = {};
-    for (const o of optionRows) optionLabels[o.id] = o.label;
+    for (const o of optionRows) optionLabels[o.id] = redactPii(o.label);
     for (const option of SYNTHETIC_YES_NO_OPTIONS) optionLabels[option.id] = option.label;
 
     const minScore = exportOpts.minQualityScore ?? 70;

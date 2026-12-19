@@ -72,6 +72,38 @@ describe('survey model selection', () => {
     expect(jsonChat.mock.calls.map(args => args[2].model)).toEqual(Array(4).fill(model));
   });
 
+  it('masks contact data in design and review prompts before truncation without editing the survey', async () => {
+    const title = '餐飲問卷 contact@example.test';
+    const longTitle = '甲'.repeat(74) + ' boundary@example.test';
+    const draft = await service.create(owner, CreateSurveySchema.parse({
+      title, description: '客服 0912-345-678',
+      questions: [
+        { type: 'single_choice', title: longTitle, sortOrder: 0, options: [
+          { label: '店家 store@example.test', sortOrder: 0 }, { label: '其他', sortOrder: 1 },
+        ] },
+        ...Array.from({ length: 4 }, (_, i) => ({ ...question, sortOrder: i + 1 })),
+      ],
+    }));
+    jsonChat.mockClear().mockResolvedValueOnce({ title: topic, questions: [question] })
+      .mockResolvedValueOnce(question).mockResolvedValueOnce({ checks: [check] })
+      .mockResolvedValueOnce(preReview).mockResolvedValueOnce({ overallScore: 80 })
+      .mockResolvedValueOnce({ score: 90, passed: true, issues: [], suggestion: '' });
+    await service.generateAiDraft(AiDraftSchema.parse({ topic: title, avoidTitles: [longTitle] }));
+    await service.regenerateQuestion(RegenerateQuestionSchema.parse({ topic, currentTitle: longTitle }));
+    await service.suggestAttentionChecks(draft.id, owner);
+    await service.preReview(draft.id, owner);
+    await service.aiImprove(draft.id, owner);
+    await audit.evaluateSurvey(draft.id);
+    expect(jsonChat).toHaveBeenCalledTimes(6);
+    for (const [, prompt] of jsonChat.mock.calls) {
+      expect(prompt).not.toMatch(/@example|0912|bound/);
+      expect(prompt).toContain('[已遮蔽]');
+    }
+    const original = await service.findOneDetailed(draft.id, owner);
+    expect(original.title).toBe(title);
+    expect(original.questions[0].title).toBe(longTitle);
+  });
+
   it('protects the original draft and review against invalid responses', async () => {
     jsonChat.mockResolvedValueOnce({ questions: [] }).mockResolvedValueOnce({})
       .mockResolvedValueOnce({ checks: [{ insertAfterIndex: 2, question: { title: '你最常做什麼？', correctValue: '閱讀' } }] })

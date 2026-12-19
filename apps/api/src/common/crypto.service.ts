@@ -1,3 +1,4 @@
+import { maskIdentifiers } from './pii';
 import { Injectable, Logger, InternalServerErrorException } from '@nestjs/common';
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'crypto';
 
@@ -109,25 +110,7 @@ export class CryptoService {
 
   // ─── PII 去識別化（給 AI / LLM 前用）────────────────────────────────────
 
-  /**
-   * 把字串中的 PII 替成 token，避免送進 LLM。
-   * 順序：先做更具體的 pattern（信用卡含空格/dash > 連續長數字 > 身分證 > 手機 > email），避免相互覆蓋
-   */
   redactPii(text: string): string {
-    if (!text) return text;
-    return text
-      // 1. 信用卡格式（含空格/dash 的 13-19 位數字組）
-      .replace(/\b(?:\d[ -]){12,18}\d\b/g, '[CARD]')
-      // 2. 台灣身分證號（A123456789）
-      .replace(/\b[A-Z][12]\d{8}\b/g, '[ID]')
-      // 3. 國際 / 國內手機號（要在 BANK 前，因 09xxxxxxxx 是 10 位數字）
-      .replace(/\+886[- ]?9\d{2}[- ]?\d{3}[- ]?\d{3}/g, '[PHONE]')
-      .replace(/\b09\d{2}[- ]?\d{3}[- ]?\d{3}\b/g, '[PHONE]')
-      // 3a. 市話（02-XXXX / 037-XXXX 等格式）
-      .replace(/\b0\d{1,2}[-\s]\d{6,8}\b/g, '[PHONE]')
-      // 4. 連續長數字 → 銀行帳號（10-16 位；09 開頭已被上面 PHONE 規則吃掉）
-      .replace(/\b\d{10,16}\b/g, '[BANK]')
-      // 5. email
-      .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[EMAIL]');
+    return maskIdentifiers(text, true);
   }
 }

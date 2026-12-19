@@ -37,8 +37,10 @@ import { CouponsService } from '../wallet/coupons.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SpinService } from '../spin/spin.service';
 import { toCsvLine } from '../surveys/export/csv-util';
-import { redactExportAnswer } from './redact-export-answer';
-import { CryptoService, looksEncryptedCipher, ENCRYPTED_ANSWER_PLACEHOLDER } from '../common/crypto.service';
+import { pseudonym, redactPii } from '../surveys/analysis/anonymizer';
+import { redactPayload } from '../common/pii';
+import { privateField, redactExportAnswer } from './redact-export-answer';
+import { CryptoService, looksEncryptedCipher } from '../common/crypto.service';
 import { shuffleOptions, generateSeed, type ShuffleOption } from '../surveys/shuffle';
 import { SurveyLotteryService } from '../surveys/survey-lottery.service';
 
@@ -46,22 +48,24 @@ const YES_NO_OPTIONS = [{ id: 'yes', label: '是' }, { id: 'no', label: '否' }]
 
 // Yes/no answers use synthetic IDs and have no question_options rows.
 function exportOptionLabels(options: { id: string; label: string }[]) {
-  return new Map([...options, ...YES_NO_OPTIONS].map(o => [o.id, o.label]));
+  return new Map([...options, ...YES_NO_OPTIONS].map(o => [o.id, redactPii(o.label)]));
 }
 
-function creatorAnswer(answer: typeof responseAnswers.$inferSelect | undefined, labels: Map<string, string>): {
+function creatorAnswer(answer: typeof responseAnswers.$inferSelect | undefined, labels: Map<string, string>, question: { type: string; title: string; config: unknown }): {
   value: string[] | string | number | null;
   otherText?: string;
 } {
   if (!answer) return { value: null };
   const { selectedOptionIds, textAnswer, ratingValue } = answer;
+  const placeholder = privateField(question);
+  if (placeholder) return { value: placeholder };
   if (Array.isArray(selectedOptionIds) && selectedOptionIds.length) {
     return {
-      value: selectedOptionIds.map((id: string) => labels.get(id) ?? id),
+      value: selectedOptionIds.map((id: string) => labels.get(id) ?? redactPii(id)),
       ...(textAnswer ? { otherText: redactExportAnswer(textAnswer) } : {}),
     };
   }
-  return { value: textAnswer ? redactExportAnswer(textAnswer) : ratingValue ?? null };
+  return { value: textAnswer ? redactExportAnswer(textAnswer, question) : ratingValue ?? null };
 }
 
 @Injectable()
@@ -1251,7 +1255,10 @@ export class ResponsesService {
       .where(eq(surveyResponses.respondentId, respondentId))
       .orderBy(desc(surveyResponses.submittedAt));
 
-    return rows;
+    return rows.map(r => ({
+      ...r, surveyTitle: redactPii(r.surveyTitle),
+      qualityBreakdown: redactPayload(r.qualityBreakdown), suspiciousFlags: redactPayload(r.suspiciousFlags),
+    }));
   }
 
   // ─── 問券方：取得問卷填答統計 ────────────────────────────────────────────────
@@ -1334,13 +1341,13 @@ export class ResponsesService {
           : qOptions;
         const optionCounts = statOptions.map((o) => ({
           optionId: o.id,
-          label: o.label,
+          label: redactPii(o.label),
           count: qAnswers.filter((a) => {
             const ids = a.selectedOptionIds as string[] | null;
             return config.variant === 'ranking' ? ids?.[0] === o.id : ids?.includes(o.id) ?? false;
           }).length,
         }));
-        return { questionId: q.id, title: q.title, type: q.type, variant: config.variant, totalAnswers: answeredChoices.length, optionCounts };
+        return { questionId: q.id, title: redactPii(q.title), type: q.type, variant: config.variant, totalAnswers: answeredChoices.length, optionCounts };
       }
 
       if (q.type === 'rating') {
@@ -1356,7 +1363,7 @@ export class ResponsesService {
         }
         return {
           questionId: q.id,
-          title: q.title,
+          title: redactPii(q.title),
           type: q.type,
           variant: config.variant,
           totalAnswers: ratings.length,
@@ -1371,8 +1378,8 @@ export class ResponsesService {
       const texts = qAnswers
         .map((a) => a.textAnswer)
         .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-        .map((value) => (looksEncryptedCipher(value) ? ENCRYPTED_ANSWER_PLACEHOLDER : value));
-      return { questionId: q.id, title: q.title, type: q.type, totalAnswers: texts.length, sampleTexts: texts.slice(0, 20) };
+        .map(value => redactExportAnswer(value, q));
+      return { questionId: q.id, title: redactPii(q.title), type: q.type, totalAnswers: texts.length, sampleTexts: texts.slice(0, 20) };
     });
 
     // Phase 3: 品質分布（從 quality_score 統計 passed/suspicious/rejected）
@@ -1393,7 +1400,7 @@ export class ResponsesService {
 
     return {
       surveyId,
-      title: survey.title,
+      title: redactPii(survey.title),
       totalResponses: survey.completedCount,
       targetCount: survey.targetCount,
       rewardMode: survey.rewardMode,
@@ -1431,9 +1438,11 @@ export class ResponsesService {
     const rows = await this.db
       .select({
         responseId: responseAnswers.responseId,
+        title: surveyQuestions.title, type: surveyQuestions.type, config: surveyQuestions.config,
         textAnswer: responseAnswers.textAnswer,
       })
       .from(responseAnswers)
+      .innerJoin(surveyQuestions, eq(responseAnswers.questionId, surveyQuestions.id))
       .innerJoin(surveyResponses, eq(responseAnswers.responseId, surveyResponses.id))
       .where(
         and(
@@ -1445,8 +1454,8 @@ export class ResponsesService {
 
     return rows
       // 個資加密題：排除，不把密文/PII 送進情緒分析（AI）
-      .filter((r) => r.textAnswer && r.textAnswer.trim().length > 0 && !looksEncryptedCipher(r.textAnswer))
-      .map((r) => ({ responseId: r.responseId, text: r.textAnswer! }));
+      .filter((r) => r.textAnswer && r.textAnswer.trim().length > 0 && !privateField(r) && !looksEncryptedCipher(r.textAnswer))
+      .map((r) => ({ responseId: r.responseId, text: redactExportAnswer(r.textAnswer, r) }));
   }
 
   /**
@@ -1590,9 +1599,9 @@ export class ResponsesService {
 
     const total = countRows[0]?.cnt ?? 0;
 
-    // 匿名化：用 SHA-256 hash 取代真實 respondentId（只取前 8 碼作為可讀 token）
+    // 同問卷內穩定，避免跨問卷連結受訪者。
     const respondents = rows.map((r) => {
-      const hash = createHash('sha256').update(r.respondentId).digest('hex');
+      const hash = pseudonym(surveyId, r.respondentId).slice(2);
       return {
         anonymousToken: hash.slice(0, 8).toUpperCase(),
         status: r.status,
@@ -1627,7 +1636,7 @@ export class ResponsesService {
     if (surveyRows[0].surveyorId !== surveyorId) throw new ForbiddenException('無權存取');
 
     const questions = await this.db
-      .select({ id: surveyQuestions.id, title: surveyQuestions.title, type: surveyQuestions.type, sortOrder: surveyQuestions.sortOrder })
+      .select({ id: surveyQuestions.id, title: surveyQuestions.title, type: surveyQuestions.type, config: surveyQuestions.config, sortOrder: surveyQuestions.sortOrder })
       .from(surveyQuestions)
       .where(eq(surveyQuestions.surveyId, surveyId))
       .orderBy(surveyQuestions.sortOrder);
@@ -1658,10 +1667,10 @@ export class ResponsesService {
 
     const labelsById = exportOptionLabels(options);
     return {
-      survey: { id: surveyId, title: surveyRows[0].title },
+      survey: { id: surveyId, title: redactPii(surveyRows[0].title) },
       exportedAt: new Date().toISOString(),
       totalResponses: responses.length,
-      questions: questions.map((q) => ({ id: q.id, title: q.title, type: q.type, order: q.sortOrder + 1 })),
+      questions: questions.map((q) => ({ id: q.id, title: redactPii(q.title), type: q.type, order: q.sortOrder + 1 })),
       responses: responses.map((r) => {
         const answers = allAnswers.filter((a) => a.responseId === r.responseId);
         return {
@@ -1671,8 +1680,8 @@ export class ResponsesService {
           qualityScore: r.qualityScore,
           answers: questions.map((q) => ({
             questionId: q.id,
-            title: q.title,
-            ...creatorAnswer(answers.find((a) => a.questionId === q.id), labelsById),
+            title: redactPii(q.title),
+            ...creatorAnswer(answers.find((a) => a.questionId === q.id), labelsById, q),
           })),
         };
       }),
@@ -1696,7 +1705,7 @@ export class ResponsesService {
     if (surveyRows[0].surveyorId !== surveyorId) throw new ForbiddenException('無權存取');
 
     const questions = await this.db
-      .select({ id: surveyQuestions.id, title: surveyQuestions.title, type: surveyQuestions.type, sortOrder: surveyQuestions.sortOrder })
+      .select({ id: surveyQuestions.id, title: surveyQuestions.title, type: surveyQuestions.type, config: surveyQuestions.config, sortOrder: surveyQuestions.sortOrder })
       .from(surveyQuestions)
       .where(eq(surveyQuestions.surveyId, surveyId))
       .orderBy(surveyQuestions.sortOrder);
@@ -1722,7 +1731,7 @@ export class ResponsesService {
     // CSV header
     const header = toCsvLine([
       'response_id', 'submitted_at', 'fill_duration_sec', 'anti_cheat_score', 'quality_score',
-      ...questions.map((q, index) => `Q${index + 1}_${q.title.replace(/,/g, '；').slice(0, 30)}`),
+      ...questions.map((q, index) => `Q${index + 1}_${redactPii(q.title).replace(/,/g, '；').slice(0, 30)}`),
     ]);
 
     if (responses.length === 0) return header;
@@ -1744,7 +1753,7 @@ export class ResponsesService {
       const answers = allAnswers.filter((a) => a.responseId === r.responseId);
       const qCells = questions.map((q) => {
         const a = answers.find((ans) => ans.questionId === q.id);
-        const { value, otherText } = creatorAnswer(a, labelsById);
+        const { value, otherText } = creatorAnswer(a, labelsById, q);
         if (!Array.isArray(value)) return value ?? '';
         const selected = value.join('|');
         return otherText ? `${selected}（補充：${otherText}）` : selected;

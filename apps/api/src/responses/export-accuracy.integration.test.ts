@@ -196,6 +196,44 @@ describe('ExportService accuracy (QUA-45 AC3)', () => {
     expect(JSON.stringify(cells)).not.toMatch(/sample@example|0912-345-678/);
   });
 
+  it('masks metadata and legacy private fields in every sheet, stream and summary', async () => {
+    const XLSX = require('xlsx');
+    await client.exec('BEGIN');
+    try {
+      await client.query('UPDATE surveys SET title=$1 WHERE id=$2', ['標題 contact@example.test', SURVEY_ID]);
+      await client.query('UPDATE survey_questions SET title=$1, config=$2 WHERE id=$3',
+        ['甲'.repeat(54) + ' boundary@example.test', JSON.stringify({ encrypted: true }), Q_TEXT]);
+      await client.query('UPDATE question_options SET label=$1 WHERE id=$2', ['門市 0912-345-678', OPT_YES]);
+      const check = (text: string) => {
+        expect(text).not.toMatch(/@example|bound|0912-345-678|Hello world/);
+        expect(text).toContain('[已遮蔽]');
+      };
+      for (const stream of [service.streamResponsesCsv, service.streamResponsesMarkdown]) {
+        const out = new SlowWritable(1);
+        await stream.call(service, SURVEY_ID, SURVEYOR_ID, out);
+        check(out.result.toString('utf8'));
+      }
+      const out = new SlowWritable(1);
+      await service.streamResponsesXlsx(SURVEY_ID, SURVEYOR_ID, out);
+      for (const buffer of [out.result, await service.generateResponsesExcel(SURVEY_ID, SURVEYOR_ID),
+        await service.generateResponsesOds(SURVEY_ID, SURVEYOR_ID), await service.generateStatSoftwareExcel(SURVEY_ID, SURVEYOR_ID)]) {
+        const workbook = XLSX.read(buffer, { type: 'buffer' });
+        const cells = JSON.stringify(workbook.SheetNames.map((name: string) =>
+          XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1 })));
+        check(cells);
+        expect(cells).toContain('已加密');
+      }
+      // The redacted title no longer identifies the question as a name field.
+      await client.query('UPDATE survey_questions SET title=$1, config=NULL WHERE id=$2', ['收件人姓名', Q_TEXT]);
+      const stat = XLSX.read(await service.generateStatSoftwareExcel(SURVEY_ID, SURVEYOR_ID), { type: 'buffer' });
+      const exported = JSON.stringify(XLSX.utils.sheet_to_json(stat.Sheets[stat.SheetNames[0]], { header: 1 }));
+      expect(exported).toContain('[已遮蔽]');
+      expect(exported).not.toMatch(/Hello world|Bad/);
+    } finally {
+      await client.exec('ROLLBACK');
+    }
+  });
+
   it('Excel export includes all submitted/rewarded responses', async () => {
     const buf = await service.generateResponsesExcel(SURVEY_ID, SURVEYOR_ID);
     expect(buf).toBeInstanceOf(Buffer);
