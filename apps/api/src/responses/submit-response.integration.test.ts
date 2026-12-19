@@ -105,6 +105,8 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     });
 
     expect(result.flagged).toBe(true);
+    expect(result.message).toContain('品質審核');
+    expect(result.message).not.toContain('人工複核');
     expect(issueReward).not.toHaveBeenCalled();
 
     const rows = await db.select().from(schema.surveyResponses);
@@ -382,6 +384,7 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     }, token);
     expect(result.flagged).toBe(false);
     const [row] = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.id, result.responseId));
+    expect(result.message).not.toContain('獎勵');
     expect(row.fillDurationSeconds).toBeGreaterThanOrEqual(65);
     expect(row.suspiciousFlags).toBeNull();
     expect((await service.getPublicSurvey(survey.id, undefined, token)).alreadySubmitted).toBe(true);
@@ -412,6 +415,7 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     try {
       const result = await submit(2);
       expect(result.flagged).toBe(true);
+      expect(result.message).toContain('正在進行人工複核');
       await vi.waitFor(async () => {
         const [row] = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.id, result.responseId));
         expect(row.qualityScore).toBe(95);

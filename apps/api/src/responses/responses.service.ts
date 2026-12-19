@@ -673,10 +673,12 @@ export class ResponsesService {
     });
 
     if (finalStatus === 'pending_review') {
+      const review = timeFlag ? '正在進行人工複核' : '正在進行品質審核';
+      const reward = survey.rewardMode === 'lottery'
+        ? '，通過後會取得抽獎資格'
+        : survey.rewardPoints > 0 ? '，通過後會發放獎勵' : '';
       return {
-        message: survey.rewardMode === 'lottery'
-          ? '已收到填答，正在進行人工複核，通過後會取得抽獎資格。'
-          : '已收到填答，正在進行人工複核，完成後會決定是否發放獎勵。',
+        message: `已收到填答，${review}${reward}。`,
         responseId,
         flagged: true,
       };
@@ -693,7 +695,9 @@ export class ResponsesService {
     return {
       message: survey.rewardMode === 'lottery'
         ? `填答已送出，品質審核通過後會取得「${survey.lotteryPrize}」抽獎資格。`
-        : '填答已送出，品質審核通過後會發放獎勵。',
+        : survey.rewardPoints > 0
+          ? '填答已送出，品質審核通過後會發放獎勵。'
+          : '填答已送出，正在進行品質審核。',
       responseId,
       flagged: false,
     };

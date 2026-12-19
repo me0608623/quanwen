@@ -251,8 +251,8 @@ export default function PublicSurveyPage() {
       : isDuplicate
         ? '每位受訪者只能填答一次，謝謝你的參與。'
         : done
-          ? '您的填答正在進行品質審核，審核通過後將發放獎勵。'
-          : `填答完成。獎勵金額：NT$${survey.rewardPoints}。`;
+          ? done.message || '您的填答正在進行品質審核。'
+          : '感謝您的參與。';
     return (
       <PublicSurveyShell {...themeProps}>
         <div className="mx-auto mt-12 rounded-[32px] border border-slate-200 bg-white/88 p-6 text-center shadow-[0_24px_80px_rgba(15,23,42,0.08)] backdrop-blur sm:p-8">
