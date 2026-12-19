@@ -14,7 +14,7 @@ it('reads each model and report type independently without generating on switch'
   };
   const other = { ...initialProps, model: 'glm-4.5-flash' as const };
   vi.mocked(api.get).mockResolvedValue({ data: { report: null } });
-  vi.mocked(api.post).mockResolvedValue({ data: { ...other, summary: '第二款模型' } });
+  vi.mocked(api.post).mockResolvedValue({ data: { ...other, summary: '第二款模型', persisted: true } });
   const { result, rerender, unmount } = renderHook(options => ({
     saved: useSavedAiInsights('survey', options),
     generate: useGenerateAiInsights('survey'),
@@ -37,6 +37,9 @@ it('reads each model and report type independently without generating on switch'
   rerender(other);
   expect(result.current.saved.data?.report?.summary).toBe('第二款模型');
   expect(api.post).toHaveBeenCalledTimes(1);
+  vi.mocked(api.post).mockResolvedValueOnce({ data: { fallbackReason: 'unavailable', persisted: false } });
+  await act(async () => { await result.current.generate.mutateAsync(other); });
+  expect(result.current.saved.data?.report?.summary).toBe('第二款模型');
   unmount();
   client.clear();
 });

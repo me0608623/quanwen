@@ -89,7 +89,7 @@ export function useGenerateAiInsights(surveyId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (options: InsightOptions) => {
-      const { data } = await api.post<SurveyAiInsights & { generatedAt?: string }>(
+      const { data } = await api.post<SurveyAiInsights & { persisted: boolean }>(
         '/ai/analyze-responses',
         { surveyId, ...options },
         { timeout: 120_000 },
@@ -97,11 +97,12 @@ export function useGenerateAiInsights(surveyId: string) {
       return data;
     },
     onSuccess: (data, options) => {
+      queryClient.invalidateQueries({ queryKey: ['user', 'ai-usage'] });
+      if (!data.persisted) return;
       queryClient.setQueryData(insightKey(surveyId, options), {
         report: data,
         generatedAt: data.generatedAt,
       });
-      queryClient.invalidateQueries({ queryKey: ['user', 'ai-usage'] });
     },
   });
 }

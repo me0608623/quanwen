@@ -1396,13 +1396,16 @@ function AiInsightsPanel({
     setReportType(t);
   };
 
-  const data = saved?.report ?? undefined;
-  const generatedAt = saved?.generatedAt;
+  const temporary = generate.data?.persisted === false ? generate.data : undefined;
+  const unavailable = temporary?.fallbackReason === 'unavailable';
+  const keepPrevious = unavailable && !!saved?.report && !saved.report.fallbackReason;
+  const data = keepPrevious ? saved.report : temporary ?? saved?.report;
+  const generatedAt = temporary && !keepPrevious ? undefined : saved?.generatedAt;
   const enabled = Boolean(data);
   const error = generate.error;
   const busy = generate.isPending || savedLoading;
   const isLoading = generate.isPending;
-
+  const reportSource = data?.model ? `由 ${INSIGHT_MODELS[data.model]} 生成` : '舊版報告未記錄模型';
 
   return (
     <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
@@ -1414,7 +1417,7 @@ function AiInsightsPanel({
           </div>
           <div>
             <h2 className="font-bold text-slate-900">{data?.fallbackReason ? '基本統計摘要' : 'AI 數據分析報告'}</h2>
-            <p className="text-[11px] text-slate-500">{data?.fallbackReason ? '本次未產生 AI 洞察，未扣除 AI 額度' : data ? (data.model ? `由 ${INSIGHT_MODELS[data.model]} 生成` : '舊版報告未記錄模型') : '切換模型與讀取報告不扣額度'}</p>
+            <p className="text-[11px] text-slate-500">{data?.fallbackReason ? '本次未產生 AI 洞察，未扣除 AI 額度' : data ? reportSource : '切換模型與讀取報告不扣額度'}</p>
           </div>
         </div>
         <button
@@ -1480,6 +1483,14 @@ function AiInsightsPanel({
         ))}
       </div>
 
+      {temporary && (
+        <p role="status" className="mb-3 rounded-md bg-amber-50 p-3 text-sm text-amber-900">
+          {unavailable
+            ? `${INSIGHT_MODELS[model]} 暫時無法完成分析，未扣額度。${keepPrevious ? '下方保留上次的報告。' : ''}可稍後重試或選擇另一款模型。`
+            : '這次的報告未能儲存，請先匯出再離開或切換模型。'}
+        </p>
+      )}
+
       {!enabled && !busy && (
         <div className="relative rounded-md border border-dashed border-[#126b8a]/30 bg-white/40 p-4 text-center">
           <p className="text-sm text-slate-600">
@@ -1495,7 +1506,7 @@ function AiInsightsPanel({
             <div key={i} className="h-3 animate-pulse rounded bg-slate-200" style={{ width: `${100 - i * 8}%` }} />
           ))}
           <p className="text-xs text-slate-500 mt-2">
-            AI {reportType === 'detailed' ? '詳細分析中，可能需要 10-30 秒' : '分析中，通常需要 5-15 秒'}…
+            {INSIGHT_MODELS[model]} 正在分析，請稍候…
           </p>
         </div>
       )}

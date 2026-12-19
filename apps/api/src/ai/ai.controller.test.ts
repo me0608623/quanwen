@@ -151,16 +151,20 @@ describe('AiController.analyzeResponses', () => {
     },
   );
 
-  it.each(['low_sample', 'unavailable'])('saves %s summaries without charging or blocking retries', async fallbackReason => {
-    const { controller, aiInsights, usage, reportStore } = makeAnalyzeController();
-    aiInsights.analyze.mockResolvedValue({ ...STUB_INSIGHTS, fallbackReason });
-    const dto = { surveyId: SURVEY, reportType: 'simple' as const };
-    await controller.analyzeResponses(req, dto);
-    await controller.analyzeResponses(req, dto);
-    expect(reportStore.save).toHaveBeenCalledTimes(2);
-    expect(usage.incrementUsage).not.toHaveBeenCalled();
-    expect(usage.incrementTokenUsage).not.toHaveBeenCalled();
-  });
+  it.each([['low_sample', 2], ['unavailable', 0]] as const)(
+    'handles %s without overwriting good reports during outages, charging or blocking retries',
+    async (fallbackReason, expectedSaves) => {
+      const { controller, aiInsights, usage, reportStore } = makeAnalyzeController();
+      aiInsights.analyze.mockResolvedValue({ ...STUB_INSIGHTS, fallbackReason });
+      const dto = { surveyId: SURVEY, reportType: 'simple' as const };
+      await controller.analyzeResponses(req, dto);
+      const result = await controller.analyzeResponses(req, dto);
+      expect(result).toMatchObject({ persisted: expectedSaves > 0 });
+      expect(reportStore.save).toHaveBeenCalledTimes(expectedSaves);
+      expect(usage.incrementUsage).not.toHaveBeenCalled();
+      expect(usage.incrementTokenUsage).not.toHaveBeenCalled();
+    },
+  );
 
   it('returns insights and generatedAt even when aiReportStore.save throws (issue #118 regression)', async () => {
     // Regression: with Promise.all, a save failure (e.g. DB schema drift) would
@@ -179,6 +183,7 @@ describe('AiController.analyzeResponses', () => {
       summary: STUB_INSIGHTS.summary,
       reportType: 'simple',
       generatedAt: expect.any(String),
+      persisted: false,
     });
   });
 
