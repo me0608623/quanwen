@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { MAX_SURVEY_QUESTIONS } from '../dto/create-survey.dto';
 import { read, utils } from 'xlsx';
 import { V1_SCHEMA_TAG, type QuanWenSurveyV1 } from './quanwen-survey-v1.schema';
 import { SurveyImportService, type ImportResult } from './survey-import.service';
@@ -239,8 +240,8 @@ export class ExcelImportService {
       });
     }
 
-    if (result.length > 50) {
-      issues.push({ sheet: 'Questions', message: `題目超過上限 50 題(實際 ${result.length})` });
+    if (result.length > MAX_SURVEY_QUESTIONS) {
+      issues.push({ sheet: 'Questions', message: `題目超過上限 ${MAX_SURVEY_QUESTIONS} 題(實際 ${result.length})` });
     }
 
     return [...result]

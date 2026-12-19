@@ -1,5 +1,6 @@
 'use client';
 
+import { MAX_SURVEY_QUESTIONS } from '@/lib/editor-order';
 import { ClipboardList, Copy, Flag, SeparatorHorizontal, Trash2 } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState, useCallback, useRef, type DragEvent } from 'react';
@@ -42,7 +43,8 @@ export function QuestionBlockList({
   onSelect,
 }: QuestionBlockListProps) {
   const pickerButton = useRef<HTMLButtonElement>(null);
-  const [showTypeSelector, setShowTypeSelector] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const showTypeSelector = pickerOpen && questions.length < MAX_SURVEY_QUESTIONS;
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dropTargetIndex, setDropTargetIndex] = useState<number | null>(null);
   // 正在編輯區段設定的題目 index（null = 無）
@@ -275,7 +277,7 @@ export function QuestionBlockList({
               )}
 
               {/* Duplicate button (shown on hover or focus) */}
-              {canEdit && onDuplicate && questions.length < 50 && (
+              {canEdit && onDuplicate && questions.length < MAX_SURVEY_QUESTIONS && (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -341,9 +343,9 @@ export function QuestionBlockList({
             type="button"
             ref={pickerButton}
             aria-expanded={showTypeSelector}
-            disabled={questions.length >= 50}
-            onClick={() => setShowTypeSelector((prev) => !prev)}
-            className="min-h-11 w-full rounded-md border-2 border-dashed border-border py-2.5 text-xs text-muted-foreground hover:border-primary/50 hover:text-primary transition-colors"
+            disabled={questions.length >= MAX_SURVEY_QUESTIONS}
+            onClick={() => setPickerOpen((prev) => !prev)}
+            className="min-h-11 w-full rounded-md border-2 border-dashed border-border py-2.5 text-xs text-muted-foreground enabled:hover:border-primary/50 enabled:hover:text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             + 新增題目
           </button>
@@ -353,7 +355,7 @@ export function QuestionBlockList({
               onKeyDown={event => {
                 if (event.key === 'Escape') {
                   event.stopPropagation();
-                  setShowTypeSelector(false);
+                  setPickerOpen(false);
                   pickerButton.current?.focus();
                 }
               }}>
@@ -364,7 +366,7 @@ export function QuestionBlockList({
                     <button data-select-question key={key} type="button"
                       onClick={() => {
                         onAdd(value, config);
-                        setShowTypeSelector(false);
+                        setPickerOpen(false);
                         pickerButton.current?.focus();
                       }}
                       className="flex min-h-11 w-full items-start gap-2 rounded-md p-2 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">

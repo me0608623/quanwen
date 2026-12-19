@@ -299,7 +299,7 @@ export class SurveyCakeImportService {
       questions.push(question);
     }
 
-    return questions.slice(0, 50);
+    return questions; // Let the shared importer reject over-limit surveys without silently dropping questions.
   }
 
   /**

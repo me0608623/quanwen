@@ -1,5 +1,6 @@
 'use client';
 
+import { MAX_SURVEY_QUESTIONS } from '@/lib/editor-order';
 import { useId, useMemo, useRef, useState } from 'react';
 import { SECTION_COLORS, findOtherOption } from '@/lib/surveyjs-adapter';
 import { SurveyQuestion, type SkipLogicRule } from '@/hooks/use-surveys';
@@ -298,7 +299,7 @@ export function QuestionEditor({
             </div>
           )}
           {onDuplicate && (
-            <Button type="button" variant="ghost" size="sm" className="min-h-11 gap-1 px-2" disabled={questionCount >= 50} onClick={onDuplicate}>
+            <Button type="button" variant="ghost" size="sm" className="min-h-11 gap-1 px-2" disabled={questionCount >= MAX_SURVEY_QUESTIONS} onClick={onDuplicate}>
               <Copy aria-hidden="true" className="size-4" />複製此題
             </Button>
           )}
@@ -308,6 +309,12 @@ export function QuestionEditor({
         </div>
       </div>
 
+      {question.config?.isAttentionCheck === true && (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <strong>反作弊檢核題</strong>
+          {typeof question.config.correctValue === 'string' && <span> · 正解為「{question.config.correctValue}」</span>}
+        </p>
+      )}
       <p id={hintId} className="text-sm leading-5 text-muted-foreground">{description}</p>
       <div className="flex items-center gap-2 border-b border-border pb-2">
         <Button type="button" aria-pressed={activeTab === 'content'} onClick={() => setActiveTab('content')}

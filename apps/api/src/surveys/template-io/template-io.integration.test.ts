@@ -285,6 +285,17 @@ describe('Template IO (integration)', () => {
     expect(r.ok).toBe(true);
   });
 
+  it('rejects a 51st question for both direct and portable JSON imports', async () => {
+    const survey = { title: '上限測試', questions: Array.from({ length: 51 }, (_, i) =>
+      ({ type: 'text', title: '題目 ' + (i + 1), sortOrder: i })) };
+    const template = { $schema: 'quanwen.survey.v1', platform: { name: 'qa', version: '1' },
+      exportedAt: new Date().toISOString(), survey };
+    expect(parseV1(template).ok).toBe(false);
+    for (const payload of [survey, template]) {
+      await expect(importer.importFromJson(USER1, payload)).rejects.toThrow(/50 題.*51 題/);
+    }
+  });
+
   it('9. CSV questions-only → importer 正常建立問卷', async () => {
     const csv = [
       'sortOrder,type,title,description,isRequired,config_json,option_1,option_2',

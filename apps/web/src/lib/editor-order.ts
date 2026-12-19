@@ -1,5 +1,7 @@
 import type { SurveyQuestion, SkipLogicRule } from '@/hooks/use-surveys';
 
+export const MAX_SURVEY_QUESTIONS = 50;
+
 // sortOrder still refers to the original position until references have been rebased.
 export function reindexQuestions(next: SurveyQuestion[]): SurveyQuestion[] {
   const position = (old: number) => next.findIndex(q => q.sortOrder === old);
@@ -32,7 +34,7 @@ export function moveQuestion(questions: SurveyQuestion[], from: number, to: numb
 
 export function duplicateAt(questions: SurveyQuestion[], index: number) {
   const src = questions[index];
-  if (!src) return questions;
+  if (!src || questions.length >= MAX_SURVEY_QUESTIONS) return questions;
   const config = { ...src.config };
   delete config.sectionBreak;
   const ids = new Map<string, string>();

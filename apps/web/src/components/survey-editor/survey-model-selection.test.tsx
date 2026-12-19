@@ -90,3 +90,62 @@ it('resets recommendations on model switch and keeps skip targets when adding ch
   expect(next[1].config.correctValue).toBe('2');
   client.clear();
 });
+
+it('keeps checks within 50 questions when the unsaved draft grows after generation', async () => {
+  const apply = vi.fn();
+  const client = new QueryClient();
+  const panel = (length: number) => (
+    <QueryClientProvider client={client}>
+      <AntiCheatPanel model={m47} onModelChange={vi.fn()} persistModel surveyId="s"
+        onApplyChecks={apply} questions={Array.from({ length }, (_, sortOrder) => ({
+          type: 'text', title: '問題', sortOrder, isRequired: true,
+        }))} />
+    </QueryClientProvider>
+  );
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { checks: [1, 2].map(insertAfterIndex => ({
+    insertAfterIndex, question: { type: 'text', title: '請填 2', correctValue: '2', kind: 'instruction' },
+  })) } });
+  const { rerender } = render(panel(48));
+  click('生成檢核題');
+  const [first, second] = await screen.findAllByRole('checkbox');
+  fireEvent.click(first);
+  fireEvent.click(second);
+  rerender(panel(49));
+  click(/套用選中的 2 題/);
+  expect(apply).not.toHaveBeenCalled();
+  fireEvent.click(second);
+  expect((second as HTMLInputElement).disabled).toBe(true);
+  click(/套用選中的 1 題/);
+  expect(apply.mock.calls[0][0]).toHaveLength(50);
+  rerender(panel(50));
+  expect((screen.getByRole('button', { name: '生成檢核題' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText(/已達 50 題/)).toBeTruthy();
+  client.clear();
+});
+
+it('inserts two checks at 48, preserves numbering and prevents repeat application', async () => {
+  const client = new QueryClient();
+  const apply = vi.fn();
+  const questions = Array.from({ length: 48 }, (_, sortOrder) => ({
+    type: 'text' as const, title: 'Q' + (sortOrder + 1), isRequired: true, sortOrder,
+  }));
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { checks: [5, 40].map(insertAfterIndex => ({
+    insertAfterIndex, question: { type: 'single_choice', title: '情境' + insertAfterIndex,
+      correctValue: '二樓', kind: 'situational', options: [{ label: '一樓' }, { label: '二樓' }] },
+  })) } });
+  render(<QueryClientProvider client={client}>
+    <AntiCheatPanel surveyId="s" model={m47} onModelChange={vi.fn()} persistModel
+      questions={questions} onApplyChecks={apply} />
+  </QueryClientProvider>);
+  click('生成檢核題');
+  for (const check of await screen.findAllByRole('checkbox')) fireEvent.click(check);
+  click(/套用選中的 2 題/);
+  expect(apply).toHaveBeenCalledOnce();
+  const [next] = apply.mock.calls[0];
+  expect(next).toHaveLength(50);
+  expect(next[5]).toMatchObject({ title: '情境5', sortOrder: 5, config: { isAttentionCheck: true, correctValue: '二樓' } });
+  expect(next[41]).toMatchObject({ title: '情境40', sortOrder: 41 });
+  expect(next[49].title).toBe('Q48');
+  expect(screen.queryByRole('button', { name: /套用選中的/ })).toBeNull();
+  client.clear();
+});

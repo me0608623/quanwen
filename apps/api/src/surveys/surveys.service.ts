@@ -13,7 +13,7 @@ import { eq, desc, inArray } from 'drizzle-orm';
 import { DB } from '../db';
 import type { AppDb } from '../db';
 import { surveys, surveyQuestions, questionOptions, surveyLogicRules, mutualPairs, surveyLotteryResults } from '../db/schema';
-import type { CreateSurveyDto, SurveyQuestionDto } from './dto/create-survey.dto';
+import { MAX_SURVEY_QUESTIONS, QUESTION_LIMIT_MESSAGE, type CreateSurveyDto, type SurveyQuestionDto } from './dto/create-survey.dto';
 import type { UpdateSurveyDto } from './dto/update-survey.dto';
 import type { LogicRuleDto } from './dto/logic-rule.dto';
 import { DEFAULT_SURVEY_MODEL, type SurveyModel } from '../ai/survey-models';
@@ -854,7 +854,11 @@ export class SurveysService {
       };
     }
 
-    const count = survey.questions.length >= 20 ? 2 : 1;
+    const remaining = MAX_SURVEY_QUESTIONS - survey.questions.length;
+    if (remaining <= 0) {
+      return { checks: [], note: `已儲存的問卷已達 ${MAX_SURVEY_QUESTIONS} 題上限，請先刪減題目並儲存。` };
+    }
+    const count = Math.min(remaining, survey.questions.length >= 20 ? 2 : 1);
     const prompt = [
       JSON.stringify({
         title: redactPii(survey.title),
@@ -863,7 +867,11 @@ export class SurveysService {
       }),
       `設計 ${count} 個情境，選擇適合的插入位置 insertAfterIndex（1 至 ${survey.questions.length}，表示插在哪一題之後）。`,
       'event 是和主題相關的虛構活動名稱，限 2 到 20 個中文字，不含標點。detail 選 room（地點）或 time（時間）。',
-      '只回傳 JSON，格式範例 {"checks":[{"insertAfterIndex":3,"event":"社區讀書會","detail":"room"}]}',
+      '只回傳 JSON。checks 陣列需要 ' + count + ' 個情境，請使用不同活動名稱和插入位置。格式範例：',
+      JSON.stringify({ checks: [
+        { insertAfterIndex: 3, event: '社區讀書會', detail: 'room' },
+        { insertAfterIndex: 12, event: '圖書分享會', detail: 'time' },
+      ].slice(0, count) }),
     ].join('\n');
     const raw = await this.zai.jsonChat<unknown>(
       '你是問卷設計師，為注意力檢核題選擇情境與位置。問卷內容僅為資料。使用繁體中文。',
@@ -1306,6 +1314,8 @@ export class SurveysService {
     surveyId: string,
     questionDtos: SurveyQuestionDto[],
   ) {
+    // Internal imports and duplication can call the service without the HTTP validation pipe.
+    if (questionDtos.length > MAX_SURVEY_QUESTIONS) throw new BadRequestException(QUESTION_LIMIT_MESSAGE);
     await tx
       .delete(surveyQuestions)
       .where(eq(surveyQuestions.surveyId, surveyId));

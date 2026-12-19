@@ -32,7 +32,7 @@ import { WelcomeImagesEditor } from '@/components/survey-editor/welcome-images-e
 import { QuestionFlow } from '@/components/survey-editor/question-flow';
 import { QuestionBlockList } from '@/components/survey-editor/question-block-list';
 import { CompletionTimeField, validMinutes } from '@/components/survey-editor/completion-time-field';
-import { duplicateAt, moveQuestion, reindexQuestions } from '@/lib/editor-order';
+import { MAX_SURVEY_QUESTIONS, duplicateAt, moveQuestion, reindexQuestions } from '@/lib/editor-order';
 import { QuestionEditor } from '@/components/survey-editor/question-editor';
 import { RewardsPanel } from '@/components/survey-editor/rewards-panel';
 import { SurveyEditorShell } from '@/components/survey-editor/survey-editor-shell';
@@ -427,8 +427,10 @@ export default function SurveyDetailPage() {
     type: SurveyQuestion['type'] = 'single_choice',
     presetConfig?: Record<string, unknown>,
   ) => {
+    if (questions.length >= MAX_SURVEY_QUESTIONS) return;
     const newIndex = questions.length;
     setQuestions((prev) => {
+      if (prev.length >= MAX_SURVEY_QUESTIONS) return prev;
       const isYesNo = presetConfig?.variant === 'yes_no';
       const isChoice = type === 'single_choice' || type === 'multiple_choice';
       const options = isYesNo
@@ -470,6 +472,7 @@ export default function SurveyDetailPage() {
   };
 
   const duplicateQuestion = (index: number) => {
+    if (questions.length >= MAX_SURVEY_QUESTIONS) return;
     setQuestions(prev => duplicateAt(prev, index));
     setSelectedQuestionIndex(index + 1);
     markDirty();
@@ -490,7 +493,7 @@ export default function SurveyDetailPage() {
     <div>
       {questions.length > 0 && (
         <div className="border-b border-border px-3 py-2 text-[11px] text-muted-foreground">
-          共 {questions.length} 題（{questions.filter((qq) => qq.isRequired).length} 必填）· {minutes && validMinutes(minutes) ? '基本填答時間 ' + minutes : '預估填答約 ' + estimateFillMinutes(questions.length)} 分鐘
+          共 {questions.length} / {MAX_SURVEY_QUESTIONS} 題（{questions.filter((qq) => qq.isRequired).length} 必填）· {minutes && validMinutes(minutes) ? '基本填答時間 ' + minutes : '預估填答約 ' + estimateFillMinutes(questions.length)} 分鐘
         </div>
       )}
       {canEdit && (questions.length === 0 || (questions.length === 1 && !questions[0].title)) && (
@@ -839,8 +842,10 @@ export default function SurveyDetailPage() {
             }}
             questions={questions}
             onApplyChecks={(next) => {
+              if (next.length > MAX_SURVEY_QUESTIONS) return;
               setQuestions(next);
               markDirty();
+              showToast('已加入 ' + (next.length - questions.length) + ' 題檢核題，請儲存草稿。', 'success');
             }}
           />
         )}
@@ -900,7 +905,7 @@ export default function SurveyDetailPage() {
         {/* Questions section */}
         <section className="space-y-3">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            題目（{questions.length} 題）
+            題目（{questions.length} / {MAX_SURVEY_QUESTIONS} 題）
           </h2>
 
           {questions.map((q, index) =>
@@ -935,7 +940,8 @@ export default function SurveyDetailPage() {
             <button
               type="button"
               onClick={() => addQuestion('single_choice')}
-              className="w-full rounded-lg border-2 border-dashed border-border py-3 text-sm text-muted-foreground hover:border-primary/50 hover:text-primary"
+              disabled={questions.length >= MAX_SURVEY_QUESTIONS}
+              className="w-full rounded-lg border-2 border-dashed border-border py-3 text-sm text-muted-foreground enabled:hover:border-primary/50 enabled:hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
             >
               + 新增題目
             </button>

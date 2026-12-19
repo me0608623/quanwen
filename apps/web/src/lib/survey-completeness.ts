@@ -3,6 +3,8 @@
  * Messages are Traditional Chinese for surveyor-facing UX.
  */
 
+import { MAX_SURVEY_QUESTIONS } from './editor-order';
+
 export type SurveyQuestionLike = {
   type: string;
   title: string;
@@ -28,7 +30,7 @@ function matrixParts(config?: Record<string, unknown> | null): { rows: string[];
 export function validateSurveyQuestions(questions: SurveyQuestionLike[]): CompletenessIssue[] {
   const issues: CompletenessIssue[] = [];
 
-  if (questions.length > 50) issues.push({ path: 'questions', message: '問卷最多可建立 50 題' });
+  if (questions.length > MAX_SURVEY_QUESTIONS) issues.push({ path: 'questions', message: '問卷最多可建立 ' + MAX_SURVEY_QUESTIONS + ' 題' });
   questions.forEach((q, i) => {
     const n = i + 1;
     const warn = (detail: string) => issues.push({ path: 'questions.' + i + '.config', questionIndex: i, message: '第 ' + n + ' 題' + detail });

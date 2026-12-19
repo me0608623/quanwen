@@ -4,7 +4,7 @@ import { CircleCheck, Flag, Info, ListPlus, Search, ShieldCheck, TriangleAlert }
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
 import { SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
-import { reindexQuestions } from '@/lib/editor-order';
+import { MAX_SURVEY_QUESTIONS, reindexQuestions } from '@/lib/editor-order';
 import { useState } from 'react';
 import {
   useAntiCheatSuggestions,
@@ -35,18 +35,21 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
   const ac = useAntiCheatSuggestions(surveyId);
   const pr = usePreReview(surveyId);
   const busy = ac.isPending || pr.isPending;
+  // 生成後草稿仍可編輯，套用時以目前的題數為準。
+  const remaining = Math.max(0, MAX_SURVEY_QUESTIONS - questions.length);
+  const canApply = !busy && selected.size > 0 && selected.size <= remaining;
 
   const toggleSelect = (idx: number) => {
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(idx)) next.delete(idx);
-      else next.add(idx);
+      else if (next.size < remaining) next.add(idx);
       return next;
     });
   };
 
   const applySelected = () => {
-    if (!ac.data || selected.size === 0) return;
+    if (!ac.data || !canApply) return;
     const checksToApply = ac.data.checks.filter((_, i) => selected.has(i));
     // 依 insertAfterIndex 由大到小套用（避免後續 index 位移）
     const sorted = [...checksToApply].sort(
@@ -96,7 +99,7 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
           <button
             type="button"
             onClick={() => { setSelected(new Set()); ac.mutate(model); }}
-            disabled={busy}
+            disabled={busy || remaining === 0}
             className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-md bg-[#126b8a] px-3 py-1.5 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#0f5d78] disabled:opacity-60 disabled:hover:translate-y-0"
           >
             {ac.isPending ? (
@@ -124,9 +127,13 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
           </div>
         )}
 
-        {ac.isIdle && (
+        {remaining === 0 ? (
+          <p role="status" className="text-xs text-amber-800">已達 {MAX_SURVEY_QUESTIONS} 題上限，請先刪減題目並儲存。</p>
+        ) : ac.data && ac.data.checks.length > remaining ? (
+          <p role="status" className="text-xs text-amber-800">還能加入 {remaining} 題，請調整勾選數量。</p>
+        ) : ac.isIdle && (
           <p className="text-xs text-slate-600">
-            AI 會依主題建議情境和插入位置。正解會寫在題目裡，填答者不需要額外知識。
+            AI 會依主題建議情境和插入位置。檢核題計入 {MAX_SURVEY_QUESTIONS} 題上限，目前還能加入 {remaining} 題。
           </p>
         )}
 
@@ -152,7 +159,7 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
             {ac.data.checks.map((c, i) => (
               <label
                 key={i}
-                className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${
+                className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60 ${
                   selected.has(i)
                     ? 'border-amber-500 bg-amber-100/40'
                     : 'border-slate-200 bg-white hover:border-amber-300'
@@ -162,8 +169,9 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
                   type="checkbox"
                   aria-label={`插入 Q${c.insertAfterIndex} 之後：${c.question.title}`}
                   checked={selected.has(i)}
+                  disabled={!selected.has(i) && selected.size >= remaining}
                   onChange={() => toggleSelect(i)}
-                  className="mt-1 h-4 w-4 accent-amber-600"
+                  className="mt-1 size-5 shrink-0 accent-amber-600 disabled:cursor-not-allowed"
                 />
                 <div className="flex-1 text-xs">
                   <div className="flex items-center gap-2 mb-1">
@@ -194,7 +202,7 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
             <div className="flex justify-end">
               <button
                 type="button"
-                disabled={busy || selected.size === 0}
+                disabled={!canApply}
                 onClick={applySelected}
                 className="min-h-10 shrink-0 rounded-md bg-[#126b8a] px-4 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-[#0f5d78] disabled:opacity-50"
               >

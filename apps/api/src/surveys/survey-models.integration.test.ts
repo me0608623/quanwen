@@ -72,6 +72,37 @@ describe('survey model selection', () => {
     expect(jsonChat.mock.calls.map(args => args[2].model)).toEqual(Array(4).fill(model));
   });
 
+  it('accepts 50 questions and refuses a 51st without replacing the saved draft', async () => {
+    const questions = Array.from({ length: 50 }, (_, sortOrder) => ({ ...question, sortOrder }));
+    const dto = CreateSurveySchema.parse({ title: topic, questions });
+    const valid = UpdateSurveySchema.parse({ questions }).questions!;
+    expect(valid).toHaveLength(50);
+    const draft = await service.create(owner, dto);
+    const tooMany = [...questions, { ...question, sortOrder: 50 }];
+    for (const schema of [CreateSurveySchema, UpdateSurveySchema]) {
+      expect(() => schema.parse({ title: topic, questions: tooMany })).toThrow(/50 題/);
+    }
+    await expect(service.update(draft.id, owner, {
+      questions: [...valid, { ...valid[0], sortOrder: 50 }],
+    })).rejects.toThrow(/50 題/);
+    const saved = await service.findOneDetailed(draft.id, owner);
+    expect(saved.questions.map(q => q.id)).toEqual(draft.questions.map(q => q.id));
+  });
+
+  it.each([48, 49, 50])('respects the remaining space for checks with %i questions', async length => {
+    const draft = await service.create(owner, CreateSurveySchema.parse({
+      title: topic,
+      questions: Array.from({ length }, (_, sortOrder) => ({ ...question, sortOrder })),
+    }));
+    jsonChat.mockClear();
+    if (length < 50) jsonChat.mockResolvedValueOnce({ checks: [check, { ...check, insertAfterIndex: 4 }] });
+    const result = await service.suggestAttentionChecks(draft.id, owner);
+    expect(result.checks).toHaveLength(50 - length);
+    expect(jsonChat).toHaveBeenCalledTimes(length === 50 ? 0 : 1);
+    if (length === 50) expect(result).toMatchObject({ note: expect.stringContaining('50') });
+    else expect(jsonChat.mock.calls[0][1]).toContain(`設計 ${50 - length} 個情境`);
+  });
+
   it('masks contact data in design and review prompts before truncation without editing the survey', async () => {
     const title = '餐飲問卷 contact@example.test';
     const longTitle = '甲'.repeat(74) + ' boundary@example.test';

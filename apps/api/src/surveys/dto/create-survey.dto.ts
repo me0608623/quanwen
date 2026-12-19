@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { SurveyModelSchema } from '../../ai/survey-models';
 import { LogicRuleSchema } from './logic-rule.dto';
 
+export const MAX_SURVEY_QUESTIONS = 50;
+export const QUESTION_LIMIT_MESSAGE = '每份問卷最多可建立 ' + MAX_SURVEY_QUESTIONS + ' 題';
+
 export const QuestionOptionSchema = z.object({
   // Temporary reference for editor rules only. The server assigns the stored ID.
   id: z.string().max(128).optional(),
@@ -163,7 +166,7 @@ export const CreateSurveyBaseSchema = z.object({
   // 樣式主題：填答頁/預覽外觀
   theme: SurveyThemeSchema.optional(),
   audienceCriteria: AudienceCriteriaSchema.optional(),
-  questions: z.array(SurveyQuestionSchema).max(50).superRefine((questions, ctx) => {
+  questions: z.array(SurveyQuestionSchema).max(MAX_SURVEY_QUESTIONS, QUESTION_LIMIT_MESSAGE).superRefine((questions, ctx) => {
     questions.forEach((q, i) => {
       const rules = q.config?.skipLogic;
       if (!Array.isArray(rules)) return;

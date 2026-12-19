@@ -35,3 +35,13 @@ it('keeps page breaks, reverse pairs and branches bound to the same questions on
   expect(moveQuestion(next, 0, -1)).toBe(next);
   expect(moveQuestion(next, 2, 3)).toBe(next);
 });
+
+it('permits the last duplicate and rejects a 51st question without modifying the draft', () => {
+  const draft: SurveyQuestion[] = Array.from({ length: 49 }, (_, sortOrder) =>
+    ({ type: 'text', title: '第 ' + (sortOrder + 1) + ' 題', sortOrder, isRequired: false }));
+  const full = duplicateAt(draft, 48);
+  expect(full).toHaveLength(50);
+  expect(validateSurveyQuestions(full)).toEqual([]);
+  expect(duplicateAt(full, 0)).toBe(full);
+  expect(validateSurveyQuestions([...full, draft[0]])[0].message).toContain('50 題');
+});

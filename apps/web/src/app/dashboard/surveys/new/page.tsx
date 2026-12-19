@@ -18,7 +18,7 @@ import { useRouter } from 'next/navigation';
 import { useCreateSurvey, SurveyQuestion, AiDraftResult, SURVEY_CATEGORY_LABELS, DEADLINE_TIER_OPTIONS, type SurveyCategory, type AudienceCriteria, type DeadlineTier } from '@/hooks/use-surveys';
 import { usePricingAdvice } from '@/hooks/use-pricing';
 import { CompletionTimeField, validMinutes } from '@/components/survey-editor/completion-time-field';
-import { duplicateAt, moveQuestion, reindexQuestions } from '@/lib/editor-order';
+import { MAX_SURVEY_QUESTIONS, duplicateAt, moveQuestion, reindexQuestions } from '@/lib/editor-order';
 import { Button } from '@/components/ui/button';
 import { QuestionFlow } from '@/components/survey-editor/question-flow';
 import { cn } from '@/lib/utils';
@@ -164,14 +164,15 @@ export default function NewSurveyPage() {
 
   // 複製題目：插入到原題下方，標題加「（複本）」供微調；選項重新產 id 避免共用
   const duplicateQuestion = (i: number) => {
-    if (questions.length >= 50) return;
+    if (questions.length >= MAX_SURVEY_QUESTIONS) return;
     setQuestions(prev => duplicateAt(prev, i));
     goToQuestion(i + 1);
   };
 
   const addQuestion = (newPage = false) => {
+    if (questions.length >= MAX_SURVEY_QUESTIONS) return;
     goToQuestion(questions.length);
-    setQuestions((prev) => [...prev, { ...defaultQuestion(), sortOrder: prev.length,
+    setQuestions((prev) => prev.length >= MAX_SURVEY_QUESTIONS ? prev : [...prev, { ...defaultQuestion(), sortOrder: prev.length,
       ...(newPage ? { config: { sectionBreak: { name: '新區段' } } } : {}) }]);
   };
 
@@ -678,7 +679,7 @@ export default function NewSurveyPage() {
       {!(type === 'standard' && isExternal) && (
       <div id="questions-workspace" className="min-w-0 scroll-mt-[68px]">
         <div className="sticky top-[68px] z-20 mb-3 flex items-center justify-between gap-2 border-y border-border bg-background py-2">
-          <h2 className="hidden text-sm font-semibold md:block">題目編輯 · {questions.length} / 50</h2>
+          <h2 className="hidden text-sm font-semibold md:block">題目編輯 · {questions.length} / {MAX_SURVEY_QUESTIONS}</h2>
           <div className="flex w-full items-center gap-1 md:w-auto">
             {([
               ['outline', '題目', ListOrdered], ['edit', '編輯', PencilLine],
@@ -719,7 +720,7 @@ export default function NewSurveyPage() {
                 index={i}
                 onChange={(updated) => updateQuestion(i, updated)}
                 onRemove={() => removeQuestion(i)}
-                onDuplicate={questions.length < 50 ? () => duplicateQuestion(i) : undefined}
+                onDuplicate={questions.length < MAX_SURVEY_QUESTIONS ? () => duplicateQuestion(i) : undefined}
                 jumpTargets={questions
                   .map((qq, idx) => ({ question: qq, idx }))
                   .filter(({ idx }) => idx > i)
@@ -732,15 +733,18 @@ export default function NewSurveyPage() {
               </div>
             ))}
 
+            {questions.length >= MAX_SURVEY_QUESTIONS && (
+              <p role="status" className="text-center text-sm text-amber-800">已達 {MAX_SURVEY_QUESTIONS} 題上限，請先刪減題目。</p>
+            )}
             <button
               type="button"
-              disabled={questions.length >= 50} onClick={() => addQuestion()}
-              className="w-full rounded-lg border-2 border-dashed border-border py-3 text-sm text-muted-foreground hover:border-primary/50 hover:text-primary transition-colors"
+              disabled={questions.length >= MAX_SURVEY_QUESTIONS} onClick={() => addQuestion()}
+              className="w-full rounded-lg border-2 border-dashed border-border py-3 text-sm text-muted-foreground enabled:hover:border-primary/50 enabled:hover:text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               + 新增題目
             </button>
-            <button type="button" disabled={questions.length >= 50} onClick={() => addQuestion(true)}
-              className="w-full rounded-lg border border-primary py-3 text-sm font-medium text-primary">＋ 新增分頁與第一題</button>
+            <button type="button" disabled={questions.length >= MAX_SURVEY_QUESTIONS} onClick={() => addQuestion(true)}
+              className="w-full rounded-lg border border-primary py-3 text-sm font-medium text-primary disabled:opacity-50 disabled:cursor-not-allowed">＋ 新增分頁與第一題</button>
           </section>
           <section className={cn('min-w-0 overflow-x-auto rounded-xl border border-border bg-card p-3 xl:sticky xl:top-36 xl:max-h-[calc(100dvh-10rem)] xl:overflow-y-auto',view !== 'preview' && 'hidden xl:block')}>
             <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">即時預覽</h2>

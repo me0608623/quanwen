@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import {
   SurveyQuestionSchema,
+  MAX_SURVEY_QUESTIONS,
+  QUESTION_LIMIT_MESSAGE,
   AudienceCriteriaSchema,
   SURVEY_CATEGORIES,
 } from '../dto/create-survey.dto';
@@ -39,7 +41,7 @@ export const QuanWenSurveyV1BodySchema = z.object({
   externalUrl: z.string().url().max(1000).refine(u => /^https?:\/\//i.test(u), { message: 'URL 必須使用 http 或 https 協議' }).nullable().optional(),
   expiresAt: z.string().datetime().nullable().optional(),
   audienceCriteria: AudienceCriteriaSchema.nullable().optional(),
-  questions: z.array(SurveyQuestionSchema).max(50).default([]),
+  questions: z.array(SurveyQuestionSchema).max(MAX_SURVEY_QUESTIONS, QUESTION_LIMIT_MESSAGE).default([]),
 });
 
 export const QuanWenSurveyV1Schema = z.object({

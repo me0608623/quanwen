@@ -74,7 +74,7 @@ export default function SurveyImportPage() {
       </div>
 
       {/* Tab selector */}
-      <div role="tablist" aria-label="匯入格式" className="flex gap-1 rounded-lg border border-border p-1">
+      <div role="tablist" aria-label="匯入格式" className="grid grid-cols-2 gap-1 sm:grid-cols-4 rounded-lg border border-border p-1">
         {TABS.map((tab) => (
           <button
             key={tab.key}
@@ -87,7 +87,7 @@ export default function SurveyImportPage() {
             type="button"
             onClick={() => { setActiveTab(tab.key); setResult(null); setError(null); }}
             onKeyDown={handleTabKeyDown}
-            className={`flex-1 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+            className={`min-h-11 rounded-md px-2 py-2 text-sm font-medium transition-colors ${
               activeTab === tab.key
                 ? 'bg-primary text-primary-foreground'
                 : 'text-muted-foreground hover:bg-muted'

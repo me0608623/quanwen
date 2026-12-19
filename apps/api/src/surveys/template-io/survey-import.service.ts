@@ -4,7 +4,7 @@ import { DB } from '../../db';
 import type { AppDb } from '../../db';
 import { interestTags } from '../../db/schema';
 import { SurveysService } from '../surveys.service';
-import { CreateSurveySchema, type CreateSurveyDto } from '../dto/create-survey.dto';
+import { CreateSurveySchema, MAX_SURVEY_QUESTIONS, QUESTION_LIMIT_MESSAGE, type CreateSurveyDto } from '../dto/create-survey.dto';
 import { parseV1 } from './quanwen-survey-v1.schema';
 
 /**
@@ -39,6 +39,13 @@ export class SurveyImportService {
   ) {}
 
   async importFromJson(userId: string, raw: unknown): Promise<ImportResult> {
+    // Validate both accepted shapes before normalizing, so oversized direct imports
+    // don't turn into unrelated errors about missing template metadata.
+    const payload = raw as { questions?: unknown; survey?: { questions?: unknown } } | null;
+    const questions = payload?.survey?.questions ?? payload?.questions;
+    if (Array.isArray(questions) && questions.length > MAX_SURVEY_QUESTIONS) {
+      throw new BadRequestException(QUESTION_LIMIT_MESSAGE + '，本次匯入有 ' + questions.length + ' 題，請刪減後重試。');
+    }
     const normalizedInput = this.normalizeImportPayload(raw);
 
     // 1. Zod 解析

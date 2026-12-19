@@ -394,3 +394,34 @@ it('moves picture URLs together with options and clears incompatible settings on
   fireEvent.change(screen.getByLabelText('第 1 題類型'), { target: { value: 'slider' } });
   expect(props.onChange.mock.calls[1][0].config).toEqual({ variant: 'slider', scaleStart: 0, maxRating: 100, step: 1 });
 });
+
+it('disables duplicate but keeps the applied attention check and its answer visible at 50', () => {
+  const duplicate = vi.fn();
+  const props = { question: { ...baseQuestion, config: { isAttentionCheck: true, correctValue: 'B' } },
+    index: 0, onChange: vi.fn(), onRemove: vi.fn(), onDuplicate: duplicate };
+  const { rerender } = render(<QuestionEditor {...props} questionCount={50} />);
+  expect(screen.getByText('反作弊檢核題')).toBeTruthy();
+  expect(screen.getByText(/正解為「B」/)).toBeTruthy();
+  const copy = screen.getByRole('button', { name: '複製此題' });
+  fireEvent.click(copy);
+  expect(duplicate).not.toHaveBeenCalled();
+  rerender(<QuestionEditor {...props} questionCount={49} />);
+  fireEvent.click(copy);
+  expect(duplicate).toHaveBeenCalledOnce();
+});
+
+it('closes an open question picker when another edit fills the final slot', () => {
+  const add = vi.fn();
+  const panel = (length: number) => <QuestionBlockList canEdit onAdd={add}
+    questions={Array.from({ length }, (_, sortOrder) => ({ ...baseQuestion, sortOrder }))}
+    onReorder={vi.fn()} onSelect={vi.fn()} onDelete={vi.fn()} onDuplicate={vi.fn()} />;
+  const { rerender } = render(panel(49));
+  const picker = screen.getByRole('button', { name: '+ 新增題目' }) as HTMLButtonElement;
+  fireEvent.click(picker);
+  expect(picker.getAttribute('aria-expanded')).toBe('true');
+  rerender(panel(50));
+  expect(picker.disabled).toBe(true);
+  expect(picker.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.queryByRole('button', { name: /複選矩陣/ })).toBeNull();
+  expect(add).not.toHaveBeenCalled();
+});

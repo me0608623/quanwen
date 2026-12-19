@@ -177,7 +177,7 @@ export class PdfImportService {
       }
     }
 
-    return questions.slice(0, 50); // 上限 50 題
+    return questions; // Let the shared importer reject over-limit surveys without silently dropping questions.
   }
 
   /**
