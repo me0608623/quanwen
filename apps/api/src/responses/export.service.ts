@@ -70,6 +70,8 @@ function streamAnswerCells(
   return questions.map(q => {
     const a = byQuestion.get(q.id);
     if (!a) return '';
+    // Excel needs a numeric cell for formulas. CSV stringifies at write time.
+    if (q.type === 'rating') return a.ratingValue ?? '';
     const cell = pivotCell(q, {
       questionId: a.questionId,
       textAnswer: a.textAnswer,
@@ -77,7 +79,7 @@ function streamAnswerCells(
       ratingValue: a.ratingValue,
     }, optionLabels);
     if (q.type === 'single_choice' || q.type === 'multiple_choice') return choiceCell(cell, a.textAnswer);
-    return q.type === 'rating' ? cell : redactExportAnswer(cell);
+    return redactExportAnswer(cell);
   });
 }
 

@@ -948,7 +948,7 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     const [matrix, text, rating] = await db.insert(schema.surveyQuestions).values([
       { surveyId: survey.id, type: 'matrix', title: '體驗', sortOrder: 5 },
       { surveyId: survey.id, type: 'text', title: '門市', sortOrder: 1 },
-      { surveyId: survey.id, type: 'rating', title: '評分', sortOrder: 9 },
+      { surveyId: survey.id, type: 'rating', title: '評分', sortOrder: 9, config: { scaleStart: 0, maxRating: 5 } },
     ]).returning();
     const [response] = await db.insert(schema.surveyResponses).values({
       surveyId: survey.id, respondentId: RESPONDENT_ID, status: 'submitted', qualityScore: 90,
@@ -959,9 +959,18 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
       { ...ids, questionId: matrix.id, textAnswer: JSON.stringify({ 服務: { 非常不同意: true, 非常同意: true } }) },
       { ...ids, questionId: text.id, textAnswer: '台北' },
     ]);
+    // A second response bypassed the matrix. Its zero must stay under Q3.
+    const [skipped] = await db.insert(schema.surveyResponses).values({
+      surveyId: survey.id, respondentId: SURVEYOR_ID, status: 'submitted', qualityScore: 85,
+    }).returning();
+    await db.insert(schema.responseAnswers).values([
+      { surveyId: survey.id, responseId: skipped.id, questionId: text.id, textAnswer: '台中' },
+      { surveyId: survey.id, responseId: skipped.id, questionId: rating.id, ratingValue: 0 },
+    ]);
     for (const cleanOnly of [false, true]) {
       const csv = await service.exportSurveyResponsesCsv(survey.id, SURVEYOR_ID, { cleanOnly });
       expect(csv).toContain('Q1_門市,Q2_體驗,Q3_評分\n');
+      expect(csv.split('\n').find(row => row.startsWith(skipped.id))).toMatch(/,台中,,0$/);
       expect(csv).toContain(',台北,"{""服務"":{""非常不同意"":true,""非常同意"":true}}",4');
     }
   });

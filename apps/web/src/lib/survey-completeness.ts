@@ -42,8 +42,14 @@ export function validateSurveyQuestions(questions: SurveyQuestionLike[]): Comple
       if (!rule.skipToEnd && (!Number.isInteger(rule.skipToQuestionIndex) || rule.skipToQuestionIndex <= i || rule.skipToQuestionIndex >= questions.length))
         warn('請在邏輯頁籤重新選擇後續跳題目標');
       if (q.type === 'rating' && (!Number.isInteger(rule.selectedRating) || rule.selectedRating < Number(c.scaleStart ?? 1) || rule.selectedRating > Number(c.maxRating ?? 5))) warn('跳題分數超出量表範圍');
-      if (q.type.endsWith('_choice') && !q.options?.some((o, j) => (o.id ?? 'option-' + j) === rule.selectedOptionId || (rule.selectedOptionLabel && rule.selectedOptionLabel === o.label))
-        && !(c.variant === 'yes_no' && ['yes', 'no'].includes(rule.selectedOptionId))) warn('請重新選擇跳題選項');
+      if (q.type.endsWith('_choice')) {
+        // Match the API and SurveyJS. A reused label cannot repair a deleted option ID.
+        const fixedChoice = c.variant === 'yes_no' && ['yes', 'no'].includes(rule.selectedOptionId);
+        const found = q.options?.some((o, j) => rule.selectedOptionId
+          ? (o.id ?? 'option-' + j) === rule.selectedOptionId
+          : rule.selectedOptionLabel === o.label);
+        if (!fixedChoice && !found) warn('請重新選擇跳題選項');
+      }
     }
     if (!q.title.trim()) {
       issues.push({

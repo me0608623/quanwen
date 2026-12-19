@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { SurveyModel } from 'survey-core';
+import { isQuestionAnswered, questionNumbers } from '@/lib/question-progress';
 
 interface SidebarNavProps {
   model: SurveyModel | null;
@@ -9,6 +10,7 @@ interface SidebarNavProps {
 
 interface DotData {
   name: string;
+  number: number;
   answered: boolean;
   preview: string;
 }
@@ -37,9 +39,11 @@ export function SidebarNav({ model }: SidebarNavProps) {
   const refresh = useCallback(() => {
     if (!model) return;
     const qs = model.getAllQuestions(true).filter(q => q.getType() !== 'html');
-    const next = qs.map((q) => ({
+    const numbers = questionNumbers(model);
+    const next = qs.map((q, i) => ({
       name: q.name,
-      answered: !q.isEmpty(),
+      number: numbers.get(q.name) ?? i + 1,
+      answered: isQuestionAnswered(q),
       preview: getAnswerPreview(model, q.name),
     }));
     dotsRef.current = next;
@@ -217,7 +221,7 @@ export function SidebarNav({ model }: SidebarNavProps) {
                 onMouseEnter={() => setHovered(i)}
                 onMouseLeave={() => setHovered(null)}
                 className="relative flex items-center justify-center p-0.5"
-                aria-label={`第 ${i + 1} 題${d.answered ? '（已作答）' : ''}`}
+                aria-label={`第 ${d.number} 題${d.answered ? '（已作答）' : ''}`}
               >
                 <span
                   className="block rounded-full border-2 transition-all duration-300"
@@ -258,7 +262,7 @@ export function SidebarNav({ model }: SidebarNavProps) {
                     }}
                   >
                     <span className="block text-[11px] font-semibold text-white">
-                      第 {i + 1} 題
+                      第 {d.number} 題
                     </span>
                     <span
                       className={`block text-[11px] ${d.answered ? 'text-blue-200' : 'text-[#94a3b8]'}`}
@@ -321,7 +325,7 @@ export function SidebarNav({ model }: SidebarNavProps) {
               onClick={() => scrollTo(d.name)}
               className="shrink-0 p-0.5"
               style={{ scrollSnapAlign: 'center' }}
-              aria-label={`第 ${i + 1} 題`}
+              aria-label={`第 ${d.number} 題`}
             >
               <span
                 className="block rounded-full border-2 transition-all duration-300"

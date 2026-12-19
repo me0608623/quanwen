@@ -1,11 +1,42 @@
-import { Model } from 'survey-core';
+import { Model, type Question, type QuestionMatrixDropdownModel, type QuestionMatrixModel } from 'survey-core';
 
-// SurveyJS normally counts every cell in a multi-select matrix separately.
-// Count the same visible top-level questions as the respondent sidebar.
+// SurveyJS considers a partially filled matrix (even a single unchecked box)
+// non-empty. Count required rows the same way as the submission validator.
+export function isQuestionAnswered(q: Question) {
+  if (q.isEmpty()) return false;
+  const type = q.getType();
+  if (type !== 'matrix' && type !== 'matrixdropdown') return true;
+  const rows = (q as QuestionMatrixModel | QuestionMatrixDropdownModel).rows;
+  const answered = (row: { value: string }) => {
+    const cell = q.value?.[row.value];
+    return type === 'matrixdropdown'
+      ? Object.values(cell ?? {}).includes(true)
+      : cell != null && cell !== '';
+  };
+  return q.isRequired ? rows.every(answered) : rows.some(answered);
+}
+
+// Number by original questionnaire order, even when a branch hides earlier
+// questions. HTML page banners and videos do not have CSV columns.
+export function questionNumbers(model: Model) {
+  const questions = model.getAllQuestions().filter(q => q.getType() !== 'html');
+  return new Map(questions.map((q, i) => [q.name, i + 1]));
+}
+
 export class QuestionnaireModel extends Model {
+  constructor(json: ConstructorParameters<typeof Model>[0]) {
+    super(json);
+    const numbers = questionNumbers(this);
+    this.onGetQuestionNumber.add((_, event) => {
+      const original = numbers.get(event.question.name);
+      if (original !== undefined) event.number = original + '.';
+    });
+  }
+
+  // Count each visible top-level question once, not individual matrix cells.
   override getProgressInfo() {
     const fields = this.getAllQuestions(true).filter(q => q.getType() !== 'html');
-    const answered = fields.filter(q => !q.isEmpty());
+    const answered = fields.filter(isQuestionAnswered);
     return {
       questionCount: fields.length,
       answeredQuestionCount: answered.length,

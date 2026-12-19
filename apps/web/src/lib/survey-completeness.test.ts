@@ -23,6 +23,19 @@ describe('validateSurveyQuestions', () => {
     expect(validateSurveyQuestions([{ ...q, config: { minSelectedChoices: 2, maxSelectedChoices: 2 } }])).toHaveLength(0);
   });
 
+  it.each(['single_choice', 'multiple_choice'])('requires a valid explicit skip option ID for %s', type => {
+    const check = (selectedOptionId?: string) => validateSurveyQuestions([{
+      type, title: '飲品',
+      options: [{ id: 'new', label: '茶' }, { id: 'coffee', label: '咖啡' }],
+      config: { skipLogic: [{ selectedOptionId, selectedOptionLabel: '茶', skipToEnd: true }] },
+    }]);
+    expect(check('deleted')).toEqual([expect.objectContaining({
+      questionIndex: 0, message: expect.stringContaining('跳題選項'),
+    })]);
+    expect(check('coffee')).toEqual([]);
+    expect(check()).toEqual([]);
+  });
+
   it('flags incomplete matrix rows/columns', () => {
     const issues = validateSurveyQuestions([
       {

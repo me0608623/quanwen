@@ -450,6 +450,34 @@ describe('ExportService accuracy (QUA-45 AC3)', () => {
     expect(out.drainCount).toBeGreaterThan(0);
   });
 
+  it.each([0, 8])('streamed CSV and XLSX distinguish rating %i from a missing rating', async rating => {
+    await client.exec('BEGIN');
+    try {
+      await client.query('UPDATE survey_questions SET type=$1, config=$2 WHERE id=$3',
+        ['rating', JSON.stringify({ scaleStart: 0, maxRating: 10 }), Q_OPTIONAL_TEXT]);
+      await client.query('UPDATE response_answers SET rating_value=$1 WHERE response_id=$2 AND question_id=$3',
+        [rating, RESP_1, Q_OPTIONAL_TEXT]);
+      const out = new SlowWritable();
+      await service.streamResponsesXlsx(SURVEY_ID, SURVEYOR_ID, out);
+      const XLSX = require('xlsx');
+      const sheet = XLSX.read(out.result, { type: 'buffer' }).Sheets.Responses;
+      const rows: unknown[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+      const col = rows[0].indexOf('Q3_空白選填題');
+      expect(col).toBeGreaterThanOrEqual(0);
+      expect(rows.find(row => row[0] === RESP_1)?.[col]).toBe(rating);
+      expect(rows.find(row => row[0] === RESP_2)?.[col]).toBe('');
+
+      const csv = new SlowWritable();
+      await service.streamResponsesCsv(SURVEY_ID, SURVEYOR_ID, csv);
+      const lines = csv.result.toString('utf8').trimEnd().split('\n');
+      expect(lines[0]).toContain('Q1_開放題,Q2_選擇題,Q3_空白選填題,Q4_是否推薦,Q5_喜歡的功能');
+      expect(lines.find(line => line.startsWith(RESP_1))).toContain(',Yes,' + rating + ',是,');
+      expect(lines.find(line => line.startsWith(RESP_2))).toContain(',No,,否,');
+    } finally {
+      await client.exec('ROLLBACK');
+    }
+  });
+
   it('streamResponsesXlsx produces valid XLSX output under backpressure', async () => {
     const out = new SlowWritable(1);
 
