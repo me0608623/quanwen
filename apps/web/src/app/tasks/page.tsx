@@ -1,5 +1,6 @@
 'use client';
 
+import { QualityBreakdownDetail } from './quality-breakdown-detail';
 import { PromotionSlot } from '@/components/promotions/promotion-card';
 
 import { Clock3, Lightbulb, Link2, ListChecks, SearchX, Store, Target, Ticket, UsersRound, X, Zap } from 'lucide-react';
@@ -681,7 +682,7 @@ export default function TasksPage() {
                   </div>
                 )}
                 {breakdownOpen === r.responseId && (
-                  <QualityBreakdownDetail breakdown={r.qualityBreakdown} />
+                  <QualityBreakdownDetail breakdown={r.qualityBreakdown} status={r.status} statusLabel={STATUS_LABELS[r.status] ?? r.status} />
                 )}
                 {r.rewardMode === 'lottery' && (
                   <p className="mt-1 text-xs font-semibold text-amber-800">
@@ -996,46 +997,6 @@ function Kpi({
         {suffix && <span className="ml-0.5 text-sm font-normal text-muted-foreground">{suffix}</span>}
       </p>
       {extra && <p className="mt-0.5 text-xs text-muted-foreground">{extra}</p>}
-    </div>
-  );
-}
-
-/** 品質審核扣分明細（被拒/可疑填答的透明化說明） */
-function QualityBreakdownDetail({ breakdown }: { breakdown: MyResponseRecord['qualityBreakdown'] }) {
-  if (!breakdown) return null;
-  const s = breakdown.signalScores;
-  const rows: Array<{ label: string; score: number | null | undefined; hint: string }> = [
-    { label: '填答時間', score: s?.timing, hint: '過快或過慢都會扣分' },
-    { label: '注意力檢核', score: s?.attentionCheck, hint: '檢核題答錯會大幅扣分' },
-    { label: '前後一致性', score: s?.reverseConsistency, hint: '相似題答案互相矛盾會扣分' },
-    { label: '文字回答品質', score: s?.textQuality, hint: '開放題太短、無關或像複製貼上會扣分' },
-    { label: '選項作答模式', score: s?.choicePattern, hint: '全選同一選項、規律亂點會扣分' },
-  ];
-  return (
-    <div className="mt-2 rounded-lg border border-border bg-muted/30 p-3 text-xs space-y-1.5">
-      {rows.map((row) => (
-        <div key={row.label} className="flex items-center justify-between gap-2">
-          <span className="text-muted-foreground" title={row.hint}>{row.label}</span>
-          {row.score === null || row.score === undefined ? (
-            <span className="text-muted-foreground">不適用</span>
-          ) : (
-            <span className={`font-semibold ${row.score < 50 ? 'text-red-600' : row.score < 80 ? 'text-amber-700' : 'text-emerald-700'}`}>
-              {row.score} 分
-            </span>
-          )}
-        </div>
-      ))}
-      {breakdown.llmRequestedModel === 'glm-4.7-flash' && breakdown.llmModel === 'glm-4.5-flash' && (
-        <p className="text-xs text-teal-800">本次 AI 複評已自動改用免費 GLM-4.5-Flash。</p>
-      )}
-      {breakdown.llmReasoning && (
-        <p className="border-t border-border pt-1.5 text-muted-foreground">
-          AI 複評意見：{breakdown.llmReasoning}
-        </p>
-      )}
-      <p className="border-t border-border pt-1.5 text-muted-foreground">
-        各項為 0-100 分訊號，依權重加總成品質分。若你認為判定有誤，可使用「我要申訴」由管理員人工複審。
-      </p>
     </div>
   );
 }

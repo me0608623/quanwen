@@ -818,7 +818,7 @@ export class ResponsesService {
             userId: r.respondentId,
             type: 'system',
             title: '填答未通過品質審核',
-            body: `分數 ${breakdown.finalScore} / 100。${breakdown.llmReasoning ?? '請查看詳情並可申訴'}`,
+            body: '綜合品質分 ' + breakdown.finalScore + ' / 100。請至填答紀錄查看扣分明細。如有疑問，可申請人工複審。',
             metadata: { responseId, finalScore: breakdown.finalScore },
           });
           // Phase 5.4 + 5.5: 扣信譽分、檢查連續退件停權

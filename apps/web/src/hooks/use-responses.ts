@@ -105,6 +105,8 @@ export interface MyResponseRecord {
     finalScore: number;
     status: 'passed' | 'suspicious' | 'rejected';
     flags?: string[];
+    behaviorScore?: number;
+    llmScore?: number | null;
     llmReasoning?: string | null;
     llmModel?: string;
     llmRequestedModel?: string;
