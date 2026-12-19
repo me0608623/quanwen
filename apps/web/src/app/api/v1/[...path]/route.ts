@@ -11,9 +11,9 @@ async function forward(request: Request) {
   const identity = request.headers.get('x-vercel-oidc-token');
   if (!identity) return Response.json({ message: '缺少預覽站身分驗證' }, { status: 503 });
 
-  const { pathname, search } = new URL(request.url);
+  const { pathname, search, origin: webOrigin } = new URL(request.url);
   const target = pathname === '/api/v1/preview-status' ? '/preview-status' : pathname;
-  const headers = new Headers({ 'x-quanwen-preview': identity });
+  const headers = new Headers({ 'x-quanwen-preview': identity, 'x-quanwen-origin': webOrigin });
   for (const name of ['authorization', 'content-type', 'accept', 'x-anon-token', 'accept-language']) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
@@ -29,6 +29,17 @@ async function forward(request: Request) {
   for (const name of ['content-type', 'content-disposition', 'retry-after']) {
     const value = upstream.headers.get(name);
     if (value) output.set(name, value);
+  }
+  // Only allow same-site handoff tickets and known errors on provider callbacks.
+  // Other upstream Location and Set-Cookie headers remain private.
+  if (upstream.status === 303 && /^\/api\/v1\/auth\/(google|line|apple)\/callback$/.test(pathname)) {
+    const path = upstream.headers.get('location') ?? '';
+    if (!/^\/(auth\/callback#ticket=[a-f0-9]{64}|(auth\/login|settings\/accounts)\?error=(cancelled|oauth_failed))$/.test(path)) {
+      return new Response(null, { status: 502 });
+    }
+    output.set('location', path);
+    output.set('referrer-policy', 'no-referrer');
+    return new Response(null, { status: 303, headers: output });
   }
   return new Response(upstream.body, { status: upstream.status, headers: output });
 }

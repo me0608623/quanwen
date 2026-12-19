@@ -4,7 +4,7 @@ const path = require('node:path');
 const nextConfig = {
   ...(process.env.VERCEL_ENV === 'preview' &&
     process.env.VERCEL_GIT_COMMIT_REF === 'codex/repair-local-surveys'
-    ? { env: { NEXT_PUBLIC_API_URL: '/api/v1', NEXT_PUBLIC_OAUTH_PROVIDERS: '' } }
+    ? { env: { NEXT_PUBLIC_API_URL: '/api/v1', NEXT_PUBLIC_OAUTH_PROVIDERS: 'google,line,apple', NEXT_PUBLIC_OAUTH_PREVIEW: '1' } }
     : {}),
   output: 'standalone',
   outputFileTracingRoot: path.join(__dirname, '../../'),

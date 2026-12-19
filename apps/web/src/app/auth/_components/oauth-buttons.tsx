@@ -1,191 +1,87 @@
-﻿"use client";
+'use client';
 
-import { useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import { GoogleLogo, AppleLogo, LineLogo } from '@/components/icons/oauth-logos';
+import { useOAuthProviders } from '@/hooks/use-oauth-providers';
+import { providerLabels, startOAuth, visibleProviders, type Provider } from '@/lib/oauth';
 
-import { GoogleLogo, AppleLogo, LineLogo } from "@/components/icons/oauth-logos";
-import { cn } from "@/lib/cn";
+const icons = { google: GoogleLogo, line: LineLogo, apple: AppleLogo };
+const colors = {
+  google: 'border-[#747775] bg-white text-[#1f1f1f] hover:bg-slate-50',
+  line: 'border-[#06c755] bg-[#06c755] text-white hover:bg-[#05b44c]',
+  apple: 'border-black bg-black text-white hover:bg-neutral-800',
+};
 
-type Provider = "google" | "apple" | "line";
+export function OAuthButtons({ intent, redirect }: { intent: 'login' | 'register'; redirect?: string | null }) {
+  const { data, isError, refetch, isFetching } = useOAuthProviders();
+  const [active, setActive] = useState<Provider | null>(null);
+  const [message, setMessage] = useState('');
+  const action = intent === 'login' ? '登入' : '註冊';
+  const preview = process.env.NEXT_PUBLIC_OAUTH_PREVIEW === '1';
+  const options = preview ? visibleProviders : (data ?? []);
+  const unavailable = !data?.length;
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api/v1";
+  useEffect(() => {
+    const reset = () => setActive(null);
+    window.addEventListener('pageshow', reset);
+    return () => window.removeEventListener('pageshow', reset);
+  }, []);
 
-// 只顯示已設定憑證的 provider（逗號分隔）。未設則全開（本機開發行為不變）。
-const ENABLED_PROVIDERS = (process.env.NEXT_PUBLIC_OAUTH_PROVIDERS ?? "google,apple,line")
-  .split(",")
-  .map((s) => s.trim().toLowerCase())
-  .filter(Boolean);
-const isEnabled = (p: Provider) => ENABLED_PROVIDERS.includes(p);
-
-/** Detect if running inside Capacitor WebView (mobile app) */
-function isCapacitorApp(): boolean {
-  if (typeof window === "undefined") return false;
-  return typeof (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform === "function"
-    && (window as unknown as { Capacitor: { isNativePlatform: () => boolean } }).Capacitor.isNativePlatform();
-}
-
-interface OAuthButtonsProps {
-  intent?: "login" | "register";
-  role?: "respondent" | "surveyor";
-}
-
-export function OAuthButtons({ intent = "login", role }: OAuthButtonsProps) {
-  const [activeProvider, setActiveProvider] = useState<Provider | null>(null);
-
-  const labels = useMemo(
-    () => ({
-      google: `使用 Google ${intent === "login" ? "登入" : "註冊"}`,
-      apple: `使用 Apple ${intent === "login" ? "登入" : "註冊"}`,
-      line: `使用 LINE ${intent === "login" ? "登入" : "註冊"}`,
-    }),
-    [intent]
-  );
-
-  const handleClick = (provider: Provider) => {
-    if (activeProvider) return;
-    setActiveProvider(provider);
-
-    const params = new URLSearchParams({ ...(role ? { role } : {}) });
-
-    // In Capacitor app: open OAuth in external browser (Chrome Custom Tab / Safari)
-    // Google/LINE/Apple block WebView User-Agent, so we must use system browser.
-    // The ?mobile=1 flag tells the API to set a cookie → callback deep-links back to quanwen://
-    if (isCapacitorApp()) {
-      params.set("mobile", "1");
+  async function choose(p: Provider) {
+    if (active || !data?.includes(p)) return;
+    setActive(p);
+    setMessage('');
+    try {
+      const navigation = await startOAuth(p, intent, redirect);
+      // Native browsers open separately and may be dismissed at any time.
+      if (!navigation) setActive(null);
+    } catch {
+      setActive(null);
+      setMessage(`無法開啟 ${providerLabels[p]}，請重試或改用電子郵件。`);
     }
-    const query = params.toString() ? `?${params.toString()}` : "";
-    const oauthUrl = `${API_URL}/auth/${provider}${query}`;
+  }
 
-    if (isCapacitorApp()) {
-      // Dynamic import avoids pulling @capacitor/browser in web build
-      import("@capacitor/browser")
-        .then(({ Browser }) => Browser.open({ url: oauthUrl, windowName: "_self" }))
-        .catch(() => {
-          // Fallback: try window.open
-          window.open(oauthUrl, "_blank");
-        });
-      // Reset loading after a delay in case user returns without completing
-      setTimeout(() => setActiveProvider(null), 5000);
-      return;
-    }
-
-    // Web: normal navigation
-    requestAnimationFrame(() => {
-      window.location.href = oauthUrl;
-    });
-  };
-
+  if (!visibleProviders.length || (!options.length && !isError)) return null;
   return (
-    <>
-      <div className="flex flex-col gap-2.5">
-        {isEnabled("google") && (
-          <OAuthButton
-            provider="google"
-            icon={<GoogleLogo size={18} />}
-            label={labels.google}
-            onClick={() => handleClick("google")}
-            isLoading={activeProvider === "google"}
-            isDisabled={activeProvider !== null}
-          />
-        )}
-        {isEnabled("apple") && (
-          <OAuthButton
-            provider="apple"
-            icon={<AppleLogo size={18} />}
-            label={labels.apple}
-            onClick={() => handleClick("apple")}
-            isLoading={activeProvider === "apple"}
-            isDisabled={activeProvider !== null}
-          />
-        )}
-        {isEnabled("line") && (
-          <OAuthButton
-            provider="line"
-            icon={<LineLogo size={18} />}
-            label={labels.line}
-            onClick={() => handleClick("line")}
-            isLoading={activeProvider === "line"}
-            isDisabled={activeProvider !== null}
-          />
-        )}
+    <div className="mb-5">
+      <div role="group" aria-label={`第三方${action}`} className="grid gap-2.5">
+        {options.map(p => {
+          const Icon = icons[p];
+          const available = data?.includes(p);
+          const status = isFetching && !data ? '確認中' : isError ? '暫時無法使用' : '尚未開放';
+          const label = `使用 ${providerLabels[p]} ${action}`;
+          return (
+            <button key={p} type="button" onClick={() => void choose(p)}
+              disabled={!available || active !== null} aria-busy={active === p}
+              aria-label={available ? label : `${label}，${status}`}
+              className={`grid h-11 grid-cols-[24px_1fr_24px] items-center rounded-[10px] border px-3 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed ${available ? colors[p] : 'border-slate-200 bg-slate-50 text-slate-600'}`}>
+              <span aria-hidden="true" className={`grid place-items-center ${!available && p === 'line' ? 'text-[#06b54c]' : ''}`}>
+                <Icon size={20} />
+              </span>
+              <span>{active === p ? '正在開啟…' : label}</span>
+              {active === p && <Loader2 aria-hidden="true" size={16} className="animate-spin" />}
+              {!available && !unavailable && <span className="justify-self-end whitespace-nowrap text-[10px] font-medium">未開放</span>}
+            </button>
+          );
+        })}
       </div>
-      <style jsx global>{`
-        @keyframes qwen-oauth-ripple {
-          0% {
-            transform: scale(0.2);
-            opacity: 0.36;
-          }
-          100% {
-            transform: scale(2.2);
-            opacity: 0;
-          }
-        }
-      `}</style>
-    </>
-  );
-}
-
-interface OAuthButtonProps {
-  provider: Provider;
-  icon: React.ReactNode;
-  label: string;
-  onClick: () => void;
-  isLoading?: boolean;
-  isDisabled?: boolean;
-}
-
-function OAuthButton({ provider, icon, label, onClick, isLoading = false, isDisabled = false }: OAuthButtonProps) {
-  const [ripples, setRipples] = useState<Array<{ id: number; x: number; y: number }>>([]);
-
-  const styles: Record<Provider, string> = {
-    google: "bg-white text-[#3C4043] border-[#DADCE0] hover:bg-slate-50 hover:border-slate-300",
-    apple: "bg-black text-white border-black hover:bg-neutral-900",
-    line: "bg-[#06C755] text-white border-[#06C755] hover:bg-[#05B14B]",
-  };
-
-  return (
-    <button
-      type="button"
-      onClick={(event) => {
-        if (isDisabled) return;
-        const rect = event.currentTarget.getBoundingClientRect();
-        const ripple = {
-          id: Date.now(),
-          x: event.clientX - rect.left,
-          y: event.clientY - rect.top,
-        };
-        setRipples((prev) => [...prev, ripple]);
-        window.setTimeout(() => {
-          setRipples((prev) => prev.filter((r) => r.id !== ripple.id));
-        }, 520);
-        onClick();
-      }}
-      disabled={isDisabled}
-      className={cn(
-        "relative overflow-hidden flex h-11 items-center justify-center gap-2.5 rounded-[10px] border text-sm font-semibold transition-all",
-        "disabled:cursor-not-allowed disabled:opacity-70",
-        styles[provider]
+      {isError ? (
+        <p role="alert" className="mt-2 text-center text-xs text-slate-600">
+          暫時無法確認第三方登入方式。
+          <button type="button" onClick={() => void refetch()} disabled={isFetching} className="p-1 font-semibold text-[#126b8a] underline">重試</button>
+        </p>
+      ) : unavailable && (
+        <p role="status" className="mt-2 text-center text-xs leading-5 text-slate-600">
+          {isFetching ? '正在確認可用的登入方式…' : `預覽站尚未開放第三方${action}，請使用電子郵件。`}
+        </p>
       )}
-    >
-      {ripples.map((r) => (
-        <span
-          key={r.id}
-          className="pointer-events-none absolute h-16 w-16 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/40 animate-[qwen-oauth-ripple_520ms_ease-out]"
-          style={{ left: r.x, top: r.y }}
-        />
-      ))}
-      {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : icon}
-      {isLoading ? "導向中..." : label}
-    </button>
-  );
-}
-
-export function AuthDivider({ text = "或使用電子郵件登入" }: { text?: string }) {
-  return (
-    <div className="my-6 flex items-center gap-3.5 text-xs tracking-widest text-slate-400">
-      <span className="h-px flex-1 bg-slate-200" />
-      {text}
-      <span className="h-px flex-1 bg-slate-200" />
+      {message && <p role="alert" className="mt-2 text-sm text-red-700">{message}</p>}
+      <div className="mt-4 flex items-center gap-3 text-xs text-slate-500">
+        <span className="h-px flex-1 bg-slate-200" />
+        {unavailable ? '電子郵件' : '或使用電子郵件'}{action}
+        <span className="h-px flex-1 bg-slate-200" />
+      </div>
     </div>
   );
 }

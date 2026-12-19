@@ -1,103 +1,54 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useMe, useLinkedProviders, useUnbindProvider } from '@/hooks/use-auth';
-import { api } from '@/lib/api';
+import { GoogleLogo, LineLogo, AppleLogo } from '@/components/icons/oauth-logos';
+import { startOAuth, providerLabels, type Provider } from '@/lib/oauth';
+import { useOAuthProviders } from '@/hooks/use-oauth-providers';
 import { extractApiError } from '@/lib/extract-error';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1';
-
-interface ProviderConfig {
-  key: 'google' | 'line' | 'apple';
-  label: string;
-  color: string;
-  icon: React.ReactNode;
-  bindUrl: string;
-}
-
-const PROVIDERS: ProviderConfig[] = [
-  {
-    key: 'google',
-    label: 'Google',
-    color: 'text-blue-600',
-    bindUrl: `${API_URL}/auth/bind/google`,
-    icon: (
-      <svg className="h-5 w-5" viewBox="0 0 24 24">
-        <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-        <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-        <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
-        <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
-      </svg>
-    ),
-  },
-  {
-    key: 'line',
-    label: 'LINE',
-    color: 'text-green-600',
-    bindUrl: `${API_URL}/auth/bind/line`,
-    icon: (
-      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="#06C755">
-        <path d="M19.952 10.489C19.952 6.336 15.8 3 10.668 3S1.384 6.336 1.384 10.489c0 3.722 3.3 6.84 7.757 7.432.302.065.714.2.818.458.093.235.061.603.03.84l-.132.795c-.04.235-.186.92.807.502 1.001-.42 5.395-3.177 7.363-5.44 1.358-1.49 2.009-3.002 1.925-4.587z"/>
-      </svg>
-    ),
-  },
-  {
-    key: 'apple',
-    label: 'Apple',
-    color: 'text-foreground',
-    bindUrl: `${API_URL}/auth/bind/apple`,
-    icon: (
-      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.7 9.05 7.36c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.53 4.03zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
-      </svg>
-    ),
-  },
-];
+const PROVIDERS = [
+  { key: 'google', icon: <GoogleLogo size={20} /> },
+  { key: 'line', icon: <LineLogo size={20} className="text-[#06b54c]" /> },
+  { key: 'apple', icon: <AppleLogo size={20} /> },
+] as const;
 
 function AccountsContent() {
   const searchParams = useSearchParams();
   const { data: me } = useMe();
-  const { data: linked = [], isLoading, refetch } = useLinkedProviders();
+  const { data: linked = [], isLoading } = useLinkedProviders();
   const unbind = useUnbindProvider();
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const { data: available = [], isFetching } = useOAuthProviders();
+  const [binding, setBinding] = useState(false);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(() => {
+    const bound = PROVIDERS.find(p => p.key === searchParams.get('bound'));
+    if (bound) return { message: `已成功綁定 ${providerLabels[bound.key]}`, type: 'success' };
+    switch (searchParams.get('error')) {
+      case 'oauth_failed': return { message: '綁定失敗，請重新嘗試', type: 'error' };
+      case 'cancelled': return { message: '已取消綁定', type: 'error' };
+      case 'bind_expired': return { message: '綁定連結已過期，請重新點擊「綁定」按鈕', type: 'error' };
+      case 'already_bound': return { message: '此第三方帳號已被其他帳號綁定，無法重複綁定', type: 'error' };
+      default: return null;
+    }
+  });
 
   useEffect(() => {
-    const bound = searchParams.get('bound');
-    const error = searchParams.get('error');
-    if (bound) {
-      setToast({ message: `已成功綁定 ${bound.toUpperCase()}`, type: 'success' });
-      refetch();
-    } else if (error === 'bind_expired') {
-      setToast({ message: '綁定連結已過期，請重新點擊「綁定」按鈕', type: 'error' });
-    } else if (error === 'already_bound') {
-      setToast({ message: '此第三方帳號已被其他帳號綁定，無法重複綁定', type: 'error' });
-    }
-    if (bound || error) setTimeout(() => setToast(null), 4000);
-  }, [searchParams, refetch]);
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   const linkedSet = new Set(linked.map((l) => l.provider));
 
-  const OAUTH_ALLOWED_HOSTS = new Set(['accounts.google.com', 'access.line.me', 'appleid.apple.com']);
-
-  const handleBind = async (bindUrl: string) => {
+  const handleBind = async (provider: Provider) => {
+    setBinding(true);
     try {
-      const { data } = await api.get<{ redirectUrl: string }>(bindUrl);
-      // Validate redirect stays on known OAuth provider domains
-      try {
-        const { hostname } = new URL(data.redirectUrl);
-        if (!OAUTH_ALLOWED_HOSTS.has(hostname)) {
-          throw new Error(`unexpected redirect host: ${hostname}`);
-        }
-      } catch {
-        setToast({ message: '綁定啟動失敗：非預期的重導目標', type: 'error' });
-        setTimeout(() => setToast(null), 3000);
-        return;
-      }
-      window.location.href = data.redirectUrl;
+      await startOAuth(provider, 'bind');
     } catch {
       setToast({ message: '綁定啟動失敗，請重試', type: 'error' });
-      setTimeout(() => setToast(null), 3000);
+    } finally {
+      setBinding(false);
     }
   };
 
@@ -106,10 +57,8 @@ function AccountsContent() {
     try {
       await unbind.mutateAsync(provider);
       setToast({ message: `已解除 ${provider.toUpperCase()} 綁定`, type: 'success' });
-      setTimeout(() => setToast(null), 3000);
     } catch (e) {
       setToast({ message: extractApiError(e, '解除失敗'), type: 'error' });
-      setTimeout(() => setToast(null), 3000);
     }
   };
 
@@ -152,10 +101,10 @@ function AccountsContent() {
                 key={p.key}
                 className="flex items-center justify-between rounded-lg border border-border px-4 py-3"
               >
-                <div className="flex items-center gap-3">
+                <div className="flex min-w-0 items-center gap-3 break-all">
                   {p.icon}
                   <div>
-                    <p className="text-sm font-medium">{p.label}</p>
+                    <p className="text-sm font-medium">{providerLabels[p.key]}</p>
                     {isLinked && linkedInfo && (
                       <>
                         {linkedInfo.providerEmail && (
@@ -182,10 +131,11 @@ function AccountsContent() {
                   </button>
                 ) : (
                   <button
-                    onClick={() => handleBind(p.bindUrl)}
-                    className="rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                    onClick={() => void handleBind(p.key)}
+                    disabled={binding || !available.includes(p.key)}
+                    className="shrink-0 rounded-md bg-primary px-3 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:bg-slate-100 disabled:text-slate-600"
                   >
-                    綁定
+                    {available.includes(p.key) ? '綁定' : isFetching ? '確認中' : '未開放'}
                   </button>
                 )}
               </div>
@@ -201,16 +151,12 @@ function AccountsContent() {
   );
 }
 
+// The navbar can populate the client-only account cache before this
+// Suspense boundary hydrates. Keep the initial server/client markup identical.
+const subscribe = () => () => {};
+const loading = <p role="status" className="py-8 text-center text-slate-600">正在載入帳號連結…</p>;
+
 export default function AccountsPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center">
-          <p className="text-muted-foreground">載入中...</p>
-        </div>
-      }
-    >
-      <AccountsContent />
-    </Suspense>
-  );
+  const hydrated = useSyncExternalStore(subscribe, () => true, () => false);
+  return <Suspense fallback={loading}>{hydrated ? <AccountsContent /> : loading}</Suspense>;
 }

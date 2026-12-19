@@ -9,7 +9,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { eq, and, isNull } from 'drizzle-orm';
 import * as bcrypt from 'bcryptjs';
-import { createSign, randomBytes, createHash } from 'crypto';
+import { randomBytes, createHash } from 'crypto';
 import { DB } from '../db';
 import type { AppDb } from '../db';
 import { users, oauthAccounts, respondentProfiles, surveyorProfiles } from '../db/schema';
@@ -31,27 +31,6 @@ function validatePasswordStrength(password: string): void {
 // Note: auth.controller.ts has the same check at the HTTP layer. The service-level
 // check here ensures any direct service calls (e.g., from tests or future non-HTTP
 // integrations) also enforce the policy without depending on the controller.
-
-// Short-lived in-memory store for OAuth binding sessions (MVP, non-clustered)
-const bindSessions = new Map<string, { userId: string; provider: string; expiresAt: number }>();
-
-function cleanExpiredBindSessions() {
-  const now = Date.now();
-  for (const [key, val] of bindSessions) {
-    if (val.expiresAt < now) bindSessions.delete(key);
-  }
-}
-
-// Short-lived CSRF state tokens for non-bind LINE/OAuth login flows
-// Prevents an attacker from forging a callback with a crafted ?code= parameter
-const loginStateSessions = new Map<string, { expiresAt: number }>();
-
-function cleanExpiredLoginStates() {
-  const now = Date.now();
-  for (const [key, val] of loginStateSessions) {
-    if (val.expiresAt < now) loginStateSessions.delete(key);
-  }
-}
 
 @Injectable()
 export class AuthService {
@@ -227,6 +206,7 @@ export class AuthService {
         .limit(1);
 
       const user = userRows[0];
+      if (!user || user.status !== 'active') throw new UnauthorizedException('帳號不存在或已停用');
       return { user, token: this.signToken({ sub: user.id, email: user.email, role: user.role }), isNewUser: false };
     }
 
@@ -254,9 +234,10 @@ export class AuthService {
           emailVerified: users.emailVerified,
         })
         .from(users)
-        .where(eq(users.id, existingOAuth[0].userId))
+        .where(and(eq(users.id, existingOAuth[0].userId), isNull(users.deletedAt)))
         .limit(1);
       const user = userRows[0];
+      if (!user || user.status !== 'active') throw new UnauthorizedException('帳號不存在或已停用');
       return { user, token: this.signToken({ sub: user.id, email: user.email, role: user.role }), isNewUser: false };
     }
 
@@ -264,42 +245,16 @@ export class AuthService {
     // 安全原則：OAuth 登入「不」自動合併同 email 的既有帳號，
     // 以防止 Google/LINE 用戶意外取得其他帳號（含管理員）的資料與權限。
     // 若用戶希望合併帳號，應先用既有帳號登入，再從「設定 → 連結帳號」綁定。
-    let userId = '' as string; // assigned inside db.transaction below
-    let isNewUser = false;
-
-    // Create user + profiles + OAuth account atomically:
-    // if oauthAccounts insert fails after user creation, the user has no auth
-    // method and becomes a ghost account with no way to log back in.
-    await this.db.transaction(async (tx) => {
-      let effectiveEmail = email;
-      try {
-        const inserted = await tx
-          .insert(users)
-          .values({
-            email,
-            displayName: profile.displayName,
-            avatarUrl: profile.avatarUrl,
-            role: 'respondent',
-            emailVerified: !email.endsWith('.placeholder'),
-          } as NewUser)
-          .returning({ id: users.id });
-        userId = inserted[0].id;
-      } catch (err: unknown) {
-        if ((err as { code?: string })?.code !== '23505') throw err;
-        // email conflict → fallback email
-        effectiveEmail = `${profile.providerAccountId}+${profile.provider}@oauth.quanwen.local`;
-        const inserted = await tx
-          .insert(users)
-          .values({
-            email: effectiveEmail,
-            displayName: profile.displayName,
-            avatarUrl: profile.avatarUrl,
-            role: 'respondent',
-            emailVerified: true,
-          } as NewUser)
-          .returning({ id: users.id });
-        userId = inserted[0].id;
-      }
+    const userId = await this.db.transaction(async (tx) => {
+      const [created] = await tx.insert(users).values({
+        email,
+        displayName: profile.displayName,
+        avatarUrl: profile.avatarUrl,
+        role: 'respondent',
+        emailVerified: !email.endsWith('.placeholder'),
+      } as NewUser).onConflictDoNothing({ target: users.email }).returning({ id: users.id });
+      if (!created) throw new ConflictException('請先使用原登入方式登入，再到帳號連結綁定。');
+      const userId = created.id;
 
       // Phase A: OAuth 新用戶也補建兩種 profile（idempotent via onConflictDoNothing）
       await tx.insert(respondentProfiles).values({ userId, isOnboardingDone: false }).onConflictDoNothing();
@@ -309,11 +264,11 @@ export class AuthService {
         userId,
         provider: profile.provider,
         providerAccountId: profile.providerAccountId,
-        providerEmail: effectiveEmail,
+        providerEmail: email,
         providerAvatarUrl: profile.avatarUrl,
       });
+      return userId;
     });
-    isNewUser = true;
 
     const userRows = await this.db
       .select({
@@ -330,7 +285,7 @@ export class AuthService {
       .limit(1);
 
     const user = userRows[0];
-    return { user, token: this.signToken({ sub: user.id, email: user.email, role: user.role }), isNewUser };
+    return { user, token: this.signToken({ sub: user.id, email: user.email, role: user.role }), isNewUser: true };
   }
 
   // ─── Phase A: 自動建 profile（一帳號全功能必須）──────────────────────────
@@ -495,162 +450,6 @@ export class AuthService {
       );
 
     return { message: '已解除綁定' };
-  }
-
-  // ─── OAuth Binding Session (in-memory, MVP) ────────────────────────────────
-
-  createBindSession(userId: string, provider: string): string {
-    cleanExpiredBindSessions();
-    // Phase H A07 fix: 用 CSPRNG 取代 Math.random()
-    const stateToken = randomBytes(24).toString('hex');
-    bindSessions.set(stateToken, { userId, provider, expiresAt: Date.now() + 10 * 60 * 1000 });
-    return stateToken;
-  }
-
-  resolveBindSession(stateToken: string): { userId: string; provider: string } | null {
-    const session = bindSessions.get(stateToken);
-    if (!session || session.expiresAt < Date.now()) {
-      bindSessions.delete(stateToken);
-      return null;
-    }
-    bindSessions.delete(stateToken);
-    return { userId: session.userId, provider: session.provider };
-  }
-
-  /** Create a one-time CSRF state token for non-bind OAuth login flows (5 min TTL) */
-  createLoginStateToken(): string {
-    cleanExpiredLoginStates();
-    const token = randomBytes(24).toString('hex');
-    loginStateSessions.set(token, { expiresAt: Date.now() + 5 * 60 * 1000 });
-    return token;
-  }
-
-  /** Validate and consume a CSRF state token. Returns false if invalid or expired. */
-  validateAndConsumeLoginState(token: string): boolean {
-    const session = loginStateSessions.get(token);
-    loginStateSessions.delete(token); // consume regardless (prevent replay)
-    return !!session && session.expiresAt > Date.now();
-  }
-
-  // ─── LINE OAuth helpers ────────────────────────────────────────────────────
-
-  async exchangeLineCode(code: string): Promise<{ access_token: string; id_token?: string }> {
-    const res = await fetch('https://api.line.me/oauth2/v2.1/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        code,
-        redirect_uri: process.env.LINE_CALLBACK_URL ?? '',
-        client_id: process.env.LINE_CHANNEL_ID ?? '',
-        client_secret: process.env.LINE_CHANNEL_SECRET ?? '',
-      }),
-    });
-
-    if (!res.ok) throw new Error(`LINE token exchange failed: ${res.status}`);
-    return res.json() as Promise<{ access_token: string; id_token?: string }>;
-  }
-
-  async getLineProfile(accessToken: string): Promise<{ userId: string; displayName: string; pictureUrl?: string }> {
-    const res = await fetch('https://api.line.me/v2/profile', {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-    if (!res.ok) throw new Error(`LINE profile fetch failed: ${res.status}`);
-    return res.json() as Promise<{ userId: string; displayName: string; pictureUrl?: string }>;
-  }
-
-  extractEmailFromIdToken(idToken: string): string | null {
-    try {
-      const parts = idToken.split('.');
-      if (parts.length !== 3) return null;
-      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as { email?: string };
-      return payload.email ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  // ─── Apple Sign In helpers ─────────────────────────────────────────────────
-
-  generateAppleClientSecret(): string {
-    const now = Math.floor(Date.now() / 1000);
-    const header = Buffer.from(JSON.stringify({ alg: 'ES256', kid: process.env.APPLE_KEY_ID ?? '' })).toString('base64url');
-    const payload = Buffer.from(JSON.stringify({
-      iss: process.env.APPLE_TEAM_ID ?? '',
-      sub: process.env.APPLE_CLIENT_ID ?? '',
-      aud: 'https://appleid.apple.com',
-      iat: now,
-      exp: now + 3600,
-    })).toString('base64url');
-
-    const signingInput = `${header}.${payload}`;
-    const privateKey = (process.env.APPLE_PRIVATE_KEY ?? '').replace(/\\n/g, '\n');
-
-    const sign = createSign('sha256');
-    sign.update(signingInput);
-    // ES256 requires IEEE P1363 encoding (r||s, not DER)
-    const signature = sign.sign({ key: privateKey, dsaEncoding: 'ieee-p1363' }, 'base64url');
-    return `${signingInput}.${signature}`;
-  }
-
-  async exchangeAppleCode(code: string): Promise<{ id_token?: string }> {
-    const clientSecret = this.generateAppleClientSecret();
-    const res = await fetch('https://appleid.apple.com/auth/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        code,
-        redirect_uri: process.env.APPLE_CALLBACK_URL ?? '',
-        client_id: process.env.APPLE_CLIENT_ID ?? '',
-        client_secret: clientSecret,
-      }),
-    });
-
-    if (!res.ok) throw new Error(`Apple token exchange failed: ${res.status}`);
-    return res.json() as Promise<{ id_token?: string }>;
-  }
-
-  /**
-   * Phase K.4: 驗證 Apple id_token 簽章 + iss/aud/exp。
-   * 之前的 parseAppleIdToken 只 base64 decode 不驗簽 ⇒ 偽造 id_token 可冒用任何 Apple sub。
-   * 改用 jose + Apple JWKS (https://appleid.apple.com/auth/keys) 驗 RS256 簽章。
-   */
-  async verifyAppleIdToken(idToken: string): Promise<{ sub: string; email?: string } | null> {
-    const aud = process.env.APPLE_CLIENT_ID;
-    if (!aud) {
-      // 沒設 APPLE_CLIENT_ID → 整個 Apple sign-in 都不該啟用，這裡保險回 null
-      this.logger.warn('verifyAppleIdToken called but APPLE_CLIENT_ID not configured');
-      return null;
-    }
-    try {
-       
-      const jose = require('jose');
-      const JWKS = jose.createRemoteJWKSet(new URL('https://appleid.apple.com/auth/keys'));
-      const { payload } = await jose.jwtVerify(idToken, JWKS, {
-        issuer: 'https://appleid.apple.com',
-        audience: aud,
-      });
-      return {
-        sub: String(payload.sub),
-        email: typeof payload.email === 'string' ? payload.email : undefined,
-      };
-    } catch (err) {
-      this.logger.warn(`Apple id_token verification failed: ${(err as Error).message}`);
-      return null;
-    }
-  }
-
-  /** @deprecated 用 verifyAppleIdToken（會驗簽）取代 */
-  parseAppleIdToken(idToken: string): { sub: string; email?: string } | null {
-    try {
-      const parts = idToken.split('.');
-      if (parts.length !== 3) return null;
-      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as { sub: string; email?: string };
-      return payload;
-    } catch {
-      return null;
-    }
   }
 
   // ─── Email Verification ────────────────────────────────────────────────────

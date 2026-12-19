@@ -29,3 +29,26 @@ it('keeps preview requests isolated and never forwards browser cookies', async (
   expect(headers.get('authorization')).toBe('Bearer test');
   expect(init.redirect).toBe('manual');
 });
+
+it('only forwards local handoffs on exact preview callback routes', async () => {
+  vi.stubEnv('VERCEL_ENV', 'preview');
+  vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'codex/repair-local-surveys');
+  const origin = 'https://quanwen-test-409500476s-projects.vercel.app';
+  const make = (path: string) => new Request(origin + '/api/v1/auth/' + path, {
+    method: 'POST', headers: { 'x-vercel-oidc-token': 'test', 'x-quanwen-origin': 'https://untrusted.example' },
+  });
+  let location = '/auth/callback#ticket=' + 'a'.repeat(64);
+  const send = vi.fn(async (_url: string, init: RequestInit) => {
+    expect(new Headers(init.headers).get('x-quanwen-origin')).toBe(origin);
+    return new Response(null, { status: 303, headers: { location, 'set-cookie': 'never=forward' } });
+  });
+  vi.stubGlobal('fetch', send);
+  const result = await POST(make('apple/callback'));
+  expect(result.headers.get('location')).toBe(location);
+  expect(result.headers.has('set-cookie')).toBe(false);
+  expect((await POST(make('login'))).headers.has('location')).toBe(false);
+  location = '/auth/login?error=cancelled';
+  expect((await POST(make('line/callback'))).headers.get('location')).toBe(location);
+  location = 'https://example.org/redirect';
+  expect((await POST(make('google/callback'))).status).toBe(502);
+});

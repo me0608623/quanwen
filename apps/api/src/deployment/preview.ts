@@ -12,9 +12,6 @@ const dataDir = mkdtempSync(join(tmpdir(), 'quanwen-preview-'));
 cpSync(join(__dirname, '../preview-empty'), dataDir, { recursive: true });
 Object.assign(process.env, {
   PREVIEW_DATA_DIR: dataDir,
-  // Passport requires a nonempty ID even when OAuth is disabled.
-  GOOGLE_CLIENT_ID: 'your_google_client_id',
-  GOOGLE_CLIENT_SECRET: 'your_google_client_secret',
   QUANWEN_PREVIEW: '1',
   ZAI_MODEL: 'glm-4.7-flash',
   ZAI_ROUTINE_MODEL: 'glm-4.7-flash',

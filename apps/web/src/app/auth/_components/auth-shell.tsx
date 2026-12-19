@@ -3,8 +3,22 @@
 import Link from "next/link";
 import { Gift, ShieldCheck, Target } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { cn } from "@/lib/cn";
+
+const motionQuery = "(prefers-reduced-motion: reduce)";
+
+function subscribeMotion(update: () => void) {
+  const query = window.matchMedia(motionQuery);
+  query.addEventListener("change", update);
+  return () => query.removeEventListener("change", update);
+}
+
+function readMotion() {
+  if (window.matchMedia(motionQuery).matches) return "minimal";
+  const nav = window.navigator as Navigator & { deviceMemory?: number };
+  return (nav.deviceMemory ?? 8) <= 4 || (nav.hardwareConcurrency ?? 8) <= 4 ? "lite" : "full";
+}
 
 interface AuthShellProps {
   variant?: "full" | "compact";
@@ -21,9 +35,7 @@ export function AuthShell({
 }: AuthShellProps) {
   const immersive = scene === "immersive";
   const isSurveyor = audience === "surveyor";
-  const [motionMode, setMotionMode] = useState<"full" | "lite" | "minimal">("full");
-  const [cardTilt, setCardTilt] = useState({ x: 0, y: 0 });
-  const [cardActive, setCardActive] = useState(false);
+  const motionMode = useSyncExternalStore(subscribeMotion, readMotion, () => "full" as const);
 
   const themeVars = (isSurveyor
     ? {
@@ -41,39 +53,8 @@ export function AuthShell({
         "--aw-ink": "#0f172a",
       }) as CSSProperties;
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced) {
-      setMotionMode("minimal");
-      return;
-    }
-
-    const nav = window.navigator as Navigator & { deviceMemory?: number };
-    const deviceMemory = nav.deviceMemory ?? 8;
-    const cores = nav.hardwareConcurrency ?? 8;
-    const lowPerf = deviceMemory <= 4 || cores <= 4;
-    setMotionMode(lowPerf ? "lite" : "full");
-  }, []);
-
   const motionLite = motionMode === "lite";
   const motionMinimal = motionMode === "minimal";
-
-  const cardTransform = useMemo(() => {
-    if (!immersive) return undefined;
-    const rotateY = -5 + cardTilt.x * 5;
-    const rotateX = 2 - cardTilt.y * 5;
-    return `perspective(1200px) rotateY(${rotateY.toFixed(2)}deg) rotateX(${rotateX.toFixed(2)}deg) translateY(${cardActive ? -2 : 0}px)`;
-  }, [immersive, cardTilt, cardActive]);
-
-  const glareStyle = useMemo(() => {
-    const gx = 50 + cardTilt.x * 16;
-    const gy = 32 + cardTilt.y * 12;
-    return {
-      background: `radial-gradient(circle at ${gx}% ${gy}%, rgba(255,255,255,0.52), rgba(255,255,255,0) 42%)`,
-    } as CSSProperties;
-  }, [cardTilt]);
 
   return (
     <>
@@ -125,6 +106,7 @@ export function AuthShell({
           {!motionLite && !motionMinimal ? <CinematicDust /> : null}
 
           <div
+            aria-hidden="true"
             className={cn(
               "pointer-events-none absolute inset-0 z-0 transition-all duration-[1100ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
               isSurveyor
@@ -136,6 +118,7 @@ export function AuthShell({
             <QuestionnaireFlipScene immersive={immersive} reduceMotion={motionLite || motionMinimal} />
           </div>
           <div
+            aria-hidden="true"
             className={cn(
               "pointer-events-none absolute inset-0 z-0 transition-all duration-[1100ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
               isSurveyor
@@ -251,33 +234,12 @@ export function AuthShell({
           <div className="relative z-10 text-xs opacity-65">© 2026 券問 QuanWen — 值得信賴的問卷平台</div>
         </aside>
 
-        <main className="relative flex items-center justify-center overflow-hidden bg-[#f8fafc] p-6 dark:bg-[#020917] lg:p-14">
+        <main className="relative flex items-center justify-center overflow-hidden bg-[#f8fafc] px-3 py-5 sm:p-6 dark:bg-[#020917] lg:p-14">
           <div className="pointer-events-none absolute inset-0 opacity-70 dark:opacity-85 [background-image:radial-gradient(circle_at_30%_20%,rgba(18,107,138,0.14),transparent_40%),radial-gradient(circle_at_75%_80%,rgba(245,158,11,0.13),transparent_45%)] dark:[background-image:radial-gradient(circle_at_24%_16%,rgba(56,189,248,0.18),transparent_35%),radial-gradient(circle_at_78%_78%,rgba(20,184,166,0.18),transparent_42%)]" />
           <div
-            className="relative z-10 w-full max-w-[430px] rounded-3xl border border-white/70 bg-white/92 p-6 shadow-[0_18px_60px_-24px_rgba(15,23,42,0.45)] dark:shadow-[0_24px_70px_-24px_rgba(2,132,199,0.38)] backdrop-blur-xl transition-transform duration-300 lg:p-8"
-            style={immersive ? { transform: cardTransform, willChange: "transform" } : undefined}
-            onMouseMove={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const px = (e.clientX - rect.left) / rect.width - 0.5;
-              const py = (e.clientY - rect.top) / rect.height - 0.5;
-              setCardTilt({ x: px, y: py });
-              setCardActive(true);
-            }}
-            onMouseLeave={() => {
-              setCardTilt({ x: 0, y: 0 });
-              setCardActive(false);
-            }}
+            className="relative z-10 w-full max-w-[430px] rounded-3xl border border-white/70 bg-white/92 px-4 py-5 sm:p-6 shadow-[0_18px_60px_-24px_rgba(15,23,42,0.45)] dark:shadow-[0_24px_70px_-24px_rgba(2,132,199,0.38)] backdrop-blur-xl transition-transform duration-300 lg:p-8"
           >
-            {immersive && (
-              <div
-                className={cn(
-                  "pointer-events-none absolute inset-0 rounded-3xl transition-opacity duration-300",
-                  cardActive ? "opacity-100" : "opacity-55"
-                )}
-                style={glareStyle}
-              />
-            )}
-            <Link href="/" className="mb-8 flex items-center gap-2 lg:hidden">
+            <Link href="/" className="mb-5 flex items-center gap-2 lg:hidden">
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--aw-secondary)] text-base font-black text-white shadow-lg shadow-[var(--aw-secondary)]/30">
                 券
               </div>
@@ -608,7 +570,8 @@ function RespondentParticlesScene({ reduceMotion = false }: { reduceMotion?: boo
 function RespondentFlowScene({ immersive, reduceMotion = false }: { immersive?: boolean; reduceMotion?: boolean }) {
   return (
     <div
-      className="pointer-events-none absolute right-12 top-24 z-[1] hidden w-[300px] lg:block"
+      aria-hidden="true"
+      className="pointer-events-none absolute right-10 top-28 z-[1] hidden w-[300px] min-[1720px]:block"
       style={immersive ? { transform: "perspective(1400px) rotateY(-10deg) rotateX(3deg)" } : undefined}
     >
       <div className={cn("relative h-[250px]", !reduceMotion && "animate-[qwen-answer-float_7.2s_ease-in-out_infinite]")}>
@@ -649,7 +612,7 @@ function RespondentFlowScene({ immersive, reduceMotion = false }: { immersive?: 
         </div>
 
         <div className={cn("absolute -right-1 top-4 z-[3] rounded-xl border border-orange-200/80 bg-white/90 px-3 py-2 shadow-lg", !reduceMotion && "animate-[qwen-reward-pop_3s_ease-in-out_infinite]")}>
-          <div className="text-[10px] font-semibold text-orange-600">+30 點</div>
+          <div className="text-[10px] font-semibold text-orange-600">+30 問幣</div>
           <div className="text-[9px] text-slate-500">完成回饋</div>
         </div>
       </div>

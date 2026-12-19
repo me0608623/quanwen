@@ -1,9 +1,9 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useForm } from "react-hook-form";
+import { useSearchParams } from "next/navigation";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Mail } from "lucide-react";
@@ -12,12 +12,13 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { localDestination } from "@/lib/oauth";
 import { useLogin } from "@/hooks/use-auth";
 import { extractApiError } from "@/lib/extract-error";
 
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { AuthShell } from "../_components/auth-shell";
-import { AuthDivider, OAuthButtons } from "../_components/oauth-buttons";
+import { OAuthButtons } from "../_components/oauth-buttons";
 import { PasswordInput } from "../_components/password-input";
 
 const LoginSchema = z.object({
@@ -29,6 +30,7 @@ const LoginSchema = z.object({
 type LoginInput = z.infer<typeof LoginSchema>;
 
 const OAUTH_ERRORS: Record<string, string> = {
+  link_required: "此信箱已註冊。請先用原本的方式登入，再到「設定 → 帳號連結」綁定。",
   cancelled: "你已取消第三方登入。",
   oauth_failed: "第三方登入失敗，請稍後再試或改用電子郵件登入。",
   email_missing: "第三方帳號未提供電子郵件，請改用電子郵件註冊。",
@@ -36,41 +38,20 @@ const OAUTH_ERRORS: Record<string, string> = {
 
 function LoginForm() {
   const searchParams = useSearchParams();
-  const router = useRouter();
   const oauthError = searchParams.get("error");
-  const redirectTo = searchParams.get("redirect");
-  const loginMutation = useLogin();
-  const [sessionExpired, setSessionExpired] = useState(false);
-
-  useEffect(() => {
-    if (sessionStorage.getItem("session_expired")) {
-      setSessionExpired(true);
-      sessionStorage.removeItem("session_expired");
-    }
-  }, []);
+  const redirectTo = localDestination(searchParams.get("redirect"));
+  const loginMutation = useLogin(redirectTo);
+  const sessionExpired = searchParams.get("expired") === "1";
 
   const form = useForm<LoginInput>({
     resolver: zodResolver(LoginSchema),
     defaultValues: { email: "", password: "", remember: false },
   });
 
-  const password = form.watch("password");
+  const password = useWatch({ control: form.control, name: "password" });
 
   const onSubmit = (data: LoginInput) =>
-    loginMutation.mutate(
-      { email: data.email.trim(), password: data.password },
-      {
-        onSuccess: ({ user }) => {
-          router.push(
-            redirectTo?.startsWith("/")
-              ? redirectTo
-              : user.role === "admin"
-                ? "/admin"
-                : "/dashboard",
-          );
-        },
-      }
-    );
+    loginMutation.mutate({ email: data.email.trim(), password: data.password });
 
   return (
     <>
@@ -87,7 +68,7 @@ function LoginForm() {
         </div>
       )}
 
-      <div className="mb-8 animate-[fadeIn_0.45s_ease-out]">
+      <div className="mb-5 animate-[fadeIn_0.45s_ease-out]">
         <h2 className="mb-1.5 text-3xl font-bold tracking-tight text-slate-900">歡迎回來</h2>
         <p className="text-sm text-slate-500">
           還沒有帳號？{" "}
@@ -98,10 +79,8 @@ function LoginForm() {
       </div>
 
       <div className="animate-[fadeIn_0.65s_ease-out]">
-        <OAuthButtons intent="login" role="respondent" />
+        <OAuthButtons intent="login" redirect={redirectTo} />
       </div>
-
-      <AuthDivider text="或使用電子郵件登入" />
 
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
         <div className="animate-[fadeIn_0.75s_ease-out]">

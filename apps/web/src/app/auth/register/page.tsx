@@ -3,7 +3,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Mail, User } from "lucide-react";
@@ -17,7 +17,7 @@ import { extractApiError } from "@/lib/extract-error";
 
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { AuthShell } from "../_components/auth-shell";
-import { AuthDivider, OAuthButtons } from "../_components/oauth-buttons";
+import { OAuthButtons } from "../_components/oauth-buttons";
 import { PasswordInput } from "../_components/password-input";
 
 const RegisterSchema = z
@@ -40,6 +40,7 @@ const RegisterSchema = z
 type RegisterInput = z.infer<typeof RegisterSchema>;
 
 const OAUTH_ERRORS: Record<string, string> = {
+  link_required: "此信箱已註冊。請先用原本的方式登入，再到「設定 → 帳號連結」綁定。",
   cancelled: "你已取消第三方登入。",
   oauth_failed: "第三方登入失敗，請稍後再試或改用電子郵件註冊。",
   email_missing: "第三方帳號未提供電子郵件，請改用電子郵件註冊。",
@@ -61,7 +62,7 @@ function RegisterForm() {
     },
   });
 
-  const password = form.watch("password");
+  const password = useWatch({ control: form.control, name: "password" });
 
   const onSubmit = ({ confirmPassword: _confirmPassword, terms: _terms, ...data }: RegisterInput) =>
     registerMutation.mutate({ ...data, role: "respondent" });
@@ -74,7 +75,7 @@ function RegisterForm() {
         </div>
       )}
 
-      <div className="mb-8">
+      <div className="mb-5">
         <h2 className="mb-1.5 text-3xl font-bold tracking-tight text-slate-900">建立新帳號</h2>
         <p className="text-sm text-slate-500">
           已經有帳號？{" "}
@@ -84,8 +85,7 @@ function RegisterForm() {
         </p>
       </div>
 
-      <OAuthButtons intent="register" role="respondent" />
-      <AuthDivider text="或使用電子郵件註冊" />
+      <OAuthButtons intent="register" />
 
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
         <div>

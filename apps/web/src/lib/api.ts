@@ -29,8 +29,7 @@ api.interceptors.response.use(
       const hadToken = !!getToken();
       if (hadToken) {
         removeToken();
-        sessionStorage.setItem('session_expired', '1');
-        window.location.href = '/auth/login';
+        window.location.href = '/auth/login?expired=1';
       }
     }
     return Promise.reject(err as Error);

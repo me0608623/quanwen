@@ -89,7 +89,7 @@ export default function GuidePage() {
 
         <Section title="⑦ 帳號與安全">
           <Item label="一個帳號雙角色：">同一帳號可同時發問卷與填問卷，免切換。</Item>
-          <Item label="登入：">支援 Email / 密碼、Google、LINE 登入。</Item>
+          <Item label="登入：">可使用電子郵件與密碼登入。若登入頁已開放 Google、LINE 或 Apple，也可選用已綁定的帳號。</Item>
           <Item label="綁定與安全：">可在「帳號設定」綁定第三方登入；「安全」頁管理密碼與防護。OAuth 不會自動用 email 合併既有帳號，需登入後手動綁定。</Item>
         </Section>
 

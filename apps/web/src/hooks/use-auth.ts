@@ -55,7 +55,7 @@ export function useRefreshToken() {
   });
 }
 
-export function useLogin() {
+export function useLogin(destination?: string) {
   const queryClient = useQueryClient();
   const router = useRouter();
 
@@ -68,7 +68,7 @@ export function useLogin() {
       setToken(token);
       queryClient.clear(); // 清除前一個用戶的快取，避免跨帳號資料污染
       queryClient.setQueryData(['auth', 'me'], user);
-      router.push(user.role === 'admin' ? '/admin' : '/dashboard');
+      router.push(destination ?? (user.role === 'admin' ? '/admin' : '/dashboard'));
     },
   });
 }

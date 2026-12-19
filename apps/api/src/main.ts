@@ -9,9 +9,7 @@ import { randomUUID } from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { parseAllowedOrigins, isValidOriginList } from './deployment/web-origins';
 
-// Treat placeholder values from .env.example as "not set"
-const isPlaceholder = (v: string | undefined) =>
-  !v || v.startsWith('your_') || v === '';
+import { ready as oauthReady } from './auth/oauth-providers';
 
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
@@ -104,15 +102,9 @@ if (isProd) {
   }
 }
 
-const googleReady =
-  !isPlaceholder(process.env.GOOGLE_CLIENT_ID) &&
-  !isPlaceholder(process.env.GOOGLE_CLIENT_SECRET);
-const lineReady =
-  !isPlaceholder(process.env.LINE_CHANNEL_ID) &&
-  !isPlaceholder(process.env.LINE_CHANNEL_SECRET);
-const appleReady =
-  !isPlaceholder(process.env.APPLE_CLIENT_ID) &&
-  !isPlaceholder(process.env.APPLE_PRIVATE_KEY);
+const googleReady = oauthReady('google');
+const lineReady = oauthReady('line');
+const appleReady = oauthReady('apple');
 console.log('🔐 OAuth providers:',
   googleReady ? '✅ Google' : '⚠️ Google (未設定)',
   lineReady ? '✅ LINE' : '⚠️ LINE (未設定)',
@@ -133,7 +125,7 @@ import { runStartupSchemaAlignment } from './db/startup-schema-align';
 // Phase F.2: Sentry SDK skeleton（env-gated；安裝 @sentry/node 後解開 require）
 function initSentry() {
   const dsn = process.env.SENTRY_DSN;
-  if (!dsn || isPlaceholder(dsn) || !dsn.startsWith('http')) return;
+  if (!dsn || !dsn.startsWith('http')) return;
   try {
     // 套件需要 pnpm install @sentry/node @sentry/profiling-node 才會解析；
     // 用 dynamic require 避開靜態 import 解析錯誤
@@ -175,7 +167,6 @@ async function bootstrap() {
    
   expressApp.use(require('express').urlencoded({ extended: true }));
 
-  // Cookie parsing — needed for mobile OAuth deep-link detection (oauth_mobile cookie)
    
   expressApp.use(require('cookie-parser')());
 
@@ -198,7 +189,7 @@ async function bootstrap() {
         msg: 'http_request',
         requestId,
         method: req.method,
-        path: req.originalUrl ?? req.url,
+        path: req.path,
         statusCode: res.statusCode,
         durationMs: Date.now() - startedAt,
         ip: req.ip,
@@ -242,6 +233,9 @@ async function bootstrap() {
         return;
       }
 
+      // Apple's form_post is a top-level navigation. Accept the form without
+      // granting cross-origin scripts access to any API response.
+      if (origin === 'https://appleid.apple.com') return callback(null, false);
       callback(new Error(`CORS blocked for origin: ${origin}`), false);
     },
     credentials: true,
