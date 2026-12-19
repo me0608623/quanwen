@@ -145,7 +145,7 @@ export class RespondentAssistantService {
           surveyId: top.id,
           title: top.title,
           reward: top.rewardPoints,
-          reason: `這是目前可接案中獎勵最高的問卷（NT$${top.rewardPoints}）`,
+          reason: `這是目前可接案中獎勵最高的問卷（${top.rewardPoints} 問幣）`,
         },
         earnings: { completed: completedCount, totalEarned, weeklyPotential },
         tips: [
@@ -190,7 +190,7 @@ export class RespondentAssistantService {
     lines.push('');
     lines.push('可填問卷清單：');
     list.forEach((s) => {
-      lines.push(`- ID: ${s.id} ｜ 「${s.title}」 ｜ 獎勵 NT$${s.rewardPoints}`);
+      lines.push(`- ID: ${s.id} ｜ 「${s.title}」 ｜ 獎勵 ${s.rewardPoints} 問幣`);
       if (s.description) lines.push(`    說明：${redactPii(s.description).slice(0, 80)}`);
     });
     lines.push('');

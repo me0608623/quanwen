@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { VoucherIssuerService } from './voucher-issuer.service';
 
-const ENV_KEYS = ['VOUCHER_PROVIDER', 'VOUCHER_API_URL', 'VOUCHER_API_KEY', 'VOUCHER_SKU_PREFIX'];
+const ENV_KEYS = ['QUANWEN_PREVIEW', 'VOUCHER_PROVIDER', 'VOUCHER_API_URL', 'VOUCHER_API_KEY', 'VOUCHER_SKU_PREFIX'];
 const saved: Record<string, string | undefined> = {};
 
 function makeService() {
@@ -27,6 +27,17 @@ describe('VoucherIssuerService', () => {
     expect(r.code).toMatch(/^\d{4}-\d{4}-\d{4}-\d{4}$/);
     expect(r.expiresAt).toBeNull();
     expect(r.providerRef).toBeNull();
+  });
+
+  it('預覽站即使有供應商設定也只發測試券', async () => {
+    process.env.QUANWEN_PREVIEW = '1';
+    process.env.VOUCHER_PROVIDER = 'http';
+    process.env.VOUCHER_API_URL = 'https://supplier.example/issue';
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('外部請求'));
+    const service = makeService();
+    expect(service.isDemo).toBe(true);
+    await service.issue({ itemName: 'x', faceValue: 100, category: 'voucher_711' });
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('http provider 未設 URL → 退回 demo', async () => {

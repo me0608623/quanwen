@@ -12,6 +12,7 @@ export type AdminTransactionType =
   | 'withdraw_complete'
   | 'refund'
   | 'points_in'
+  | 'coin_spend'
   | 'points_spend';
 
 export type AdminTransactionStatus = 'pending' | 'processing' | 'success' | 'failed' | 'cancelled';

@@ -1,5 +1,6 @@
 'use client';
 
+import { wenCoins } from '@/lib/rewards';
 import { Coins, TriangleAlert } from 'lucide-react';
 
 import type { PricingAdvice } from '@/hooks/use-pricing';
@@ -42,7 +43,7 @@ export function PricingAdviceCard({ advice, loading, currentReward, onApplyPrice
 
       <p className="text-xs text-muted-foreground">
         預估填答約 <b className="text-foreground">{minutes}</b> 分鐘 → 建議公平價{' '}
-        <b className="text-foreground">NT${fair}</b> / 份
+        <b className="text-foreground">{wenCoins(fair)}</b> / 份
       </p>
 
       <div className="flex flex-wrap gap-2 text-xs">
@@ -60,7 +61,7 @@ export function PricingAdviceCard({ advice, loading, currentReward, onApplyPrice
                   : 'bg-background border-border hover:border-primary/50 hover:bg-primary/5'
               }`}
             >
-              {opt.label} NT${opt.value}
+              {opt.label} {wenCoins(opt.value)}
             </button>
           );
         })}
@@ -68,7 +69,7 @@ export function PricingAdviceCard({ advice, loading, currentReward, onApplyPrice
 
       {belowFair && (
         <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-700">
-          <TriangleAlert aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 目前 NT${currentReward} 低於建議公平價，預期完成率偏低、成案可能較慢。
+          <TriangleAlert aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 目前 {wenCoins(currentReward)} 低於建議公平價，預期完成率偏低、成案可能較慢。
         </p>
       )}
 

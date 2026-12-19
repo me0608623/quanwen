@@ -108,7 +108,7 @@ export class MailService {
     const subject = '【券問】感謝您完成問卷填答！';
     const rewardLine =
       rewardPoints > 0
-        ? `<p>您已獲得 <strong>${rewardPoints} 點</strong>獎勵，將在審核通過後發放至您的帳戶。</p>`
+        ? `<p>本次填答獎勵為 <strong>${rewardPoints} 問幣</strong>，請至錢包查看入帳狀態。</p>`
         : '';
     const html = `
       <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:24px">

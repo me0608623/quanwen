@@ -18,6 +18,7 @@ import {
 import { NotificationsService } from '../notifications/notifications.service';
 import { QualityAuditService } from './quality-audit.service';
 import { ReputationService } from './reputation.service';
+import { CouponsService } from '../wallet/coupons.service';
 import { WalletService } from '../wallet/wallet.service';
 
 @Injectable()
@@ -30,6 +31,7 @@ export class AppealsService {
     private readonly qualityAudit: QualityAuditService,
     private readonly reputation: ReputationService,
     private readonly wallet: WalletService,
+    private readonly coupons: CouponsService,
   ) {}
 
   /** 受試者：對 rejected response 提出申訴 */
@@ -160,6 +162,11 @@ export class AppealsService {
     const surveyRows = await this.db
       .select({
         id: surveys.id,
+        isBrandSurvey: surveys.isBrandSurvey,
+        couponTitle: surveys.couponTitle,
+        couponCode: surveys.couponCode,
+        couponBrand: surveys.couponBrand,
+        couponExpiresAt: surveys.couponExpiresAt,
         rewardPoints: surveys.rewardPoints,
         rewardMode: surveys.rewardMode,
         lotteryDrawnAt: surveys.lotteryDrawnAt,
@@ -214,6 +221,13 @@ export class AppealsService {
         .where(and(eq(responseAppeals.id, appealId), eq(responseAppeals.status, 'pending')))
         .returning({ id: responseAppeals.id });
       if (resolved.length === 0) throw new ConflictException('此申訴已被其他管理員處理');
+      if (survey.isBrandSurvey && survey.couponTitle) {
+        await this.coupons.issueForResponse({
+          userId: resp.respondentId, responseId: resp.id, surveyId: survey.id,
+          brandName: survey.couponBrand, title: survey.couponTitle,
+          code: survey.couponCode, expiresAt: survey.couponExpiresAt,
+        }, tx);
+      }
     });
 
     // 2) 補發獎勵（透過 wallet service）。
@@ -241,9 +255,11 @@ export class AppealsService {
     // 5) 通知受試者
     const resultMessage = survey.rewardMode === 'lottery'
       ? '您的申訴已通過，抽獎資格已恢復，信譽分 +5。'
-      : rewardPaid
-        ? `您的申訴已通過，獎勵 NT$${survey.rewardPoints} 已補發，信譽分 +5。`
-        : `您的申訴已通過，信譽分 +5；獎勵 NT$${survey.rewardPoints} 將於問券方補足預算後自動發放。`;
+      : survey.rewardPoints <= 0
+        ? '您的申訴已通過，信譽分 +5。'
+        : rewardPaid
+        ? `您的申訴已通過，獎勵 ${survey.rewardPoints} 問幣已補發，信譽分 +5。`
+        : `您的申訴已通過，信譽分 +5；獎勵 ${survey.rewardPoints} 問幣將於發卷方補足預算後自動發放。`;
     await this.notifications.create({
       userId: resp.respondentId,
       type: 'system',

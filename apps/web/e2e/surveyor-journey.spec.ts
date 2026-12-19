@@ -62,10 +62,10 @@ test.describe('問券方旅程', () => {
     }
   });
 
-  test('Wallet 頁問券方看到「現金錢包」', async ({ page }) => {
+  test('Wallet 頁問券方看到「可用問幣」', async ({ page }) => {
     await login(page, 'bb');
     await page.goto('/wallet');
-    await expect(page.locator('text=/現金錢包/').first()).toBeVisible();
+    await expect(page.locator('text=/可用問幣/').first()).toBeVisible();
     // 不應該看到受試者的「我的收益」
     await expect(page.locator('text="我的收益"')).not.toBeVisible();
   });

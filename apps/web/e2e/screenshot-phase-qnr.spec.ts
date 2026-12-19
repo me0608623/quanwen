@@ -1,4 +1,4 @@
-import { test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { login } from './helpers/auth';
 
 /**
@@ -17,25 +17,14 @@ test.describe('Phase Q/N/R browser screenshots', () => {
     await page.goto('/shop');
     await page.waitForLoadState('networkidle');
 
-    // 等 list 載入後找一個負擔得起的便宜券（100 pts 7-11 NT$50）並按兌換
-    const cheapItem = page.locator('text=/7-11 NT\\$50 禮券/').first();
-    if (await cheapItem.isVisible({ timeout: 5000 }).catch(() => false)) {
-      // 找對應 button — 在卡片底部
-      const card = page.locator('div').filter({ hasText: '7-11 NT$50 禮券' }).first();
-      const redeemBtn = card.locator('button:has-text("立即兌換")').first();
-      if (await redeemBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await redeemBtn.click();
-        // 確認 modal 出現
-        const confirmBtn = page.locator('button:has-text("確認兌換")');
-        if (await confirmBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-          // 截 modal 開啟狀態
-          await page.screenshot({ path: 'test-results/u-shop-confirm-modal.png', fullPage: false });
-          await confirmBtn.click();
-          // alert 自動 dismiss 不會 block playwright
-          page.on('dialog', (d) => d.accept().catch(() => undefined));
-        }
-      }
-    }
+    await expect(page.getByText(/測試禮券僅供體驗/)).toBeVisible();
+    const card = page.getByRole('article').filter({ hasText: '7-ELEVEN 數位禮券 50' });
+    await card.getByRole('button', { name: '立即兌換' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('50 問幣');
+    await page.screenshot({ path: 'test-results/u-shop-confirm-modal.png', fullPage: false });
+    await dialog.getByRole('button', { name: '確認兌換' }).click();
+    await expect(page.getByText(/兌換成功/)).toBeVisible();
 
     // 往 my-redemptions
     await page.goto('/shop/my-redemptions');

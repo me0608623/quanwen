@@ -1,13 +1,15 @@
 'use client';
 
+import { useId } from 'react';
+import { wenCoins } from '@/lib/rewards';
 import { DEADLINE_TIER_OPTIONS, type DeadlineTier } from '@/hooks/use-surveys';
 import type { PricingAdvice } from '@/hooks/use-pricing';
 import { PricingAdviceCard } from './pricing-advice-card';
 
 interface RewardsPanelProps {
-  /** 是否為互惠問卷（互惠無金錢獎勵與加急） */
+  /** 是否為互惠問卷（互惠無問幣獎勵與加急） */
   isMutual?: boolean;
-  /** 每份基準獎勵（NT$，加急倍率前的原始值） */
+  /** 每份基準獎勵（問幣，加急倍率前的原始值） */
   rewardPoints: number;
   targetCount: number;
   deadlineTier: DeadlineTier;
@@ -39,7 +41,7 @@ const RUSH_TIERS = DEADLINE_TIER_OPTIONS.filter((o) => o.value !== 'standard');
 const LOTTERY_PRIZE_EXAMPLES = [
   '饗食天堂平日晚餐券 2 張',
   '星巴克飲料券 10 份',
-  '超商禮券 NT$500',
+  '超商電子禮券 1 張',
 ];
 
 const tierMultiplier = (tier: DeadlineTier) =>
@@ -71,6 +73,7 @@ export function RewardsPanel({
   pricingLoading,
   disabled,
 }: RewardsPanelProps) {
+  const prefix = useId();
   if (isMutual) {
     return (
       <div className="p-3">
@@ -78,7 +81,7 @@ export function RewardsPanel({
           問卷獎勵設定
         </h3>
         <p className="rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-          互惠問卷沒有金錢獎勵與加急推廣 — 系統會自動配對另一個有互惠問卷的人互填。
+          互惠問卷沒有問幣獎勵與加急推廣 — 系統會自動配對另一個有互惠問卷的人互填。
         </p>
       </div>
     );
@@ -89,8 +92,8 @@ export function RewardsPanel({
       <div className="space-y-4 p-3">
         <RewardModeSelector value={rewardMode} disabled={disabled} onChange={onRewardModeChange} />
         <div>
-          <label className="mb-1 block text-xs font-medium">抽獎獎品 *</label>
-          <input
+          <label htmlFor={prefix + '-prize'} className="mb-1 block text-xs font-medium">抽獎獎品 *</label>
+          <input id={prefix + '-prize'}
             value={lotteryPrize}
             disabled={disabled}
             onChange={(event) => onLotteryPrizeChange?.(event.target.value)}
@@ -114,8 +117,8 @@ export function RewardsPanel({
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="mb-1 block text-xs font-medium">中獎名額 *</label>
-            <input
+            <label htmlFor={prefix + '-winners'} className="mb-1 block text-xs font-medium">中獎名額 *</label>
+            <input id={prefix + '-winners'}
               type="number"
               min={1}
               max={1000}
@@ -126,8 +129,8 @@ export function RewardsPanel({
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium">目標收集份數</label>
-            <input
+            <label htmlFor={prefix + '-target'} className="mb-1 block text-xs font-medium">目標收集份數</label>
+            <input id={prefix + '-target'}
               type="number"
               min={1}
               max={10000}
@@ -139,8 +142,8 @@ export function RewardsPanel({
           </div>
         </div>
         <div>
-          <label className="mb-1 block text-xs font-medium">開獎方式 *</label>
-          <select
+          <label htmlFor={prefix + '-mode'} className="mb-1 block text-xs font-medium">開獎方式 *</label>
+          <select id={prefix + '-mode'}
             value={lotteryDrawMode}
             disabled={disabled}
             onChange={(event) => onLotteryDrawModeChange?.(event.target.value as typeof lotteryDrawMode)}
@@ -153,8 +156,8 @@ export function RewardsPanel({
         </div>
         {lotteryDrawMode === 'scheduled' && (
           <div>
-            <label className="mb-1 block text-xs font-medium">指定開獎日期 *</label>
-            <input
+            <label htmlFor={prefix + '-draw'} className="mb-1 block text-xs font-medium">指定開獎日期 *</label>
+            <input id={prefix + '-draw'}
               type="datetime-local"
               value={lotteryDrawAt}
               disabled={disabled}
@@ -174,12 +177,13 @@ export function RewardsPanel({
         <label className="flex items-start gap-2 text-xs leading-relaxed">
           <input
             type="checkbox"
+            aria-labelledby={prefix + '-terms'}
             checked={lotteryTermsAccepted}
             disabled={disabled}
             onChange={(event) => onLotteryTermsAcceptedChange?.(event.target.checked)}
             className="mt-0.5"
           />
-          <span>我同意於開獎後七日內交付獎品，接受平台留存通知、介入未收到案件並進行履約核驗。</span>
+          <span id={prefix + '-terms'}>我同意於開獎後七日內交付獎品，接受平台留存通知、介入未收到案件並進行履約核驗。</span>
         </label>
       </div>
     );
@@ -205,8 +209,8 @@ export function RewardsPanel({
         <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
           問卷獎勵設定
         </h3>
-        <label className="mb-1 block text-xs font-medium">每份獎勵（NT$）</label>
-        <input
+        <label htmlFor={prefix + '-reward'} className="mb-1 block text-xs font-medium">每份獎勵（問幣）</label>
+        <input id={prefix + '-reward'}
           type="number"
           min={0}
           max={1000}
@@ -218,8 +222,8 @@ export function RewardsPanel({
         {rewardPoints === 0 && (
           <p className="mt-1 text-[11px] text-amber-600">尚未設定獎勵，受試者較無誘因填答。建議參考下方建議價。</p>
         )}
-        <label className="mb-1 mt-3 block text-xs font-medium">目標收集份數</label>
-        <input
+        <label htmlFor={prefix + '-target'} className="mb-1 mt-3 block text-xs font-medium">目標收集份數</label>
+        <input id={prefix + '-target'}
           type="number"
           min={1}
           max={10000}
@@ -291,7 +295,7 @@ export function RewardsPanel({
                     <span className="text-muted-foreground">{opt.hint}</span>
                   </div>
                   {rewardPoints > 0 && (
-                    <div className="mt-1 font-medium text-primary">實付 NT${eff}/份</div>
+                    <div className="mt-1 font-medium text-primary">實付 {wenCoins(eff)}/份</div>
                   )}
                 </button>
               );
@@ -306,27 +310,27 @@ export function RewardsPanel({
         <div className="space-y-1 text-xs">
           <div className="flex justify-between">
             <span className="text-muted-foreground">
-              每份獎金{rushing ? `（加急 ${tierMultiplier(deadlineTier)}x）` : ''}
+              每份獎勵{rushing ? `（加急 ${tierMultiplier(deadlineTier)}x）` : ''}
             </span>
-            <span>NT${effectivePerShare.toLocaleString()}</span>
+            <span>{wenCoins(effectivePerShare)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-muted-foreground">每份手續費（10%）</span>
-            <span>NT${feePerShare.toLocaleString()}</span>
+            <span>{wenCoins(feePerShare)}</span>
           </div>
           <div className="border-t border-primary/20 pt-1.5 space-y-1">
             <div className="flex justify-between">
               <span className="text-muted-foreground">獎金小計 × {targetCount.toLocaleString()} 份</span>
-              <span>NT${rewardSubtotal.toLocaleString()}</span>
+              <span>{wenCoins(rewardSubtotal)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-muted-foreground">平台手續費 × {targetCount.toLocaleString()} 份</span>
-              <span>NT${feeTotal.toLocaleString()}</span>
+              <span>{wenCoins(feeTotal)}</span>
             </div>
           </div>
           <div className="border-t border-primary/40 pt-1.5 flex items-baseline justify-between">
             <span className="font-semibold text-foreground">實際鎖定預算</span>
-            <span className="text-lg font-bold text-primary">NT${totalLocked.toLocaleString()}</span>
+            <span className="text-lg font-bold text-primary">{wenCoins(totalLocked)}</span>
           </div>
         </div>
         <p className="text-[11px] text-muted-foreground">平台收取 10% 手續費，於每份獎勵發放時抽取。</p>
@@ -337,13 +341,14 @@ export function RewardsPanel({
         <label className="flex items-start gap-2 text-xs leading-relaxed cursor-pointer">
           <input
             type="checkbox"
+            aria-labelledby={prefix + '-fees'}
             checked={feeAcknowledged}
             onChange={(e) => onFeeAcknowledgedChange?.(e.target.checked)}
             className="mt-0.5 shrink-0"
           />
-          <span>
+          <span id={prefix + '-fees'}>
             我已了解平台將收取 <b>10%</b> 手續費，實際鎖定預算為{' '}
-            <b>NT${totalLocked.toLocaleString()}</b>。
+            <b>{wenCoins(totalLocked)}</b>。
           </span>
         </label>
       )}

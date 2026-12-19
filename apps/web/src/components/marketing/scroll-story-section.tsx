@@ -38,7 +38,7 @@ function SurveyCardVisual() {
         </div>
         <div>
           <p className="text-[10px] text-[var(--q-muted)]">每份獎勵</p>
-          <p className="mt-0.5 text-sm font-semibold text-[var(--q-ink)]">NT$ 30</p>
+          <p className="mt-0.5 text-sm font-semibold text-[var(--q-ink)]">30 問幣</p>
         </div>
       </div>
     </div>
@@ -144,11 +144,11 @@ function RewardWalletVisual() {
         animate={isInView ? { opacity: 1, scale: 1 } : {}}
         transition={{ duration: 0.5, delay: 0.3, ease: [0.16, 1, 0.3, 1] }}
       >
-        NT$ 2,860
+        2,860 問幣
       </motion.p>
       <div className="mt-4 space-y-2.5">
         {[
-          { label: "現金回饋", value: "NT$ 1,200" },
+          { label: "問幣回饋", value: "1,200 問幣" },
           { label: "7-11 禮券", value: "2 張" },
           { label: "積分", value: "1,660 pts" },
         ].map((item, i) => (
@@ -167,7 +167,7 @@ function RewardWalletVisual() {
           </motion.div>
         ))}
       </div>
-      <p className="mt-4 text-[10px] text-[var(--q-accent-teal)]">入帳成功 · 綠界託管中</p>
+      <p className="mt-4 text-[10px] text-[var(--q-accent-teal)]">問幣已入帳</p>
     </div>
   );
 }
@@ -207,7 +207,7 @@ const stages = [
     number: "04",
     tag: "拿獎賞",
     headline: "通過審核，獎勵自動入帳",
-    body: "現金、超商禮券與積分集中在同一個面板，每筆交易透明可追蹤，零人工操作。",
+    body: "在錢包追蹤問幣與積分，挑選喜歡的禮券。到優惠券夾查看品牌優惠和使用期限。",
     Visual: RewardWalletVisual,
     darkVisual: true,
   },

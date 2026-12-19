@@ -17,7 +17,7 @@ describe('RewardsPanel', () => {
       />,
     );
     expect(html).toContain('加急推廣');
-    expect(html).toContain('實付 NT$48/份'); // 40 × 1.2
+    expect(html).toContain('實付 48 問幣/份'); // 40 × 1.2
     expect(html).toContain('4,800'); // 48 × 100
   });
 
@@ -36,7 +36,7 @@ describe('RewardsPanel', () => {
     expect(html).toContain('1,500'); // 30 × 50
   });
 
-  it('mutual：顯示無金錢獎勵提示', () => {
+  it('mutual：顯示無問幣獎勵提示', () => {
     const html = renderToStaticMarkup(
       <RewardsPanel
         isMutual
@@ -48,7 +48,7 @@ describe('RewardsPanel', () => {
         onTierChange={noop}
       />,
     );
-    expect(html).toContain('互惠問卷沒有金錢獎勵');
+    expect(html).toContain('互惠問卷沒有問幣獎勵');
   });
 
   it('lottery：顯示獎品、開獎方式與平台履約條款', () => {

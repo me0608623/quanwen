@@ -8,7 +8,7 @@
  *  - journal 平衡 (DR points_wallet_<user> / CR points_liability)
  *  - listMyRedemptions 只回傳本人解密後 PIN
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { drizzle } from 'drizzle-orm/pglite';
 import { PGlite } from '@electric-sql/pglite';
 import { eq, sum, and } from 'drizzle-orm';
@@ -19,6 +19,7 @@ process.env.PII_KDF_SALT = 'phase-z-salt';
 
 import * as schema from '../db/schema';
 import { CryptoService } from '../common/crypto.service';
+import { SystemConfigService } from '../system-config/system-config.service';
 import { PointShopService } from './point-shop.service';
 import { VoucherIssuerService } from './voucher-issuer.service';
 
@@ -30,6 +31,7 @@ describe('PointShopService.redeem (integration)', () => {
   let client: PGlite;
   let db: ReturnType<typeof drizzle<typeof schema>>;
   let service: PointShopService;
+  let voucherIssuer: VoucherIssuerService;
   let crypto: CryptoService;
 
   beforeAll(async () => {
@@ -52,7 +54,7 @@ describe('PointShopService.redeem (integration)', () => {
       CREATE TYPE transaction_type AS ENUM (
         'deposit','reward_out','reward_in','platform_fee',
         'withdraw_request','withdraw_complete','refund',
-        'points_in','points_spend'
+        'points_in','points_spend','coin_spend'
       );
       CREATE TYPE transaction_status AS ENUM (
         'pending','processing','success','failed','cancelled'
@@ -122,6 +124,7 @@ describe('PointShopService.redeem (integration)', () => {
         id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         item_id         UUID NOT NULL REFERENCES point_shop_items(id) ON DELETE RESTRICT,
+        cost_coins      INTEGER,
         cost_points     INTEGER NOT NULL,
         face_value      INTEGER NOT NULL,
         pin_code_cipher TEXT NOT NULL,
@@ -146,8 +149,8 @@ describe('PointShopService.redeem (integration)', () => {
     db = drizzle(client, { schema });
     crypto = new CryptoService();
     const notifications = { create: async () => undefined } as never;
-    const voucherIssuer = new VoucherIssuerService();
-    service = new PointShopService(db as never, crypto, notifications, voucherIssuer);
+    voucherIssuer = new VoucherIssuerService();
+    service = new PointShopService(db as never, crypto, notifications, voucherIssuer, new SystemConfigService(db as never));
   });
 
   afterAll(async () => {
@@ -263,5 +266,50 @@ describe('PointShopService.redeem (integration)', () => {
     // 用一個不存在的 user 撈，應該空
     const others = await service.listMyRedemptions('99999999-9999-9999-9999-999999999999');
     expect(others).toHaveLength(0);
+  });
+
+  it('問幣兌換不動用積分或鎖定額度，拒絕舊價格，兩筆同時兌換只扣一次', async () => {
+    await db.update(schema.wallets).set({ cashBalance: 50, lockedCash: 700, pointsBalance: 500 })
+      .where(eq(schema.wallets.userId, USER_ID));
+    const item = (await service.listItems()).find(i => i.id === ITEM_711_50);
+    expect(item?.costCoins).toBe(50);
+    await expect(service.redeem(USER_ID, ITEM_711_50, 'coins', 49)).rejects.toThrow('價格');
+    const results = await Promise.allSettled([1, 2].map(() => service.redeem(USER_ID, ITEM_711_50, 'coins', 50)));
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const [wallet] = await db.select().from(schema.wallets).where(eq(schema.wallets.userId, USER_ID));
+    expect(wallet).toMatchObject({ cashBalance: 0, lockedCash: 700, pointsBalance: 500 });
+    const spends = await db.select().from(schema.transactions).where(eq(schema.transactions.type, 'coin_spend'));
+    expect(spends).toHaveLength(1);
+    expect(spends[0].amount).toBe(50);
+    const entries = await db.select().from(schema.journalEntries).where(eq(schema.journalEntries.transactionId, spends[0].id));
+    expect(entries.map(e => e.debitAmount - e.creditAmount).sort()).toEqual([-50, 50]);
+    const voucher = (await service.listMyRedemptions(USER_ID)).find(r => r.costCoins === 50)!;
+    expect(voucher.costPoints).toBe(0);
+    await expect(service.markAsUsed('99999999-9999-9999-9999-999999999999', voucher.id)).rejects.toThrow();
+    await service.markAsUsed(USER_ID, voucher.id);
+    await expect(service.markAsUsed(USER_ID, voucher.id)).rejects.toThrow();
+    expect((await service.listMyRedemptions(USER_ID)).find(r => r.id === voucher.id)).toMatchObject({ status: 'used', pinCode: null });
+  });
+
+  it('發券失敗時回復問幣、庫存及交易明細', async () => {
+    await db.update(schema.wallets).set({ cashBalance: 100 }).where(eq(schema.wallets.userId, USER_ID));
+    await db.update(schema.pointShopItems).set({ stockQty: 1 }).where(eq(schema.pointShopItems.id, ITEM_STOCKED));
+    const count = (await db.select().from(schema.transactions)).length;
+    const issue = vi.spyOn(voucherIssuer, 'issue').mockRejectedValueOnce(new Error('發券連線失敗'));
+    try {
+      await expect(service.redeem(USER_ID, ITEM_STOCKED, 'coins', 100)).rejects.toThrow('發券連線失敗');
+      expect((await db.select().from(schema.wallets).where(eq(schema.wallets.userId, USER_ID)))[0].cashBalance).toBe(100);
+      expect((await service.listItems()).find(i => i.id === ITEM_STOCKED)?.stockQty).toBe(1);
+      expect(await db.select().from(schema.transactions)).toHaveLength(count);
+    } finally {
+      issue.mockRestore();
+    }
+  });
+
+  it('已過期的禮券無法再次查看券碼或標記使用', async () => {
+    const { redemptionId } = await service.redeem(USER_ID, ITEM_711_50);
+    await db.update(schema.pointRedemptions).set({ expiresAt: new Date(0) }).where(eq(schema.pointRedemptions.id, redemptionId));
+    await expect(service.markAsUsed(USER_ID, redemptionId)).rejects.toThrow('找不到');
+    expect((await service.listMyRedemptions(USER_ID)).find(r => r.id === redemptionId)).toMatchObject({ status: 'expired', pinCode: null });
   });
 });

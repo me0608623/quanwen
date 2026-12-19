@@ -1,5 +1,6 @@
 'use client';
 
+import { wenCoins } from '@/lib/rewards';
 import { ChartColumn, ClipboardList, Clock3, Gift, Handshake, ListChecks, TriangleAlert, Zap } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useEffect, useState } from 'react';
@@ -96,7 +97,7 @@ export default function DashboardPage() {
     .reduce((sum, s) => sum + (s.rewardPoints ?? 0) * (s.targetCount ?? 0), 0);
 
   const exportCsv = () => {
-    const rows: string[][] = [['標題', '狀態', '完成', '目標', '每份獎勵(NT$)', '建立日期']];
+    const rows: string[][] = [['標題', '狀態', '完成', '目標', '每份獎勵(問幣)', '建立日期']];
     for (const s of filteredSurveys) {
       rows.push([
         s.title,
@@ -165,7 +166,7 @@ export default function DashboardPage() {
             label="上架中"
             value={publishedCount}
             suffix="份"
-            extra={lockedBudget > 0 ? `鎖定預算 NT$${lockedBudget.toLocaleString()}` : undefined}
+            extra={lockedBudget > 0 ? `鎖定預算 ${wenCoins(lockedBudget)}` : undefined}
             accent="green"
           />
           <Kpi label="草稿" value={draftCount} suffix="份" accent="yellow" />
@@ -299,7 +300,7 @@ export default function DashboardPage() {
                         </span>
                         <span className="text-xs text-muted-foreground">·</span>
                         <span className="text-xs font-medium text-[#126b8a]">
-                          {survey.rewardMode === 'lottery' ? <><Gift aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 抽 {survey.lotteryPrize ?? '獎品'}</> : `NT$${survey.rewardPoints}`}
+                          {survey.rewardMode === 'lottery' ? <><Gift aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 抽 {survey.lotteryPrize ?? '獎品'}</> : wenCoins(survey.rewardPoints)}
                         </span>
                       </>
                     )}

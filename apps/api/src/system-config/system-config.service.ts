@@ -11,6 +11,7 @@ import { systemConfig } from '../db/schema/index.js';
 
 export const CONFIG_KEYS = {
   PLATFORM_FEE_RATE: 'platform_fee_rate',
+  SHOP_COINS_PER_POINT: 'shop_coins_per_point',
   POINTS_VALUE_NTD: 'points_value_ntd',
   MIN_WITHDRAWAL_NTD: 'min_withdrawal_ntd',
   MAX_DAILY_WITHDRAWAL_NTD: 'max_daily_withdrawal_ntd',
@@ -20,6 +21,7 @@ export const CONFIG_KEYS = {
 
 const CONFIG_DEFAULTS: Record<string, string> = {
   [CONFIG_KEYS.PLATFORM_FEE_RATE]: '0.10',
+  [CONFIG_KEYS.SHOP_COINS_PER_POINT]: '0.5',
   [CONFIG_KEYS.POINTS_VALUE_NTD]: '0.5',
   [CONFIG_KEYS.MIN_WITHDRAWAL_NTD]: '300',
   [CONFIG_KEYS.MAX_DAILY_WITHDRAWAL_NTD]: '30000',
@@ -29,6 +31,7 @@ const CONFIG_DEFAULTS: Record<string, string> = {
 
 export const CONFIG_DESCRIPTIONS: Record<string, string> = {
   [CONFIG_KEYS.PLATFORM_FEE_RATE]: '平台手續費率（如 0.10 = 10%）',
+  [CONFIG_KEYS.SHOP_COINS_PER_POINT]: '商城問幣定價倍率（積分標價乘以此倍率後向上取整）',
   [CONFIG_KEYS.POINTS_VALUE_NTD]: '1 積分兌換 NT$ 值',
   [CONFIG_KEYS.MIN_WITHDRAWAL_NTD]: '最低提領金額（NT$）',
   [CONFIG_KEYS.MAX_DAILY_WITHDRAWAL_NTD]: '每日最高提領金額（NT$）',

@@ -54,7 +54,7 @@ export function MarketingFooter() {
         ))}
       </div>
       <div className="border-t border-white/10 py-4 text-center text-xs">
-        © 2026 券問 QuanWen · 為真實數據而生 · 綠界 ECPay 金流託管
+        © 2026 券問 QuanWen · 為真實數據而生 · 問幣獎勵與禮券兌換
       </div>
     </footer>
   );

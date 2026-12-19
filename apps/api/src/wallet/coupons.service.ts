@@ -1,5 +1,5 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
-import { desc, eq } from 'drizzle-orm';
+import { ConflictException, Inject, Injectable, Logger } from '@nestjs/common';
+import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import { DB } from '../db';
 import type { AppDb } from '../db';
 import { userCoupons } from '../db/schema';
@@ -24,8 +24,9 @@ export class CouponsService {
     title: string;
     code: string | null;
     expiresAt: Date | null;
-  }): Promise<void> {
-    await this.db
+  }, db: Pick<AppDb, 'insert'> = this.db): Promise<void> {
+    if (input.expiresAt && input.expiresAt.getTime() <= Date.now()) return;
+    await db
       .insert(userCoupons)
       .values({
         userId: input.userId,
@@ -43,7 +44,7 @@ export class CouponsService {
   }
 
   async listForUser(userId: string) {
-    return this.db
+    const coupons = await this.db
       .select({
         id: userCoupons.id,
         surveyId: userCoupons.surveyId,
@@ -57,5 +58,23 @@ export class CouponsService {
       .from(userCoupons)
       .where(eq(userCoupons.userId, userId))
       .orderBy(desc(userCoupons.acquiredAt));
+    const now = Date.now();
+    return coupons.map((coupon) => {
+      const expired = coupon.expiresAt && coupon.expiresAt.getTime() <= now;
+      const status = coupon.status === 'active' && expired ? 'expired' : coupon.status;
+      return { ...coupon, status, code: status === 'active' ? coupon.code : null };
+    });
+  }
+
+  // This is a personal record, not redemption with a merchant.
+  async markUsed(userId: string, id: string) {
+    const [changed] = await this.db.update(userCoupons)
+      .set({ status: 'used' })
+      .where(and(
+        eq(userCoupons.id, id), eq(userCoupons.userId, userId), eq(userCoupons.status, 'active'),
+        or(isNull(userCoupons.expiresAt), gt(userCoupons.expiresAt, sql`now()`)),
+      )).returning({ id: userCoupons.id });
+    if (!changed) throw new ConflictException('找不到可使用的優惠券，請重新整理。');
+    return { id: changed.id, status: 'used' };
   }
 }

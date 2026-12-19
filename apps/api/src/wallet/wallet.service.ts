@@ -343,7 +343,7 @@ export class WalletService {
           status: txResult.status,
           relatedSurveyId: surveyId,
           relatedResponseId: responseId,
-          note: `問券方支付獎勵 NT$${rewardAmount} + 手續費 NT$${platformFee}`,
+          note: `發卷方支付獎勵 ${rewardAmount} 問幣 + 手續費 ${platformFee} 問幣`,
           completedAt: txResult.status === 'success' ? now : null,
         })
         .returning();
@@ -357,7 +357,7 @@ export class WalletService {
           status: txResult.status,
           relatedSurveyId: surveyId,
           relatedResponseId: responseId,
-          note: `完成問卷獲得獎勵 NT$${rewardAmount}`,
+          note: `完成問卷獲得獎勵 ${rewardAmount} 問幣`,
           completedAt: txResult.status === 'success' ? now : null,
         })
         .returning();
@@ -429,7 +429,7 @@ export class WalletService {
         .create({
           userId: respondentId,
           type: 'reward_issued',
-          title: `獎勵 NT$${rewardAmount} 已入帳`,
+          title: `獎勵 ${rewardAmount} 問幣已入帳`,
           body: '感謝你完成問卷填答，獎勵已發放至你的錢包。',
           metadata: { surveyId, responseId, amount: rewardAmount },
         })
@@ -793,7 +793,7 @@ export class WalletService {
         userId: respondentId,
         type: 'reward_issued',
         title: `獲得 ${pointsAmount} 積分`,
-        body: `感謝你完成問卷！${pointsAmount} 積分已存入錢包（1 積分 ≈ NT$${this.systemConfig.getPointsValueNtd()}）。`,
+        body: `感謝你完成問卷！${pointsAmount} 積分已存入錢包。`,
         metadata: { surveyId, responseId, points: pointsAmount },
       })
       .catch((err: unknown) =>
@@ -926,7 +926,7 @@ export class WalletService {
           amount: lockAmount,
           status: 'pending',
           relatedSurveyId: surveyId,
-          note: `問卷預算鎖定 NT$${lockAmount}（總需 NT$${totalBudget}）`,
+          note: `問卷預算鎖定 ${lockAmount} 問幣（總需 ${totalBudget} 問幣）`,
           metadata: { event: 'survey_budget_lock', totalRequired: totalBudget },
         })
         .returning();
@@ -1006,7 +1006,7 @@ export class WalletService {
           amount: toUnlock,
           status: 'success',
           relatedSurveyId: surveyId,
-          note: `問卷關閉，退回未用預算 NT$${toUnlock}`,
+          note: `問卷關閉，退回未用預算 ${toUnlock} 問幣`,
           completedAt: new Date(),
         })
         .returning();
@@ -1028,12 +1028,12 @@ export class WalletService {
   async adminAdjustBalance(params: {
     userId: string;
     adminId: string;
-    amount: number; // integer NT$，正=增加，負=扣除
+    amount: number; // integer 問幣，正=增加，負=扣除
     reason: string;
   }): Promise<void> {
     const { userId, adminId, amount, reason } = params;
     if (!Number.isInteger(amount) || amount === 0) {
-      throw new BadRequestException('amount 必須為非零整數 NT$');
+      throw new BadRequestException('amount 必須為非零整數問幣');
     }
 
     await this.ensureWallet(userId);
@@ -1075,7 +1075,7 @@ export class WalletService {
           type: 'admin_adjustment',
           amount: absAmount,
           status: 'success',
-          note: `管理員調整：${isIncrease ? '+' : '-'}NT$${absAmount}（${reason}）`,
+          note: `管理員調整：${isIncrease ? '+' : '-'}${absAmount} 問幣（${reason}）`,
           metadata: { adminId, reason, direction: isIncrease ? 'increase' : 'decrease' },
           approvedBy: adminId,
           actionAt: now,
@@ -1103,7 +1103,7 @@ export class WalletService {
       .create({
         userId,
         type: 'system',
-        title: `帳戶餘額已由平台調整 ${isIncrease ? '+' : ''}NT$${isIncrease ? absAmount : -absAmount}`,
+        title: `帳戶餘額已由平台調整 ${isIncrease ? '+' : ''}${isIncrease ? absAmount : -absAmount} 問幣`,
         body: `調整原因：${reason}`,
         metadata: { adminId, amount, reason },
       })

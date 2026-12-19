@@ -9,6 +9,8 @@ export interface ShopItem {
   description: string | null;
   category: 'voucher_711' | 'voucher_familymart' | 'voucher_starbucks' | 'voucher_general' | 'merchandise';
   costPoints: number;
+  demo: boolean;
+  costCoins: number;
   faceValue: number;
   imageUrl: string | null;
   stockQty: number;
@@ -22,6 +24,7 @@ export interface MyRedemption {
   itemName: string;
   itemCategory: ShopItem['category'];
   costPoints: number;
+  costCoins: number | null;
   faceValue: number;
   pinCode: string | null;  // 解密後
   status: 'issued' | 'used' | 'expired' | 'cancelled';
@@ -55,9 +58,13 @@ export function useMyRedemptions() {
 export function useRedeem() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (itemId: string) => {
+    mutationFn: async ({ itemId, payment, expectedCost }: {
+      itemId: string;
+      payment: 'coins' | 'points';
+      expectedCost: number;
+    }) => {
       const { data } = await api.post<{ redemptionId: string; message: string }>(
-        `/shop/redeem/${itemId}`,
+        `/shop/redeem/${itemId}`, { payment, expectedCost },
       );
       return data;
     },
@@ -65,6 +72,7 @@ export function useRedeem() {
       queryClient.invalidateQueries({ queryKey: ['shop', 'my-redemptions'] });
       queryClient.invalidateQueries({ queryKey: ['shop', 'items'] });
       queryClient.invalidateQueries({ queryKey: ['wallet'] });
+      queryClient.invalidateQueries({ queryKey: ['subscription'] });
     },
   });
 }

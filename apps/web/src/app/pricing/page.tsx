@@ -12,7 +12,7 @@ export default function PricingPage() {
           透明價格，沒有隱藏費用
         </h1>
         <p className="mt-6 max-w-3xl text-lg leading-relaxed text-[var(--q-body-strong)]">
-          按需求選擇互惠交換、標準發案或企業客製。所有費率與金流規則公開，讓你清楚掌握每一筆預算用途。
+          按需求選擇互惠交換、標準發案或企業客製。所有費率與預算規則公開，讓你清楚掌握每一筆預算用途。
         </p>
       </section>
 
@@ -33,8 +33,8 @@ export default function PricingPage() {
             <h2 className="mt-3 font-serif text-3xl">預算的 10%</h2>
             <ul className="mt-4 space-y-2 text-sm leading-relaxed text-[var(--q-on-dark-soft)]">
               <li>僅就成功發放的問卷預算收取 10% 服務費。</li>
-              <li>已含 AI 審核、洞察額度與綠界金流手續費。</li>
-              <li>無效樣本自動過濾不計費，未用完預算無條件退回現金錢包。</li>
+              <li>在發布前查看獎勵與手續費所需的問幣。</li>
+              <li>無效樣本自動過濾不計費，未用完預算無條件退回問幣錢包。</li>
             </ul>
           </article>
 
@@ -51,7 +51,7 @@ export default function PricingPage() {
       <section className="pb-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
           <p className="rounded-xl border border-[var(--q-hairline)] bg-[var(--q-surface-soft)] px-6 py-4 text-center text-sm text-[var(--q-body-strong)]">
-            平台全程託管，未動用預算 100% 退回，不賺價差。
+            發布時鎖定問幣，未動用的預算退回錢包。
           </p>
         </div>
       </section>

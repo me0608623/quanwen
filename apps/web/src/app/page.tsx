@@ -15,7 +15,7 @@ const heroModes = [
   {
     icon: "填",
     title: "填問卷賺回報",
-    desc: "現金、超商禮券與積分回到同一個錢包",
+    desc: "問幣、超商禮券與積分回到同一個錢包",
   },
   { icon: "互", title: "互惠交換", desc: "沒有預算也能用互填換取有效樣本" },
   {
@@ -27,7 +27,7 @@ const heroModes = [
 
 const trustItems = [
   "Google / LINE 登入",
-  "綠界 ECPay 金流託管",
+  "問幣獎勵與禮券兌換",
   "7-11 / 全家禮券兌換",
   "個資應用層加密",
 ];
@@ -40,8 +40,8 @@ const modeCards = [
   },
   {
     label: "For respondents",
-    title: "填問卷，直接累積現金與在地獎勵",
-    desc: "完成問卷後取得現金、7-11／全家／星巴克禮券或積分。收益集中在同一個面板，流程透明可追蹤。",
+    title: "填問卷，直接累積問幣與在地獎勵",
+    desc: "填答通過審核後，依問卷設定獲得問幣、品牌優惠券或抽獎資格。問幣與積分皆可兌換禮券。",
   },
   {
     label: "For zero budget",
@@ -133,8 +133,8 @@ const trustCards = [
     desc: "為每位填答者建立長期信任檔案，讓高品質用戶更容易接到適合的問卷。",
   },
   {
-    title: "綠界金流託管",
-    desc: "預算自動鎖定與發放，平台帳上維持零持股，付款與退款流程可追蹤。",
+    title: "問幣預算管理",
+    desc: "發布問卷時鎖定預算，在錢包追蹤獎勵支出與退回的問幣。",
   },
   {
     title: "個資加密保護",
@@ -453,7 +453,7 @@ export default function HomePage() {
             <ul className="mt-7 space-y-4 text-sm leading-7 text-[var(--q-body)]">
               <li>受眾篩選媒合，優先導入符合條件的填答者。</li>
               <li>AI 品質過濾，自動擋下低品質與可疑樣本。</li>
-              <li>綠界自動分潤與退款，平台零持股金流託管。</li>
+              <li>發布時鎖定問幣預算，依有效填答發放獎勵。</li>
             </ul>
           </article>
           <article className="q-proof-card q-proof-card-dark">
@@ -461,17 +461,17 @@ export default function HomePage() {
               填答者拿到想要的在地獎勵。
             </h2>
             <ul className="mt-7 space-y-4 text-sm leading-7 text-[var(--q-on-dark-soft)]">
-              <li>填答賺現金、超商禮券與積分回饋。</li>
+              <li>填答賺問幣、超商禮券與積分回饋。</li>
               <li>通過驗證即入帳我的收益，流程透明可追蹤。</li>
-              <li>收益面板可同時查看 NT$、禮券與託管狀態。</li>
+              <li>在錢包查看問幣、積分與品牌優惠券。</li>
             </ul>
             <div className="mt-8 rounded-[1.25rem] border border-white/10 bg-white/[0.06] p-5">
               <p className="text-xs text-[var(--q-on-dark-soft)]">我的收益</p>
               <p className="mt-2 font-sans text-3xl font-bold tracking-[-0.05em] text-[var(--q-on-dark)]">
-                NT$ 2,860
+                2,860 問幣
               </p>
               <p className="mt-2 text-xs text-[var(--q-accent-teal)]">
-                綠界託管中 · 入帳成功
+                填答獎勵 · 已入帳
               </p>
             </div>
           </article>

@@ -7,6 +7,8 @@ import {
   Res,
   UseGuards,
   Query,
+  Param,
+  ParseUUIDPipe,
   HttpCode,
   HttpStatus,
   BadRequestException,
@@ -59,6 +61,12 @@ export class WalletController {
   async getMyCoupons(@Req() req: Request) {
     const user = req.user as AuthenticatedUser;
     return this.coupons.listForUser(user.id);
+  }
+
+  @Post('coupons/:id/mark-used')
+  @HttpCode(HttpStatus.OK)
+  markCouponUsed(@Param('id', ParseUUIDPipe) id: string, @Req() req: Request) {
+    return this.coupons.markUsed((req.user as AuthenticatedUser).id, id);
   }
 
   // GET /wallet/balance - respondent balance API (Phase 1)

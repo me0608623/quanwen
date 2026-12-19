@@ -60,7 +60,8 @@ export const pointRedemptions = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     itemId: uuid('item_id').notNull().references(() => pointShopItems.id, { onDelete: 'restrict' }),
-    costPoints: integer('cost_points').notNull(),  // snapshot 當下費用
+    costPoints: integer('cost_points').notNull(),  // 問幣兌換時為 0
+    costCoins: integer('cost_coins'),             // 既有積分兌換為 null
     faceValue: integer('face_value').notNull(),    // snapshot 票券面額
     pinCodeCipher: text('pin_code_cipher').notNull(), // AES-256-GCM 加密的 PIN/序號
     status: redemptionStatusEnum('status').notNull().default('issued'),

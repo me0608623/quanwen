@@ -68,7 +68,7 @@ describe('SubscriptionShop', () => {
     expect(html).toContain('目前方案');
     expect(html).toContain('今日 AI 使用量');
     expect(html).toContain('12/50');
-    expect(html).toContain('500 點 / 7 天');
+    expect(html).toContain('500 積分 / 7 天');
     expect(html).toContain('訂閱後可以做什麼？');
     expect(html).toContain('AI 題目生成');
     expect(html).toContain('AI 結果洞察');
@@ -102,7 +102,7 @@ describe('SubscriptionShop', () => {
 
     const html = renderToStaticMarkup(<SubscriptionShop />);
 
-    expect(html).toContain('積分還不夠，先去賺點數。');
+    expect(html).toContain('積分還不夠，先去賺積分。');
     expect(html).toContain('累積足夠積分後即可兌換。');
   });
 

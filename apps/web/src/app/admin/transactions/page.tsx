@@ -1,5 +1,7 @@
 'use client';
 
+import { transactionAmount } from '@/lib/rewards';
+
 import { useState } from 'react';
 import {
   AdminTransactionStatus,
@@ -18,6 +20,7 @@ const TYPES: Array<{ value: AdminTransactionType | ''; label: string }> = [
   { value: 'withdraw_complete', label: '提領完成' },
   { value: 'refund', label: '退款' },
   { value: 'points_in', label: '積分收入' },
+  { value: 'coin_spend', label: '問幣兌換' },
   { value: 'points_spend', label: '積分支出' },
 ];
 
@@ -38,9 +41,6 @@ const STATUS_COLORS: Record<string, string> = {
   cancelled: 'bg-gray-100 text-gray-600',
 };
 
-function money(n: number) {
-  return `NT$${n.toLocaleString()}`;
-}
 
 function typeLabel(type: string) {
   return TYPES.find((t) => t.value === type)?.label ?? type;
@@ -51,7 +51,7 @@ function statusLabel(status: string) {
 }
 
 function amountClass(type: string) {
-  if (type === 'reward_out' || type === 'withdraw_request' || type === 'withdraw_complete') return 'text-red-600';
+  if (type === 'reward_out' || type === 'coin_spend' || type === 'withdraw_request' || type === 'withdraw_complete') return 'text-red-600';
   if (type === 'deposit' || type === 'reward_in') return 'text-green-700';
   return 'text-foreground';
 }
@@ -129,7 +129,7 @@ export default function AdminTransactionsPage() {
             <div key={summary.type} className="rounded-lg border border-border bg-card p-4">
               <p className="text-sm text-muted-foreground">{typeLabel(summary.type)}</p>
               <p className="mt-1 text-2xl font-bold tabular-nums">{summary.count.toLocaleString()} 筆</p>
-              <p className="mt-1 text-sm font-medium tabular-nums">{money(summary.totalAmount)}</p>
+              <p className="mt-1 text-sm font-medium tabular-nums">{transactionAmount(summary.type, summary.totalAmount)}</p>
             </div>
           ))}
         </section>
@@ -165,7 +165,7 @@ export default function AdminTransactionsPage() {
                     <p className="text-xs text-muted-foreground">{tx.userDisplayName ?? tx.userId}</p>
                   </td>
                   <td className="px-4 py-3">{typeLabel(tx.type)}</td>
-                  <td className={`px-4 py-3 font-semibold tabular-nums ${amountClass(tx.type)}`}>{money(tx.amount)}</td>
+                  <td className={`px-4 py-3 font-semibold tabular-nums ${amountClass(tx.type)}`}>{transactionAmount(tx.type, tx.amount)}</td>
                   <td className="px-4 py-3"><StatusBadge status={tx.status} /></td>
                   <td className="max-w-[180px] truncate px-4 py-3 text-xs text-muted-foreground">{tx.externalRef ?? '—'}</td>
                   <td className="max-w-[260px] truncate px-4 py-3 text-muted-foreground">{tx.note ?? '—'}</td>

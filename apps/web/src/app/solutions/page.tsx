@@ -18,7 +18,7 @@ export default function SolutionsPage() {
           為問卷方與填答者打造的雙邊閉環
         </h1>
         <p className="mt-6 max-w-3xl text-lg leading-relaxed text-[var(--q-body-strong)]">
-          券問把媒合、品質、金流與獎勵收斂成同一套系統：問卷方拿到可信資料，填答者每一次投入都看得到回報。
+          券問把媒合、品質、預算與獎勵收斂成同一套系統：問卷方拿到可信資料，填答者每一次投入都看得到回報。
         </p>
       </section>
 
@@ -38,7 +38,7 @@ export default function SolutionsPage() {
             <ul className="mt-5 space-y-3 text-sm leading-relaxed text-[var(--q-body)]">
               <li>填答不再做白工，通過驗證即進入「我的收益」與待領獎勵。</li>
               <li>信譽積分越高，越容易接到高品質、高報酬的任務。</li>
-              <li>獎勵可選現金、超商禮券或積分，提領方式更彈性。</li>
+              <li>累積問幣或積分就能兌換商城禮券。</li>
             </ul>
           </article>
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { wenCoins } from '@/lib/rewards';
 import { useMemo } from 'react';
 import {
   AreaChart,
@@ -31,7 +32,7 @@ const TOP_BAR_COLORS = ['#126b8a', '#8b5cf6', '#f59e0b', '#10b981', '#ef4444'];
 
 const formatCurrency: Formatter<ValueType, NameType> = (value) => {
   const n = typeof value === 'number' ? value : Number(value) || 0;
-  return [`NT$${n.toLocaleString('zh-TW')}`, '收益'];
+  return [wenCoins(n), '收益'];
 };
 
 const formatMonthLabel = (_: unknown, payload: ReadonlyArray<{ payload?: { fullMonth?: string } }>) =>
@@ -93,9 +94,9 @@ export function EarningsChart({ summary }: { summary: EarningsSummary }) {
   }
 
   // sr-only：給螢幕閱讀器的純文字摘要（chart 本身是 SVG，screen reader 友善度低）
-  const monthlySummary = monthly.map((m) => `${m.fullMonth} NT$${m.amount.toLocaleString('zh-TW')}`).join('；');
+  const monthlySummary = monthly.map((m) => `${m.fullMonth} ${wenCoins(m.amount)}`).join('；');
   const surveysSummary = topSurveys
-    .map((s, i) => `第 ${i + 1} 名 ${s.fullTitle} NT$${s.amount.toLocaleString('zh-TW')}`)
+    .map((s, i) => `第 ${i + 1} 名 ${s.fullTitle} ${wenCoins(s.amount)}`)
     .join('；');
 
   return (
@@ -115,18 +116,18 @@ export function EarningsChart({ summary }: { summary: EarningsSummary }) {
             <p className="mt-0.5 text-xs text-slate-500">最近 {monthly.length} 個月</p>
           </div>
           <p className="text-xl font-bold text-slate-900 tabular-nums">
-            NT${summary.totalEarned.toLocaleString('zh-TW')}
+            {wenCoins(summary.totalEarned)}
             <span className="ml-1 text-[10px] font-normal text-slate-500">累計</span>
           </p>
         </div>
 
-        <p className="sr-only">最近 {monthly.length} 個月收益趨勢：{monthlySummary}。累計 NT${summary.totalEarned.toLocaleString('zh-TW')}。</p>
+        <p className="sr-only">最近 {monthly.length} 個月收益趨勢：{monthlySummary}。累計 {wenCoins(summary.totalEarned)}。</p>
 
         {isSingleMonth ? (
           <div className="flex h-32 items-center justify-center rounded-lg bg-slate-50 px-4 text-center">
             <div>
               <p className="text-2xl font-bold text-slate-900 tabular-nums">
-                NT${monthly[0]!.amount.toLocaleString('zh-TW')}
+                {wenCoins(monthly[0]!.amount)}
               </p>
               <p className="mt-1 text-xs text-slate-500">
                 {monthly[0]!.fullMonth} · 目前僅 1 個月資料，待累積更多月份顯示趨勢

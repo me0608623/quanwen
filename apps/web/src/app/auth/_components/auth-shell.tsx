@@ -229,7 +229,7 @@ export function AuthShell({
                   <FeatureItem
                     icon={<Gift className="h-5 w-5" />}
                     title={isSurveyor ? "在地化獎勵" : "即時回饋"}
-                    desc={isSurveyor ? "現金、點數、禮券三軌並行" : "完成任務可快速累積點數與獎勵"}
+                    desc={isSurveyor ? "設定問幣獎勵或抽獎活動" : "累積問幣與積分，兌換禮券"}
                     immersive={immersive}
                     index={2}
                     motionMode={motionMode}

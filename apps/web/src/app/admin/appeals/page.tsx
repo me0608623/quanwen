@@ -82,7 +82,7 @@ export default function AdminAppealsPage() {
                   {a.qualityScore != null && ` · 品質分 ${a.qualityScore}`}
                   {a.rewardMode === 'lottery'
                     ? ` · 抽獎：${a.lotteryPrize ?? '未命名獎品'}`
-                    : ` · 獎勵 NT$${a.rewardPoints}`}
+                    : ` · 獎勵 ${a.rewardPoints} 問幣`}
                 </p>
               </div>
               <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -146,7 +146,7 @@ export default function AdminAppealsPage() {
             {target.action === 'approve' && (
               <p className="mt-1 text-[10px] text-slate-400">
                 {target.row.rewardMode === 'lottery'
-                  ? '通過後會恢復抽獎資格、加 5 點信譽分，且不補發固定現金獎勵'
+                  ? '通過後會恢復抽獎資格、加 5 點信譽分，且不補發固定問幣獎勵'
                   : '通過後會自動補發獎勵、加 5 點信譽分、改判 response 為 rewarded'}
               </p>
             )}

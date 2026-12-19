@@ -1,5 +1,6 @@
 'use client';
 
+import { wenCoins } from '@/lib/rewards';
 import { ChartColumn, Info, TriangleAlert } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useRef, useState } from 'react';
@@ -309,7 +310,7 @@ export default function ProfilePage() {
                   'text-red-600'
                 }`}>品質 {r.qualityScore}</span>
               )}
-              <span className="text-primary font-medium shrink-0">+NT${r.rewardPoints}</span>
+              <span className="text-primary font-medium shrink-0">+{wenCoins(r.rewardPoints)}</span>
             </div>
           ))}
           <button

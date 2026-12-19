@@ -193,6 +193,7 @@ export class ResponsesService {
         isBrandSurvey: surveys.isBrandSurvey,
         couponBrand: surveys.couponBrand,
         couponTitle: surveys.couponTitle,
+        couponExpiresAt: surveys.couponExpiresAt,
         questionCount: sql<number>`coalesce(${questionCountSq.cnt}, 0)`,
       })
       .from(surveys)
@@ -225,7 +226,9 @@ export class ResponsesService {
         return matchAudience(s.audienceCriteria as AudienceCriteria, profile, profileTagIds);
       }
       return true;
-    });
+    }).map(s => s.couponExpiresAt && s.couponExpiresAt <= now
+      ? { ...s, couponTitle: null, couponBrand: null, isBrandSurvey: false }
+      : s);
   }
 
   // ─── 受試者：取得公開問卷詳情（含題目）────────────────────────────────────
@@ -288,6 +291,10 @@ export class ResponsesService {
       description: survey.description,
       rewardPoints: survey.rewardPoints,
       rewardMode: survey.rewardMode,
+      isBrandSurvey: survey.isBrandSurvey,
+      couponBrand: survey.couponBrand,
+      couponTitle: survey.couponExpiresAt && survey.couponExpiresAt <= new Date() ? null : survey.couponTitle,
+      couponExpiresAt: survey.couponExpiresAt,
       lotteryPrize: survey.lotteryPrize,
       lotteryWinnerCount: survey.lotteryWinnerCount,
       lotteryDrawMode: survey.lotteryDrawMode,

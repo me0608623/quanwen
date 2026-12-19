@@ -5,7 +5,7 @@ import { MarketingNav } from "@/components/marketing/marketing-nav";
 
 export const metadata: Metadata = {
   title: "產品優勢",
-  description: "券問產品優勢：三層 AI 品質審核、AI 數據分析、互惠問卷同步解鎖、信譽積分系統、綠界金流託管、端到端個資加密",
+  description: "券問產品優勢：三層 AI 品質審核、AI 數據分析、互惠問卷同步解鎖、信譽積分系統、問幣預算管理、端到端個資加密",
 };
 
 const featureCards = [
@@ -30,7 +30,7 @@ const featureCards = [
       "依答題一致性與歷史品質累積長期信任分數，讓認真填答的人優先接到好任務。",
   },
   {
-    title: "綠界金流託管與自動分潤",
+    title: "問幣預算與獎勵發放",
     description:
       "預算鎖定、獎勵發放到退款全程自動化；無效樣本不計費，未動用預算原額退回。",
   },

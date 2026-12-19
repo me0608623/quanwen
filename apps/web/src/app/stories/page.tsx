@@ -62,7 +62,7 @@ export default function StoriesPage() {
             </article>
             <article>
               <p className="text-xs text-[var(--q-on-dark-soft)]">累計發放獎勵（示意）</p>
-              <p className="mt-2 text-3xl font-semibold">NT$ 12,800,000+</p>
+              <p className="mt-2 text-3xl font-semibold">1,280 萬問幣以上</p>
             </article>
           </div>
         </div>

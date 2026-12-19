@@ -26,6 +26,7 @@ export const transactionTypeEnum = pgEnum('transaction_type', [
   'withdraw_complete', // 實際撥款完成
   'refund',            // 退款給問券方
   'points_in',         // 受試者獲得積分
+  'coin_spend',        // 問幣兌換
   'points_spend',      // 積分商城兌換（Phase 2）
   'admin_adjustment',  // 管理員手動調整現金餘額（稽核用）
 ]);

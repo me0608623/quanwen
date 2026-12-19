@@ -66,4 +66,21 @@ describe('CouponsService (integration)', () => {
     const coupons = await service.listForUser(SURVEYOR);
     expect(coupons).toHaveLength(0);
   });
+
+  it('僅持有人可標記使用，重複請求只成功一次，完成後不再提供券碼', async () => {
+    await issue();
+    const [coupon] = await service.listForUser(RESPONDENT);
+    await expect(service.markUsed(SURVEYOR, coupon.id)).rejects.toThrow('找不到');
+    const results = await Promise.allSettled([service.markUsed(RESPONDENT, coupon.id), service.markUsed(RESPONDENT, coupon.id)]);
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    expect(await service.listForUser(RESPONDENT)).toMatchObject([{ status: 'used', code: null }]);
+  });
+
+  it('已到期的券即使資料庫狀態仍為 active，也不顯示券碼或接受標記', async () => {
+    await issue();
+    await client.exec("UPDATE user_coupons SET expires_at = now() - interval '1 second'");
+    const [coupon] = await service.listForUser(RESPONDENT);
+    expect(coupon).toMatchObject({ status: 'expired', code: null });
+    await expect(service.markUsed(RESPONDENT, coupon.id)).rejects.toThrow('找不到');
+  });
 });

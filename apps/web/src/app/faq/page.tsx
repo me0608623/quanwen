@@ -6,7 +6,7 @@ const faqGroups: { group: string; items: { q: string; a: string }[] }[] = [
   {
     group: "填問卷 · 賺獎勵",
     items: [
-      { q: "填問卷可以拿到什麼？", a: "依問卷設定，可拿現金（NT$）、7-11／全家／星巴克禮券或平台積分。積分可在商城兌換或折抵。每完成一份問卷還會 +1 次轉盤抽獎機會，最高 100 點。" },
+      { q: "填問卷可以拿到什麼？", a: "通過審核後，依問卷設定取得問幣、品牌優惠券或抽獎資格。獎勵內容以問卷說明為準。" },
       { q: "獎勵什麼時候入帳？", a: "填答通過品質審核後，獎勵會進入「待領獎勵／我的收益」。固定獎勵問卷自動發放；抽獎型問卷則於開獎後通知中獎者。" },
       { q: "為什麼我的填答被退件？", a: "每份填答會經 AI 三層品質審核（行為訊號、邏輯檢核、AI 灰區裁決）。分數 ≥80 通過、50–79 可疑、<50 退件。退件可在「填答紀錄」提出申訴，由管理員人工複核。" },
       { q: "一天可以填幾份？", a: "為維持品質與防止刷量，每人每小時、每日填答數量設有上限；正常使用綽綽有餘。填答過快會跳出提醒，異常快速或自動化填答會被系統暫停一段時間。" },
@@ -21,11 +21,11 @@ const faqGroups: { group: string; items: { q: string; a: string }[] }[] = [
     ],
   },
   {
-    group: "金流 · 提領",
+    group: "問幣與優惠券",
     items: [
-      { q: "如何儲值？", a: "透過綠界 ECPay，單筆 NT$100–100,000，平台全程託管。" },
-      { q: "如何提領收益？", a: "最低 NT$300、每日上限 NT$30,000；提領金額 ≥ NT$2,000 需先通過 KYC 身分驗證。" },
-      { q: "我的個資安全嗎？", a: "身分證、銀行帳號等敏感資料以 AES-256-GCM 加密保存；所有金額以新台幣整數計算，雙向分錄可稽核。" },
+      { q: "問幣可以用在哪裡？", a: "在禮券商城選擇問幣或積分，確認所需數量與餘額後兌換。兩種餘額分開計算。" },
+      { q: "在哪裡查看優惠券和禮券？", a: "品牌問卷贈送的券在錢包的「優惠券夾」，商城禮券在「我的兌換」。請在期限內使用並妥善保管券碼。" },
+      { q: "我的個資安全嗎？", a: "身分證、銀行帳號等敏感資料以 AES-256-GCM 加密保存；問幣與積分分開記帳，收支紀錄可查詢。" },
     ],
   },
   {
@@ -45,7 +45,7 @@ export default function FaqPage() {
       <section className="mx-auto max-w-3xl px-4 pb-10 pt-16 sm:px-6 lg:px-8 lg:pt-24">
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--q-muted)]">FAQ</p>
         <h1 className="mt-4 font-serif text-4xl leading-tight tracking-[-0.02em] text-[var(--q-ink)] sm:text-5xl">常見問題</h1>
-        <p className="mt-4 text-base text-[var(--q-muted)]">關於填問卷、發問卷、金流與帳號的常見疑問。找不到答案？歡迎<Link href="/contact" className="text-[var(--q-primary)] underline">聯絡我們</Link>。</p>
+        <p className="mt-4 text-base text-[var(--q-muted)]">關於填問卷、發問卷、獎勵與帳號的常見疑問。找不到答案？歡迎<Link href="/contact" className="text-[var(--q-primary)] underline">聯絡我們</Link>。</p>
       </section>
 
       <section className="pb-20">

@@ -115,7 +115,7 @@ export class SurveyorAssistantService {
       lines.push(`#${i + 1} 「${s.title}」`);
       lines.push(`  ID: ${s.id}`);
       lines.push(`  狀態：${this.statusLabel(s.status)}`);
-      lines.push(`  獎勵：NT$${s.rewardPoints}`);
+      lines.push(`  獎勵：${s.rewardPoints} 問幣`);
       lines.push(`  回收：${s.completedCount}/${s.targetCount}（${completion}%）`);
       if (expiresIn !== null) {
         lines.push(`  距截止：${expiresIn > 0 ? `${expiresIn} 天` : '已逾期'}`);

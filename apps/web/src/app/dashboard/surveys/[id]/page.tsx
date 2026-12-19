@@ -3,6 +3,7 @@
 export const dynamic = 'force-static';
 export const dynamicParams = false;
 
+import { wenCoins } from '@/lib/rewards';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Check, Clock3, Flag, Gift, PencilLine, TriangleAlert } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
@@ -810,8 +811,7 @@ export default function SurveyDetailPage() {
         {/* Budget warning */}
         {canEdit && budgetCheck && !budgetCheck.sufficient && budgetCheck.requiredAmount > 0 && (
           <div className="rounded-lg border border-yellow-300 bg-yellow-50 px-4 py-3 text-sm text-yellow-900">
-            預算不足，無法發布。需要 NT${budgetCheck.requiredAmount.toLocaleString()}，錢包餘額 NT$
-            {budgetCheck.walletBalance.toLocaleString()}。<Link href="/wallet" className="underline">前往儲值</Link>。
+            預算不足，無法發布。需要 {wenCoins(budgetCheck.requiredAmount)}，錢包餘額 {wenCoins(budgetCheck.walletBalance)}。<Link href="/wallet" className="underline">查看錢包</Link>。
           </div>
         )}
 
@@ -1054,7 +1054,7 @@ export default function SurveyDetailPage() {
                 <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
                   <p className="font-bold"><Gift aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 固定獎金問卷</p>
                   <ul className="mt-1.5 space-y-1">
-                    <li>• 每份獎金：<b>NT${rewardPoints.toLocaleString()}</b></li>
+                    <li>• 每份獎勵：<b>{wenCoins(rewardPoints)}</b></li>
                     <li>• 目標份數：<b>{targetCount.toLocaleString()} 份</b></li>
                   </ul>
                 </div>
@@ -1105,50 +1105,50 @@ export default function SurveyDetailPage() {
                     <>
                       <div className="flex justify-between text-xs">
                         <span className="text-muted-foreground">
-                          每份獎金{deadlineTier !== 'standard' ? `（加急 ${DEADLINE_TIER_OPTIONS.find((o) => o.value === deadlineTier)?.multiplier ?? 1}x）` : ''}
+                          每份獎勵{deadlineTier !== 'standard' ? `（加急 ${DEADLINE_TIER_OPTIONS.find((o) => o.value === deadlineTier)?.multiplier ?? 1}x）` : ''}
                         </span>
-                        <span>NT${effectivePerShare.toLocaleString()}</span>
+                        <span>{wenCoins(effectivePerShare)}</span>
                       </div>
                       <div className="flex justify-between text-xs">
                         <span className="text-muted-foreground">每份手續費（10%）</span>
-                        <span>NT${feePerShare.toLocaleString()}</span>
+                        <span>{wenCoins(feePerShare)}</span>
                       </div>
                       <div className="flex justify-between text-xs">
                         <span className="text-muted-foreground">獎金小計 × {targetCount.toLocaleString()} 份</span>
-                        <span>NT${(effectivePerShare * targetCount).toLocaleString()}</span>
+                        <span>{wenCoins((effectivePerShare * targetCount))}</span>
                       </div>
                       <div className="flex justify-between text-xs">
                         <span className="text-muted-foreground">平台手續費 × {targetCount.toLocaleString()} 份</span>
-                        <span>NT${(feePerShare * targetCount).toLocaleString()}</span>
+                        <span>{wenCoins((feePerShare * targetCount))}</span>
                       </div>
                       <div className="border-t border-border" />
                     </>
                   )}
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">實際鎖定預算</span>
-                    <span className="font-semibold">NT${required.toLocaleString()}</span>
+                    <span className="font-semibold">{wenCoins(required)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">錢包餘額</span>
-                    <span className="font-semibold">NT${balance.toLocaleString()}</span>
+                    <span className="font-semibold">{wenCoins(balance)}</span>
                   </div>
                   <div className="flex justify-between border-t border-border pt-2">
                     <span className="text-muted-foreground">發布後餘額</span>
                     <span className={`font-semibold ${insufficient ? 'text-destructive' : 'text-foreground'}`}>
-                      NT${(balance - required).toLocaleString()}
+                      {wenCoins((balance - required))}
                     </span>
                   </div>
                 </div>
               ) : (
                 <div className="mt-4 rounded-lg border border-border bg-muted/20 p-3 text-sm text-muted-foreground">
-                  此問卷不需鎖定預算（互惠 / 無金錢獎勵）。
+                  此問卷不需鎖定預算（互惠 / 無問幣獎勵）。
                 </div>
               )}
 
               {insufficient && (
                 <p className="mt-3 text-xs text-destructive">
                   錢包餘額不足，請先{' '}
-                  <Link href="/wallet" className="underline">前往儲值</Link>。
+                  <Link href="/wallet" className="underline">查看錢包</Link>。
                 </p>
               )}
 
@@ -1175,8 +1175,8 @@ export default function SurveyDetailPage() {
                     className="mt-0.5 shrink-0"
                   />
                   <span>
-                    我已確認每份獎勵 <b>NT${effectivePerShare.toLocaleString()}</b>、共 <b>{targetCount.toLocaleString()}</b> 份，
-                    含平台 10% 手續費，<b>實際鎖定 NT${required.toLocaleString()}</b>。
+                    我已確認每份獎勵 <b>{wenCoins(effectivePerShare)}</b>、共 <b>{targetCount.toLocaleString()}</b> 份，
+                    含平台 10% 手續費，<b>實際鎖定 {wenCoins(required)}</b>。
                   </span>
                 </label>
               )}

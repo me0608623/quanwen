@@ -1,5 +1,6 @@
 'use client';
 
+import { wenCoins } from '@/lib/rewards';
 import {
   Bell,
   BookOpen,
@@ -68,11 +69,6 @@ const ADMIN_TABS = [
   { href: '/admin/appeals',      label: '申訴',     matches: ['/admin/appeals'] },
   { href: '/admin/mutual',       label: '互惠',     matches: ['/admin/mutual'] },
 ] as const;
-
-function formatNT(n: number | undefined): string {
-  if (n === undefined || n === null) return '—';
-  return `NT$${n.toLocaleString()}`;
-}
 
 export function Navbar() {
   const pathname = usePathname();
@@ -157,7 +153,7 @@ export function Navbar() {
                 className="hidden md:flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-3 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
               >
                 <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                錢包 {formatNT(wallet?.cashBalance)}
+                錢包 {wallet ? wenCoins(wallet.cashBalance) : '—'}
               </Link>
             )}
 
@@ -241,7 +237,7 @@ export function Navbar() {
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium truncate">{me.displayName}</p>
                 {!isAdmin && (
-                  <p className="text-xs text-muted-foreground">錢包 {formatNT(wallet?.cashBalance)}</p>
+                  <p className="text-xs text-muted-foreground">錢包 {wallet ? wenCoins(wallet.cashBalance) : '—'}</p>
                 )}
               </div>
             </div>

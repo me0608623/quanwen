@@ -1,5 +1,7 @@
 'use client';
 
+import { rewardNote } from '@/lib/rewards';
+
 import { CircleCheck, CircleX, ClipboardList, Gift, Handshake, Megaphone, type LucideIcon } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
@@ -128,14 +130,14 @@ export default function NotificationsPage() {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <p className={`text-sm font-medium truncate ${!n.isRead ? 'text-foreground' : 'text-muted-foreground'}`}>
-                    {n.title}
+                    {n.type === 'reward_issued' ? rewardNote(n.title) : n.title}
                   </p>
                   {!n.isRead && (
                     <span className="shrink-0 h-2 w-2 rounded-full bg-primary" />
                   )}
                 </div>
                 {n.body && (
-                  <p className="text-xs text-slate-600 mt-0.5 line-clamp-2">{n.body}</p>
+                  <p className="text-xs text-slate-600 mt-0.5 line-clamp-2">{n.type === 'reward_issued' ? rewardNote(n.body) : n.body}</p>
                 )}
                 <p className="text-xs text-slate-600 mt-1">
                   {relativeTime(n.createdAt)}

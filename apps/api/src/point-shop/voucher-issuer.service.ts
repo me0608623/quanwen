@@ -31,7 +31,9 @@ export interface IssuedVoucher {
 @Injectable()
 export class VoucherIssuerService {
   private readonly logger = new Logger(VoucherIssuerService.name);
-  private readonly provider = (process.env.VOUCHER_PROVIDER ?? 'demo').toLowerCase();
+  private readonly provider = process.env.QUANWEN_PREVIEW === '1' ? 'demo' : (process.env.VOUCHER_PROVIDER ?? 'demo').toLowerCase();
+
+  get isDemo() { return this.provider !== 'http' || !this.apiUrl; }
   private readonly apiUrl = process.env.VOUCHER_API_URL ?? '';
   private readonly apiKey = process.env.VOUCHER_API_KEY ?? '';
 

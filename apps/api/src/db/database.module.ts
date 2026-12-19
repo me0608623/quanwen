@@ -415,6 +415,7 @@ export { DB_TOKEN as DB };
               user_id         UUID              NOT NULL REFERENCES users(id) ON DELETE CASCADE,
               item_id         UUID              NOT NULL REFERENCES point_shop_items(id) ON DELETE RESTRICT,
               cost_points     INTEGER           NOT NULL,
+              cost_coins      INTEGER,
               face_value      INTEGER           NOT NULL,
               pin_code_cipher TEXT              NOT NULL,
               status          redemption_status NOT NULL DEFAULT 'issued',
@@ -427,12 +428,12 @@ export { DB_TOKEN as DB };
             INSERT INTO point_shop_items
               (id, name, description, category, cost_points, face_value, sort_order)
             VALUES
-              ('77777777-7777-7777-7777-777777777701', '7-11 NT$50 禮券', '可在全國 7-11 門市使用', 'voucher_711', 100, 50, 1),
-              ('77777777-7777-7777-7777-777777777702', '7-11 NT$100 禮券', '可在全國 7-11 門市使用', 'voucher_711', 200, 100, 2),
-              ('77777777-7777-7777-7777-777777777703', '7-11 NT$200 禮券', '可在全國 7-11 門市使用', 'voucher_711', 400, 200, 3),
-              ('77777777-7777-7777-7777-777777777704', '全家 NT$50 禮券', '全家便利商店通用', 'voucher_familymart', 100, 50, 4),
+              ('77777777-7777-7777-7777-777777777701', '7-ELEVEN 數位禮券 50', '可在全國 7-11 門市使用', 'voucher_711', 100, 50, 1),
+              ('77777777-7777-7777-7777-777777777702', '7-ELEVEN 數位禮券 100', '可在全國 7-11 門市使用', 'voucher_711', 200, 100, 2),
+              ('77777777-7777-7777-7777-777777777703', '7-ELEVEN 數位禮券 200', '可在全國 7-11 門市使用', 'voucher_711', 400, 200, 3),
+              ('77777777-7777-7777-7777-777777777704', '全家禮物卡 50', '全家便利商店通用', 'voucher_familymart', 100, 50, 4),
               ('77777777-7777-7777-7777-777777777705', '星巴克中杯飲料券', '可換購任一中杯飲品（限定門市）', 'voucher_starbucks', 280, 140, 5),
-              ('77777777-7777-7777-7777-777777777706', 'PChome 商城禮券 NT$100', '線上購物折抵', 'voucher_general', 200, 100, 6);
+              ('77777777-7777-7777-7777-777777777706', 'PChome 商城禮券 100', '線上購物折抵', 'voucher_general', 200, 100, 6);
           `);
 
           // Phase B (9): kyc_verifications
@@ -681,6 +682,12 @@ export { DB_TOKEN as DB };
           // ── Seed wallets (cash_balance reflects historical reward income) ──
           // Phase Q：aa 也給 500 點供商城兌換 demo
           await client.exec(`
+            INSERT INTO user_coupons (user_id, brand_name, title, code, status, expires_at)
+            VALUES
+              ('${AA_ID}', '午后咖啡・示範', '第二杯半價', 'DEMO-COFFEE-50', 'active', NOW() + INTERVAL '2 days'),
+              ('${AA_ID}', '綠日生活・示範', '會員限定九折', 'DEMO-GREEN-90', 'active', NOW() + INTERVAL '30 days'),
+              ('${AA_ID}', '午后咖啡・示範', '免費升級大杯', 'DEMO-OLD', 'active', NOW() - INTERVAL '1 day');
+
             INSERT INTO wallets (user_id, cash_balance, locked_cash, points_balance, version)
             VALUES
               ('${AA_ID}', 160, 0, 500, 0),
@@ -695,11 +702,12 @@ export { DB_TOKEN as DB };
               ('55555555-5555-5555-5555-555555555501', '${AA_ID}', 'reward_in', 30, 'success',  '完成問卷：大學生外送習慣調查', NULL, NOW() - INTERVAL '7 days', NOW() - INTERVAL '7 days'),
               ('55555555-5555-5555-5555-555555555502', '${AA_ID}', 'reward_in', 50, 'success',  '完成問卷：上班族咖啡消費',     NULL, NOW() - INTERVAL '4 days', NOW() - INTERVAL '4 days'),
               ('55555555-5555-5555-5555-555555555503', '${AA_ID}', 'reward_in', 80, 'success',  '完成問卷：健身 App 體驗',       NULL, NOW() - INTERVAL '2 days', NOW() - INTERVAL '2 days'),
+              ('55555555-5555-5555-5555-555555555505', '${AA_ID}', 'points_in', 500, 'success', '禮券商城體驗積分', NULL, NOW() - INTERVAL '7 days', NOW() - INTERVAL '7 days'),
               -- bb seed opening：模擬問券方先儲值
-              ('55555555-5555-5555-5555-5555555555b0', '${BB_ID}', 'deposit', 7400, 'success', '問券方初始儲值（dev seed）', NULL, NOW() - INTERVAL '14 days', NOW() - INTERVAL '14 days'),
+              ('55555555-5555-5555-5555-5555555555b0', '${BB_ID}', 'deposit', 7400, 'success', '發卷方初始問幣（示範）', NULL, NOW() - INTERVAL '14 days', NOW() - INTERVAL '14 days'),
               ('55555555-5555-5555-5555-5555555555b2', '${BB_ID}', 'points_in', 500, 'success', '企業廣告預覽測試點數', NULL, NOW(), NOW()),
               -- bb 鎖定 2400 給某問卷預算（type 用 deposit 避免被當平台手續費 revenue 計入）
-              ('55555555-5555-5555-5555-5555555555b1', '${BB_ID}', 'deposit', 2400, 'success', '問卷預算鎖定 NT$2400（dev seed）', NULL, NOW() - INTERVAL '10 days', NOW() - INTERVAL '10 days'),
+              ('55555555-5555-5555-5555-5555555555b1', '${BB_ID}', 'deposit', 2400, 'success', '問卷預算鎖定 2,400 問幣（dev seed）', NULL, NOW() - INTERVAL '10 days', NOW() - INTERVAL '10 days'),
               -- aa 申請提領 NT$300（待 admin 審核撥款）
               ('55555555-5555-5555-5555-555555555504', '${AA_ID}', 'withdraw_request', 300, 'pending',
                 '申請提領至銀行帳戶',
@@ -753,11 +761,11 @@ export { DB_TOKEN as DB };
           await client.exec(`
             INSERT INTO notifications (id, user_id, type, title, body, is_read, created_at)
             VALUES
-              ('66666666-6666-6666-6666-666666666601', '${AA_ID}', 'reward_issued',  '獎勵已入帳 NT$80',
-                '你完成的「健身 App 體驗」獎勵 NT$80 已存入錢包，可隨時提領。',
+              ('66666666-6666-6666-6666-666666666601', '${AA_ID}', 'reward_issued',  '80 問幣已入帳',
+                '你完成的「健身 App 體驗」獎勵 80 問幣已存入錢包。',
                 false, NOW() - INTERVAL '2 days'),
-              ('66666666-6666-6666-6666-666666666602', '${AA_ID}', 'reward_issued',  '獎勵已入帳 NT$50',
-                '你完成的「上班族咖啡消費」獎勵 NT$50 已存入錢包。',
+              ('66666666-6666-6666-6666-666666666602', '${AA_ID}', 'reward_issued',  '50 問幣已入帳',
+                '你完成的「上班族咖啡消費」獎勵 50 問幣已存入錢包。',
                 false, NOW() - INTERVAL '4 days'),
               ('66666666-6666-6666-6666-666666666603', '${AA_ID}', 'system',         '歡迎加入券問！',
                 '完成個人資料填寫可以提升媒合精準度，立即賺取更多獎勵。',
@@ -782,7 +790,7 @@ export { DB_TOKEN as DB };
             VALUES
               ('${SURVEY_IDS[0]}', '${BB_ID}',
                 '大學生使用外送平台習慣調查',
-                '了解大學生點外送的頻率、品牌偏好、消費金額。完成可獲 30 元 7-11 禮券。',
+                '了解大學生點外送的頻率、品牌偏好、消費金額。通過審核可獲 30 問幣。',
                 'published', 30, 100, 12, NOW() + INTERVAL '14 days', true, NOW()),
               ('${SURVEY_IDS[1]}', '${BB_ID}',
                 '上班族咖啡消費習慣',
@@ -807,6 +815,10 @@ export { DB_TOKEN as DB };
                 '本問卷展示矩陣題、跳題邏輯、反向題對照等進階功能。約 3 分鐘可填完。',
                 'published', 50, 100, 0, NOW() + INTERVAL '30 days', true, NOW())
             ON CONFLICT (id) DO NOTHING;
+            UPDATE surveys SET is_brand_survey = true, coupon_brand = '午后咖啡・示範',
+              coupon_title = '飲品加料免費', coupon_code = 'DEMO-COFFEE-EXTRA',
+              coupon_expires_at = NOW() + INTERVAL '21 days'
+            WHERE id = '${SURVEY_IDS[1]}';
           `);
 
           // ── Phase P: 展示問卷 questions（含矩陣題 + 跳題 + 反向題）──

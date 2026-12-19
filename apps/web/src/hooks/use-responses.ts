@@ -36,6 +36,7 @@ export interface AvailableSurvey {
   isBrandSurvey?: boolean;
   couponBrand?: string | null;
   couponTitle?: string | null;
+  couponExpiresAt?: string | null;
 }
 
 export interface PublicQuestion {
@@ -52,6 +53,10 @@ export interface PublicQuestion {
 }
 
 export interface PublicSurvey {
+  isBrandSurvey?: boolean;
+  couponBrand?: string | null;
+  couponTitle?: string | null;
+  couponExpiresAt?: string | null;
   startToken?: string;
   id: string;
   title: string;
@@ -286,6 +291,7 @@ export function useSubmitResponse(surveyId: string) {
       queryClient.invalidateQueries({ queryKey: ['tasks', 'available'] });
       queryClient.invalidateQueries({ queryKey: ['tasks', 'history'] });
       queryClient.invalidateQueries({ queryKey: ['tasks', surveyId] });
+      queryClient.invalidateQueries({ queryKey: ['wallet'] });
       queryClient.invalidateQueries({ queryKey: ['spin'] }); // 完成填答 +1 抽獎次數
     },
   });

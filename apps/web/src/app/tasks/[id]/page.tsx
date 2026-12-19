@@ -1,5 +1,6 @@
 'use client';
 
+import { wenCoins } from '@/lib/rewards';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { PromotionSlot } from '@/components/promotions/promotion-card';
 
@@ -7,6 +8,7 @@ export const dynamic = 'force-static';
 export const dynamicParams = false;
 
 import { useState, useRef, useEffect, type CSSProperties, type ReactNode } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
   AlertTriangle,
@@ -325,7 +327,7 @@ export default function SurveyFillPage() {
             ) : null}
             <GlassPill tone="warm">
               <Gift className="h-3.5 w-3.5" strokeWidth={1.8} />
-              {survey.rewardMode === 'lottery' ? `抽 ${survey.lotteryPrize ?? '獎品'}` : `NT$${survey.rewardPoints}`}
+              {survey.rewardMode === 'lottery' ? `抽 ${survey.lotteryPrize ?? '獎品'}` : wenCoins(survey.rewardPoints)}
             </GlassPill>
           </div>
           <div className="mt-7 rounded-xl border border-amber-300/40 bg-amber-50 px-4 py-3 text-left text-xs leading-relaxed text-amber-700">
@@ -388,8 +390,11 @@ export default function SurveyFillPage() {
           )}
           {justSubmitted && !flagged && survey.rewardPoints > 0 && (
             <p className="mb-6 text-[#475569]">
-              NT${survey.rewardPoints} 獎勵將在審核後發放至您的帳戶。
+              {wenCoins(survey.rewardPoints)} 獎勵將在審核後發放至您的帳戶。
             </p>
+          )}
+          {justSubmitted && !flagged && survey.isBrandSurvey && survey.couponTitle && (
+            <p className="mt-2 text-sm">審核通過後，請至<Link className="underline" href="/wallet?tab=coupons">優惠券夾</Link>查看「{survey.couponTitle}」。</p>
           )}
           {justSubmitted && !flagged && survey.rewardMode === 'lottery' && (
             <p className="mb-6 text-[#475569]">
@@ -514,10 +519,13 @@ export default function SurveyFillPage() {
                 </div>
               )}
               <div className="mt-6 flex flex-wrap items-center gap-2">
+                {survey.isBrandSurvey && survey.couponTitle && (
+                  <GlassPill>優惠券 · {survey.couponTitle}</GlassPill>
+                )}
                 {survey.rewardPoints > 0 && (
                   <GlassPill tone="accent">
                     <Gift className="h-3.5 w-3.5" strokeWidth={1.8} />
-                    獎勵 NT${survey.rewardPoints}
+                    獎勵 {wenCoins(survey.rewardPoints)}
                   </GlassPill>
                 )}
                 {survey.rewardMode === 'lottery' && (

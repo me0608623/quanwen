@@ -1,5 +1,6 @@
 'use client';
 
+import { wenCoins } from '@/lib/rewards';
 import {
   Check,
   Coins,
@@ -44,7 +45,7 @@ function localDateTimeInputValue(date: Date): string {
 const LOTTERY_PRIZE_EXAMPLES = [
   '饗食天堂平日晚餐券 2 張',
   '星巴克飲料券 10 份',
-  '超商禮券 NT$500',
+  '超商電子禮券 1 張',
 ];
 
 const defaultQuestion = (): SurveyQuestion => ({
@@ -451,7 +452,7 @@ export default function NewSurveyPage() {
                 className={`rounded-lg border-2 p-3 text-left ${rewardMode === 'fixed' ? 'border-primary bg-primary/5' : 'border-border'}`}
               >
                 <p className="text-sm font-semibold">每份固定獎勵</p>
-                <p className="mt-1 text-xs text-slate-600">每位有效填答者都可取得設定的 NT$ 獎勵。</p>
+                <p className="mt-1 text-xs text-slate-600">每位有效填答者都可取得設定的問幣獎勵。</p>
               </button>
               <button
                 type="button"
@@ -466,14 +467,14 @@ export default function NewSurveyPage() {
 
           <div className="flex gap-4">
             {rewardMode === 'fixed' && <div className="flex-1">
-              <label className="mb-1 block text-sm font-medium">獎勵點數（NT$）</label>
+              <label className="mb-1 block text-sm font-medium">每份獎勵（問幣）</label>
               <input
                 type="number"
                 min={0}
                 max={1000}
                 value={rewardPoints}
                 onChange={(e) => setRewardPoints(Number(e.target.value))}
-                aria-label="獎勵點數（NT$）"
+                aria-label="每份獎勵（問幣）"
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
               />
             </div>}
@@ -601,7 +602,7 @@ export default function NewSurveyPage() {
                     <div className="mt-0.5 text-slate-600">{opt.hint}</div>
                     {rewardPoints > 0 && opt.multiplier > 1 && (
                       <div className="mt-1 font-medium text-primary">
-                        NT${effectiveReward}/份
+                        {wenCoins(effectiveReward)}/份
                       </div>
                     )}
                   </button>
@@ -618,7 +619,7 @@ export default function NewSurveyPage() {
         {type === 'mutual' && (
           <>
             <div className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
-              互惠問卷沒有金錢獎勵與配額限制 — 系統會自動幫你配對另一個有 mutual 問卷的人。
+              互惠問卷沒有問幣獎勵與配額限制 — 系統會自動幫你配對另一個有 mutual 問卷的人。
             </div>
             <div>
               <label className="mb-1 block text-sm font-medium">外部問卷連結（選填）</label>

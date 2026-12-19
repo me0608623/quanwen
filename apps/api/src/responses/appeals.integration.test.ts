@@ -31,6 +31,7 @@ import { CryptoService } from '../common/crypto.service';
 import { EcpayService } from '../wallet/ecpay.service';
 import { WalletService } from '../wallet/wallet.service';
 import { ReputationService } from './reputation.service';
+import { CouponsService } from '../wallet/coupons.service';
 import { AppealsService } from './appeals.service';
 import type { SystemConfigService } from '../system-config/system-config.service';
 
@@ -116,6 +117,9 @@ describe('AppealsService + ReputationService (integration)', () => {
         status      survey_status NOT NULL DEFAULT 'draft',
         reward_points INTEGER NOT NULL DEFAULT 0,
         reward_mode VARCHAR(16) NOT NULL DEFAULT 'fixed',
+        is_brand_survey BOOLEAN NOT NULL DEFAULT false,
+        coupon_title VARCHAR(200), coupon_brand VARCHAR(100), coupon_code VARCHAR(100),
+        coupon_expires_at TIMESTAMPTZ,
         lottery_drawn_at TIMESTAMPTZ,
         deadline_tier       VARCHAR(16) NOT NULL DEFAULT 'standard',
         base_reward_points  INTEGER     NOT NULL DEFAULT 0,
@@ -127,6 +131,19 @@ describe('AppealsService + ReputationService (integration)', () => {
         updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      CREATE TABLE user_coupons (
+        id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id     UUID         NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        survey_id   UUID         REFERENCES surveys(id) ON DELETE SET NULL,
+        response_id UUID,
+        brand_name  VARCHAR(100),
+        title       VARCHAR(200) NOT NULL,
+        code        VARCHAR(100),
+        status      VARCHAR(16)  NOT NULL DEFAULT 'active',
+        expires_at  TIMESTAMPTZ,
+        acquired_at TIMESTAMPTZ  NOT NULL DEFAULT now()
+      );
+      CREATE UNIQUE INDEX user_coupons_response_uq ON user_coupons(response_id);
       CREATE TYPE response_status AS ENUM ('in_progress','submitted','rewarded','rejected');
       CREATE TYPE response_sentiment AS ENUM ('positive','neutral','negative');
       CREATE TABLE survey_responses (
@@ -221,6 +238,8 @@ describe('AppealsService + ReputationService (integration)', () => {
       INSERT INTO surveys (id, surveyor_id, title, status, reward_points) VALUES
         ('${SURVEY_ID}', '${SURVEYOR_ID}', '測試問卷', 'published', 80);
 
+      UPDATE surveys SET is_brand_survey = TRUE, coupon_title = '咖啡券', coupon_code = 'TEST'
+      WHERE id = '${SURVEY_ID}';
       -- response 一開始為 rejected（讓申訴可建）
       INSERT INTO survey_responses (id, survey_id, respondent_id, status, started_at, submitted_at, quality_score)
       VALUES ('${RESPONSE_ID}', '${SURVEY_ID}', '${RESPONDENT_ID}', 'rejected',
@@ -242,6 +261,7 @@ describe('AppealsService + ReputationService (integration)', () => {
       qualityAudit,
       reputation,
       wallet,
+      new CouponsService(db as never),
     );
   });
 
@@ -306,6 +326,10 @@ describe('AppealsService + ReputationService (integration)', () => {
 
     await appeals.approveAppeal(appeal!.id, ADMIN_ID, '已重新檢視填答內容，確認品質達標');
 
+    const coupons = await db.select().from(schema.userCoupons);
+    expect(coupons).toHaveLength(1);
+    expect(coupons[0]).toMatchObject({ userId: RESPONDENT_ID, responseId: RESPONSE_ID, code: 'TEST' });
+
     // response → rewarded
     const [resp] = await db
       .select({ status: schema.surveyResponses.status })
@@ -356,6 +380,7 @@ describe('AppealsService + ReputationService (integration)', () => {
     await expect(
       appeals.approveAppeal(appeal!.id, ADMIN_ID, 'redo'),
     ).rejects.toThrow(BadRequestException);
+    expect(await db.select().from(schema.userCoupons)).toHaveLength(1);
   });
 
   it('7. dismissAppeal：需附說明 + 狀態 → dismissed', async () => {

@@ -251,10 +251,10 @@ export function SubscriptionShop({ className }: SubscriptionShopProps) {
         <article data-shop-stat className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">VIP 積分兌換</p>
           <h2 className="mt-2 text-2xl font-bold text-slate-950">
-            {data.redemption.costPoints} 點 / {data.redemption.durationDays} 天
+            {data.redemption.costPoints} 積分 / {data.redemption.durationDays} 天
           </h2>
           <p className="mt-2 text-sm text-slate-600">
-            {data.redemption.affordable ? '你現在就能直接換。' : '積分還不夠，先去賺點數。'}
+            {data.redemption.affordable ? '你現在就能直接換。' : '積分還不夠，先去賺積分。'}
           </p>
         </article>
       </section>
@@ -388,7 +388,7 @@ export function SubscriptionShop({ className }: SubscriptionShopProps) {
             {data.redemption.costPoints} 積分 = {data.redemption.durationDays} 天 VIP
           </h2>
           <p className="mt-2 text-sm text-amber-900/80">
-            適合短期爆量需求。你現在有 {data.wallet.pointsBalance.toLocaleString()} 點，
+            適合短期爆量需求。你現在有 {data.wallet.pointsBalance.toLocaleString()} 積分，
             {data.redemption.affordable ? '可以直接換。' : '累積足夠積分後即可兌換。'}
           </p>
           <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -407,9 +407,9 @@ export function SubscriptionShop({ className }: SubscriptionShopProps) {
 
         <article className="rounded-2xl border border-slate-200 bg-white p-5">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">禮券 / 商品兌換</p>
-          <h2 className="mt-2 text-xl font-bold text-slate-900">同頁整合積分商城</h2>
+          <h2 className="mt-2 text-xl font-bold text-slate-900">禮券商城</h2>
           <p className="mt-2 text-sm text-slate-600">
-            除了訂閱 AI 額度，也可以直接使用累積積分兌換禮券與商品。
+            選擇問幣或積分兌換，兩種餘額分開計算。
           </p>
           <div className="mt-5">
             <ShopCatalog compact showHeader={false} showMyRedemptionsLink={false} />

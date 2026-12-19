@@ -9,7 +9,7 @@ const STEPS = [
   {
     icon: PenLine,
     title: '填問卷賺回報',
-    desc: '填寫精準媒合的問卷，賺取現金、超商禮券與積分',
+    desc: '填寫精準媒合的問卷，賺取問幣、超商禮券與積分',
     bgGradient: 'from-blue-500 to-cyan-500',
     textColor: 'text-blue-600',
     shadowSoft: 'shadow-blue-500/20',

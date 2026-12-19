@@ -1,5 +1,7 @@
 'use client';
 
+import { wenCoins } from '@/lib/rewards';
+
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -41,9 +43,6 @@ const STATUS_TONE: Record<string, 'green' | 'red' | 'amber' | 'neutral'> = {
   pending_verify: 'amber',
 };
 
-function money(n: number) {
-  return `NT$${n.toLocaleString()}`;
-}
 
 export default function AdminUsersPage() {
   const router = useRouter();
@@ -146,7 +145,7 @@ export default function AdminUsersPage() {
               <tr>
                 <th className="px-4 py-3 font-medium">使用者</th>
                 <th className="px-4 py-3 font-medium">Role / Tier / Status</th>
-                <th className="px-4 py-3 text-right font-medium">現金餘額</th>
+                <th className="px-4 py-3 text-right font-medium">問幣餘額</th>
                 <th className="px-4 py-3 text-right font-medium">積分</th>
                 <th className="px-4 py-3 text-right font-medium">問卷</th>
                 <th className="px-4 py-3 text-right font-medium">填答</th>
@@ -174,7 +173,7 @@ export default function AdminUsersPage() {
                       </Pill>
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums">{money(user.cashBalance)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">{wenCoins(user.cashBalance)}</td>
                   <td className="px-4 py-3 text-right tabular-nums">{user.pointsBalance.toLocaleString()}</td>
                   <td className="px-4 py-3 text-right tabular-nums">{user.surveyCount}</td>
                   <td className="px-4 py-3 text-right tabular-nums">{user.responseCount}</td>

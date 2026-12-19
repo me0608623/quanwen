@@ -1,5 +1,7 @@
 'use client';
 
+import { transactionAmount, wenCoins } from '@/lib/rewards';
+
 export const dynamic = 'force-static';
 export const dynamicParams = false;
 
@@ -54,6 +56,7 @@ const TYPE_LABELS: Record<string, string> = {
   withdraw_complete: '提領完成',
   refund: '退款',
   points_in: '積分收入',
+  coin_spend: '問幣兌換',
   points_spend: '積分支出',
   admin_adjustment: '管理員調整',
 };
@@ -66,9 +69,6 @@ const TIER_LABELS: Record<AdminUserTier, string> = {
 
 const TIER_OPTIONS: AdminUserTier[] = ['free', 'vip', 'vvip'];
 
-function money(n: number) {
-  return `NT$${n.toLocaleString()}`;
-}
 
 function isAdminUserTier(value: string): value is AdminUserTier {
   return TIER_OPTIONS.includes(value as AdminUserTier);
@@ -313,8 +313,8 @@ function TopCards({ data }: { data: AdminUserDetail }) {
       <section className="rounded-lg border border-border bg-card p-5">
         <h2 className="text-base font-semibold">錢包</h2>
         <div className="mt-4 grid gap-3">
-          <Metric label="現金餘額" value={money(data.wallet?.cashBalance ?? 0)} />
-          <Metric label="鎖定現金" value={money(data.wallet?.lockedCash ?? 0)} />
+          <Metric label="問幣餘額" value={wenCoins(data.wallet?.cashBalance ?? 0)} />
+          <Metric label="鎖定問幣" value={wenCoins(data.wallet?.lockedCash ?? 0)} />
           <Metric label="積分餘額" value={(data.wallet?.pointsBalance ?? 0).toLocaleString()} />
         </div>
       </section>
@@ -353,7 +353,7 @@ function RecentTransactions({ items }: { items: AdminUserDetail['recentTransacti
               {items.map((item) => (
                 <tr key={item.id} className="border-b border-border last:border-0">
                   <td className="py-2">{TYPE_LABELS[item.type] ?? item.type}</td>
-                  <td className="py-2 tabular-nums">{money(item.amount)}</td>
+                  <td className="py-2 tabular-nums">{transactionAmount(item.type, item.amount)}</td>
                   <td className="py-2"><StatusBadge status={item.status} /></td>
                   <td className="max-w-xs truncate py-2 text-muted-foreground">{item.note ?? '—'}</td>
                   <td className="py-2 text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString('zh-TW')}</td>
@@ -490,7 +490,7 @@ function WalletManageSection({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-base font-semibold">錢包管理</h2>
-          <p className="mt-0.5 text-sm text-muted-foreground">查看餘額明細並手動調整現金</p>
+          <p className="mt-0.5 text-sm text-muted-foreground">查看餘額明細並手動調整問幣</p>
         </div>
         <button
           onClick={onAdjust}
@@ -508,12 +508,12 @@ function WalletManageSection({
       {w && (
         <div className="mt-4 grid grid-cols-3 gap-3">
           <div className="rounded-md bg-muted/50 p-3">
-            <p className="text-xs text-muted-foreground">現金餘額</p>
-            <p className="mt-1 text-xl font-bold tabular-nums">{money(w.cashBalance)}</p>
+            <p className="text-xs text-muted-foreground">問幣餘額</p>
+            <p className="mt-1 text-xl font-bold tabular-nums">{wenCoins(w.cashBalance)}</p>
           </div>
           <div className="rounded-md bg-muted/50 p-3">
-            <p className="text-xs text-muted-foreground">鎖定現金</p>
-            <p className="mt-1 text-xl font-bold tabular-nums">{money(w.lockedCash)}</p>
+            <p className="text-xs text-muted-foreground">鎖定問幣</p>
+            <p className="mt-1 text-xl font-bold tabular-nums">{wenCoins(w.lockedCash)}</p>
           </div>
           <div className="rounded-md bg-muted/50 p-3">
             <p className="text-xs text-muted-foreground">積分餘額</p>
@@ -538,7 +538,7 @@ function WalletManageSection({
               {txns.map((txn) => (
                 <tr key={txn.id} className="border-b border-border last:border-0">
                   <td className="py-2">{TYPE_LABELS[txn.type] ?? txn.type}</td>
-                  <td className="py-2 tabular-nums">{money(txn.amount)}</td>
+                  <td className="py-2 tabular-nums">{transactionAmount(txn.type, txn.amount)}</td>
                   <td className="py-2"><StatusBadge status={txn.status} /></td>
                   <td className="max-w-xs truncate py-2 text-muted-foreground">{txn.note ?? '—'}</td>
                   <td className="py-2 text-xs text-muted-foreground">{new Date(txn.createdAt).toLocaleString('zh-TW')}</td>
@@ -590,10 +590,10 @@ function AdjustWalletDialog({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
       <div className="w-full max-w-md rounded-xl border border-border bg-background p-6 shadow-xl">
-        <h3 className="mb-1 text-base font-semibold">調整現金餘額</h3>
-        <p className="mb-4 text-sm text-muted-foreground">目前餘額：{money(currentBalance)}</p>
+        <h3 className="mb-1 text-base font-semibold">調整問幣餘額</h3>
+        <p className="mb-4 text-sm text-muted-foreground">目前餘額：{wenCoins(currentBalance)}</p>
 
-        <label className="mb-1 block text-sm font-medium">調整金額（正數=增加，負數=扣除，整數 NT$）</label>
+        <label className="mb-1 block text-sm font-medium">調整金額（正數=增加，負數=扣除，整數問幣）</label>
         <input
           type="number"
           step="1"
@@ -605,7 +605,7 @@ function AdjustWalletDialog({
 
         {validAmount && (
           <p className={`mb-3 text-sm font-medium ${isIncrease ? 'text-green-700' : 'text-red-700'}`}>
-            調整後餘額：{money(preview)}（{isIncrease ? `+${parsed}` : parsed}）
+            調整後餘額：{wenCoins(preview)}（{isIncrease ? `+${parsed}` : parsed}）
           </p>
         )}
 
@@ -622,7 +622,7 @@ function AdjustWalletDialog({
 
         {confirmed && canSubmit && (
           <div className="mb-3 rounded-md border border-yellow-200 bg-yellow-50 px-3 py-2 text-sm text-yellow-800">
-            確認要{isIncrease ? '增加' : '扣除'} NT${Math.abs(parsed)} 嗎？此操作將產生稽核紀錄。
+            確認要{isIncrease ? '增加' : '扣除'} {wenCoins(Math.abs(parsed))} 嗎？此操作將產生稽核紀錄。
           </div>
         )}
 

@@ -1,6 +1,7 @@
 'use client';
 
-import { Banknote, Coins } from 'lucide-react';
+import { wenCoins } from '@/lib/rewards';
+import { Coins } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import Link from 'next/link';
 import { useEarningsSummary, usePointsSummary } from '@/hooks/use-wallet';
@@ -24,7 +25,7 @@ function MonthlyChart({ data }: { data: { month: string; amount: number }[] }) {
           return (
             <div key={d.month} className="flex-1 flex flex-col items-center gap-1">
               <span className="text-xs text-muted-foreground tabular-nums">
-                NT${d.amount.toLocaleString()}
+                {wenCoins(d.amount)}
               </span>
               <div
                 className="w-full rounded-t bg-primary/70 hover:bg-primary transition-all"
@@ -62,19 +63,19 @@ export default function EarningsPage() {
     <main className="mx-auto max-w-xl px-4 py-10 space-y-6">
       <h1 className="text-2xl font-bold">我的收益</h1>
 
-      {/* 現金收益摘要（E2E / 帳本對帳用） */}
+      {/* 問幣收益摘要（E2E / 帳本對帳用） */}
       <div className="grid grid-cols-3 gap-3">
         <div className="rounded-lg border border-border bg-card p-3 text-center">
           <p className="text-[11px] text-muted-foreground">累計獲得</p>
-          <p className="mt-1 text-lg font-bold tabular-nums text-foreground">NT${summary.totalEarned.toLocaleString()}</p>
+          <p className="mt-1 text-lg font-bold tabular-nums text-foreground">{wenCoins(summary.totalEarned)}</p>
         </div>
         <div className="rounded-lg border border-border bg-card p-3 text-center">
           <p className="text-[11px] text-muted-foreground">本月收益</p>
-          <p className="mt-1 text-lg font-bold tabular-nums text-foreground">NT${summary.thisMonth.toLocaleString()}</p>
+          <p className="mt-1 text-lg font-bold tabular-nums text-foreground">{wenCoins(summary.thisMonth)}</p>
         </div>
         <div className="rounded-lg border border-border bg-card p-3 text-center">
           <p className="text-[11px] text-muted-foreground">待入帳</p>
-          <p className="mt-1 text-lg font-bold tabular-nums text-amber-700">NT${summary.pendingRewards.toLocaleString()}</p>
+          <p className="mt-1 text-lg font-bold tabular-nums text-amber-700">{wenCoins(summary.pendingRewards)}</p>
         </div>
       </div>
 
@@ -84,14 +85,13 @@ export default function EarningsPage() {
           <div className="flex items-center gap-2 mb-3">
             <span className="text-lg"><InlineIcon icon={Coins} /></span>
             <span className="text-sm font-semibold text-amber-800">平台積分</span>
-            <span className="ml-auto text-xs text-amber-600">1 積分 ≈ NT$0.5</span>
           </div>
           <p className="text-3xl font-bold tabular-nums text-amber-900">
             {pointsSummary.balance.toLocaleString()}
             <span className="ml-1 text-sm text-amber-600">積分</span>
           </p>
           <p className="mt-1 text-xs text-amber-700">
-            ≈ NT${pointsSummary.estimatedValue.toLocaleString()} 等值 · 本月獲得 {pointsSummary.thisMonth.toLocaleString()} 積分
+            本月獲得 {pointsSummary.thisMonth.toLocaleString()} 積分
           </p>
           <div className="mt-4">
             <Link href="/shop" className="text-sm font-semibold text-amber-700 underline hover:text-amber-900">
@@ -100,19 +100,6 @@ export default function EarningsPage() {
           </div>
         </div>
       )}
-
-      {/* 現金收益（保留顯示但標記即將上線） */}
-      <div className="rounded-lg border border-blue-200 bg-blue-50 p-4">
-        <div className="flex items-center gap-2 mb-2">
-          <span className="text-lg"><InlineIcon icon={Banknote} /></span>
-          <span className="text-sm font-semibold text-blue-800">現金收益</span>
-          <span className="ml-auto rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-600">即將上線</span>
-        </div>
-        <p className="text-xs text-blue-700">
-          現金提領功能正在進行法規與稅務處理，完成後即可將收益提領至銀行帳戶。
-          目前收益將以積分形式累積，可至商城兌換超商禮券或其他商品。
-        </p>
-      </div>
 
       {/* 月收益圖 */}
       {summary.monthly.length > 0 && (
@@ -141,7 +128,7 @@ export default function EarningsPage() {
             >
               <p className="text-sm truncate max-w-[70%]">{s.surveyTitle}</p>
               <p className="text-sm font-semibold text-green-600 tabular-nums shrink-0">
-                +NT${s.amount.toLocaleString()}
+                +{wenCoins(s.amount)}
               </p>
             </div>
           ))}
@@ -151,7 +138,7 @@ export default function EarningsPage() {
       {/* 前往錢包 */}
       <div className="text-center">
         <Link href="/wallet" className="text-sm text-primary hover:underline">
-          查看錢包餘額 / 申請提領 →
+          查看錢包與優惠券 →
         </Link>
       </div>
     </main>

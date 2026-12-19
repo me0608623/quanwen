@@ -272,7 +272,7 @@ export class ExportService {
           columns: [
             { stack: [{ text: '回覆數', color: '#666', fontSize: 9 }, { text: `${stats.total}`, fontSize: 22, bold: true }] },
             { stack: [{ text: '目標份數', color: '#666', fontSize: 9 }, { text: `${survey.targetCount}`, fontSize: 22, bold: true, color: '#666' }] },
-            { stack: [{ text: '每份獎勵（NT$）', color: '#666', fontSize: 9 }, { text: `${survey.rewardPoints}`, fontSize: 22, bold: true, color: '#0F2A5C' }] },
+            { stack: [{ text: '每份獎勵（問幣）', color: '#666', fontSize: 9 }, { text: `${survey.rewardPoints}`, fontSize: 22, bold: true, color: '#0F2A5C' }] },
             { stack: [{ text: '平均品質分', color: '#666', fontSize: 9 }, { text: `${stats.avgQuality ?? '-'}`, fontSize: 22, bold: true, color: '#126b8a' }] },
           ],
           margin: [0, 0, 0, 16] as [number, number, number, number],

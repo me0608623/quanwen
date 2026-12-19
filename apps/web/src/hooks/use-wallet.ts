@@ -19,6 +19,7 @@ export interface WalletTransaction {
   amount: number;
   status: string;
   note: string | null;
+  metadata?: { direction?: 'increase' | 'decrease' } | null;
   relatedSurveyId: string | null;
   relatedResponseId: string | null;
   createdAt: string;
@@ -56,6 +57,14 @@ export function useMyCoupons() {
       return data;
     },
     staleTime: 30_000,
+  });
+}
+
+export function useMarkCouponUsed() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.post(`/wallet/coupons/${id}/mark-used`),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['wallet', 'coupons'] }),
   });
 }
 

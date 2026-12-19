@@ -8,7 +8,7 @@ import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 const TransactionsQuerySchema = z.object({
   type: z.enum([
     'deposit', 'reward_out', 'reward_in', 'platform_fee',
-    'withdraw_request', 'withdraw_complete', 'refund', 'points_in', 'points_spend',
+    'withdraw_request', 'withdraw_complete', 'refund', 'points_in', 'points_spend', 'coin_spend',
   ]).optional(),
   status: z.enum(['pending', 'processing', 'success', 'failed', 'cancelled']).optional(),
   userId: z.string().uuid().optional(),

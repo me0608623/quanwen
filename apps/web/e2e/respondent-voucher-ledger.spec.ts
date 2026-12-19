@@ -23,44 +23,29 @@ test.describe('AC1: Respondent credit', () => {
     await expect(page.locator('text=本月收益').first()).toBeVisible();
     await expect(page.locator('text=待入帳').first()).toBeVisible();
 
-    // NT$ values are integers (no decimal point)
-    const amounts = page.locator('p.tabular-nums');
-    const count = await amounts.count();
-    for (let i = 0; i < count; i++) {
-      const text = await amounts.nth(i).textContent();
-      if (text && text.startsWith('NT$')) {
-        expect(text).toMatch(/^NT\$[\d,]+$/); // no floats
-      }
+    const amounts = page.locator('p.tabular-nums').filter({ hasText: '問幣' });
+    for (let i = 0; i < 3; i++) {
+      await expect(amounts.nth(i)).toHaveText(/^[\d,]+ 問幣$/);
     }
+    await expect(page.locator('main')).not.toContainText(/NT\$|新台幣/);
   });
 
   test('Wallet page shows cash_balance for respondent', async ({ page }) => {
     await login(page, 'aa'); // respondent
     await page.goto('/wallet');
 
-    // Respondent sees 我的收益 section, not 現金錢包 (surveyor)
-    const earningsSec = page.getByText(/我的收益|待領獎勵/).first();
-    await expect(earningsSec).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByText('可用問幣', { exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /優惠券夾/ })).toBeVisible();
+    await expect(page.locator('main')).not.toContainText(/NT\$|提領|儲值/);
   });
 
   test('Wallet transaction list renders reward_in rows', async ({ page }) => {
     await login(page, 'aa'); // respondent
     await page.goto('/wallet');
 
-    // Give the page time to load transactions
-    await page.waitForTimeout(2_000);
-
-    // If the respondent has any completed surveys the transaction list shows獲得現金獎勵 rows
-    const rewardRows = page.locator('text=獲得現金獎勵');
-    const cnt = await rewardRows.count();
-    // Soft assertion — seed data may or may not include rewarded responses
-    if (cnt > 0) {
-      // Amount displayed must be a positive integer NT$ value
-      const amountEl = page.locator('.tabular-nums').filter({ hasText: /\+NT\$/ }).first();
-      await expect(amountEl).toBeVisible();
-      const amtText = await amountEl.textContent() ?? '';
-      expect(amtText).toMatch(/\+NT\$[\d,]+/);
-    }
+    await expect(page.getByRole('heading', { name: '問幣明細' })).toBeVisible();
+    await expect(page.getByText('填答獎勵', { exact: true }).first()).toBeVisible();
+    await expect(page.locator('p.tabular-nums').filter({ hasText: /^\+[\d,]+ 問幣$/ }).first()).toBeVisible();
   });
 });
 
@@ -70,10 +55,10 @@ test.describe('AC2: Ledger records linked to responses', () => {
   test('Wallet transaction list shows linked survey title on reward_in rows', async ({ page }) => {
     await login(page, 'aa');
     await page.goto('/wallet');
-    await page.waitForTimeout(2_000);
+    await expect(page.getByRole('heading', { name: '問幣明細' })).toBeVisible();
 
     // Each reward_in row should be associated with a survey (soft: only when entries exist)
-    const rewardRows = page.locator('text=獲得現金獎勵');
+    const rewardRows = page.locator('text=填答獎勵');
     const cnt = await rewardRows.count();
     if (cnt > 0) {
       // The row container should mention the survey somehow (note or metadata)
@@ -88,23 +73,23 @@ test.describe('AC2: Ledger records linked to responses', () => {
 
     await expect(page.locator('h1:has-text("我的收益")')).toBeVisible({ timeout: 8_000 });
 
-    // The bySurvey section lists survey titles alongside NT$ amounts
+    // The bySurvey section lists survey titles alongside coin amounts
     const earningRows = page.locator('div.space-y-2 > div');
     const cnt = await earningRows.count();
     if (cnt > 0) {
       const firstRow = earningRows.first();
-      // Should show a survey title and a +NT$ amount
+      // Should show a survey title and a positive coin amount
       await expect(firstRow.locator('p.truncate')).toBeVisible();
       await expect(firstRow.locator('p.text-green-600')).toBeVisible();
       const amtText = await firstRow.locator('p.text-green-600').textContent() ?? '';
-      expect(amtText).toMatch(/\+NT\$[\d,]+/);
+      expect(amtText).toMatch(/^\+[\d,]+ 問幣$/);
     }
   });
 
   test('Wallet transaction history is append-only (no edit/delete UI exposed)', async ({ page }) => {
     await login(page, 'aa');
     await page.goto('/wallet');
-    await page.waitForTimeout(2_000);
+    await expect(page.getByRole('heading', { name: '問幣明細' })).toBeVisible();
 
     // There should be NO edit, delete, or modify buttons on the transaction list
     const editButtons = page.locator('button:has-text("編輯"), button:has-text("刪除"), button[aria-label*="edit"], button[aria-label*="delete"]');
@@ -163,11 +148,11 @@ test.describe('AC3: Creator export', () => {
     expect(resp.ok()).toBeTruthy();
   });
 
-  test('Wallet page surveyor sees 現金錢包 (not respondent earnings view)', async ({ page }) => {
+  test('Wallet page surveyor sees 可用問幣 (not respondent earnings view)', async ({ page }) => {
     await login(page, 'bb'); // surveyor
     await page.goto('/wallet');
 
-    await expect(page.locator('text=現金錢包').first()).toBeVisible({ timeout: 8_000 });
+    await expect(page.locator('text=可用問幣').first()).toBeVisible({ timeout: 8_000 });
     await expect(page.locator('text="我的收益"')).not.toBeVisible();
   });
 });

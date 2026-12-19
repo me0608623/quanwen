@@ -5,13 +5,13 @@ import { MarketingNav } from "@/components/marketing/marketing-nav";
 
 export const metadata: Metadata = {
   title: "整合",
-  description: "券問整合：原生整合台灣在地服務，OAuth 多方登入、綠界 ECPay 金流、超商禮券通路。",
+  description: "券問整合：原生整合台灣在地服務，OAuth 多方登入、問幣錢包、超商禮券通路。",
 };
 
 const connectors = [
   {
-    name: "綠界 ECPay 金流託管",
-    desc: "儲值、發放、退款與分潤都經綠界處理，預算全額託管、平台不碰金流。",
+    name: "問幣獎勵與禮券兌換",
+    desc: "在錢包查看問幣餘額與收支紀錄，選用問幣或積分兌換商城禮券。",
   },
   {
     name: "Google 登入",
@@ -45,7 +45,7 @@ export default function IntegrationsPage() {
           原生整合台灣在地服務
         </h1>
         <p className="mt-6 max-w-3xl text-lg leading-relaxed text-[var(--q-body-strong)]">
-          OAuth 多方登入、綠界 ECPay 金流、超商禮券通路與 AI
+          OAuth 多方登入、問幣錢包、超商禮券通路與 AI
           品質引擎整合在同一平台，打造合規、可擴充的帳號與獎勵體系。
         </p>
       </section>
@@ -70,7 +70,7 @@ export default function IntegrationsPage() {
             用在地整合，把問卷營運自動化
           </h2>
           <p className="mt-4 text-sm text-[var(--q-on-primary)]/90 sm:text-base">
-            從登入、金流到禮券兌換，交給同一套整合架構管理，降低營運風險與人力成本。
+            從登入、獎勵發放到禮券兌換，交給同一套整合架構管理，降低營運風險與人力成本。
           </p>
           <Link
             href="/auth/register"

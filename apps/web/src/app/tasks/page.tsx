@@ -1,5 +1,6 @@
 'use client';
 
+import { wenCoins } from '@/lib/rewards';
 import { QualityBreakdownDetail } from './quality-breakdown-detail';
 import { PromotionSlot } from '@/components/promotions/promotion-card';
 
@@ -8,7 +9,11 @@ import { InlineIcon } from '@/components/icons/inline-icon';
 import Link from 'next/link';
 import { useAvailableSurveys, useConfirmLotteryReceipt, useCreateAppeal, useLotteryResults, useMyAppeals, useMyResponses, useReportLotteryIssue, useRespondentAssistant, useTaskCategoryCounts, type LotteryResult, type LotteryWinning, type MyResponseRecord } from '@/hooks/use-responses';
 import { SURVEY_CATEGORY_LABELS, type SurveyCategory } from '@/hooks/use-surveys';
-import { Fragment, useState, useEffect } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useEarningsSummary } from '@/hooks/use-wallet';
+import { formatDate } from '@/lib/datetime';
+import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import { Fragment, Suspense, useState, useEffect } from 'react';
 import { useTabsKeyboard } from '@/hooks/use-tabs-keyboard';
 import { resolveAssetUrl } from '@/lib/resolve-asset-url';
 import { lotteryDisclosure } from '@/lib/lottery-display';
@@ -24,8 +29,11 @@ const TAB_KEYS = ['available', 'history', 'lottery', 'brand'] as const satisfies
 
 const PAGE_SIZE = 20;
 
-function rewardLabel(survey: { rewardMode?: 'fixed' | 'lottery'; rewardPoints: number; lotteryPrize?: string | null }) {
-  return survey.rewardMode === 'lottery' ? `抽 ${survey.lotteryPrize ?? '獎品'}` : `NT$${survey.rewardPoints}`;
+function rewardLabel(survey: { rewardMode?: 'fixed' | 'lottery'; rewardPoints: number; lotteryPrize?: string | null; isBrandSurvey?: boolean; couponTitle?: string | null }) {
+  if (survey.isBrandSurvey && survey.couponTitle && survey.rewardMode !== 'lottery') {
+    return survey.rewardPoints > 0 ? `${wenCoins(survey.rewardPoints)} ＋ 優惠券` : '品牌優惠券';
+  }
+  return survey.rewardMode === 'lottery' ? `抽 ${survey.lotteryPrize ?? '獎品'}` : wenCoins(survey.rewardPoints);
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -41,7 +49,13 @@ function isRespondentProfile(profile: unknown): profile is RespondentProfile {
 }
 
 export default function TasksPage() {
-  const [tab, setTab] = useState<TabKey>('available');
+  return <Suspense fallback={<LoadingSpinner />}><TasksContent /></Suspense>;
+}
+
+function TasksContent() {
+  const params = useSearchParams();
+  const { data: earnings } = useEarningsSummary();
+  const [tab, setTab] = useState<TabKey>(params.get('tab') === 'brand' ? 'brand' : 'available');
   const { handleKeyDown: handleTabKeyDown, registerRef: registerTabRef } = useTabsKeyboard(TAB_KEYS, tab, setTab);
   const [category, setCategory] = useState<SurveyCategory | ''>('');
   const [sortBy, setSortBy] = useState<'recommended' | 'reward' | 'newest'>('recommended');
@@ -92,7 +106,7 @@ export default function TasksPage() {
   const availableLotteryCount = surveys.filter((s) => s.rewardMode === 'lottery').length;
   const fixedRewardSurveys = surveys.filter((s) => s.rewardMode !== 'lottery');
   const potentialReward = fixedRewardSurveys.reduce((sum, s) => sum + (s.rewardPoints ?? 0), 0);
-  const earnedReward = history
+  const earnedReward = earnings?.totalEarned ?? history
     .filter((r) => r.status === 'rewarded')
     .reduce((sum, r) => sum + (r.rewardPoints ?? 0), 0);
   const completedCount = history.filter((r) => r.status === 'rewarded' || r.status === 'submitted').length;
@@ -100,7 +114,7 @@ export default function TasksPage() {
   // 篩選 + 排序（不可變副本；recommended = 後端原序）
   const kw = query.trim().toLowerCase();
   // 企業品牌問卷獨立分頁(淡金色);可填問卷列表排除品牌問卷避免重複
-  const brandSurveys = surveys.filter((s) => s.isBrandSurvey);
+  const brandSurveys = surveys.filter((s) => s.isBrandSurvey && s.couponTitle);
   const displayedSurveys = surveys
     .filter((s) => !s.isBrandSurvey)
     .filter((s) => !urgentOnly || (s.deadlineTier && s.deadlineTier !== 'standard'))
@@ -165,7 +179,7 @@ export default function TasksPage() {
       {/* Header */}
       <div className="mb-6">
         <h1 className="text-2xl font-bold">填問卷賺獎勵</h1>
-        <p className="text-sm text-muted-foreground mt-1">挑選符合你條件的問卷，認真填答取得現金或抽獎回饋</p>
+        <p className="text-sm text-muted-foreground mt-1">挑選符合你條件的問卷，認真填答可獲得問幣、優惠券或抽獎資格</p>
       </div>
 
       {/* AI 助手 */}
@@ -177,14 +191,14 @@ export default function TasksPage() {
           label="可接案"
           value={availableCount}
           suffix="份"
-          extra={availableCount > 0 ? `固定現金 NT$${potentialReward}` : '完善資料以接收更多'}
+          extra={availableCount > 0 ? `固定獎勵 ${wenCoins(potentialReward)}` : '完善資料以接收更多'}
           accent="blue"
         />
         <Kpi label="已完成" value={completedCount} suffix="份" accent="green" />
         <Kpi
           label="累計收益"
           value={earnedReward}
-          prefix="NT$"
+          suffix="問幣"
           extra={availableLotteryCount > 0 ? `${availableLotteryCount} 份可參與抽獎` : undefined}
         />
       </div>
@@ -503,12 +517,12 @@ export default function TasksPage() {
           <div className="relative overflow-hidden rounded-xl border border-[#E5CF8C] bg-gradient-to-br from-[#FBF3DC] via-[#F8ECC8] to-[#F3E3AC] p-5">
             <div className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full bg-[#C9A227]/15 blur-2xl" />
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#A07D14]">企業品牌問卷專區</p>
-            <h2 className="mt-1.5 text-xl font-bold text-[#6B5408]"><InlineIcon icon={Zap} /> 1 分鐘填寫，賺優惠券</h2>
+            <h2 className="mt-1.5 text-xl font-bold text-[#6B5408]"><InlineIcon icon={Zap} /> 填品牌問卷，領優惠券</h2>
             <p className="mt-1.5 text-sm text-[#8A6D0B]">
               這裡是企業品牌投放問卷的專屬空間。完成品牌問卷並通過品質審核，
               即可獲得該品牌提供的優惠券，自動存入你的「優惠券夾」。
             </p>
-            <Link href="/wallet" className="mt-3 inline-block text-sm font-semibold text-[#A07D14] underline hover:text-[#6B5408]">
+            <Link href="/wallet?tab=coupons" className="mt-3 inline-block text-sm font-semibold text-[#A07D14] underline hover:text-[#6B5408]">
               查看我的優惠券夾 →
             </Link>
           </div>
@@ -550,9 +564,11 @@ export default function TasksPage() {
                       <p className="mt-1 line-clamp-2 text-sm text-[#8A6D0B]">{s.description}</p>
                     )}
                   </div>
-                  <div className="shrink-0 text-right">
-                    <span className="text-sm font-extrabold text-[#A07D14]"><InlineIcon icon={Ticket} /> {s.couponTitle ?? '優惠券'}</span>
-                    <p className="mt-0.5 text-[10px] uppercase tracking-wide text-[#B8962E]">填寫即賺</p>
+                  <div className="max-w-[45%] shrink-0 break-words text-right">
+                    <span className="text-sm font-bold text-[#785B08]"><InlineIcon icon={Ticket} /> {s.couponTitle}</span>
+                    {s.rewardPoints > 0 && <p className="text-sm font-semibold">另得 {wenCoins(s.rewardPoints)}</p>}
+                    <p className="mt-1 text-xs text-[#785B08]">審核通過後發放</p>
+                    {s.couponExpiresAt && <p className="text-xs text-[#785B08]">有效至 {formatDate(s.couponExpiresAt)}</p>}
                   </div>
                 </div>
                 <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#A07D14]">
@@ -899,7 +915,7 @@ function AssistantPanel() {
                   <p className="text-sm text-slate-700 mt-1 leading-relaxed">{data.topPick.reason}</p>
                 </div>
                 <div className="shrink-0 text-right">
-                  <span className="text-2xl font-extrabold text-[#126b8a]">NT${data.topPick.reward}</span>
+                  <span className="text-2xl font-extrabold text-[#126b8a]">{wenCoins(data.topPick.reward)}</span>
                   <p className="text-[10px] uppercase tracking-wide text-slate-400">獎勵</p>
                 </div>
               </div>
@@ -924,8 +940,8 @@ function AssistantPanel() {
           {/* Earnings snapshot */}
           <div className="grid grid-cols-3 gap-2">
             <EarnStat label="已完成" value={data.earnings.completed} suffix="份" />
-            <EarnStat label="累計收益" value={data.earnings.totalEarned} prefix="NT$" />
-            <EarnStat label="本週潛能" value={data.earnings.weeklyPotential} prefix="NT$" hint="(若每天 1 份)" />
+            <EarnStat label="累計收益" value={data.earnings.totalEarned} suffix="問幣" />
+            <EarnStat label="本週潛能" value={data.earnings.weeklyPotential} suffix="問幣" hint="(若每天 1 份)" />
           </div>
 
           {/* Tips */}

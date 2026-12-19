@@ -3,6 +3,7 @@
 export const dynamic = 'force-static';
 export const dynamicParams = false;
 
+import { wenCoins } from '@/lib/rewards';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
@@ -391,10 +392,13 @@ export default function PublicSurveyPage() {
                     {survey.estimatedMinutes ? '基本填答時間' : '預估約'} {survey.estimatedMinutes ?? estimateFillMinutes(survey.questions.length)} 分鐘
                   </PublicMetaPill>
                 )}
+                {survey.isBrandSurvey && survey.couponTitle && (
+                  <PublicMetaPill>優惠券 · {survey.couponTitle}</PublicMetaPill>
+                )}
                 {survey.rewardPoints > 0 && (
                   <PublicMetaPill tone="accent">
                     <Gift className="h-3.5 w-3.5" strokeWidth={1.8} />
-                    NT${survey.rewardPoints}
+                    {wenCoins(survey.rewardPoints)}
                   </PublicMetaPill>
                 )}
               </div>
