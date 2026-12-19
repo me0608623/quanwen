@@ -143,16 +143,18 @@ export class AiInsightsService {
           { role: 'system', content: system },
           { role: 'user', content: prompt },
         ],
-        // max_tokens 含 reasoning tokens；GLM-5.1 reasoning 約耗 1000-2000 token。
-        // detailed 輸出較長，給更大空間。
-        { temperature: 0.3, maxTokens: detailed ? 14000 : 8000, jsonMode: true },
+        // Only cache validated reports below. Caching raw output would replay malformed JSON on retry.
+        { temperature: 0.3, maxTokens: detailed ? 14000 : 8000, jsonMode: true, cache: false },
       );
 
       const parsed = this.parseJson(raw);
+      if (typeof parsed.summary !== 'string' || !parsed.summary.trim()) {
+        throw new Error('AI report has no usable summary');
+      }
 
       const base: SurveyInsights = {
         reportType,
-        summary: String(parsed.summary ?? '').slice(0, detailed ? 600 : 300),
+        summary: parsed.summary.trim().slice(0, detailed ? 600 : 300),
         keyFindings: this.withEvidenceQuotes(
           this.toArray(parsed.keyFindings),
           stats,

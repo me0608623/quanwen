@@ -5,7 +5,9 @@ import type { AnalyticsService } from '../analytics/analytics.service';
 import type { AiUsageService } from '../common/ai-usage.service';
 import type { ResponsesService } from '../responses/responses.service';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
-import type { AiInsightsService, SurveyInsights } from '../surveys/ai-insights.service';
+import { ZaiClient } from '../ai-audit/zai.client';
+import { clearInsightsCache } from '../surveys/analysis/insights-cache';
+import { AiInsightsService, type SurveyInsights } from '../surveys/ai-insights.service';
 import type { AiReportStoreService } from '../surveys/ai-report-store.service';
 import type { SurveysService } from '../surveys/surveys.service';
 import { AiPromptDedupeService } from '../common/ai-prompt-dedupe.service';
@@ -98,6 +100,41 @@ function makeAnalyzeController(overrides: {
 }
 
 describe('AiController.analyzeResponses', () => {
+  it.each(['{}', '{"summary":"  "}', '{"summary":{}}', 'invalid JSON'])(
+    'preview retries unusable GLM output without spending free quota (%s)',
+    async invalid => {
+      clearInsightsCache();
+      vi.stubEnv('QUANWEN_PREVIEW', '1');
+      vi.stubEnv('ZAI_API_KEY', 'test-key');
+      const reply = (content: string) => Response.json({
+        choices: [{ message: { content }, finish_reason: 'stop' }],
+      });
+      const fetch = vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(reply(invalid))
+        .mockResolvedValueOnce(reply('{"summary":"通路偏好","keyFindings":["便利商店"]}'))
+        .mockRejectedValue(new Error('unexpected extra request'));
+      try {
+        const { controller, aiInsights, usage } = makeAnalyzeController();
+        const service = new AiInsightsService(new ZaiClient());
+        aiInsights.analyze.mockImplementation(service.analyze.bind(service));
+        const dto = { surveyId: SURVEY, reportType: 'simple' as const };
+        const first = await controller.analyzeResponses(req, dto);
+        expect.soft(first).toMatchObject({ fallbackReason: 'unavailable' });
+        expect.soft(usage.incrementUsage).not.toHaveBeenCalled();
+        expect.soft(usage.incrementTokenUsage).not.toHaveBeenCalled();
+        const second = await controller.analyzeResponses(req, dto);
+        expect.soft(second).toMatchObject({ summary: '通路偏好' });
+        expect.soft(usage.incrementUsage).toHaveBeenCalledTimes(1);
+        expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).model))
+          .toEqual(['glm-4.7-flash', 'glm-4.7-flash']);
+      } finally {
+        fetch.mockRestore();
+        vi.unstubAllEnvs();
+        clearInsightsCache();
+      }
+    },
+  );
+
   it.each(['low_sample', 'unavailable'])('saves %s summaries without charging or blocking retries', async fallbackReason => {
     const { controller, aiInsights, usage, reportStore } = makeAnalyzeController();
     aiInsights.analyze.mockResolvedValue({ ...STUB_INSIGHTS, fallbackReason });

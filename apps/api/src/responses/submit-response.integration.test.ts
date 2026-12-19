@@ -927,6 +927,31 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     expect.soft(await service.exportSurveyResponsesCsv(survey.id, SURVEYOR_ID, { cleanOnly: true })).toBe(header);
   });
 
+  it('numbers CSV columns by display order and keeps the first and fifth matrix selections', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: 'Matrix CSV', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 2, rewardPoints: 0,
+    }).returning();
+    const [matrix, text, rating] = await db.insert(schema.surveyQuestions).values([
+      { surveyId: survey.id, type: 'matrix', title: '體驗', sortOrder: 5 },
+      { surveyId: survey.id, type: 'text', title: '門市', sortOrder: 1 },
+      { surveyId: survey.id, type: 'rating', title: '評分', sortOrder: 9 },
+    ]).returning();
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId: survey.id, respondentId: RESPONDENT_ID, status: 'submitted', qualityScore: 90,
+    }).returning();
+    const ids = { surveyId: survey.id, responseId: response.id };
+    await db.insert(schema.responseAnswers).values([
+      { ...ids, questionId: rating.id, ratingValue: 4 },
+      { ...ids, questionId: matrix.id, textAnswer: JSON.stringify({ 服務: { 非常不同意: true, 非常同意: true } }) },
+      { ...ids, questionId: text.id, textAnswer: '台北' },
+    ]);
+    for (const cleanOnly of [false, true]) {
+      const csv = await service.exportSurveyResponsesCsv(survey.id, SURVEYOR_ID, { cleanOnly });
+      expect(csv).toContain('Q1_門市,Q2_體驗,Q3_評分\n');
+      expect(csv).toContain(',台北,"{""服務"":{""非常不同意"":true,""非常同意"":true}}",4');
+    }
+  });
+
   it('escapes multiline headers, quoted options and formula-like text in creator CSV', async () => {
     const [survey] = await db.insert(schema.surveys).values({
       title: 'CSV formatting', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 1, rewardPoints: 0,

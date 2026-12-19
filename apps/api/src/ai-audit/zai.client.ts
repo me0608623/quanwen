@@ -229,9 +229,10 @@ export class ZaiClient {
     // 預設用便宜的 routineModel；關鍵審核呼叫端傳 model: this.zai.auditModel 維持高品質
     const reqModel = process.env.QUANWEN_PREVIEW === '1'
       ? 'glm-4.7-flash' : options.model ?? this.routineModel;
+    const telemetryOptions = { promptKey: options.promptKey, promptVersion: options.promptVersion, model: reqModel };
     if (!this.apiKey) {
       const e = new ZaiError('http_401', 'ZAI_API_KEY 未設定', 0);
-      this.recordErrorTelemetry(e, options);
+      this.recordErrorTelemetry(e, telemetryOptions);
       throw e;
     }
 
@@ -243,18 +244,18 @@ export class ZaiClient {
       const l1Hit = this.cache.get(cacheK);
       if (l1Hit !== undefined) {
         this.logger.log(
-          `zai.chat CACHE_HIT(L1) model=${this.model} key=${cacheK.slice(0, 16)} size=${this.cache.size}`,
+          `zai.chat CACHE_HIT(L1) model=${reqModel} key=${cacheK.slice(0, 16)} size=${this.cache.size}`,
         );
-        this.recordCacheHit({ ...options, model: this.model });
+        this.recordCacheHit(telemetryOptions);
         return l1Hit;
       }
       // L2：Redis（跨進程）。命中後回填 L1
       if (this.l2) {
         const l2Hit = await this.l2.get(cacheK);
         if (l2Hit !== undefined) {
-          this.logger.log(`zai.chat CACHE_HIT(L2) model=${this.model} key=${cacheK.slice(0, 16)}`);
+          this.logger.log(`zai.chat CACHE_HIT(L2) model=${reqModel} key=${cacheK.slice(0, 16)}`);
           this.cache.set(cacheK, l2Hit); // 回填 L1
-          this.recordCacheHit({ ...options, model: this.model });
+          this.recordCacheHit(telemetryOptions);
           return l2Hit;
         }
       }
@@ -403,7 +404,7 @@ export class ZaiClient {
     } catch (err) {
       // 任何 terminal ZaiError 在這集中記錄一次 telemetry 後 rethrow
       if (err instanceof ZaiError) {
-        this.recordErrorTelemetry(err, options, Date.now() - startedAt);
+        this.recordErrorTelemetry(err, telemetryOptions, Date.now() - startedAt);
       }
       throw err;
     }
@@ -432,14 +433,14 @@ export class ZaiClient {
 
   private recordErrorTelemetry(
     err: ZaiError,
-    options: { promptKey?: string; promptVersion?: string },
+    options: { promptKey?: string; promptVersion?: string; model: string },
     latencyMs = 0,
   ): void {
     zaiTelemetry.record({
       ts: Date.now(),
       promptKey: options.promptKey,
       promptVersion: options.promptVersion,
-      model: this.model,
+      model: options.model,
       totalTokens: 0,
       promptTokens: 0,
       completionTokens: 0,

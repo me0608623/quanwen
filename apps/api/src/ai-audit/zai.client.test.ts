@@ -5,6 +5,7 @@
  * timeout / retry 用 fake timers 避免真等。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { zaiTelemetry } from './telemetry';
 import { ZaiClient, ZaiError } from './zai.client';
 
 const KEY = 'test-zai-key';
@@ -56,6 +57,25 @@ describe('ZaiClient', () => {
       fetchSpy.mockReturnValueOnce(mockOk('ok'));
       await client.chat([{ role: 'user', content: 'preview' }], { model: 'glm-4.6' });
       expect(JSON.parse(fetchSpy.mock.calls[0][1].body).model).toBe('glm-4.7-flash');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('records the requested preview model for fresh, cached and failed calls', async () => {
+    vi.stubEnv('QUANWEN_PREVIEW', '1');
+    try {
+      const records = vi.spyOn(zaiTelemetry, 'record');
+      fetchSpy.mockReturnValueOnce(mockOk('ok')).mockReturnValueOnce(mockHttp(401));
+      const messages = [{ role: 'user' as const, content: 'preview model log' }];
+      await client.chat(messages);
+      await client.chat(messages);
+      await expect(client.chat(messages, { cache: false })).rejects.toMatchObject({ status: 401 });
+      expect(records.mock.calls.map(([r]) => [r.finishReason, r.model])).toEqual([
+        ['stop', 'glm-4.7-flash'],
+        ['cache_hit', 'glm-4.7-flash'],
+        ['error', 'glm-4.7-flash'],
+      ]);
     } finally {
       vi.unstubAllEnvs();
     }
