@@ -248,6 +248,24 @@ it('masks statistics inputs and skips prompts for direct identifiers', async () 
   expect(JSON.stringify([result, jsonChat.mock.calls])).not.toMatch(/abc@example|0912|林測試/);
 });
 
+it('does not cache or charge for unusable interpretations, including objects without text', async () => {
+  const jsonChat = vi.fn().mockResolvedValueOnce({ interpretation: {} })
+    .mockResolvedValueOnce({ interpretation: [' '] })
+    .mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ interpretation: ['首句。', ' 次句。 '], caveats: ['樣本較少。', {}] });
+  const service = new AiInsightsService({ jsonChat } as never);
+  const run = () => service.interpretStatistics('差異性分析', '問卷', { p: 0.2 });
+  expect(await run()).toMatchObject({ unavailable: true });
+  expect(await run()).toMatchObject({
+    requestedModel: 'glm-4.7-flash', model: 'glm-4.5-flash',
+    interpretation: '首句。 次句。', caveats: ['樣本較少。'],
+  });
+  expect(jsonChat.mock.calls.map(([, , o]) => [o.model, o.cache])).toEqual([
+    ['glm-4.7-flash', false], ['glm-4.5-flash', false],
+    ['glm-4.7-flash', false], ['glm-4.5-flash', false],
+  ]);
+});
+
 it('does not describe a group difference test as correlation', async () => {
   const jsonChat = vi.fn().mockResolvedValue({
     interpretation: '組間差異未達顯著。', caveats: ['每組僅兩份。', '這是相關性分析，不能說明因果。'],

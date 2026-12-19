@@ -260,29 +260,38 @@ export class AiInsightsService {
       generatedAt: new Date().toISOString(),
     });
     try {
-      const { value: r, ...source } = await withModelFallback(this.zai, DEFAULT_SURVEY_MODEL, options => this.zai.jsonChat<{ interpretation: string; caveats: string[] }>(
-        '你是資深問卷統計分析師，為非統計背景的問卷建立者解讀「已經算好的」統計結果。' +
-          '所有數字都是後端精確計算的事實，你不可重算、不可更改、不可編造任何數字。' +
-          '沿用輸入的分析類型。組間差異檢定不可稱為相關性分析。' +
-          '用繁體中文，平實白話，避免艱澀術語（必要時用括號簡短說明）。' +
-          'JSON 必含：interpretation (string，3-5 句白話結論，說明這個結果代表什麼、實務上怎麼看)、' +
-          'caveats (string array，2-4 點解讀注意事項，例如樣本量、相關不等於因果、顯著性的意義)。',
-        [
-          `問卷標題：${redactPii(surveyTitle)}`,
-          `分析類型：${redactPii(analysisLabel)}`,
-          '統計結果（JSON）：',
-          JSON.stringify(redactPayload(result), (key, value) =>
-            /^(?:id|[a-zA-Z]+Ids?)$/.test(key) ? undefined : value),
-          '',
-          '請用白話解讀這個結果，並列出解讀時該注意的限制。p < 0.05 視為統計顯著。',
-        ].join('\n'),
-        { ...options, temperature: 0.3, promptKey: 'statistics-interpretation' },
-      ));
-      if (typeof r.interpretation !== 'string' || !r.interpretation.trim()) return fallback('無法產生解讀，請參考統計數字。');
+      const system = '你是資深問卷統計分析師，為非統計背景的問卷建立者解讀「已經算好的」統計結果。' +
+        '所有數字都是後端精確計算的事實，你不可重算、不可更改、不可編造任何數字。' +
+        '沿用輸入的分析類型。組間差異檢定不可稱為相關性分析。' +
+        '用繁體中文，平實白話，避免艱澀術語（必要時用括號簡短說明）。' +
+        '嚴格遵守以下 JSON 結構，保留英文鍵名，interpretation 必須為一段文字。' +
+        '{"interpretation":"用三到五句話說明結果與實務意義","caveats":["解讀限制一","解讀限制二"]}';
+      const prompt = [
+        `問卷標題：${redactPii(surveyTitle)}`,
+        `分析類型：${redactPii(analysisLabel)}`,
+        '統計結果（JSON）：',
+        JSON.stringify(redactPayload(result), (key, value) =>
+          /^(?:id|[a-zA-Z]+Ids?)$/.test(key) ? undefined : value),
+        '',
+        '請用白話解讀這個結果，並列出解讀時該注意的限制。p < 0.05 視為統計顯著。',
+      ].join('\n');
+      const { value: r, ...source } = await withModelFallback(this.zai, DEFAULT_SURVEY_MODEL, async options => {
+        // A valid JSON envelope can still be missing a usable answer. Do not cache
+        // that response or let it prevent the other free model from trying.
+        const data = await this.zai.jsonChat<{ interpretation?: unknown; caveats?: unknown }>(system, prompt, {
+          ...options, temperature: 0.2, promptKey: 'statistics-interpretation', cache: false,
+        });
+        const raw = data?.interpretation;
+        const interpretation = Array.isArray(raw) && raw.every(v => typeof v === 'string')
+          ? raw.map(v => v.trim()).filter(Boolean).join(' ')
+          : typeof raw === 'string' ? raw.trim() : '';
+        if (!interpretation) throw new ZaiError('parse', 'Missing statistical interpretation', 1);
+        return { interpretation, caveats: data.caveats };
+      });
       return {
         ...source,
-        interpretation: redactPii(String(r.interpretation ?? '')).slice(0, 800) || '無法產生解讀，請參考統計數字。',
-        caveats: (Array.isArray(r.caveats) ? r.caveats.map((c) => redactPii(String(c))) : [])
+        interpretation: redactPii(r.interpretation).slice(0, 800),
+        caveats: (Array.isArray(r.caveats) ? r.caveats.filter(c => typeof c === 'string').map(c => redactPii(c)) : [])
           .filter(c => c && !(/差異|檢定|ANOVA/.test(analysisLabel) && /(?:這|本次|此)(?:是|為|屬於)?(?:相關性?|相關係數)分析/.test(c)))
           .slice(0, 4),
         generatedAt: new Date().toISOString(),
