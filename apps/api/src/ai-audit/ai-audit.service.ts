@@ -4,6 +4,7 @@ import { DB } from '../db';
 import type { AppDb } from '../db';
 import { surveys, surveyQuestions, questionOptions } from '../db/schema';
 import { reviewModel } from '../ai/survey-models';
+import { reviewQuestion, REVIEW_FORMAT_HINT } from './review-question';
 import { ZaiClient } from './zai.client';
 import { NotificationsService } from '../notifications/notifications.service';
 
@@ -191,7 +192,7 @@ export class AiAuditService {
 
 function buildSurveyText(
   survey: { title: string; description: string | null },
-  questions: { id: string; type: string; title: string }[],
+  questions: { id: string; type: string; title: string; config: unknown }[],
   options: { questionId: string; label: string }[],
 ): string {
   const lines: string[] = [
@@ -202,10 +203,10 @@ function buildSurveyText(
     '',
   ];
 
+  lines.push(REVIEW_FORMAT_HINT);
   questions.forEach((q, i) => {
-    lines.push(`Q${i + 1}（${q.type}）：${q.title}`);
-    const qOpts = options.filter((o) => o.questionId === q.id);
-    qOpts.forEach((o, j) => lines.push(`  ${j + 1}. ${o.label}`));
+    const choices = options.filter(o => o.questionId === q.id);
+    lines.push(JSON.stringify(reviewQuestion(q, choices, i + 1)));
   });
 
   return lines.filter((l) => l !== undefined).join('\n');

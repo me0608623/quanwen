@@ -98,6 +98,9 @@ interface SurveyStats {
 function useSurveyStats(id: string) {
   return useQuery<SurveyStats>({
     queryKey: ['surveys', id, 'stats'],
+    // The background audit may finish after the creator first opens the dashboard.
+    refetchInterval: ({ state }) =>
+      state.data?.qualityDistribution?.unaudited && state.dataUpdateCount < 20 ? 5000 : false,
     queryFn: async () => {
       const { data } = await api.get(`/surveys/${id}/stats`);
       return data;
@@ -1753,7 +1756,7 @@ function QualityDistributionPanel({ data }: { data: QualityDistribution }) {
       <div className="flex items-start justify-between gap-3 mb-3">
         <div>
           <h2 className="text-sm font-bold text-slate-900">樣本品質分布</h2>
-          <p className="text-[11px] text-slate-500">由 AI 品質審核管線分類，可一鍵匯出乾淨樣本</p>
+          <p className="text-[11px] text-slate-500">依填答行為與檢核題評分，必要時由 AI 協助審核。</p>
         </div>
         {data.avgScore !== null && (
           <div className="text-right">
@@ -1795,7 +1798,7 @@ function QualityDistributionPanel({ data }: { data: QualityDistribution }) {
 
       {audited === 0 && (
         <p className="mt-3 text-xs text-slate-500">
-          <CircleAlert aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 還沒有任何樣本完成 AI 品質審核。
+          <CircleAlert aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 尚無已完成品質審核的樣本。
         </p>
       )}
     </section>

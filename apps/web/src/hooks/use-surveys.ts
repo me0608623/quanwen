@@ -652,6 +652,9 @@ export interface RespondentsPage {
 export function useRespondents(surveyId: string, page = 1, pageSize = 20) {
   return useQuery<RespondentsPage>({
     queryKey: ['surveys', surveyId, 'respondents', page, pageSize],
+    refetchInterval: ({ state }) =>
+      state.dataUpdateCount < 20 && state.data?.respondents.some(r => r.qualityScore === null && r.status !== 'rejected')
+        ? 5000 : false,
     queryFn: async () => {
       const { data } = await api.get<RespondentsPage>(
         `/surveys/${surveyId}/respondents?page=${page}&pageSize=${pageSize}`,

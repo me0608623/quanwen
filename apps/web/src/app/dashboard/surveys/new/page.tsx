@@ -18,7 +18,7 @@ import { useRouter } from 'next/navigation';
 import { useCreateSurvey, SurveyQuestion, AiDraftResult, SURVEY_CATEGORY_LABELS, DEADLINE_TIER_OPTIONS, type SurveyCategory, type AudienceCriteria, type DeadlineTier } from '@/hooks/use-surveys';
 import { usePricingAdvice } from '@/hooks/use-pricing';
 import { CompletionTimeField, validMinutes } from '@/components/survey-editor/completion-time-field';
-import { duplicateAt, reindexQuestions } from '@/lib/editor-order';
+import { duplicateAt, moveQuestion, reindexQuestions } from '@/lib/editor-order';
 import { Button } from '@/components/ui/button';
 import { QuestionFlow } from '@/components/survey-editor/question-flow';
 import { cn } from '@/lib/utils';
@@ -150,6 +150,11 @@ export default function NewSurveyPage() {
 
   const updateQuestion = (i: number, q: SurveyQuestion) => {
     setQuestions((prev) => prev.map((old, idx) => (idx === i ? { ...q, sortOrder: i } : old)));
+  };
+
+  const handleMove = (from: number, to: number) => {
+    setQuestions(prev => moveQuestion(prev, from, to));
+    goToQuestion(to);
   };
 
   const removeQuestion = (i: number) => {
@@ -708,6 +713,8 @@ export default function NewSurveyPage() {
               <div id={'question-' + i} tabIndex={-1} key={i} onFocus={() => setCurrent(i)}
                 className="scroll-mt-36 rounded-lg focus-visible:ring-2 focus-visible:ring-primary">
                 <QuestionEditor
+                onMove={handleMove}
+                questionCount={questions.length}
                 question={q}
                 index={i}
                 onChange={(updated) => updateQuestion(i, updated)}

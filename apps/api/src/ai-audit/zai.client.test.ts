@@ -238,6 +238,25 @@ describe('ZaiClient', () => {
     }
   });
 
+  it('honors Retry-After and gives a second overload more recovery time', async () => {
+    vi.useFakeTimers();
+    try {
+      const body = JSON.stringify({ error: { code: '1305' } });
+      fetchSpy.mockResolvedValueOnce(new Response(body, { status: 429, headers: { 'Retry-After': '5' } }))
+        .mockReturnValueOnce(mockHttp(429, body)).mockReturnValueOnce(mockOk('{"ok":true}'));
+      const result = client.jsonChat('sys', 'usr');
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(12000);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await result).toEqual({ ok: true });
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not retry overload if the wait would outlast the caller', async () => {
     fetchSpy.mockReturnValue(mockHttp(429, JSON.stringify({ error: { code: '1305' } })));
     await expect(client.jsonChat('sys', 'usr', { totalTimeoutMs: 2000 }))

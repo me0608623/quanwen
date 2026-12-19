@@ -22,6 +22,14 @@ export function reindexQuestions(next: SurveyQuestion[]): SurveyQuestion[] {
   });
 }
 
+export function moveQuestion(questions: SurveyQuestion[], from: number, to: number) {
+  if (from === to || !questions[from] || !questions[to]) return questions;
+  const reordered = [...questions];
+  const [moved] = reordered.splice(from, 1);
+  reordered.splice(to, 0, moved);
+  return reindexQuestions(reordered);
+}
+
 export function duplicateAt(questions: SurveyQuestion[], index: number) {
   const src = questions[index];
   if (!src) return questions;

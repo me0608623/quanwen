@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { duplicateAt, reindexQuestions } from './editor-order';
+import { duplicateAt, moveQuestion, reindexQuestions } from './editor-order';
 import { validateSurveyQuestions } from './survey-completeness';
 import type { SurveyQuestion } from '@/hooks/use-surveys';
 
@@ -16,4 +16,22 @@ it('preserves destinations on insertion and flags a deleted destination', () => 
   expect(list[1].config?.sectionBreak).toBeUndefined();
   expect(validateSurveyQuestions(list)).toEqual([]);
   expect(validateSurveyQuestions(reindexQuestions(list.slice(0, 3)))[0].message).toContain('跳題目標');
+});
+
+it('keeps page breaks, reverse pairs and branches bound to the same questions on move', () => {
+  const base: SurveyQuestion = { type: 'rating', title: 'A', sortOrder: 0, isRequired: true };
+  const list: SurveyQuestion[] = [
+    { ...base, config: { skipLogic: [{ selectedRating: 1, skipToQuestionIndex: 2 }] } },
+    { ...base, title: 'B', sortOrder: 1, config: { reverseOfIndex: 2 } },
+    { ...base, title: 'C', sortOrder: 2, config: { sectionBreak: { name: '評價' } } },
+  ];
+  const next = moveQuestion(list, 2, 1);
+  expect(next.map(q => q.title)).toEqual(['A', 'C', 'B']);
+  expect(next[0].config?.skipLogic).toEqual([{ selectedRating: 1, skipToQuestionIndex: 1 }]);
+  expect(next[1].config?.sectionBreak).toEqual({ name: '評價' });
+  expect(next[2].config?.reverseOfIndex).toBe(1);
+  expect(moveQuestion(next, 1, 2)).toEqual(list);
+  expect(validateSurveyQuestions(moveQuestion(next, 1, 0))[0].message).toContain('跳題目標');
+  expect(moveQuestion(next, 0, -1)).toBe(next);
+  expect(moveQuestion(next, 2, 3)).toBe(next);
 });

@@ -6,7 +6,7 @@ import { SurveyQuestion, type SkipLogicRule } from '@/hooks/use-surveys';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
-import { LockKeyhole,  Copy, GitBranch, PencilLine, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, LockKeyhole, Copy, GitBranch, PencilLine, Trash2 } from 'lucide-react';
 import { ImageUploader } from './image-uploader';
 
 import { questionKind, typeGroups, type DisplayQuestionType } from './question-types';
@@ -18,6 +18,8 @@ interface QuestionEditorProps {
   index: number;
   onChange: (q: SurveyQuestion) => void;
   onRemove: () => void;
+  onMove?: (from: number, to: number) => void;
+  questionCount?: number;
   /** 複製此題（插入到本題下方，標題加「（複本）」供微調） */
   onDuplicate?: () => void;
   ratingSiblings?: Array<{ index: number; title: string }>;
@@ -31,6 +33,8 @@ export function QuestionEditor({
   index,
   onChange,
   onRemove,
+  onMove,
+  questionCount = 1,
   onDuplicate,
   ratingSiblings = [],
   jumpTargets = [],
@@ -255,6 +259,7 @@ export function QuestionEditor({
         <div className="relative min-w-0">
           <TypeIcon aria-hidden="true" className="pointer-events-none absolute left-3 top-3.5 size-4 text-primary" />
           <select
+            id={`question-type-${index}`}
             aria-label={`第 ${index + 1} 題類型`}
             aria-describedby={hintId}
             value={displayType}
@@ -272,13 +277,27 @@ export function QuestionEditor({
           <Checkbox checked={question.isRequired} onCheckedChange={v => updateField('isRequired', v === true)} />
           必填
         </label>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1">
+          {onMove && questionCount > 1 && (
+            <div className="flex items-center border-r pr-1">
+              <Button type="button" variant="ghost" size="icon" className="size-11"
+                aria-label={`上移第 ${index + 1} 題`} title="上移題目" disabled={index === 0}
+                onClick={() => onMove(index, index - 1)}>
+                <ArrowUp aria-hidden="true" className="size-4" />
+              </Button>
+              <Button type="button" variant="ghost" size="icon" className="size-11"
+                aria-label={`下移第 ${index + 1} 題`} title="下移題目" disabled={index === questionCount - 1}
+                onClick={() => onMove(index, index + 1)}>
+                <ArrowDown aria-hidden="true" className="size-4" />
+              </Button>
+            </div>
+          )}
           {onDuplicate && (
-            <Button type="button" variant="ghost" size="sm" className="min-h-11 gap-2" onClick={onDuplicate}>
+            <Button type="button" variant="ghost" size="sm" className="min-h-11 gap-1 px-2" onClick={onDuplicate}>
               <Copy aria-hidden="true" className="size-4" />複製此題
             </Button>
           )}
-          <Button type="button" variant="ghost" size="sm" className="min-h-11 gap-2" onClick={onRemove}>
+          <Button type="button" variant="ghost" size="sm" className="min-h-11 gap-1 px-2" onClick={onRemove}>
             <Trash2 aria-hidden="true" className="size-4 text-destructive" />刪除
           </Button>
         </div>

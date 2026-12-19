@@ -289,6 +289,7 @@ export class ZaiClient {
     for (let attempt = 1; attempt <= this.maxRetries + 1; attempt++) {
       const timeoutMs = Math.min(this.timeoutMs, deadline - Date.now());
       if (timeoutMs <= 0) throw new ZaiError('timeout', 'request deadline exceeded', attempt - 1);
+      let retryAfterMs = 0;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -323,6 +324,13 @@ export class ZaiClient {
             throw err;
           }
 
+          if (status === 429) {
+            const header = response.headers?.get('retry-after')?.trim();
+            if (header) {
+              const ms = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+              if (ms > 0) retryAfterMs = ms;
+            }
+          }
           lastError = err;
         } else {
           const data = (await response.json()) as ZaiChatResponse;
@@ -398,9 +406,10 @@ export class ZaiClient {
       }
 
       // Give an overloaded provider more recovery time than a transport error.
-      const baseDelay = lastError?.status === 429 ? 3000 : RETRY_BASE_MS;
-      const delay = baseDelay * Math.pow(2, attempt - 1);
-      if (Date.now() + delay >= deadline) throw lastError;
+      const delay = lastError?.status === 429
+        ? Math.max(retryAfterMs, Math.min(30_000, 3000 * 4 ** (attempt - 1)))
+        : RETRY_BASE_MS * 2 ** (attempt - 1);
+      if (retryAfterMs > 60_000 || Date.now() + delay >= deadline) throw lastError;
       this.logger.warn(
         `Z.ai retry in ${delay}ms (attempt ${attempt}/${this.maxRetries + 1}, last=${lastError?.kind})`,
       );

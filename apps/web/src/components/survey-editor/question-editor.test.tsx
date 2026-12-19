@@ -25,6 +25,18 @@ const baseQuestion: SurveyQuestion = {
 };
 
 describe('QuestionEditor', () => {
+  it('moves questions without dragging and disables the first and last boundaries', () => {
+    const props = { question: baseQuestion, onChange: vi.fn(), onRemove: vi.fn(), onMove: vi.fn(), questionCount: 2 };
+    const { rerender } = render(<QuestionEditor {...props} index={0} />);
+    const move = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    move('上移第 1 題');
+    move('下移第 1 題');
+    rerender(<QuestionEditor {...props} index={1} />);
+    move('下移第 2 題');
+    move('上移第 2 題');
+    expect(props.onMove.mock.calls).toEqual([[0, 1], [1, 0]]);
+  });
+
   it('groups 13 choices and keeps matrix content when switching modes', () => {
     const props = { index: 0, onChange: vi.fn(), onRemove: vi.fn() };
     const question: SurveyQuestion = {

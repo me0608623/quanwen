@@ -32,7 +32,7 @@ import { WelcomeImagesEditor } from '@/components/survey-editor/welcome-images-e
 import { QuestionFlow } from '@/components/survey-editor/question-flow';
 import { QuestionBlockList } from '@/components/survey-editor/question-block-list';
 import { CompletionTimeField, validMinutes } from '@/components/survey-editor/completion-time-field';
-import { duplicateAt, reindexQuestions } from '@/lib/editor-order';
+import { duplicateAt, moveQuestion, reindexQuestions } from '@/lib/editor-order';
 import { QuestionEditor } from '@/components/survey-editor/question-editor';
 import { RewardsPanel } from '@/components/survey-editor/rewards-panel';
 import { SurveyEditorShell } from '@/components/survey-editor/survey-editor-shell';
@@ -400,6 +400,17 @@ export default function SurveyDetailPage() {
     markDirty();
   };
 
+  const handleMove = (from: number, to: number) => {
+    setQuestions(prev => moveQuestion(prev, from, to));
+    if (selectedQuestionIndex !== null) setSelectedQuestionIndex(to);
+    markDirty();
+    requestAnimationFrame(() => {
+      const target = document.getElementById(`question-type-${to}`);
+      target?.scrollIntoView({ block: 'center' });
+      target?.focus({ preventScroll: true });
+    });
+  };
+
   const removeQuestion = (index: number) => {
     setQuestions((prev) => reindexQuestions(prev.filter((_, idx) => idx !== index)));
     // Adjust selected index
@@ -754,6 +765,8 @@ export default function SurveyDetailPage() {
       const q = questions[selectedQuestionIndex];
       return canEdit ? (
         <QuestionEditor
+          onMove={handleMove}
+          questionCount={questions.length}
           question={q}
           key={selectedQuestionIndex}
           index={selectedQuestionIndex}
@@ -893,7 +906,9 @@ export default function SurveyDetailPage() {
           {questions.map((q, index) =>
             canEdit ? (
               <QuestionEditor
-                key={index}
+                onMove={handleMove}
+                questionCount={questions.length}
+                key={q.id ?? index}
                 question={q}
                 index={index}
                 onChange={(next) => updateQuestion(index, next)}

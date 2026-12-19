@@ -19,6 +19,7 @@ import type { LogicRuleDto } from './dto/logic-rule.dto';
 import { DEFAULT_SURVEY_MODEL, type SurveyModel } from '../ai/survey-models';
 import type { AiDraftDto } from './dto/ai-draft.dto';
 import type { RegenerateQuestionDto } from './dto/ai-regenerate.dto';
+import { reviewQuestion, REVIEW_FORMAT_HINT } from '../ai-audit/review-question';
 import { AttentionChecksSchema, PreReviewSchema } from './dto/ai-design.dto';
 import { ZaiClient, ZaiError } from '../ai-audit/zai.client';
 import { AiAuditService } from '../ai-audit/ai-audit.service';
@@ -899,19 +900,9 @@ export class SurveysService {
       /請(於此題)?選擇|請輸入.*[0-9]|請填寫「/.test(q.title),
     );
     const ratingCount = survey.questions.filter((q) => q.type === 'rating').length;
-    const textCount = survey.questions.filter((q) => q.type === 'text').length;
-    const openRatio = survey.questions.length > 0 ? textCount / survey.questions.length : 0;
-
-    const questionsJson = JSON.stringify(
-      survey.questions.map((q, i) => ({
-        index: i + 1,
-        type: q.type,
-        title: q.title,
-        optionCount: q.options.length,
-      })),
-      null,
-      2,
-    );
+    const questions = survey.questions.map((q, i) => reviewQuestion(q, q.options, i + 1));
+    const textCount = questions.filter(q => q.type === 'text' || q.type === 'short').length;
+    const openRatio = questions.length > 0 ? textCount / questions.length : 0;
 
     const prompt = [
       '=== 問卷資訊 ===',
@@ -923,7 +914,8 @@ export class SurveysService {
       `是否含本地偵測到的注意力檢核：${hasInstructionCheck ? '是' : '否'}`,
       '',
       '=== 題目列表 ===',
-      questionsJson,
+      REVIEW_FORMAT_HINT,
+      JSON.stringify(questions),
       '',
       '請以 JSON 回覆預審結果：',
       '{',
