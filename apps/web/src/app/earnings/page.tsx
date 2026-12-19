@@ -12,31 +12,23 @@ import { LoadingSpinner } from '@/components/ui/loading-spinner';
 function MonthlyChart({ data }: { data: { month: string; amount: number }[] }) {
   if (data.length === 0) return null;
   const max = Math.max(...data.map((d) => d.amount), 1);
-  const reversed = [...data].reverse(); // 由舊到新
-
+  const months = [...data].sort((a, b) => a.month.localeCompare(b.month));
   return (
-    <div>
-      <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">
-        近半年月收益
-      </h3>
-      <div className="flex items-end gap-3 h-28">
-        {reversed.map((d) => {
-          const pct = Math.round((d.amount / max) * 100);
-          return (
-            <div key={d.month} className="flex-1 flex flex-col items-center gap-1">
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {wenCoins(d.amount)}
-              </span>
-              <div
-                className="w-full rounded-t bg-primary/70 hover:bg-primary transition-all"
-                style={{ height: `${Math.max(pct, d.amount > 0 ? 6 : 0)}%` }}
-              />
-              <span className="text-[10px] text-muted-foreground">{d.month.slice(5)}</span>
+    <section aria-label="每月問幣收益">
+      <h2 className="mb-3 text-sm font-semibold text-slate-700">每月問幣收益</h2>
+      <ul className="space-y-3">
+        {months.map(({ month, amount }) => (
+          <li key={month} className="flex items-center gap-3 text-sm tabular-nums">
+            <time dateTime={month} className="shrink-0 text-slate-600">{month.replace('-', '/')}</time>
+            <div aria-hidden="true" className="h-3 flex-1 overflow-hidden rounded-full bg-slate-100">
+              <div className="h-full rounded-full bg-teal-700"
+                style={{ width: `${(amount / max) * 100}%`, minWidth: amount > 0 ? 2 : 0 }} />
             </div>
-          );
-        })}
-      </div>
-    </div>
+            <span className="min-w-20 text-right font-semibold text-teal-900">{wenCoins(amount)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -67,15 +59,15 @@ export default function EarningsPage() {
       <div className="grid grid-cols-3 gap-3">
         <div className="rounded-lg border border-border bg-card p-3 text-center">
           <p className="text-[11px] text-muted-foreground">累計獲得</p>
-          <p className="mt-1 text-lg font-bold tabular-nums text-foreground">{wenCoins(summary.totalEarned)}</p>
+          <p className="mt-1 break-words text-base font-bold tabular-nums sm:text-lg text-foreground">{wenCoins(summary.totalEarned)}</p>
         </div>
         <div className="rounded-lg border border-border bg-card p-3 text-center">
           <p className="text-[11px] text-muted-foreground">本月收益</p>
-          <p className="mt-1 text-lg font-bold tabular-nums text-foreground">{wenCoins(summary.thisMonth)}</p>
+          <p className="mt-1 break-words text-base font-bold tabular-nums sm:text-lg text-foreground">{wenCoins(summary.thisMonth)}</p>
         </div>
         <div className="rounded-lg border border-border bg-card p-3 text-center">
           <p className="text-[11px] text-muted-foreground">待入帳</p>
-          <p className="mt-1 text-lg font-bold tabular-nums text-amber-700">{wenCoins(summary.pendingRewards)}</p>
+          <p className="mt-1 break-words text-base font-bold tabular-nums sm:text-lg text-amber-700">{wenCoins(summary.pendingRewards)}</p>
         </div>
       </div>
 
@@ -94,8 +86,8 @@ export default function EarningsPage() {
             本月獲得 {pointsSummary.thisMonth.toLocaleString()} 積分
           </p>
           <div className="mt-4">
-            <Link href="/shop" className="text-sm font-semibold text-amber-700 underline hover:text-amber-900">
-              前往積分商城兌換 →
+            <Link href="/shop?payment=points" className="text-sm font-semibold text-amber-700 underline hover:text-amber-900">
+              用積分兌換禮券 →
             </Link>
           </div>
         </div>

@@ -301,8 +301,8 @@ export default function SpinPage() {
                 <>
                   <p className="mt-1 text-sm text-amber-600">{result.points} 積分已存入錢包</p>
                   <div className="mt-3 flex justify-center gap-4 text-sm font-semibold">
-                    <Link href="/shop" className="text-amber-700 hover:underline">去商城兌換 →</Link>
-                    <Link href="/wallet" className="text-amber-700 hover:underline">查看錢包 →</Link>
+                    <Link href="/shop?payment=points" className="text-amber-700 hover:underline">去商城兌換 →</Link>
+                    <Link href="/wallet?tab=points" className="text-amber-700 hover:underline">查看錢包 →</Link>
                   </div>
                 </>
               )}

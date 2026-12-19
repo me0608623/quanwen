@@ -52,6 +52,7 @@ export interface UserCoupon {
 export function useMyCoupons() {
   return useQuery<UserCoupon[]>({
     queryKey: ['wallet', 'coupons'],
+    refetchOnMount: 'always',
     queryFn: async () => {
       const { data } = await api.get('/wallet/coupons');
       return data;
@@ -124,6 +125,7 @@ export interface EarningsSummary {
 export function useEarningsSummary() {
   return useQuery<EarningsSummary>({
     queryKey: ['wallet', 'earnings-summary'],
+    refetchOnMount: 'always',
     queryFn: async () => {
       const { data } = await api.get('/wallet/earnings-summary');
       return data;

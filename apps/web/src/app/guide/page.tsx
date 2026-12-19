@@ -81,9 +81,9 @@ export default function GuidePage() {
           <p className="text-xs">請在商家完成兌換後才標記已使用。已用或過期的票券無法再查看券碼。</p>
         </Section>
 
-        <Section title="⑥ 轉盤、積分商城與訂閱">
+        <Section title="⑥ 轉盤、禮券商城與訂閱">
           <Item label="轉盤抽獎：">完成問卷累積抽獎次數，轉一次最高 100 點（共 9 種獎項），獎項即時入帳。</Item>
-          <Item label="積分商城：">用累積的積分兌換禮券、折抵或訂閱天數。</Item>
+          <Item label="禮券商城">用問幣或積分兌換禮券。積分也可在方案頁兌換 VIP 天數。</Item>
           <Item label="VIP / VVIP：">付費訂閱可提高每日 AI 功能（草稿生成、洞察等）使用額度。Free 5 次/日、VIP 50 次/日、VVIP 300 次/日。</Item>
         </Section>
 

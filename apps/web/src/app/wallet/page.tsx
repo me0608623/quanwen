@@ -226,6 +226,9 @@ function WalletContent() {
                 <Link href="/tasks" className="rounded-xl border border-white/50 px-5 py-3 text-sm font-semibold hover:bg-white/10">填問卷賺問幣</Link>
               </div>
             </section>
+            {isRespondent && <Link href="/earnings" className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-teal-800">
+              我的收益與入帳明細 <ArrowRight size={16} />
+            </Link>}
             {isRespondent && earnings && (earnings.monthly.length > 0 || earnings.bySurvey.length > 0) && <EarningsChart summary={earnings} />}
           </>
         )}

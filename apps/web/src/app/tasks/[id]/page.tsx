@@ -393,8 +393,8 @@ export default function SurveyFillPage() {
               {wenCoins(survey.rewardPoints)} 獎勵將在審核後發放至您的帳戶。
             </p>
           )}
-          {justSubmitted && !flagged && survey.isBrandSurvey && survey.couponTitle && (
-            <p className="mt-2 text-sm">審核通過後，請至<Link className="underline" href="/wallet?tab=coupons">優惠券夾</Link>查看「{survey.couponTitle}」。</p>
+          {justSubmitted && survey.isBrandSurvey && survey.couponTitle && (
+            <p className="mb-4 text-sm leading-6">「{survey.couponTitle}」須通過審核後才會發放。<Link className="font-semibold text-teal-800 underline" href="/wallet?tab=coupons">查看優惠券夾</Link></p>
           )}
           {justSubmitted && !flagged && survey.rewardMode === 'lottery' && (
             <p className="mb-6 text-[#475569]">
