@@ -62,6 +62,7 @@ const ADMIN_TABS = [
   { href: '/admin',              label: '總覽',     matches: ['/admin'] as string[] },
   { href: '/admin/surveys',      label: '問卷審核', matches: ['/admin/surveys'] },
   { href: '/admin/responses',    label: '可疑填答', matches: ['/admin/responses'] },
+  { href: '/admin/enterprises', label: '企業認證', matches: ['/admin/enterprises'] },
   { href: '/admin/kyc',          label: 'KYC',     matches: ['/admin/kyc'] },
   { href: '/admin/withdrawals',  label: '提領審核', matches: ['/admin/withdrawals'] },
   { href: '/admin/appeals',      label: '申訴',     matches: ['/admin/appeals'] },

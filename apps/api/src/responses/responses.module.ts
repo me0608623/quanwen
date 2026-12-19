@@ -1,5 +1,6 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { PublicTasksController, ResponsesController, TasksController } from './responses.controller';
+import { EnterpriseController, EnterpriseService } from './enterprises';
 import { PromotionsController, PromotionsService } from './promotions';
 import { ResponsesService } from './responses.service';
 import { AntiCheatService } from './anti-cheat.service';
@@ -16,8 +17,9 @@ import { SpinModule } from '../spin/spin.module';
 
 @Module({
   imports: [WalletModule, NotificationsModule, forwardRef(() => SurveysModule), AiAuditModule, SpinModule],
-  controllers: [PromotionsController, ResponsesController, TasksController, PublicTasksController],
+  controllers: [EnterpriseController, PromotionsController, ResponsesController, TasksController, PublicTasksController],
   providers: [
+    EnterpriseService,
     PromotionsService,
     ResponsesService,
     AntiCheatService,

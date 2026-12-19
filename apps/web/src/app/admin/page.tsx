@@ -84,6 +84,7 @@ const QUEUE = [
   { href: '/admin/surveys', label: '問卷審核', key: 'pending_review' as const },
   { href: '/admin/responses', label: '可疑填答', key: 'suspicious' as const },
   { href: '/admin/withdrawals', label: '提領審核' },
+  { href: '/admin/enterprises', label: '企業認證' },
   { href: '/admin/kyc', label: 'KYC 審核' },
   { href: '/admin/appeals', label: '申訴管理' },
   { href: '/admin/lottery', label: '抽獎履約' },

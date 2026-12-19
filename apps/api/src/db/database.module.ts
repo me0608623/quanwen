@@ -2,6 +2,7 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema';
+import { PREVIEW_WALLET_DDL } from './preview-wallet';
 import { PROMOTIONS_DDL } from './preview-promotions';
 
 // 共用型別（node-postgres 和 pglite 的 query interface 相同）
@@ -339,59 +340,7 @@ export { DB_TOKEN as DB };
           `);
 
           // Sprint 7: wallets + transactions + journal_entries
-          await client.exec(`
-            CREATE TYPE transaction_type AS ENUM (
-              'deposit','reward_out','reward_in','platform_fee',
-              'withdraw_request','withdraw_complete','refund',
-              'points_in','points_spend','admin_adjustment'
-            );
-            CREATE TYPE transaction_status AS ENUM (
-              'pending','processing','success','failed','cancelled'
-            );
-
-            CREATE TABLE wallets (
-              id             UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-              user_id        UUID        NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
-              cash_balance   INTEGER     NOT NULL DEFAULT 0 CHECK (cash_balance >= 0),
-              locked_cash    INTEGER     NOT NULL DEFAULT 0 CHECK (locked_cash >= 0),
-              points_balance INTEGER     NOT NULL DEFAULT 0 CHECK (points_balance >= 0),
-              version        INTEGER     NOT NULL DEFAULT 0,
-              created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-              updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            );
-
-            CREATE TABLE transactions (
-              id                  UUID               PRIMARY KEY DEFAULT gen_random_uuid(),
-              user_id             UUID               NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-              type                transaction_type   NOT NULL,
-              amount              INTEGER            NOT NULL CHECK (amount > 0),
-              status              transaction_status NOT NULL DEFAULT 'pending',
-              external_provider   VARCHAR(50),
-              external_ref        VARCHAR(200),
-              related_survey_id   UUID               REFERENCES surveys(id),
-              related_response_id UUID               REFERENCES survey_responses(id),
-              note                TEXT,
-              metadata            JSONB,
-              created_at          TIMESTAMPTZ        NOT NULL DEFAULT NOW(),
-              completed_at        TIMESTAMPTZ,
-              approved_by         UUID               REFERENCES users(id) ON DELETE SET NULL,
-              action_at           TIMESTAMPTZ,
-              action_ip           TEXT,
-              UNIQUE (external_provider, external_ref)
-            );
-            CREATE UNIQUE INDEX transactions_related_response_type_unique
-              ON transactions (related_response_id, type)
-              WHERE related_response_id IS NOT NULL;
-
-            CREATE TABLE journal_entries (
-              id             UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-              transaction_id UUID        NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
-              account_name   VARCHAR(100) NOT NULL,
-              debit_amount   INTEGER     NOT NULL DEFAULT 0,
-              credit_amount  INTEGER     NOT NULL DEFAULT 0,
-              created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            );
-          `);
+          await client.exec(PREVIEW_WALLET_DDL);
 
           // Phase 6: response_appeals
           await client.exec(`
@@ -735,7 +684,7 @@ export { DB_TOKEN as DB };
             INSERT INTO wallets (user_id, cash_balance, locked_cash, points_balance, version)
             VALUES
               ('${AA_ID}', 160, 0, 500, 0),
-              ('${BB_ID}', 5000, 2400, 0, 0)
+              ('${BB_ID}', 5000, 2400, 500, 0)
             ON CONFLICT (user_id) DO NOTHING;
           `);
 
@@ -748,6 +697,7 @@ export { DB_TOKEN as DB };
               ('55555555-5555-5555-5555-555555555503', '${AA_ID}', 'reward_in', 80, 'success',  '完成問卷：健身 App 體驗',       NULL, NOW() - INTERVAL '2 days', NOW() - INTERVAL '2 days'),
               -- bb seed opening：模擬問券方先儲值
               ('55555555-5555-5555-5555-5555555555b0', '${BB_ID}', 'deposit', 7400, 'success', '問券方初始儲值（dev seed）', NULL, NOW() - INTERVAL '14 days', NOW() - INTERVAL '14 days'),
+              ('55555555-5555-5555-5555-5555555555b2', '${BB_ID}', 'points_in', 500, 'success', '企業廣告預覽測試點數', NULL, NOW(), NOW()),
               -- bb 鎖定 2400 給某問卷預算（type 用 deposit 避免被當平台手續費 revenue 計入）
               ('55555555-5555-5555-5555-5555555555b1', '${BB_ID}', 'deposit', 2400, 'success', '問卷預算鎖定 NT$2400（dev seed）', NULL, NOW() - INTERVAL '10 days', NOW() - INTERVAL '10 days'),
               -- aa 申請提領 NT$300（待 admin 審核撥款）
@@ -771,6 +721,8 @@ export { DB_TOKEN as DB };
               -- bb 儲值 7400：DR escrow_ecpay / CR wallet_bb
               ('55555555-5555-5555-5555-5555555555b0', 'escrow_ecpay',         7400, 0),
               ('55555555-5555-5555-5555-5555555555b0', 'wallet_${BB_ID}',         0, 7400),
+              ('55555555-5555-5555-5555-5555555555b2', 'points_liability', 500, 0),
+              ('55555555-5555-5555-5555-5555555555b2', 'points_wallet_${BB_ID}', 0, 500),
               -- bb 鎖定 2400：DR wallet_bb / CR survey_escrow
               ('55555555-5555-5555-5555-5555555555b1', 'wallet_${BB_ID}',      2400, 0),
               ('55555555-5555-5555-5555-5555555555b1', 'survey_escrow',           0, 2400);

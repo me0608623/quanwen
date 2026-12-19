@@ -14,6 +14,8 @@
  *   await client.exec(FULL_SCHEMA_DDL);
  */
 
+import { PROMOTIONS_DDL } from '../db/preview-promotions';
+
 export const USERS_DDL = `
   CREATE TYPE user_role AS ENUM ('surveyor','respondent','admin');
   CREATE TYPE user_status AS ENUM ('active','suspended','pending_verify');
@@ -407,4 +409,4 @@ export const FULL_SCHEMA_DDL =
   LOGIC_RULES_DDL +
   SYSTEM_CONFIG_DDL +
   NOTIFICATIONS_DDL +
-  PENDING_NOTIFICATIONS_DDL;
+  PENDING_NOTIFICATIONS_DDL + PROMOTIONS_DDL;

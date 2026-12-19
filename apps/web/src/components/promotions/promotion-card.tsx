@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 
 export type Promotion = {
   id: string;
+  deliveryId?: string;
   headline: string;
   brand: string;
   copy: string;
@@ -16,11 +17,46 @@ export type Promotion = {
 export function PromotionCard({ ad, onDismiss, preview }: {
   ad: Promotion; onDismiss?: () => void; preview?: boolean;
 }) {
+  const card = useRef<HTMLElement>(null);
+  const deliveryId = preview ? undefined : ad.deliveryId;
+  useEffect(() => {
+    if (!deliveryId || !card.current || typeof IntersectionObserver === 'undefined') return;
+    let visible = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let sent = false;
+    function schedule() {
+      clearTimeout(timer);
+      if (sent || !visible || document.visibilityState !== 'visible') return;
+      timer = setTimeout(() => {
+        if (!visible || document.visibilityState !== 'visible') return;
+        sent = true;
+        void api.post('/promotions/deliveries/' + deliveryId, { kind: 'view' }).catch(() => { sent = false; });
+      }, 1000);
+    }
+    const observer = new IntersectionObserver(entries => {
+      const last = entries[entries.length - 1];
+      visible = !!last?.isIntersecting && last.intersectionRatio >= 0.5;
+      schedule();
+    }, { threshold: 0.5 });
+    observer.observe(card.current);
+    document.addEventListener('visibilitychange', schedule);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', schedule);
+    };
+  }, [deliveryId]);
+
+  const track = () => {
+    // Keep the destination usable even when analytics is offline. The API de-duplicates retries.
+    if (deliveryId) void api.post('/promotions/deliveries/' + deliveryId, { kind: 'click' }).catch(() => undefined);
+  };
+  const tracking = { onClick: track, onAuxClick: (e: { button: number }) => { if (e.button === 1) track(); } };
   const cta = 'inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[#126b8a] px-4 text-sm font-semibold text-white hover:bg-[#0f5d78]';
   const label = ad.surveyId ? '查看企業問卷' : '了解活動';
   const external = ad.url?.startsWith('https://') ? ad.url : null;
   return (
-    <aside aria-label="企業廣告" className="relative min-w-0 rounded-xl border border-teal-800/20 bg-[#f1f9f8] p-4 text-left text-slate-900 sm:p-5">
+    <aside ref={card} aria-label="企業廣告" className="relative min-w-0 rounded-xl border border-teal-800/20 bg-[#f1f9f8] p-4 text-left text-slate-900 sm:p-5">
       <div className="flex flex-wrap items-center gap-2 pr-8 text-xs text-teal-900">
         <span className="rounded border border-teal-700/30 px-1.5 py-0.5 font-semibold">{ad.surveyId ? '企業問卷廣告' : '品牌廣告'}</span>
         <span className="break-all">{ad.brand}</span>
@@ -30,8 +66,8 @@ export function PromotionCard({ ad, onDismiss, preview }: {
       {ad.copy && <p className="mb-2 whitespace-pre-line break-words text-sm leading-6 text-slate-600">{ad.copy}</p>}
       <div className="mt-3 flex flex-wrap items-center gap-3">
         {preview ? <span className={cta}>{label}</span> : ad.surveyId
-          ? <Link className={cta} href={'/tasks/' + ad.surveyId}><ClipboardList size={16} />{label}</Link>
-          : external && <a className={cta} href={external} target="_blank" rel="noopener noreferrer sponsored">{label}<ArrowUpRight size={16} /></a>}
+          ? <Link {...tracking} prefetch={false} className={cta} href={'/tasks/' + ad.surveyId}><ClipboardList size={16} />{label}</Link>
+          : external && <a {...tracking} className={cta} href={external} target="_blank" rel="noopener noreferrer sponsored">{label}<ArrowUpRight size={16} /></a>}
         {external && !preview && <span className="break-all text-xs text-slate-500">{new URL(external).hostname}</span>}
       </div>
     </aside>
