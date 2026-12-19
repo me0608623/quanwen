@@ -221,6 +221,7 @@ export class ZaiClient {
       maxTokens?: number;
       jsonMode?: boolean;
       cache?: boolean;
+      totalTimeoutMs?: number;
       thinking?: 'enabled' | 'disabled';  // 覆寫全域 ZAI_ENABLE_THINKING 設定
       model?: string;        // per-call 覆寫模型（例行調用傳便宜模型）
       promptKey?: string;     // Phase II.5: telemetry 用
@@ -281,12 +282,15 @@ export class ZaiClient {
     }
 
     const startedAt = Date.now();
+    const deadline = startedAt + (options.totalTimeoutMs ?? Infinity);
     let lastError: ZaiError | null = null;
 
     try {
     for (let attempt = 1; attempt <= this.maxRetries + 1; attempt++) {
+      const timeoutMs = Math.min(this.timeoutMs, deadline - Date.now());
+      if (timeoutMs <= 0) throw new ZaiError('timeout', 'request deadline exceeded', attempt - 1);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
 
       try {
         const response = await fetch(`${this.baseUrl}/chat/completions`, {
@@ -299,8 +303,6 @@ export class ZaiClient {
           body: JSON.stringify(body),
           signal: controller.signal,
         });
-        clearTimeout(timer);
-
         if (!response.ok) {
           const errorText = await response.text().catch(() => '<unreadable>');
           const status = response.status;
@@ -324,6 +326,7 @@ export class ZaiClient {
           lastError = err;
         } else {
           const data = (await response.json()) as ZaiChatResponse;
+          if (Date.now() >= deadline) throw new ZaiError('timeout', 'request deadline exceeded', attempt);
           const choice = data.choices[0];
           const content = choice?.message?.content ?? '';
           const finishReason = choice?.finish_reason ?? 'unknown';
@@ -371,7 +374,6 @@ export class ZaiClient {
           return content;
         }
       } catch (err) {
-        clearTimeout(timer);
 
         // 已是 ZaiError（內層 throw），按其 retryable 邏輯處理
         if (err instanceof ZaiError) {
@@ -382,7 +384,7 @@ export class ZaiClient {
           const isAbort = (err as Error)?.name === 'AbortError';
           const kind: ZaiErrorKind = isAbort ? 'timeout' : 'network';
           const message = isAbort
-            ? `request exceeded ${this.timeoutMs}ms`
+            ? `request exceeded ${timeoutMs}ms`
             : `network error: ${(err as Error)?.message ?? 'unknown'}`;
           const wrapped = new ZaiError(kind, message, attempt);
           if (attempt > this.maxRetries) {
@@ -391,11 +393,14 @@ export class ZaiClient {
           }
           lastError = wrapped;
         }
+      } finally {
+        clearTimeout(timer);
       }
 
       // Give an overloaded provider more recovery time than a transport error.
       const baseDelay = lastError?.status === 429 ? 3000 : RETRY_BASE_MS;
       const delay = baseDelay * Math.pow(2, attempt - 1);
+      if (Date.now() + delay >= deadline) throw lastError;
       this.logger.warn(
         `Z.ai retry in ${delay}ms (attempt ${attempt}/${this.maxRetries + 1}, last=${lastError?.kind})`,
       );
@@ -462,6 +467,7 @@ export class ZaiClient {
       temperature?: number;
       maxTokens?: number;
       cache?: boolean;
+      totalTimeoutMs?: number;
       model?: string;        // per-call 覆寫模型（例行調用傳便宜模型）
       promptKey?: string;
       promptVersion?: string;

@@ -219,6 +219,32 @@ describe('ZaiClient', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   }, 15_000);
 
+  it('bounds retries and body reads by the same overall deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchSpy.mockReturnValueOnce(mockHttp(503)).mockImplementationOnce(async (_url: unknown, init?: RequestInit) => ({
+        ok: true,
+        json: () => new Promise((_, reject) => init?.signal?.addEventListener('abort', () =>
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))),
+      } as Response));
+      const result = expect(client.jsonChat('sys', 'usr', { totalTimeoutMs: 700 }))
+        .rejects.toMatchObject({ kind: 'timeout', attempts: 2 });
+      await vi.advanceTimersByTimeAsync(700);
+      await result;
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not retry overload if the wait would outlast the caller', async () => {
+    fetchSpy.mockReturnValue(mockHttp(429, JSON.stringify({ error: { code: '1305' } })));
+    await expect(client.jsonChat('sys', 'usr', { totalTimeoutMs: 2000 }))
+      .rejects.toMatchObject({ status: 429, attempts: 1 });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('10. ZaiError.retryable 對各 kind 判斷正確', () => {
     expect(new ZaiError('timeout', '', 1).retryable).toBe(true);
     expect(new ZaiError('network', '', 1).retryable).toBe(true);
