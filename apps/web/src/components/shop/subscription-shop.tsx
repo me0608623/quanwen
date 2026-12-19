@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useMemo, useRef } from 'react';
 import {
   ArrowRight,
@@ -407,7 +408,10 @@ export function SubscriptionShop({ className }: SubscriptionShopProps) {
 
         <article className="rounded-2xl border border-slate-200 bg-white p-5">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">禮券 / 商品兌換</p>
-          <h2 className="mt-2 text-xl font-bold text-slate-900">禮券商城</h2>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-bold text-slate-900">禮券商城</h2>
+            <Link href="/shop" className="py-2 text-sm font-semibold text-teal-800 underline">查看完整商城</Link>
+          </div>
           <p className="mt-2 text-sm text-slate-600">
             選擇問幣或積分兌換，兩種餘額分開計算。
           </p>

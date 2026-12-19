@@ -51,10 +51,10 @@ function Avatar({ src, name }: { src: string | null | undefined; name: string })
 // 非 admin 共用 nav（icon 全員補齊，視覺一致）
 const USER_TABS = [
   { href: '/dashboard', icon: ClipboardList, label: '發問卷', matches: ['/dashboard', '/surveys'] },
-  { href: '/tasks',     icon: PenLine, label: '填問卷', matches: ['/tasks', '/earnings', '/shop'] },
+  { href: '/tasks',     icon: PenLine, label: '填問卷', matches: ['/tasks', '/earnings'] },
   { href: '/mutual',    icon: Handshake, label: '互惠',   matches: ['/mutual'] },
   { href: '/spin',      icon: FerrisWheel, label: '轉盤', matches: ['/spin'] },
-  { href: '/dashboard/shop', icon: ShoppingBag, label: '商店', matches: ['/dashboard/shop'] },
+  { href: '/shop', icon: ShoppingBag, label: '商店', matches: ['/shop', '/dashboard/shop'] },
   { href: '/guide',     icon: BookOpen, label: '使用說明', matches: ['/guide'] },
 ] as const;
 
@@ -100,7 +100,8 @@ export function Navbar() {
   const homeHref = isAdmin ? '/admin' : '/dashboard';
 
   const isActive = (matches: readonly string[]) =>
-    matches.some((m) => pathname === m || pathname.startsWith(m + '/'));
+    matches.some((m) => pathname === m || (pathname.startsWith(m + '/') &&
+      !(m === '/dashboard' && pathname.startsWith('/dashboard/shop'))));
 
   // 「輪到我填」的互惠配對數 — 顯示在 /mutual tab 右上角
   const mutualActionCount = (mutualPairs ?? []).filter((p) => p.nextAction === 'fill_other').length;

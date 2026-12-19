@@ -18,7 +18,7 @@ test.describe('Phase Q/N/R browser screenshots', () => {
     await page.waitForLoadState('networkidle');
 
     await expect(page.getByText(/測試禮券僅供體驗/)).toBeVisible();
-    const card = page.getByRole('article').filter({ hasText: '7-ELEVEN 數位禮券 50' });
+    const card = page.getByRole('article', { name: '7-ELEVEN 數位禮券 50', exact: true });
     await card.getByRole('button', { name: '立即兌換' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('50 問幣');
