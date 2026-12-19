@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { useResetPassword } from "@/hooks/use-auth";
 import { extractApiError } from "@/lib/extract-error";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { AuthShell } from "../_components/auth-shell";
 import { PasswordInput } from "../_components/password-input";
 
@@ -174,11 +175,7 @@ function ResetPasswordForm() {
 
 export default function ResetPasswordPage() {
   return (
-    <Suspense fallback={
-      <div className="flex min-h-screen items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-[#1F6FEB]" />
-      </div>
-    }>
+    <Suspense fallback={<LoadingSpinner variant="screen" label="正在載入密碼重設頁面" />}>
       <ResetPasswordForm />
     </Suspense>
   );

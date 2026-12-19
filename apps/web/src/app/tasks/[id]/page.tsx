@@ -1,5 +1,6 @@
 'use client';
 
+import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { PromotionSlot } from '@/components/promotions/promotion-card';
 
 export const dynamic = 'force-static';
@@ -276,12 +277,7 @@ export default function SurveyFillPage() {
   if (isLoading) {
     return (
       <GlassShell {...themeProps}>
-        <div className="mx-auto mt-24 flex w-full max-w-sm items-center justify-center rounded-[20px] border p-8 text-sm text-[#07183d]"
-          style={{ ...GLASS_CARD, borderColor: 'rgba(15,23,42,0.1)' }}
-        >
-          <span className="mr-3 h-2.5 w-2.5 animate-pulse rounded-full" style={{ background: 'var(--qw-accent)' }} />
-          載入問卷中…
-        </div>
+        <LoadingSpinner label="正在載入問卷" />
       </GlassShell>
     );
   }

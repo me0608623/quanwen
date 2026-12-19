@@ -61,7 +61,7 @@ export default function SurveyorProfilePage() {
     }
   };
 
-  if (isLoading) return <LoadingSpinner />;
+  if (isLoading) return <LoadingSpinner label="正在載入個人資料" />;
   if (isError) return (
     <div className="p-10 text-center">
       <p className="text-sm text-destructive">載入失敗。</p>

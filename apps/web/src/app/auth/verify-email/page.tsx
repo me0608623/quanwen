@@ -7,6 +7,7 @@ import { CheckCircle2, AlertCircle } from "lucide-react";
 
 import { useVerifyEmail } from "@/hooks/use-auth";
 import { extractApiError } from "@/lib/extract-error";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { AuthShell } from "../_components/auth-shell";
 
 function VerifyEmailContent() {
@@ -22,16 +23,14 @@ function VerifyEmailContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
-  const isPending = verifyMutation.status === "idle" || verifyMutation.isPending;
+  const isPending = !!token && (verifyMutation.status === "idle" || verifyMutation.isPending);
 
   return (
     <AuthShell variant="compact">
       <div className="flex flex-col items-center justify-center py-12 text-center">
         {isPending && (
           <>
-            <div className="mb-6 h-16 w-16 animate-spin rounded-full border-4 border-slate-200 border-t-[#1F6FEB]" />
-            <h2 className="mb-2 text-2xl font-bold text-slate-900">驗證中</h2>
-            <p className="mb-6 text-sm text-slate-500">正在驗證你的電子郵件，請稍候。</p>
+            <div className="mb-6"><LoadingSpinner variant="compact" label="正在驗證電子郵件" /></div>
             <Link
               href="/auth/login"
               className="inline-flex h-11 items-center justify-center rounded-[10px] border border-slate-300 px-6 text-sm font-bold text-slate-700 hover:bg-slate-50"
@@ -41,7 +40,7 @@ function VerifyEmailContent() {
           </>
         )}
 
-        {verifyMutation.isSuccess && (
+        {token && verifyMutation.isSuccess && (
           <>
             <div className="mb-6 flex h-20 w-20 items-center justify-center rounded-2xl bg-emerald-50">
               <CheckCircle2 className="h-10 w-10 text-emerald-500" />
@@ -59,7 +58,7 @@ function VerifyEmailContent() {
           </>
         )}
 
-        {verifyMutation.isError && (
+        {token && verifyMutation.isError && (
           <>
             <div className="mb-6 flex h-20 w-20 items-center justify-center rounded-2xl bg-red-50">
               <AlertCircle className="h-10 w-10 text-red-500" />
@@ -77,13 +76,13 @@ function VerifyEmailContent() {
           </>
         )}
 
-        {!token && !isPending && (
+        {!token && (
           <>
             <div className="mb-6 flex h-20 w-20 items-center justify-center rounded-2xl bg-red-50">
               <AlertCircle className="h-10 w-10 text-red-500" />
             </div>
             <h2 className="mb-3 text-2xl font-bold text-slate-900">缺少驗證參數</h2>
-            <p className="mb-8 text-sm text-slate-500">目前連結缺少 token，請從信件中的驗證連結重新進入。</p>
+            <p className="mb-8 text-sm text-slate-500">請開啟驗證信，重新點選信中的完整連結。</p>
             <Link
               href="/auth/login"
               className="inline-flex h-11 items-center justify-center rounded-[10px] bg-[#1F6FEB] px-6 text-sm font-bold text-white hover:bg-[#0F2A5C]"
@@ -99,13 +98,7 @@ function VerifyEmailContent() {
 
 export default function VerifyEmailPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-[#1F6FEB]" />
-        </div>
-      }
-    >
+    <Suspense fallback={<LoadingSpinner variant="screen" label="正在載入驗證頁面" />}>
       <VerifyEmailContent />
     </Suspense>
   );

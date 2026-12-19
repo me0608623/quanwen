@@ -51,7 +51,7 @@ export default function MyRedemptionsPage() {
         <Link href="/shop" className="text-sm text-primary hover:underline">← 回商城</Link>
       </div>
 
-      {isLoading && <LoadingSpinner />}
+      {isLoading && <LoadingSpinner label="正在載入兌換紀錄" />}
 
       {!isLoading && redemptions.length === 0 && (
         <p className="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted-foreground">

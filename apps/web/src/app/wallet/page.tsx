@@ -595,7 +595,7 @@ function WalletContent() {
   const isSurveyor = me?.role === 'surveyor';
   const isRespondent = me?.role === 'respondent';
 
-  if (isLoading) return <main className="mx-auto max-w-xl px-4 py-10"><LoadingSpinner /></main>;
+  if (isLoading) return <main className="mx-auto max-w-xl px-4 py-10"><LoadingSpinner label="正在載入錢包" /></main>;
   if (isError) return (
     <main className="mx-auto max-w-xl px-4 py-10">
       <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-6 text-center">
@@ -766,7 +766,7 @@ function TabButton({ tabKey, active, onClick, onKeyDown, registerRef, icon, labe
 
 export default function WalletPage() {
   return (
-    <Suspense fallback={<main className="mx-auto max-w-xl px-4 py-10"><LoadingSpinner /></main>}>
+    <Suspense fallback={<main className="mx-auto max-w-xl px-4 py-10"><LoadingSpinner label="正在載入錢包" /></main>}>
       <WalletContent />
     </Suspense>
   );

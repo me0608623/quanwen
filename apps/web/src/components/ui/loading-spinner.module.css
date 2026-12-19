@@ -1,0 +1,115 @@
+.loader {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.875rem;
+  padding: 1.5rem 1rem;
+  text-align: center;
+  color: var(--q-body);
+}
+
+.screen {
+  min-height: 100vh;
+  min-height: 100svh;
+  gap: 1.25rem;
+  background: radial-gradient(ellipse 22rem 16rem at 50% 45%, var(--q-surface-card), transparent), var(--q-canvas);
+}
+
+.section {
+  min-height: 40vh;
+  min-height: 40svh;
+}
+
+.compact {
+  padding: 0;
+}
+
+.ticket {
+  width: 5.25rem;
+  height: auto;
+  flex-shrink: 0;
+  overflow: visible;
+  filter: drop-shadow(0 6px 6px rgb(59 37 19 / 12%));
+}
+
+.screen .ticket {
+  width: clamp(7rem, 31vw, 9rem);
+}
+
+.back {
+  transform-origin: 75px 50px;
+  transform: rotate(10deg);
+}
+
+.front {
+  transform-origin: 68px 58px;
+  transform: rotate(-7deg);
+}
+
+.track {
+  height: 3px;
+  width: 6rem;
+  overflow: hidden;
+  border-radius: 1rem;
+  background: var(--q-hairline-soft);
+}
+
+.screen .track {
+  width: 9rem;
+  margin-top: 0.375rem;
+  background: var(--q-surface-cream-strong);
+}
+
+.track::before {
+  content: '';
+  display: block;
+  height: 100%;
+  width: 40%;
+  transform: translateX(75%);
+  background: var(--q-primary);
+  border-radius: inherit;
+}
+
+.label {
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0.06em;
+}
+
+.screen .label {
+  color: var(--q-muted);
+  margin-top: -0.375rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .front {
+    animation: lift 2.4s ease-in-out infinite;
+  }
+
+  .check {
+    stroke-dasharray: 1;
+    animation: tick 2.4s ease-in-out infinite;
+  }
+
+  .track::before {
+    animation: slide 1.2s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes tick {
+  0% { stroke-dashoffset: 1; }
+  20%, 84% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: -1; }
+}
+
+@keyframes lift {
+  0%, 100% { transform: rotate(-7deg); }
+  48% { transform: translateY(-4px) rotate(-4deg); }
+}
+
+@keyframes slide {
+  from { transform: translateX(0); }
+  to { transform: translateX(150%); }
+}

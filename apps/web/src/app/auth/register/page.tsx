@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { useRegister } from "@/hooks/use-auth";
 import { extractApiError } from "@/lib/extract-error";
 
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { AuthShell } from "../_components/auth-shell";
 import { AuthDivider, OAuthButtons } from "../_components/oauth-buttons";
 import { PasswordInput } from "../_components/password-input";
@@ -206,13 +207,7 @@ function RegisterForm() {
 
 export default function RegisterPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-[#126b8a]" />
-        </div>
-      }
-    >
+    <Suspense fallback={<LoadingSpinner variant="screen" label="正在載入註冊頁面" />}>
       <RegisterForm />
     </Suspense>
   );

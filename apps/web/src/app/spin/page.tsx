@@ -172,7 +172,7 @@ export default function SpinPage() {
   };
 
   if (isLoading) {
-    return <main className="mx-auto max-w-lg px-4 py-12"><LoadingSpinner /></main>;
+    return <main className="mx-auto max-w-lg px-4 py-12"><LoadingSpinner label="正在載入轉盤" /></main>;
   }
 
   return (

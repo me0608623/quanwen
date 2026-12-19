@@ -22,7 +22,11 @@ export function HeroThree({ className }: { className?: string }) {
     const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
     camera.position.z = 6;
 
-    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+    // WebGL may be unavailable on older devices or with hardware acceleration off.
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("webgl2", { alpha: true, antialias: true });
+    if (!context) return;
+    const renderer = new THREE.WebGLRenderer({ canvas, context, alpha: true, antialias: true });
     renderer.setPixelRatio(dpr);
     renderer.setClearAlpha(0);
     container.appendChild(renderer.domElement);

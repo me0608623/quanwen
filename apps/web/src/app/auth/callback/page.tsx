@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { setToken, removeToken } from "@/lib/token";
 import type { AuthUser } from "@/hooks/use-auth";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { AuthShell } from "../_components/auth-shell";
 
 function CallbackHandler() {
@@ -51,9 +52,7 @@ function CallbackHandler() {
   return (
     <AuthShell variant="compact">
       <div className="flex flex-col items-center justify-center py-16 text-center">
-        <div className="mb-6 h-16 w-16 animate-spin rounded-full border-4 border-slate-200 border-t-[#1F6FEB]" />
-        <h2 className="mb-2 text-2xl font-bold text-slate-900">驗證中…</h2>
-        <p className="text-sm text-slate-500">正在完成登入，請稍候</p>
+        <LoadingSpinner variant="compact" label="正在完成登入" />
       </div>
     </AuthShell>
   );
@@ -61,11 +60,7 @@ function CallbackHandler() {
 
 export default function AuthCallbackPage() {
   return (
-    <Suspense fallback={
-      <div className="flex min-h-screen items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-[#1F6FEB]" />
-      </div>
-    }>
+    <Suspense fallback={<LoadingSpinner variant="screen" label="正在完成登入" />}>
       <CallbackHandler />
     </Suspense>
   );

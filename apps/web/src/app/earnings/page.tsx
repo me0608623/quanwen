@@ -44,7 +44,7 @@ export default function EarningsPage() {
   const { data: pointsSummary } = usePointsSummary();
 
   if (isLoading) {
-    return <main className="mx-auto max-w-xl px-4 py-10"><LoadingSpinner /></main>;
+    return <main className="mx-auto max-w-xl px-4 py-10"><LoadingSpinner label="正在整理收益紀錄" /></main>;
   }
 
   if (isError) {

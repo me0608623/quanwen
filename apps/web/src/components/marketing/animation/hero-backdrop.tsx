@@ -1,7 +1,10 @@
 "use client";
 
-import { HeroThree } from "./hero-three";
+import dynamic from "next/dynamic";
 import { ParticleField } from "./particle-field";
+
+// The decorative WebGL scene does not need to be in the initial page bundle.
+const HeroThree = dynamic(() => import("./hero-three").then((m) => m.HeroThree), { ssr: false });
 
 /**
  * Hero 背景組合層 —— Three.js 3D 多面體 + Canvas 粒子。

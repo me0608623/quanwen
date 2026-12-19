@@ -109,7 +109,7 @@ export default function ProfileEditPage() {
   };
 
   if (profileLoading) {
-    return <main className="mx-auto max-w-lg px-4 py-12"><LoadingSpinner /></main>;
+    return <main className="mx-auto max-w-lg px-4 py-12"><LoadingSpinner label="正在載入個人資料" /></main>;
   }
 
   if (profileError) {

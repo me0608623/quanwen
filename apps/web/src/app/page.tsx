@@ -1,7 +1,5 @@
 import Link from "next/link";
-import { LoadingScreen } from "@/components/marketing/animation/loading-screen";
 import { HeroBackdrop } from "@/components/marketing/animation/hero-backdrop";
-import { HeroIntro } from "@/components/marketing/animation/hero-intro";
 import { ScrollReveal } from "@/components/marketing/animation/scroll-reveal";
 import { MarketingFooter } from "@/components/marketing/marketing-footer";
 import { MarketingNav } from "@/components/marketing/marketing-nav";
@@ -147,8 +145,6 @@ const trustCards = [
 export default function HomePage() {
   return (
     <main className="min-h-screen overflow-hidden bg-[var(--q-canvas)] text-[var(--q-body)] antialiased">
-      <LoadingScreen />
-      <HeroIntro />
       <ScrollReveal />
       <MarketingNav />
 
@@ -160,11 +156,10 @@ export default function HomePage() {
         <HeroBackdrop />
         <div className="relative z-10 grid items-center gap-7 sm:gap-12 lg:grid-cols-[1.05fr_0.95fr] lg:gap-14">
           <div className="max-w-3xl">
-            <p data-hero-badge className="q-home-kicker">
+            <p className="q-home-kicker">
               AI 把關的雙邊問卷平台
             </p>
             <h1
-              data-hero-title
               className="mt-4 text-balance font-sans font-bold text-[clamp(2.9rem,12.5vw,3.5rem)] leading-[0.95] tracking-[-0.055em] text-[var(--q-ink)] sm:mt-5 sm:text-[clamp(2.8rem,4.6vw,4.1rem)] sm:leading-[0.93] sm:tracking-[-0.05em]"
             >
               問卷找到對象，
@@ -172,16 +167,12 @@ export default function HomePage() {
               回答拿到獎賞。
             </h1>
             <p
-              data-hero-copy
               className="mt-5 max-w-[38rem] text-pretty text-[1.0625rem] leading-[1.75] text-[var(--q-body-strong)] sm:mt-7 sm:text-xl sm:leading-9"
             >
               券問把受眾媒合、填答獎勵、互惠交換與 AI
               品質審核整合在一起，讓研究者更快收到可信樣本，也讓填答者把時間換成實際回饋。
             </p>
-            <div
-              data-hero-cta
-              className="mt-7 flex flex-col gap-3 sm:mt-9 sm:flex-row sm:items-center"
-            >
+            <div className="mt-7 flex flex-col gap-3 sm:mt-9 sm:flex-row sm:items-center">
               <Link
                 href="/auth/register"
                 className="q-btn q-btn-primary q-btn-anim"
@@ -194,7 +185,7 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div data-hero-panel className="q-hero-panel">
+          <div className="q-hero-panel">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs font-semibold tracking-[0.18em] text-[var(--q-on-dark-soft)]">
@@ -210,11 +201,7 @@ export default function HomePage() {
             </div>
             <div className="mt-7 grid gap-3">
               {heroModes.map((mode) => (
-                <div
-                  key={mode.title}
-                  data-hero-panel-item
-                  className="q-hero-mode"
-                >
+                <div key={mode.title} className="q-hero-mode">
                   <span className="q-hero-mode-icon">{mode.icon}</span>
                   <div>
                     <p className="text-sm font-semibold text-[var(--q-on-dark)]">

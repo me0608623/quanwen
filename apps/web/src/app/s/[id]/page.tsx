@@ -132,10 +132,7 @@ export default function PublicSurveyPage() {
   if (isLoading) {
     return (
       <PublicSurveyShell {...themeProps}>
-        <div className="mx-auto mt-24 flex w-full max-w-sm items-center justify-center rounded-3xl border border-slate-200 bg-white/80 p-8 text-sm text-slate-500 shadow-[0_24px_80px_rgba(15,23,42,0.08)] backdrop-blur">
-          <LoadingSpinner />
-          <span className="ml-3">載入問卷中…</span>
-        </div>
+        <LoadingSpinner label="正在載入問卷" />
       </PublicSurveyShell>
     );
   }

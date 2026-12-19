@@ -1,5 +1,6 @@
 'use client';
 
+import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMe } from '@/hooks/use-auth';
@@ -35,9 +36,5 @@ export default function ClientRedirect() {
     }
   }, [me, isLoading, router]);
 
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-[var(--q-canvas)]">
-      <div className="text-[var(--q-muted)]">載入中…</div>
-    </div>
-  );
+  return <LoadingSpinner variant="screen" />;
 }

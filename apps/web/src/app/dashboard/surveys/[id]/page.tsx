@@ -3,6 +3,7 @@
 export const dynamic = 'force-static';
 export const dynamicParams = false;
 
+import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Check, Clock3, Flag, Gift, PencilLine, TriangleAlert } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useEffect, useState } from 'react';
@@ -478,7 +479,7 @@ export default function SurveyDetailPage() {
     markDirty();
   };
 
-  if (isLoading) return <div className="p-10 text-sm text-muted-foreground">載入問卷中…</div>;
+  if (isLoading) return <LoadingSpinner label="正在載入問卷" />;
   if (!survey) return <div className="p-10 text-sm text-destructive">找不到問卷。</div>;
   if (
     survey.status === 'closed' ||
