@@ -3,6 +3,7 @@ import { inArray } from 'drizzle-orm';
 import type { AppDb } from '../db';
 import { questionOptions } from '../db/schema';
 import { scaleBounds } from '../surveys/scale';
+import { hasMatrixSelection } from './matrix-stats';
 import { validateAnswerFormat } from './answer-format';
 import { applyEditorSkips, needsOptionLabels } from './editor-skip';
 import type { AnswerDto } from './dto/submit-response.dto';
@@ -17,6 +18,10 @@ type AnswerValue = {
 
 function hasAnswerValue(questionType: string, answer?: AnswerValue): boolean {
   if (!answer) return false;
+  if (questionType === 'matrix' && answer.textAnswer) {
+    try { return hasMatrixSelection(JSON.parse(answer.textAnswer)); }
+    catch { return false; }
+  }
   if (questionType === 'rating') return typeof answer.ratingValue === 'number';
   if (questionType === 'single_choice' || questionType === 'multiple_choice') {
     return Array.isArray(answer.selectedOptionIds) && answer.selectedOptionIds.length > 0;
@@ -134,7 +139,12 @@ export async function validateSubmission(db: AppDb, surveyQRows: Question[], ans
     for (const answer of visible) {
       validateAnswerFormat(questionsById.get(answer.questionId)!, answer.textAnswer);
     }
-    return visible;
+    // Do not persist an empty optional grid as a response, including on mutual forms.
+    const answered = visible.filter(a => questionsById.get(a.questionId)!.type !== 'matrix' || hasAnswerValue('matrix', a));
+    if (!answered.some(a => hasAnswerValue(questionsById.get(a.questionId)!.type, a))) {
+      throw new BadRequestException('請至少回答一題再送出');
+    }
+    return answered;
   }
   return { questionsById, visibleIds, visibleAnswers };
 }

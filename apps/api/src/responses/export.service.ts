@@ -19,6 +19,7 @@ import {
   type PivotQuestion,
   type OptionLabelMap,
 } from '../surveys/export/response-pivoter';
+import { matrixStats } from './matrix-stats';
 import { meetsQualityMinimum, qualityDistributionFor } from './quality-distribution';
 import { redactPii } from '../surveys/analysis/anonymizer';
 import { privateField, redactExportAnswer } from './redact-export-answer';
@@ -679,7 +680,9 @@ export class ExportService {
         ? ratingValues.length
         : q.type === 'single_choice' || q.type === 'multiple_choice'
           ? qAnswers.filter((answer) => Array.isArray(answer.selectedOptionIds) && answer.selectedOptionIds.length > 0).length
-          : qAnswers.filter((answer) => typeof answer.textAnswer === 'string' && answer.textAnswer.trim().length > 0).length;
+          : q.type === 'matrix'
+            ? matrixStats(config, qAnswers).totalAnswers
+            : qAnswers.filter((answer) => typeof answer.textAnswer === 'string' && answer.textAnswer.trim().length > 0).length;
       return {
         questionId: q.id,
         type: q.type,
@@ -1060,9 +1063,9 @@ export class ExportService {
     lines.push(`| 平均品質分 | ${stats.avgQuality ?? '—'} |`);
     lines.push('');
     lines.push('## 逐題分析');
-    for (const q of stats.questionStats) {
+    for (const [index, q] of stats.questionStats.entries()) {
       lines.push('');
-      lines.push(`### ${q.title}`);
+      lines.push(`### Q${index + 1}（${q.typeLabel}）：${q.title}`);
       lines.push('');
       lines.push(`類型：\`${q.type}\`　回應數：${q.responseCount}`);
       if (q.optionCounts.length > 0) {

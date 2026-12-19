@@ -1,3 +1,4 @@
+import { hasMatrixSelection } from './matrix-stats';
 import { isContactField, maskIdentifiers, redactPayload } from '../common/pii';
 import { looksEncryptedCipher, ENCRYPTED_ANSWER_PLACEHOLDER } from '../common/crypto.service';
 
@@ -16,7 +17,8 @@ export function redactExportAnswer(text: string | null, question?: Field): strin
   if (question?.type === 'matrix') {
     // Mask row and column labels too. Keep the JSON valid and preserve colliding labels.
     try {
-      return JSON.stringify(redactPayload(JSON.parse(text)));
+      const data: unknown = JSON.parse(text);
+      return hasMatrixSelection(data) ? JSON.stringify(redactPayload(data)) : '';
     } catch {
       return '[已遮蔽]';
     }

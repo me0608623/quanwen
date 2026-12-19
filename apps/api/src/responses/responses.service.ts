@@ -1,4 +1,5 @@
 import { matrixStats } from './matrix-stats';
+import { reportQuestionLabel } from './export.service';
 import { scaleBounds } from '../surveys/scale';
 import { respondentConfig } from '../surveys/respondent-config';
 import { qualityQuestionIds, validateSubmission } from './validate-submission';
@@ -66,7 +67,8 @@ function creatorAnswer(answer: typeof responseAnswers.$inferSelect | undefined, 
       ...(textAnswer ? { otherText: redactExportAnswer(textAnswer) } : {}),
     };
   }
-  return { value: textAnswer ? redactExportAnswer(textAnswer, question) : ratingValue ?? null };
+  if (textAnswer) return { value: redactExportAnswer(textAnswer, question) || null };
+  return { value: ratingValue ?? null };
 }
 
 @Injectable()
@@ -1628,7 +1630,7 @@ export class ResponsesService {
     survey: { id: string; title: string };
     exportedAt: string;
     totalResponses: number;
-    questions: Array<{ id: string; title: string; type: string; order: number }>;
+    questions: Array<{ id: string; title: string; type: string; typeLabel: string; order: number }>;
     responses: Array<Record<string, unknown>>;
   }> {
     const surveyRows = await this.db
@@ -1674,7 +1676,11 @@ export class ResponsesService {
       survey: { id: surveyId, title: redactPii(surveyRows[0].title) },
       exportedAt: new Date().toISOString(),
       totalResponses: responses.length,
-      questions: questions.map((q) => ({ id: q.id, title: redactPii(q.title), type: q.type, order: q.sortOrder + 1 })),
+      // Imported sort keys can have gaps. Use the same displayed order as CSV, XLSX and PDF.
+      questions: questions.map((q, index) => ({
+        id: q.id, title: redactPii(q.title), type: q.type, order: index + 1,
+        typeLabel: reportQuestionLabel(q.type, (q.config ?? {}) as Record<string, unknown>),
+      })),
       responses: responses.map((r) => {
         const answers = allAnswers.filter((a) => a.responseId === r.responseId);
         return {
@@ -1682,8 +1688,9 @@ export class ResponsesService {
           submittedAt: r.submittedAt,
           fillDurationSeconds: r.fillDurationSeconds,
           qualityScore: r.qualityScore,
-          answers: questions.map((q) => ({
+          answers: questions.map((q, index) => ({
             questionId: q.id,
+            order: index + 1,
             title: redactPii(q.title),
             ...creatorAnswer(answers.find((a) => a.questionId === q.id), labelsById, q),
           })),

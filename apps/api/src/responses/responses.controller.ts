@@ -350,8 +350,8 @@ export class ResponsesController {
     res.send(buf);
   }
 
-  /** GET /surveys/:id/export.json — 匯出結構化 JSON（survey + questions + 每筆 answers） */
-  @Get(':id/export.json')
+  /** GET /surveys/:id/export.responses.json — 匯出結構化 JSON（survey + questions + 每筆 answers） */
+  @Get(':id/export.responses.json')
   async exportJson(
     @Param('id') id: string,
     @Req() req: Request,

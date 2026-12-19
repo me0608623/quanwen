@@ -872,6 +872,24 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
       expect.soft(csv.trim().split(',').pop()).toBe(label);
     }
   });
+  it('rejects a blank optional matrix before recording a submission', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: '選填矩陣', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 2, rewardPoints: 0,
+    }).returning();
+    const [question] = await db.insert(schema.surveyQuestions).values({
+      surveyId: survey.id, type: 'matrix', title: '評價', sortOrder: 0, isRequired: false,
+      config: { matrix: { rows: ['環境', '服務'], columns: ['好', '普通'] } },
+    }).returning();
+    const submit = (textAnswer: string) => service.submitResponse(survey.id, RESPONDENT_ID, {
+      answers: [{ questionId: question.id, textAnswer }],
+    });
+    await expect(submit('{}')).rejects.toThrow('至少回答一題');
+    const rows = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.surveyId, survey.id));
+    expect(rows).toHaveLength(0);
+    const result = await submit(JSON.stringify({ 服務: '好' }));
+    expect(result.responseId).toBeTruthy();
+  });
+
   it('does not send matrix JSON to manual review as long free text', async () => {
     const surveyId = '33333333-3333-4333-8333-333333333399';
     const questionId = '44444444-4444-4444-8444-444444444499';
@@ -945,7 +963,7 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
         config: { variant: 'ranking', skipLogic: [{ selectedOptionLabel: '乙', skipToQuestionIndex: 2 }] } },
       { surveyId, type: 'single_choice', title: '圖片', sortOrder: 1, isRequired: true, config: { variant: 'image_choice' } },
       { surveyId, type: 'rating', title: '滑桿', sortOrder: 2, isRequired: true, config: { variant: 'slider', scaleStart: 5, maxRating: 95, step: 5 } },
-      { surveyId, type: 'rating', title: '推薦', sortOrder: 3, isRequired: true, config: { variant: 'nps', scaleStart: 0, maxRating: 10 } },
+      { surveyId, type: 'rating', title: '推薦', sortOrder: 30, isRequired: true, config: { variant: 'nps', scaleStart: 0, maxRating: 10 } },
     ]).returning();
     const [first, second] = await db.insert(schema.questionOptions).values(['甲', '乙'].map((label, sortOrder) => ({
       questionId: rank.id, label, sortOrder,
@@ -967,7 +985,16 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     expect(stats.questionStats[0]).toMatchObject({ variant: 'ranking', optionCounts: [{ count: 0 }, { count: 1 }] });
     expect(stats.questionStats[1]).toMatchObject({ questionId: pic.id, totalAnswers: 0 });
     expect(stats.questionStats[2]).toMatchObject({ ratingMin: 5, ratingMax: 95, averageRating: 85 });
-    expect(await service.exportSurveyResponsesCsv(surveyId, SURVEYOR_ID)).toContain(',乙|甲,,85,0');
+    const csv = await service.exportSurveyResponsesCsv(surveyId, SURVEYOR_ID);
+    expect(csv).toContain('Q1_排序,Q2_圖片,Q3_滑桿,Q4_推薦');
+    expect(csv).toContain(',乙|甲,,85,0');
+    const json = await service.exportSurveyResponsesJson(surveyId, SURVEYOR_ID);
+    expect(json.questions.map(q => [q.order, q.typeLabel])).toEqual([
+      [1, '排序（第一名）'], [2, '圖片選擇'], [3, '滑桿'], [4, 'NPS'],
+    ]);
+    expect(json.responses[0].answers).toMatchObject([
+      { order: 1, value: ['乙', '甲'] }, { order: 2, value: null }, { order: 3, value: 85 }, { order: 4, value: 0 },
+    ]);
   });
 
   it('masks titles, labels, unencrypted names and legacy private fields in statistics, JSON, CSV and sentiments', async () => {
@@ -994,7 +1021,9 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     ]);
     for (const data of [await service.exportSurveyResponsesCsv(surveyId, SURVEYOR_ID),
       await service.exportSurveyResponsesJson(surveyId, SURVEYOR_ID), await service.getSurveyStats(surveyId, SURVEYOR_ID)]) {
-      expect(JSON.stringify(data)).not.toMatch(/@example|bound|0912|林測試|私密代碼|886 912/);
+      // A random UUID may contain '0912'. Still detect truncated phone numbers in every exported field.
+      const content = JSON.stringify(data).replace(/\b[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\b/gi, '');
+      expect(content).not.toMatch(/@example|bound|0912|林測試|私密代碼|886 912/);
       expect(JSON.stringify(data)).toContain('喜歡 [已遮蔽]');
       expect(JSON.stringify(data)).toContain(ENCRYPTED_ANSWER_PLACEHOLDER);
     }

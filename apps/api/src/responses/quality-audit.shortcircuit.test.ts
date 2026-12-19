@@ -318,10 +318,12 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     const [survey] = await db.insert(schema.surveys).values({
       surveyorId: SURVEYOR_ID, title: '咖啡', estimatedMinutes: 1, aiReviewEnabled: true,
     }).returning();
-    const [blank, score] = await db.insert(schema.surveyQuestions).values([
+    const [blank, score, , matrix] = await db.insert(schema.surveyQuestions).values([
       { surveyId: survey.id, type: 'text', title: '附註', sortOrder: 0, isRequired: false },
       { surveyId: survey.id, type: 'rating', title: '給分', sortOrder: 1 },
       { surveyId: survey.id, type: 'text', title: '額外建議', sortOrder: 2, isRequired: false },
+      { surveyId: survey.id, type: 'matrix', title: '選填矩陣', sortOrder: 3, isRequired: false,
+        config: { matrix: { rows: ['環境'], columns: ['好'], multiple: true } } },
     ]).returning();
     const [response] = await db.insert(schema.surveyResponses).values({
       surveyId: survey.id, respondentId: RESPONDENT_ID, status: 'submitted',
@@ -330,6 +332,7 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     await db.insert(schema.responseAnswers).values([
       { ...ids, questionId: score.id, ratingValue: 0 },
       { ...ids, questionId: blank.id, textAnswer: '  ' },
+      { ...ids, questionId: matrix.id, textAnswer: JSON.stringify({ 環境: { 好: false } }) },
     ]);
     const run = () => audit.audit(response.id, { fillDurationSeconds: 12 });
     expect(await run()).toMatchObject({
@@ -340,7 +343,7 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     vi.spyOn(audit as unknown as { weightedBehavior(): number }, 'weightedBehavior').mockReturnValue(60);
     await run();
     expect(chat.mock.calls[0][1]).toContain('Q2 (rating): 給分');
-    expect(chat.mock.calls[0][1]).not.toMatch(/附註|額外建議|未答/);
+    expect(chat.mock.calls[0][1]).not.toMatch(/附註|額外建議|選填矩陣|未答/);
     await db.update(schema.responseAnswers).set({ textAnswer: '偏好產地與焙度標示詳細的中焙咖啡' })
       .where(eq(schema.responseAnswers.questionId, blank.id));
     expect((await run()).signalScores.textQuality).toBe(100);

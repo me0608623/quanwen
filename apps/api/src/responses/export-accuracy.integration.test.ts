@@ -57,6 +57,10 @@ const RESP_2 = 'ffffffff-ffff-ffff-ffff-fffffffffff2';
 it.each<[string, Record<string, unknown>, string]>([
   ['single_choice', {}, '單選'],
   ['multiple_choice', {}, '多選'],
+  ['multiple_choice', { variant: 'ranking' }, '排序（第一名）'],
+  ['single_choice', { variant: 'image_choice' }, '圖片選擇'],
+  ['rating', { variant: 'nps' }, 'NPS'],
+  ['rating', { variant: 'slider' }, '滑桿'],
   ['single_choice', { renderAs: 'dropdown' }, '下拉選單'],
   ['single_choice', { variant: 'yes_no' }, '是／否'],
   ['text', { inputType: 'short' }, '簡答'],
@@ -452,6 +456,38 @@ describe('ExportService accuracy (QUA-45 AC3)', () => {
       expect.objectContaining({ questionId: Q_OPTIONAL_TEXT, responseCount: 0 }),
     ]));
   });
+
+  it.each([
+    { multiple: false, answered: { 服務: '好', 空間: '普通' }, blank: {} },
+    { multiple: true, answered: { 服務: { 好: true, 普通: true } }, blank: { 空間: { 好: false } } },
+  ])('counts only respondents with a selected matrix cell in the exported summary (multiple=$multiple)',
+    async ({ multiple, answered, blank }) => {
+      const matrix = { rows: ['服務', '空間'], columns: ['好', '普通'], multiple };
+      await client.exec('BEGIN');
+      try {
+        await client.query(
+          "UPDATE survey_questions SET type='matrix', is_required=false, config=$1 WHERE id=$2",
+          [JSON.stringify({ matrix }), Q_OPTIONAL_TEXT],
+        );
+        for (const [responseId, value] of [[RESP_1, answered], [RESP_2, blank]] as const) {
+          await client.query('UPDATE response_answers SET text_answer=$1 WHERE response_id=$2 AND question_id=$3',
+            [JSON.stringify(value), responseId, Q_OPTIONAL_TEXT]);
+        }
+        const out = new SlowWritable();
+        await service.streamResponsesMarkdown(SURVEY_ID, SURVEYOR_ID, out);
+        const workbook = require('xlsx').read(await service.generateResponsesExcel(SURVEY_ID, SURVEYOR_ID));
+        const rows = require('xlsx').utils.sheet_to_json(workbook.Sheets.Responses, { header: 1, defval: '' }) as string[][];
+        expect(JSON.parse(rows.find(row => row[0] === RESP_1)![7])).toEqual(answered);
+        expect(rows.find(row => row[0] === RESP_2)![7]).toBe('');
+        const report = out.result.toString('utf8');
+        expect(report).toContain('| 總填答 | 2 |');
+        expect(report).toContain('### Q3（' + (multiple ? '複選矩陣' : '單選矩陣') + '）：空白選填題');
+        expect(report).toContain('### Q4（是／否）：是否推薦');
+        expect(report).toContain('類型：`matrix`　回應數：1');
+      } finally {
+        await client.exec('ROLLBACK');
+      }
+    });
 
   it('includes synthetic yes-no choices in summary question totals', async () => {
     const stats = await (service as unknown as {

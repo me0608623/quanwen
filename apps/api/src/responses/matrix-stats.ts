@@ -4,6 +4,12 @@ function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+// SurveyJS can leave a row of unchecked booleans after the last selection is removed.
+export function hasMatrixSelection(data: unknown): boolean {
+  return record(data) && Object.values(data).some(value =>
+    typeof value === 'string' ? !!value.trim() : record(value) && Object.values(value).includes(true));
+}
+
 export function matrixStats(config: unknown, answers: Array<{ textAnswer: string | null }>) {
   const matrix = record(config) && record(config.matrix) ? config.matrix : {};
   const labels = (value: unknown) => Array.isArray(value)

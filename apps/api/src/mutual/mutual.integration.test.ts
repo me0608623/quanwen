@@ -323,6 +323,26 @@ describe('MutualService (integration)', () => {
     expect(detail.unlocked!.questions[0].answer?.textAnswer).toContain('比較長');
   });
 
+  it('rejects a blank optional matrix without using the mutual submission', async () => {
+    const s1 = await createMutualSurvey(U1, '問卷');
+    const s2 = await createMutualSurvey(U2, '選填矩陣');
+    const questionId = await getQuestionId(s2);
+    await db.update(schema.surveyQuestions).set({
+      type: 'matrix', isRequired: false,
+      config: { matrix: { rows: ['環境', '服務'], columns: ['好', '快'], multiple: true } },
+    }).where(eq(schema.surveyQuestions.id, questionId));
+    await enqueue(U1, s1);
+    await enqueue(U2, s2);
+    await service.matchWaitingPairs();
+    const [pair] = await db.select().from(schema.mutualPairs);
+    const submit = (selected: boolean) => service.submitMutualResponse(pair.id, U1, [
+      { questionId, textAnswer: JSON.stringify({ 服務: { 快: selected } }) },
+    ]);
+    await expect(submit(false)).rejects.toThrow('至少回答一題');
+    expect(await db.select().from(schema.surveyResponses)).toHaveLength(0);
+    expect((await submit(true)).responseId).toBeTruthy();
+  });
+
   it('validates slider intervals, retains zero and only unlocks masked private answers', async () => {
     const s1 = await createMutualSurvey(U1, '分數');
     const s2 = await createMutualSurvey(U2, '個資');

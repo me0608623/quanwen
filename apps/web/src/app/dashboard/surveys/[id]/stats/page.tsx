@@ -387,7 +387,7 @@ export default function SurveyStatsPage() {
     );
 
   const handleExportJson = () =>
-    downloadBinary(`/surveys/${id}/export.json`, `survey_${id}_responses.json`);
+    downloadBinary(`/surveys/${id}/export.responses.json`, `survey_${id}_responses.json`);
 
   if (isLoading) return <StatsPageSkeleton />;
   if (isError || !stats) {
