@@ -393,8 +393,9 @@ export class ZaiClient {
         }
       }
 
-      // 指數退避：500ms / 1000ms / 2000ms...
-      const delay = RETRY_BASE_MS * Math.pow(2, attempt - 1);
+      // Give an overloaded provider more recovery time than a transport error.
+      const baseDelay = lastError?.status === 429 ? 3000 : RETRY_BASE_MS;
+      const delay = baseDelay * Math.pow(2, attempt - 1);
       this.logger.warn(
         `Z.ai retry in ${delay}ms (attempt ${attempt}/${this.maxRetries + 1}, last=${lastError?.kind})`,
       );

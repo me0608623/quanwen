@@ -2,23 +2,13 @@ import { z } from 'zod';
 
 const text = z.string().trim().min(1);
 const score = z.number().min(0).max(100);
-const option = z.object({ label: text.max(300) });
-
+// The model proposes a topic and position only. Respondents must be able to
+// derive the answer from the question itself, independent of prior answers.
 export const AttentionChecksSchema = z.object({
   checks: z.array(z.object({
     insertAfterIndex: z.number().int().positive(),
-    question: z.object({
-      type: z.enum(['single_choice', 'text']),
-      title: text.max(1000),
-      options: z.array(option.or(text.max(300).transform(label => ({ label })))).max(50).nullish(),
-      correctValue: text,
-      kind: z.enum(['instruction', 'common_sense', 'arithmetic', 'situational']),
-      reasoning: z.string().default(''),
-    }).refine(q => {
-      if (q.type === 'text') return true;
-      const labels = q.options?.map(o => o.label) ?? [];
-      return labels.length >= 2 && new Set(labels).size === labels.length && labels.includes(q.correctValue);
-    }),
+    event: text.max(20).regex(/^[\p{L}\p{N} ・·-]+$/u),
+    detail: z.enum(['room', 'time']),
   })).min(1).max(2),
 });
 

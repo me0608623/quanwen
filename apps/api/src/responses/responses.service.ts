@@ -1,3 +1,4 @@
+import { respondentConfig } from '../surveys/respondent-config';
 import { validateAnswerFormat } from './answer-format';
 import { elapsedSeconds, startTimer, TIME_REVIEW, timingFlag } from './completion-time';
 import { meetsQualityMinimum, qualityDistributionFor } from './quality-distribution';
@@ -313,7 +314,7 @@ export class ResponsesService {
           description: q.description,
           sortOrder: q.sortOrder,
           isRequired: q.isRequired,
-          config: q.config,
+          config: respondentConfig(q.config),
           imageUrl: q.imageUrl,
           options: shuffledOpts,
         };

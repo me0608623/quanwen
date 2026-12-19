@@ -71,7 +71,7 @@ it('resets recommendations on model switch and keeps skip targets when adding ch
       ]} />;
   }
   render(<QueryClientProvider client={client}><Panel /></QueryClientProvider>);
-  click('取得建議');
+  click('生成檢核題');
   fireEvent.click(await screen.findByRole('checkbox'));
   choose('審核模型', m45);
   expect(screen.queryByRole('checkbox')).toBeNull();
@@ -79,7 +79,7 @@ it('resets recommendations on model switch and keeps skip targets when adding ch
   click('取得預審');
   await screen.findByText('預審由 GLM-4.5-Flash 完成');
   expect(api.get).toHaveBeenLastCalledWith('/surveys/s/ai-design/pre-review', expect.objectContaining({ params: { model: m45 } }));
-  click('取得建議');
+  click('生成檢核題');
   await screen.findByText('檢核題由 GLM-4.5-Flash 生成');
   expect(api.get).toHaveBeenLastCalledWith('/surveys/s/ai-design/anti-cheat', expect.objectContaining({ params: { model: m45 } }));
   expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);

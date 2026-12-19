@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, FilePenLine, RefreshCw } from 'lucide-react';
+import { Check, FilePenLine, Minus, Plus, RefreshCw } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
 import { DEFAULT_SURVEY_MODEL, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
@@ -165,7 +165,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
           <p className="text-xs text-slate-600">兩款模型皆免費。選擇會用於下一次生成或換題。</p>
           {(aiDraft.error || regenQ.error) && (
             <p role="alert" className="text-xs text-destructive">
-              {SURVEY_MODELS[model]} 未能生成題目，請確認額度後重試或切換模型。{draft && '原草稿已保留。'}
+              {SURVEY_MODELS[model]} 未能生成題目，請確認額度，稍後重試或切換模型。{draft && '原草稿已保留。'}
             </p>
           )}
           {usage && (
@@ -184,6 +184,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
                 <label className="mb-1 block text-xs text-muted-foreground">研究主題 *</label>
                 <input
                   type="text"
+                  aria-label="研究主題"
                   value={topic}
                   onChange={(e) => setTopic(e.target.value)}
                   placeholder="例：大學生對 AI 工具的使用習慣"
@@ -197,6 +198,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
                   研究目的（選填，描述越清楚 AI 生得越貼題）
                 </label>
                 <textarea
+                  aria-label="研究目的"
                   value={purpose}
                   onChange={(e) => setPurpose(e.target.value)}
                   placeholder="例：了解使用頻率、品牌偏好與付費意願，作為新產品定位依據"
@@ -206,24 +208,26 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
                 />
               </div>
 
-              <div className="flex gap-4">
+              <div className="flex flex-wrap gap-4">
                 {!hasSpecs && (
-                  <div className="flex-1">
+                  <div className="min-w-0 flex-1">
                     <label className="mb-1 block text-xs text-muted-foreground">題目數量</label>
                     <input
                       type="number"
                       min={3}
                       max={20}
+                      aria-label="題目數量"
                       value={questionCount}
                       onChange={(e) => setQuestionCount(Number(e.target.value))}
                       className="w-full rounded border border-input bg-background px-3 py-2 text-sm"
                     />
                   </div>
                 )}
-                <div className="flex-1">
+                <div className="min-w-0 flex-1">
                   <label className="mb-1 block text-xs text-muted-foreground">目標受眾（選填）</label>
                   <input
                     type="text"
+                    aria-label="目標受眾"
                     value={targetAudience}
                     onChange={(e) => setTargetAudience(e.target.value)}
                     placeholder="例：18-35 歲學生"
@@ -279,12 +283,13 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
                               className="flex h-6 w-6 items-center justify-center rounded border border-border text-sm text-muted-foreground hover:bg-muted"
                               aria-label="減少題數"
                             >
-                              −
+                              <InlineIcon icon={Minus} size={14} />
                             </button>
                             <input
                               type="number"
                               min={1}
                               max={20}
+                              aria-label={opt.label + '題數'}
                               value={count}
                               onChange={(e) => setTypeCount(opt.value, Number(e.target.value))}
                               className="w-12 rounded border border-input bg-background px-1.5 py-1 text-center text-sm"
@@ -295,7 +300,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
                               className="flex h-6 w-6 items-center justify-center rounded border border-border text-sm text-muted-foreground hover:bg-muted"
                               aria-label="增加題數"
                             >
-                              ＋
+                              <InlineIcon icon={Plus} size={14} />
                             </button>
                             <span className="text-[11px] text-muted-foreground">題</span>
                           </div>

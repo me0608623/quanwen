@@ -390,6 +390,20 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     expect((await service.getPublicSurvey(survey.id, undefined, token)).alreadySubmitted).toBe(true);
   });
 
+  it('returns only display fields for checks and retains the stored key for scoring', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: 'Check', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 10,
+    }).returning();
+    const config = { isAttentionCheck: true, correctValue: '二樓', kind: 'situational', shuffleOption: 'none' };
+    await db.insert(schema.surveyQuestions).values({
+      surveyId: survey.id, type: 'single_choice', title: '活動地點', sortOrder: 0, config,
+    });
+    const detail = await service.getPublicSurvey(survey.id);
+    expect(detail.questions[0].config).toEqual({ shuffleOption: 'none' });
+    const [saved] = await db.select().from(schema.surveyQuestions).where(eq(schema.surveyQuestions.surveyId, survey.id));
+    expect(saved.config).toEqual(config);
+  });
+
   it('keeps a fast, high-scoring response pending and validates multi-select limits', async () => {
     const [survey] = await db.insert(schema.surveys).values({
       title: 'Timed choices', surveyorId: SURVEYOR_ID, status: 'published',

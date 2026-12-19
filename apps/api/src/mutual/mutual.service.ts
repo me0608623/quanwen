@@ -1,3 +1,4 @@
+import { respondentConfig } from '../surveys/respondent-config';
 import {
   Injectable,
   Inject,
@@ -362,7 +363,7 @@ export class MutualService {
     // 我要填的是「對方那份 survey」
     const targetSurveyId = isA ? pair.bSurveyId : pair.aSurveyId;
     const survey = targetSurveyId
-      ? await this.loadSurveyWithQuestions(targetSurveyId)
+      ? await this.loadSurveyWithQuestions(targetSurveyId, true)
       : null;
 
     // 解鎖後可以看「對方在我這份 survey 的填答」
@@ -448,7 +449,7 @@ export class MutualService {
     return { pair, survey, unlocked };
   }
 
-  private async loadSurveyWithQuestions(surveyId: string) {
+  private async loadSurveyWithQuestions(surveyId: string, forRespondent = false) {
     const surveyRows = await this.db
       .select()
       .from(surveys)
@@ -476,6 +477,7 @@ export class MutualService {
       ...survey,
       questions: questions.map((q) => ({
         ...q,
+        config: forRespondent ? respondentConfig(q.config) : q.config,
         options: options.filter((o) => o.questionId === q.id),
       })),
     };

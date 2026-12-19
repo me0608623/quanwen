@@ -91,13 +91,13 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
 
       {/* ─── A：加注意力檢核題 ─── */}
       <div className="relative space-y-2 mb-4">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm font-semibold text-slate-700"><ListPlus aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> AI 加反作弊題</p>
           <button
             type="button"
             onClick={() => { setSelected(new Set()); ac.mutate(model); }}
             disabled={busy}
-            className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#126b8a] px-3 py-1.5 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#0f5d78] disabled:opacity-60 disabled:hover:translate-y-0"
+            className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-md bg-[#126b8a] px-3 py-1.5 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#0f5d78] disabled:opacity-60 disabled:hover:translate-y-0"
           >
             {ac.isPending ? (
               <>
@@ -105,9 +105,9 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
                 生成中…
               </>
             ) : ac.isSuccess ? (
-              '重新生成'
+              '重新出題'
             ) : (
-              '取得建議'
+              '生成檢核題'
             )}
           </button>
         </div>
@@ -126,7 +126,7 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
 
         {ac.isIdle && (
           <p className="text-xs text-slate-600">
-            由 AI 為你產生 1~2 題注意力檢核題（指令型 / 常識型 / 計算型），偵測填問卷的人有沒有亂填。
+            AI 會依主題建議情境和插入位置。正解會寫在題目裡，填答者不需要額外知識。
           </p>
         )}
 
@@ -138,7 +138,7 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
           </div>
         )}
 
-        {ac.error && <p className="text-xs text-red-600">{SURVEY_MODELS[model]} 暫時無法生成，請重試或切換模型</p>}
+        {ac.error && <p className="text-xs text-red-600">{SURVEY_MODELS[model]} 暫時無法生成，請稍後重試或切換模型</p>}
 
         {ac.data?.note && (
           <p className="rounded bg-slate-100/80 px-3 py-2 text-xs text-slate-600">
@@ -160,6 +160,7 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
               >
                 <input
                   type="checkbox"
+                  aria-label={`插入 Q${c.insertAfterIndex} 之後：${c.question.title}`}
                   checked={selected.has(i)}
                   onChange={() => toggleSelect(i)}
                   className="mt-1 h-4 w-4 accent-amber-600"
@@ -195,7 +196,7 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
                 type="button"
                 disabled={busy || selected.size === 0}
                 onClick={applySelected}
-                className="rounded-md bg-[#126b8a] px-4 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-[#0f5d78] disabled:opacity-50"
+                className="min-h-10 shrink-0 rounded-md bg-[#126b8a] px-4 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-[#0f5d78] disabled:opacity-50"
               >
                 套用選中的 {selected.size} 題 →
               </button>
@@ -208,13 +209,13 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
 
       {/* ─── B：上架前 AI 預審 ─── */}
       <div className="relative space-y-2">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm font-semibold text-slate-700"><Search aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 上架前 AI 預審</p>
           <button
             type="button"
             onClick={() => pr.mutate(model)}
             disabled={busy}
-            className="rounded-md bg-[#126b8a] px-3 py-1.5 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#0f5d78] disabled:opacity-60 disabled:hover:translate-y-0"
+            className="min-h-10 shrink-0 rounded-md bg-[#126b8a] px-3 py-1.5 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#0f5d78] disabled:opacity-60 disabled:hover:translate-y-0"
           >
             {pr.isPending ? '審核中…' : pr.isSuccess ? '重新預審' : '取得預審'}
           </button>
@@ -226,10 +227,11 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
           </p>
         )}
 
-        {pr.error && <p className="text-xs text-red-600">{SURVEY_MODELS[model]} 暫時無法預審，請重試或切換模型</p>}
+        {pr.error && <p className="text-xs text-red-600">{SURVEY_MODELS[model]} 暫時無法預審，請稍後重試或切換模型</p>}
 
-        {(pr.isPending) && (
-          <div className="space-y-1.5">
+        {pr.isPending && (
+          <div className="space-y-1.5" role="status">
+            <p className="text-xs text-slate-600">{SURVEY_MODELS[model]} 正在預審，請稍候…</p>
             {[1, 2, 3].map((i) => (
               <div key={i} className="h-3 animate-pulse rounded bg-slate-200/60" style={{ width: `${100 - i * 10}%` }} />
             ))}

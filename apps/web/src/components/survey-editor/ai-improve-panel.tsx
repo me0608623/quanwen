@@ -11,25 +11,18 @@ export function AiImprovePanel({ surveyId }: { surveyId: string }) {
   const { data: usage } = useAiUsage();
 
   return (
-    <section className="relative overflow-hidden rounded-xl border border-[#126b8a]/30 bg-gradient-to-br from-[#0F2A5C]/[0.03] via-[#126b8a]/[0.05] to-[#8B5CF6]/[0.04] p-5">
-      <div className="pointer-events-none absolute -right-16 -top-16 h-32 w-32 rounded-full bg-[#126b8a]/10 blur-2xl" />
-
-      <div className="relative flex items-center justify-between gap-3 mb-3">
-        <div className="flex items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-[#126b8a] to-[#8B5CF6] text-white">
-            <InlineIcon icon={ClipboardCheck} size={18} />
-          </div>
-          <div>
-            <h2 className="text-base font-bold text-slate-900">AI 優化建議</h2>
-            <p className="text-[11px] text-slate-500">由 LLM 給現有問卷的具體改進方向</p>
-          </div>
-        </div>
+    <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+          <InlineIcon icon={ClipboardCheck} size={20} className="text-[#126b8a]" />
+          AI 優化建議
+        </h2>
         <button
           onClick={() => (enabled ? refetch() : setEnabled(true))}
           disabled={isLoading || isFetching}
-          className="rounded-md bg-[#126b8a] px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#0f5d78] disabled:opacity-60 disabled:hover:translate-y-0"
+          className="min-h-10 shrink-0 rounded-md bg-[#126b8a] px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#0f5d78] disabled:opacity-60 disabled:hover:translate-y-0"
         >
-          {isLoading || isFetching ? '分析中…' : enabled ? '重新生成' : '取得建議'}
+          {isLoading || isFetching ? '分析中…' : enabled ? '重新分析' : '取得建議'}
         </button>
       </div>
 
@@ -43,7 +36,7 @@ export function AiImprovePanel({ surveyId }: { surveyId: string }) {
 
       {!enabled && !data && (
         <p className="relative text-sm text-slate-600">
-          點擊「取得建議」由 AI 分析你的問卷並提供具體改進方向
+          分析已儲存的問卷，找出題目措辭、選項或順序可以改善的地方。
         </p>
       )}
 

@@ -291,9 +291,13 @@ describe('MutualService (integration)', () => {
     await service.matchWaitingPairs();
     const [pair] = await db.select().from(schema.mutualPairs);
 
+    await db.update(schema.surveyQuestions).set({
+      config: { isAttentionCheck: true, correctValue: '示例', inputType: 'short', kind: 'instruction' },
+    }).where(eq(schema.surveyQuestions.surveyId, s2));
     const detail = await service.getPairWithSurvey(pair.id, U1);
     expect(detail.survey?.id).toBe(s2);
     expect(detail.survey?.title).toBe('U2 their survey');
+    expect(detail.survey?.questions[0].config).toEqual({ inputType: 'short' });
     expect(detail.unlocked).toBeNull();
   });
 

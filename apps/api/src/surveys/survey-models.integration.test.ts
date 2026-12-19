@@ -6,7 +6,7 @@ import * as schema from '../db/schema';
 import type { AppDb } from '../db';
 import { FULL_SCHEMA_DDL } from '../test-helpers/pglite-ddl';
 import { AiAuditService } from '../ai-audit/ai-audit.service';
-import type { ZaiClient } from '../ai-audit/zai.client';
+import { ZaiError, type ZaiClient } from '../ai-audit/zai.client';
 import { DEFAULT_SURVEY_MODEL, DesignModelQuery, reviewModel, SURVEY_MODELS } from '../ai/survey-models';
 import { CreateSurveySchema } from './dto/create-survey.dto';
 import { AiDraftSchema } from './dto/ai-draft.dto';
@@ -17,9 +17,7 @@ import { SurveysService } from './surveys.service';
 const owner = '22222222-2222-4222-8222-222222222222';
 const topic = '咖啡店滿意度';
 const question = { type: 'text', title: '建議' };
-const check = { insertAfterIndex: 2, question: {
-  type: 'single_choice', title: '拿鐵加了什麼？', options: ['牛奶', '茶'], correctValue: '牛奶', kind: 'situational',
-} };
+const check = { insertAfterIndex: 2, event: '咖啡品鑑會', detail: 'room' };
 const preReview = {
   summaryForSurveyor: '問題清楚', score: 85, decision: 'approve', estimatedCompletionRate: 90,
   redFlags: [], warnings: [], compliments: [], hasAntiCheatMechanism: false,
@@ -64,20 +62,37 @@ describe('survey model selection', () => {
     expect(await service.generateAiDraft(AiDraftSchema.parse({ topic, model }))).toMatchObject({ model });
     expect(await service.regenerateQuestion(RegenerateQuestionSchema.parse({ topic, currentTitle: '舊題', model })))
       .toMatchObject({ model, question });
-    expect(await service.suggestAttentionChecks(id, owner, model)).toMatchObject({ model, checks: [{ question: { correctValue: '牛奶' } }] });
+    const result = await service.suggestAttentionChecks(id, owner, model);
+    expect(result).toMatchObject({ model, checks: [{ insertAfterIndex: 2 }] });
+    const item = result.checks[0].question;
+    expect(item.title).toContain('咖啡品鑑會');
+    expect(item.title).toContain(item.correctValue);
+    expect(item.options.filter(o => o.label === item.correctValue)).toHaveLength(1);
     expect(await service.preReview(id, owner, model)).toMatchObject({ model, score: 85 });
     expect(jsonChat.mock.calls.map(args => args[2].model)).toEqual(Array(4).fill(model));
   });
 
   it('protects the original draft and review against invalid responses', async () => {
     jsonChat.mockResolvedValueOnce({ questions: [] }).mockResolvedValueOnce({})
-      .mockResolvedValueOnce({ checks: [{ ...check, question: { ...check.question, correctValue: '其他' } }] })
+      .mockResolvedValueOnce({ checks: [{ insertAfterIndex: 2, question: { title: '你最常做什麼？', correctValue: '閱讀' } }] })
       .mockResolvedValueOnce({});
     await expect(service.generateAiDraft(AiDraftSchema.parse({ topic }))).rejects.toThrow();
     await expect(service.regenerateQuestion(RegenerateQuestionSchema.parse({ topic, currentTitle: '原題' }))).rejects.toThrow();
     await expect(service.suggestAttentionChecks(id, owner)).rejects.toThrow();
     await expect(service.preReview(id, owner)).rejects.toThrow();
     await expect(service.preReview(id, 'another-owner')).rejects.toThrow('無權');
+  });
+
+  it('ignores any supplied answer, checks the insertion range and handles overload', async () => {
+    jsonChat.mockResolvedValueOnce({ checks: [{ ...check, detail: 'time', correctValue: '錯誤' }] })
+      .mockResolvedValueOnce({ checks: [{ ...check, insertAfterIndex: 99 }] })
+      .mockRejectedValueOnce(new ZaiError('http_4xx', 'HTTP 429', 3, 429, '1305'));
+    const result = await service.suggestAttentionChecks(id, owner);
+    const item = result.checks[0].question;
+    expect(item.correctValue).not.toBe('錯誤');
+    expect(item.title).toContain(item.correctValue);
+    await expect(service.suggestAttentionChecks(id, owner)).rejects.toThrow('格式不完整');
+    await expect(service.preReview(id, owner)).rejects.toThrow('模型忙碌');
   });
 
   it('persists changes, locks them after publication and keeps admin review separate', async () => {
