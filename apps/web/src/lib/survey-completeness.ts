@@ -33,6 +33,22 @@ export function validateSurveyQuestions(questions: SurveyQuestionLike[]): Comple
     const n = i + 1;
     const warn = (detail: string) => issues.push({ path: 'questions.' + i + '.config', questionIndex: i, message: '第 ' + n + ' 題' + detail });
     const c = q.config ?? {};
+    if (c.variant === 'image_choice') {
+      const urls = c.imageUrls;
+      q.options?.forEach((_, index) => {
+        const url = Array.isArray(urls) ? urls[index] : undefined;
+        if (typeof url !== 'string' || url.length > 2048 ||
+            !(/^\/uploads\/[\w-]+\.(jpe?g|png|gif|webp|svg)$/i.test(url) ||
+              (/^https:\/\/[^\s\\]+$/i.test(url) && URL.canParse(url)))) warn('選項 ' + (index + 1) + ' 請上傳圖片或填入 HTTPS 圖片網址');
+      });
+    }
+    if (c.variant === 'slider') {
+      const { scaleStart: min, maxRating: max, step } = c;
+      if (typeof min !== 'number' || typeof max !== 'number' || typeof step !== 'number' ||
+          ![min, max, step].every(Number.isInteger) || min < 0 || max > 100 || max <= min || step < 1 || (max - min) % step !== 0)
+        warn('請設定 0 至 100 內的整數範圍，間距必須能整除範圍');
+    } else if (q.type === 'rating' && c.maxRating !== undefined && (!Number.isInteger(c.maxRating) ||
+      Number(c.maxRating) < 2 || Number(c.maxRating) > 10)) warn('評分上限應為 2 至 10 的整數');
     if (c.sectionBreak && !(c.sectionBreak as { name?: string }).name?.trim()) warn('請填寫頁面標題');
     if (q.type === 'text') {
       if (typeof c.minValue === 'number' && typeof c.maxValue === 'number' && c.minValue > c.maxValue) warn('最小值不可超過最大值');
@@ -42,6 +58,8 @@ export function validateSurveyQuestions(questions: SurveyQuestionLike[]): Comple
       if (!rule.skipToEnd && (!Number.isInteger(rule.skipToQuestionIndex) || rule.skipToQuestionIndex <= i || rule.skipToQuestionIndex >= questions.length))
         warn('請在邏輯頁籤重新選擇後續跳題目標');
       if (q.type === 'rating' && (!Number.isInteger(rule.selectedRating) || rule.selectedRating < Number(c.scaleStart ?? 1) || rule.selectedRating > Number(c.maxRating ?? 5))) warn('跳題分數超出量表範圍');
+      if (c.variant === 'slider' && rule.ratingOperator === 'eq' &&
+        (rule.selectedRating - Number(c.scaleStart)) % Number(c.step) !== 0) warn('跳題分數需符合滑桿間距');
       if (q.type.endsWith('_choice')) {
         // Match the API and SurveyJS. A reused label cannot repair a deleted option ID.
         const fixedChoice = c.variant === 'yes_no' && ['yes', 'no'].includes(rule.selectedOptionId);

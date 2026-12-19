@@ -20,6 +20,7 @@ import { eq } from 'drizzle-orm';
 import { BadRequestException } from '@nestjs/common';
 import { FULL_SCHEMA_DDL } from '../test-helpers/pglite-ddl';
 import * as schema from '../db/schema';
+import { CryptoService, ENCRYPTED_ANSWER_PLACEHOLDER } from '../common/crypto.service';
 import { MutualService } from './mutual.service';
 import type { AppDb } from '../db';
 import type { NotificationsService } from '../notifications/notifications.service';
@@ -89,7 +90,7 @@ describe('MutualService (integration)', () => {
     } as unknown as import('../responses/reputation.service').ReputationService;
 
     // PGlite drizzle 與 node-postgres drizzle 的 type 略有差異，但執行期相容
-    service = new MutualService(db as unknown as AppDb, notificationsService, qualityAuditService, reputationService);
+    service = new MutualService(db as unknown as AppDb, notificationsService, qualityAuditService, reputationService, undefined, undefined, new CryptoService());
   });
 
   beforeEach(async () => {
@@ -320,6 +321,27 @@ describe('MutualService (integration)', () => {
     expect(detail.unlocked!.mySurveyTitle).toBe('U1 my survey');
     expect(detail.unlocked!.questions.length).toBe(1);
     expect(detail.unlocked!.questions[0].answer?.textAnswer).toContain('比較長');
+  });
+
+  it('validates slider intervals, retains zero and only unlocks masked private answers', async () => {
+    const s1 = await createMutualSurvey(U1, '分數');
+    const s2 = await createMutualSurvey(U2, '個資');
+    const id1 = await getQuestionId(s1);
+    const id2 = await getQuestionId(s2);
+    await db.update(schema.surveyQuestions).set({ type: 'rating',
+      config: { variant: 'slider', scaleStart: 0, maxRating: 100, step: 5 } }).where(eq(schema.surveyQuestions.id, id1));
+    await db.update(schema.surveyQuestions).set({ config: { encrypted: true } }).where(eq(schema.surveyQuestions.id, id2));
+    await enqueue(U1, s1);
+    await enqueue(U2, s2);
+    await service.matchWaitingPairs();
+    const [pair] = await db.select().from(schema.mutualPairs);
+    await service.submitMutualResponse(pair.id, U1, [{ questionId: id2, textAnswer: '私密測試' }]);
+    await expect(service.submitMutualResponse(pair.id, U2, [{ questionId: id1, ratingValue: 72 }])).rejects.toThrow('間距');
+    await service.submitMutualResponse(pair.id, U2, [{ questionId: id1, ratingValue: 0 }]);
+    const [privateRow] = await db.select().from(schema.responseAnswers).where(eq(schema.responseAnswers.questionId, id2));
+    expect(privateRow.textAnswer).toMatch(/^v1:/);
+    expect((await service.getPairWithSurvey(pair.id, U1)).unlocked?.questions[0].answer?.ratingValue).toBe(0);
+    expect((await service.getPairWithSurvey(pair.id, U2)).unlocked?.questions[0].answer?.textAnswer).toBe(ENCRYPTED_ANSWER_PLACEHOLDER);
   });
 
   it('12. reEnqueueSurvey: cancelled 後可重新進池，若有對手則立即配對', async () => {

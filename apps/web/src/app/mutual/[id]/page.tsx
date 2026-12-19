@@ -8,25 +8,13 @@ import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { useMutualPair, useMutualPoolStats, useSubmitMutualResponse, useReEnqueueMutual, useSubmitMutualProof, useRateMutual, type MutualQuestion, type MutualUnlocked, type MutualPairDetail } from '@/hooks/use-mutual';
+import { useMutualPair, useMutualPoolStats, useSubmitMutualResponse, useReEnqueueMutual, useSubmitMutualProof, useRateMutual, type MutualUnlocked, type MutualPairDetail } from '@/hooks/use-mutual';
 import { useMe } from '@/hooks/use-auth';
 import { RatingScale, RatingScaleConfig } from '@/components/survey-editor/rating-scale';
 import { MatrixAnswerTable } from '@/components/survey/matrix-answer-table';
 import { extractApiError } from '@/lib/extract-error';
 import { useAppToast } from '@/components/ui/app-toast';
-import {
-  isMatrixAnswerComplete,
-  matrixConfigParts,
-  serializeMatrixAnswer,
-  type MatrixValue,
-} from '@/lib/matrix-answer';
-
-type AnswerState = {
-  textAnswer?: string;
-  selectedOptionIds?: string[];
-  ratingValue?: number;
-  matrixAnswer?: MatrixValue;
-};
+import { SurveyRendererSurveyJS } from '@/components/survey-editor/SurveyRendererSurveyJS';
 
 export default function MutualFillPage() {
   const params = useParams<{ id: string }>();
@@ -39,7 +27,6 @@ export default function MutualFillPage() {
   const reEnqueue = useReEnqueueMutual();
   const { showToast, toastNode } = useAppToast();
 
-  const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
 
   if (isLoading) {
     return (
@@ -176,58 +163,6 @@ export default function MutualFillPage() {
     );
   }
 
-  const updateAnswer = (qid: string, patch: AnswerState) => {
-    setAnswers((prev) => ({ ...prev, [qid]: { ...prev[qid], ...patch } }));
-  };
-
-  const onSubmit = async () => {
-    const payload = survey.questions
-      .map((q) => {
-        const a = answers[q.id] ?? {};
-        let textAnswer = a.textAnswer;
-        if (q.type === 'matrix') {
-          const { multiple } = matrixConfigParts(q.config);
-          const mv = a.matrixAnswer ?? {};
-          if (Object.keys(mv).length > 0) {
-            textAnswer = serializeMatrixAnswer(mv, multiple);
-          }
-        }
-        return {
-          questionId: q.id,
-          textAnswer,
-          selectedOptionIds: a.selectedOptionIds,
-          ratingValue: a.ratingValue,
-        };
-      })
-      .filter((a) => a.textAnswer || (a.selectedOptionIds && a.selectedOptionIds.length > 0) || a.ratingValue);
-
-    // Validate required
-    const missing = survey.questions.filter((q) => {
-      if (!q.isRequired) return false;
-      const a = answers[q.id];
-      if (!a) return true;
-      if (q.type === 'text') return !a.textAnswer?.trim();
-      if (q.type === 'single_choice' || q.type === 'multiple_choice') return !a.selectedOptionIds?.length;
-      if (q.type === 'rating') return a.ratingValue === undefined;
-      if (q.type === 'matrix') {
-        const { rows, multiple } = matrixConfigParts(q.config);
-        return !isMatrixAnswerComplete(a.matrixAnswer ?? {}, rows, multiple);
-      }
-      return false;
-    });
-    if (missing.length > 0) {
-      showToast(`還有 ${missing.length} 題必填未答`, 'error');
-      return;
-    }
-
-    try {
-      await submit.mutateAsync({ pairId, answers: payload });
-      router.push('/mutual');
-    } catch (err) {
-      showToast(extractApiError(err, '提交失敗，請稍後再試'), 'error');
-    }
-  };
-
   return (
     <main className="mx-auto max-w-3xl px-4 py-8 space-y-6">
       {toastNode}
@@ -244,33 +179,22 @@ export default function MutualFillPage() {
         </div>
       </div>
 
-      <form
-        onSubmit={(e) => { e.preventDefault(); onSubmit(); }}
-        className="space-y-4"
-      >
-        {survey.questions.map((q, idx) => (
-          <QuestionBlock
-            key={q.id}
-            index={idx + 1}
-            q={q}
-            value={answers[q.id] ?? {}}
-            onChange={(patch) => updateAnswer(q.id, patch)}
-          />
-        ))}
-
-        <div className="flex items-center justify-end gap-3 pt-2">
-          {submit.error && (
-            <p className="text-xs text-destructive">提交失敗</p>
-          )}
-          <button
-            type="submit"
-            disabled={submit.isPending}
-            className="rounded-md bg-primary px-6 py-2 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
-          >
-            {submit.isPending ? '提交中…' : '提交填答'}
-          </button>
-        </div>
-      </form>
+      <SurveyRendererSurveyJS
+        survey={{
+          title: survey.title,
+          questions: survey.questions.map(q => ({ ...q, config: q.config ?? undefined, description: q.description ?? undefined })),
+        }}
+        submitting={submit.isPending}
+        onSubmit={async answers => {
+          try {
+            await submit.mutateAsync({ pairId, answers });
+            router.push('/mutual');
+          } catch (err) {
+            showToast(extractApiError(err, '提交失敗，請稍後再試'), 'error');
+            throw err;
+          }
+        }}
+      />
     </main>
   );
 }
@@ -399,95 +323,6 @@ function WaitingView({ pairId, createdAt }: { pairId: string; createdAt: string 
   );
 }
 
-function QuestionBlock({
-  index,
-  q,
-  value,
-  onChange,
-}: {
-  index: number;
-  q: MutualQuestion;
-  value: AnswerState;
-  onChange: (v: AnswerState) => void;
-}) {
-  return (
-    <div className="rounded-lg border border-border bg-card p-4 space-y-3">
-      <div className="text-sm font-semibold">
-        {index}. {q.title}
-        {q.isRequired && <span className="ml-1 text-destructive">*</span>}
-      </div>
-      {q.description && <p className="text-xs text-muted-foreground">{q.description}</p>}
-
-      {q.type === 'text' && (
-        <textarea
-          value={value.textAnswer ?? ''}
-          onChange={(e) => onChange({ textAnswer: e.target.value })}
-          rows={3}
-          maxLength={5000}
-          placeholder="輸入你的回答…"
-          className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm"
-        />
-      )}
-
-      {q.type === 'single_choice' && (
-        <div className="space-y-2">
-          {q.options.map((opt) => (
-            <label key={opt.id} className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="radio"
-                name={`q-${q.id}`}
-                checked={value.selectedOptionIds?.[0] === opt.id}
-                onChange={() => onChange({ selectedOptionIds: [opt.id] })}
-              />
-              <span className="text-sm">{opt.label}</span>
-            </label>
-          ))}
-        </div>
-      )}
-
-      {q.type === 'multiple_choice' && (
-        <div className="space-y-2">
-          {q.options.map((opt) => {
-            const checked = value.selectedOptionIds?.includes(opt.id) ?? false;
-            return (
-              <label key={opt.id} className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={(e) => {
-                    const prev = value.selectedOptionIds ?? [];
-                    const next = e.target.checked ? [...prev, opt.id] : prev.filter((id) => id !== opt.id);
-                    onChange({ selectedOptionIds: next });
-                  }}
-                />
-                <span className="text-sm">{opt.label}</span>
-              </label>
-            );
-          })}
-        </div>
-      )}
-
-      {q.type === 'rating' && (
-        <RatingScale
-          config={(q.config as RatingScaleConfig | null) ?? undefined}
-          value={value.ratingValue ?? null}
-          onSelect={(n) => onChange({ ratingValue: n })}
-        />
-      )}
-
-      {q.type === 'matrix' && (
-        <MatrixAnswerTable
-          config={q.config}
-          value={value.matrixAnswer ?? {}}
-          editable
-          namePrefix={`mutual-${q.id}`}
-          onChange={(matrixAnswer) => onChange({ matrixAnswer })}
-        />
-      )}
-    </div>
-  );
-}
-
 function UnlockedView({ unlocked }: { unlocked: MutualUnlocked | null }) {
   if (!unlocked) {
     return (
@@ -554,6 +389,10 @@ function AnswerDisplay({ q }: { q: MutualUnlocked['questions'][number] }) {
 
   if (q.type === 'single_choice' || q.type === 'multiple_choice') {
     const selected = new Set(q.answer.selectedOptionIds ?? []);
+    if (q.config?.variant === 'ranking') return <ol className="list-decimal pl-5">
+      {[...selected].map(id => <li key={id}>{q.options.find(o => o.id === id)?.label}</li>)}
+    </ol>;
+    if (q.config?.variant === 'yes_no') return <p>{selected.has('yes') ? '是' : selected.has('no') ? '否' : '未填答'}</p>;
     return (
       <div className="space-y-1.5">
         {q.options.map((opt) => {
@@ -578,6 +417,7 @@ function AnswerDisplay({ q }: { q: MutualUnlocked['questions'][number] }) {
   }
 
   if (q.type === 'rating') {
+    if (q.config?.variant === 'slider' || q.config?.variant === 'nps') return <p>{q.answer.ratingValue ?? '未填答'}</p>;
     return (
       <RatingScale
         config={(q.config as RatingScaleConfig | null | undefined) ?? undefined}

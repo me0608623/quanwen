@@ -16,6 +16,7 @@ import { resolveAssetUrl } from '@/lib/resolve-asset-url';
 interface SurveyJsChoice {
   value: string;
   text: string;
+  imageLink?: string;
 }
 
 interface SurveyJsQuestion {
@@ -27,6 +28,9 @@ interface SurveyJsQuestion {
   // QUA-279: question image
   imageLink?: string;
   choices?: SurveyJsChoice[];
+  selectToRankEnabled?: boolean;
+  step?: number;
+  showLabel?: boolean;
   validators?: Array<{ type: 'answercount'; minCount: number; text: string }>;
   maxSelectedChoices?: number;
   rateValues?: { value: number; text: string }[];
@@ -288,9 +292,11 @@ function collectSkipEffects(questions: PublicQuestion[]): {
           expression = '{' + source.id + '} = ' + value;
         } else {
           if (!selected || !/^[\w-]+$/.test(selectedOptionId)) continue;
-          const value = selected === findOtherOption(source.options) ? 'other' : selectedOptionId;
+          const value = source.config?.variant !== 'image_choice' && selected === findOtherOption(source.options) ? 'other' : selectedOptionId;
           const operator = source.type === 'multiple_choice' ? ' contains ' : ' = ';
-          expression = '{' + source.id + '}' + operator + "'" + value + "'";
+          expression = source.config?.variant === 'ranking'
+            ? "{" + source.id + "[0]} = '" + selectedOptionId + "'"
+            : '{' + source.id + '}' + operator + "'" + value + "'";
         }
       }
       if (!expression) {
@@ -347,6 +353,15 @@ function convertQuestion(q: PublicQuestion): SurveyJsQuestion {
         };
       }
 
+      if (variant === 'image_choice') {
+        const urls = (config.imageUrls ?? []) as string[];
+        return {
+          ...base, type: 'imagepicker', showLabel: true,
+          choices: q.options.map(o => ({
+            value: o.id, text: o.label, imageLink: resolveAssetUrl(urls[o.sortOrder]),
+          })),
+        };
+      }
       const isDropdown = renderAs === 'dropdown';
       const otherOpt = findOtherOption(q.options);
       return {
@@ -361,6 +376,13 @@ function convertQuestion(q: PublicQuestion): SurveyJsQuestion {
 
     case 'multiple_choice': {
       const otherOpt = findOtherOption(q.options);
+      if (q.config?.variant === 'ranking') {
+        return {
+          ...base, type: 'ranking', selectToRankEnabled: true,
+          choices: q.options.map(o => ({ value: o.id, text: o.label })),
+          validators: [{ type: 'answercount', minCount: q.options.length, text: '請排列全部選項' }],
+        };
+      }
       const min = q.config?.minSelectedChoices;
       const max = q.config?.maxSelectedChoices;
       const hint = min && min === max ? '請選 ' + min + ' 項' : [
@@ -411,6 +433,15 @@ function convertQuestion(q: PublicQuestion): SurveyJsQuestion {
 
     case 'rating': {
       const config = q.config ?? {};
+      if (config.variant === 'slider') {
+        const min = Number(config.scaleStart), max = Number(config.maxRating), step = Number(config.step);
+        const valid = min >= 0 && max > min && max <= 100 && step >= 1 && (max - min) % step === 0;
+        return {
+          ...base, type: 'slider', min: valid ? min : 0, max: valid ? max : 100, step: valid ? step : 1,
+          description: [base.description, config.minLabel && (min + ' ' + config.minLabel),
+            config.maxLabel && (max + ' ' + config.maxLabel)].filter(Boolean).join(' · ') || undefined,
+        };
+      }
       const maxRating = (config.maxRating as number) ?? 5;
       const minRating = config.scaleStart === 0 ? 0 : 1;
 

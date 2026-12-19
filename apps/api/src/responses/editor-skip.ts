@@ -43,7 +43,8 @@ export function applyEditorSkips(
         optionId = matches[0].id;
       }
       const matched = optionId
-        ? answer.selectedOptionIds?.includes(optionId)
+        ? ((source.config as { variant?: string })?.variant === 'ranking'
+          ? answer.selectedOptionIds?.[0] === optionId : answer.selectedOptionIds?.includes(optionId))
         : typeof rule.selectedRating === 'number' &&
           answer.ratingValue !== undefined &&
           (rule.ratingOperator === 'eq' ? answer.ratingValue === rule.selectedRating

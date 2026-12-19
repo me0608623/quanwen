@@ -69,11 +69,11 @@ export function ImageUploader({ value, onChange, compact = false, label = '圖�
         {value ? (
           <div className="relative group rounded-md overflow-hidden border border-border">
             <img
-              src={resolveAssetUrl(value)}
+              referrerPolicy="no-referrer" src={resolveAssetUrl(value)}
               alt="已上傳圖片"
               className="w-full h-24 object-cover"
             />
-            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
+            <div className="absolute inset-0 bg-black/40 sm:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={() => inputRef.current?.click()}
@@ -118,11 +118,11 @@ export function ImageUploader({ value, onChange, compact = false, label = '圖�
       {value ? (
         <div className="relative group rounded-lg overflow-hidden border border-border">
           <img
-            src={resolveAssetUrl(value)}
+            referrerPolicy="no-referrer" src={resolveAssetUrl(value)}
             alt="封面圖片"
             className="w-full h-40 object-cover"
           />
-          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-3">
+          <div className="absolute inset-0 bg-black/40 sm:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center justify-center gap-3">
             <button
               type="button"
               onClick={() => inputRef.current?.click()}

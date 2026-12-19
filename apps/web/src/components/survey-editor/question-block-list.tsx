@@ -275,7 +275,7 @@ export function QuestionBlockList({
               )}
 
               {/* Duplicate button (shown on hover or focus) */}
-              {canEdit && onDuplicate && (
+              {canEdit && onDuplicate && questions.length < 50 && (
                 <button
                   type="button"
                   onClick={(e) => {

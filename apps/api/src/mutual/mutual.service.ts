@@ -1,3 +1,5 @@
+import { validateSubmission } from '../responses/validate-submission';
+import { CryptoService, ENCRYPTED_ANSWER_PLACEHOLDER } from '../common/crypto.service';
 import { respondentConfig } from '../surveys/respondent-config';
 import {
   Injectable,
@@ -95,6 +97,7 @@ export class MutualService {
     // P3: 多實例下用分散式鎖避免 cron 重複執行。
     // @Optional — service-level 測試以 4 args 手動 new 時為 undefined → cron 直接執行（現狀）。
     @Optional() private readonly lock?: RedisLockService,
+    @Optional() private readonly crypto?: CryptoService,
   ) {}
 
   // ─── 我的互惠統計（給用戶看自己的歷史） ───────────────────────────────────
@@ -440,7 +443,9 @@ export class MutualService {
             sortOrder: q.sortOrder,
             config: (q.config as Record<string, unknown> | null) ?? null,
             options: q.options.map((o) => ({ id: o.id, label: o.label, sortOrder: o.sortOrder })),
-            answer: answerByQ.get(q.id) ?? null,
+            answer: (q.config as { encrypted?: boolean })?.encrypted && answerByQ.has(q.id)
+              ? { textAnswer: ENCRYPTED_ANSWER_PLACEHOLDER, selectedOptionIds: null, ratingValue: null }
+              : answerByQ.get(q.id) ?? null,
           })),
         };
       }
@@ -590,18 +595,11 @@ export class MutualService {
       throw new BadRequestException('你已提交過此配對的填答');
     }
 
-    // Validate that every submitted questionId belongs to targetSurvey
-    if (answers.length > 0) {
-      const targetQRows = await this.db
-        .select({ id: surveyQuestions.id })
-        .from(surveyQuestions)
-        .where(eq(surveyQuestions.surveyId, targetSurveyId));
-      const validQIds = new Set(targetQRows.map((q) => q.id));
-      const invalidIds = answers.filter((a) => a.questionId && !validQIds.has(a.questionId));
-      if (invalidIds.length > 0) {
-        throw new BadRequestException('填答包含不屬於此問卷的題目');
-      }
-    }
+    const fields = await this.db.select().from(surveyQuestions).where(eq(surveyQuestions.surveyId, targetSurveyId));
+    const { visibleAnswers } = await validateSubmission(this.db, fields, answers);
+    answers = await visibleAnswers();
+    const encryptedIds = new Set(fields.filter(q => (q.config as { encrypted?: boolean })?.encrypted).map(q => q.id));
+    if (encryptedIds.size && !this.crypto) throw new BadRequestException('個資加密服務未就緒');
 
     const now = new Date();
     // response + answers must be atomic: if answer insert fails, response is orphaned
@@ -626,7 +624,7 @@ export class MutualService {
             responseId: responseId!,
             surveyId: targetSurveyId, // 反正規化（§3-B1）
             questionId: a.questionId,
-            textAnswer: a.textAnswer ?? null,
+            textAnswer: a.textAnswer && encryptedIds.has(a.questionId) ? this.crypto!.encrypt(a.textAnswer) : a.textAnswer ?? null,
             selectedOptionIds: a.selectedOptionIds ?? null,
             ratingValue: a.ratingValue ?? null,
           })),

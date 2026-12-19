@@ -35,6 +35,29 @@ export const SurveyQuestionSchema = z.object({
       ctx.addIssue({ code: 'custom', path: ['config'], message: '最少選取數不得超過最多選取數' });
   }
   const cfg = question.config ?? {};
+  const invalid = (message: string) => ctx.addIssue({ code: 'custom', path: ['config'], message });
+  if (cfg.variant === 'ranking' || cfg.variant === 'image_choice') {
+    const options = question.options ?? [];
+    if (options.length < 2 || options.some(o => !o.label.trim()) ||
+        new Set(options.map(o => o.label.trim())).size !== options.length) invalid('請設定至少兩個不同的選項');
+    if (cfg.variant === 'ranking' && (question.type !== 'multiple_choice' ||
+        cfg.minSelectedChoices !== undefined || cfg.maxSelectedChoices !== undefined)) invalid('排序題須排列全部選項');
+    if (cfg.variant === 'image_choice') {
+      const urls = cfg.imageUrls;
+      const image = z.string().max(2048).refine(url => /^\/uploads\/[\w-]+\.(jpe?g|png|gif|webp|svg)$/i.test(url)
+        || (/^https:\/\/[^\s\\]+$/i.test(url) && z.string().url().safeParse(url).success));
+      if (question.type !== 'single_choice' || !z.array(image).length(options.length).safeParse(urls).success ||
+        options.some((o, i) => o.sortOrder !== i)) invalid('請為每個選項設定有效的圖片並確認順序');
+    }
+  }
+  if (cfg.variant === 'nps' && (question.type !== 'rating' || cfg.scaleStart !== 0 || cfg.maxRating !== 10))
+    invalid('NPS 量表固定為 0 至 10 分');
+  if (cfg.variant === 'slider') {
+    const { scaleStart: min, maxRating: max, step } = cfg;
+    if (question.type !== 'rating' || typeof min !== 'number' || typeof max !== 'number' || typeof step !== 'number' ||
+        ![min, max, step].every(Number.isInteger) || min < 0 || max > 100 || min >= max || step < 1 || (max - min) % step !== 0)
+      invalid('滑桿請設定 0 至 100 內的整數範圍，間距必須能整除範圍');
+  }
   if (cfg.sectionBreak !== undefined && !z.object({
     name: z.string().trim().min(1).max(50), description: z.string().max(200).optional(),
   }).safeParse(cfg.sectionBreak).success)
@@ -60,7 +83,7 @@ export const SurveyQuestionSchema = z.object({
       ctx.addIssue({ code: 'custom', path: ['config', 'videoUrl'], message: '影片連結僅支援 YouTube 或 Vimeo（https）' });
     }
   }
-  if (question.type !== 'rating' || !question.config) return;
+  if (question.type !== 'rating' || !question.config || cfg.variant === 'slider') return;
   const { maxRating, scaleStart } = question.config;
   if (maxRating !== undefined && (!Number.isInteger(maxRating) || (maxRating as number) < 2 || (maxRating as number) > 10)) {
     ctx.addIssue({ code: 'custom', path: ['config', 'maxRating'], message: '評分題上限必須是 2 至 10 的整數' });
@@ -149,7 +172,9 @@ export const CreateSurveyBaseSchema = z.object({
         const validTarget = rule?.skipToEnd === true || (Number.isInteger(target) && target > i && target < questions.length);
         const validCondition = q.type === 'rating'
           ? Number.isInteger(rule?.selectedRating) && rule.selectedRating >= Number(q.config?.scaleStart ?? 1)
-            && rule.selectedRating <= Number(q.config?.maxRating ?? 5) && ['gte', 'lte', 'eq'].includes(rule.ratingOperator ?? 'gte')
+            && rule.selectedRating <= Number(q.config?.maxRating ?? 5)
+            && (q.config?.variant !== 'slider' || rule.ratingOperator !== 'eq' ||
+              (rule.selectedRating - Number(q.config.scaleStart)) % Number(q.config.step) === 0) && ['gte', 'lte', 'eq'].includes(rule.ratingOperator ?? 'gte')
           : q.type.endsWith('_choice') && ((q.config?.variant === 'yes_no' && ['yes', 'no'].includes(rule?.selectedOptionId))
             || q.options?.some((o, j) => rule?.selectedOptionId ? rule.selectedOptionId === (o.id ?? 'option-' + j) : rule?.selectedOptionLabel === o.label));
         if (!validTarget || !validCondition)

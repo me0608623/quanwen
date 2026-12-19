@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, type CSSProperties } from 'react';
 import type { SurveyModel } from 'survey-core';
 import { QuestionnaireModel } from '@/lib/question-progress';
 import { Survey } from 'survey-react-ui';
+import './question-controls';
 import 'survey-core/survey-core.min.css';
 // QUA-141: load Traditional Chinese locale so navigation/validation strings display in zh-TW
 import 'survey-core/i18n/traditional-chinese';

@@ -1,3 +1,4 @@
+import { scaleBounds } from '../surveys/scale';
 import { Injectable, Inject, Logger, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { eq, and, inArray, desc, gt } from 'drizzle-orm';
 import type { Writable } from 'node:stream';
@@ -35,10 +36,11 @@ const dynamicImport = new Function(
 export function reportQuestionLabel(type: string, config: Record<string, unknown>): string {
   switch (type) {
     case 'single_choice':
+      if (config.variant === 'image_choice') return '圖片選擇';
       if (config.variant === 'yes_no') return '是／否';
       return config.renderAs === 'dropdown' ? '下拉選單' : '單選';
-    case 'multiple_choice': return '多選';
-    case 'rating': return '評分';
+    case 'multiple_choice': return config.variant === 'ranking' ? '排序（第一名）' : '多選';
+    case 'rating': return config.variant === 'nps' ? 'NPS' : config.variant === 'slider' ? '滑桿' : '評分';
     case 'matrix': {
       const matrix = config.matrix;
       return matrix && typeof matrix === 'object' && 'multiple' in matrix && matrix.multiple === true
@@ -657,7 +659,8 @@ export class ExportService {
       const optionCounts = statOptions.map((o) => {
         let count = 0;
         for (const answer of qAnswers) {
-          if (Array.isArray(answer.selectedOptionIds) && (answer.selectedOptionIds as string[]).includes(o.id)) {
+          if (Array.isArray(answer.selectedOptionIds) && (config.variant === 'ranking'
+            ? answer.selectedOptionIds[0] === o.id : answer.selectedOptionIds.includes(o.id))) {
             count += 1;
           }
         }
@@ -790,14 +793,15 @@ export class ExportService {
     questions.forEach((question, questionIndex) => {
       const qNumber = questionIndex + 1;
       if (question.type === 'multiple_choice') {
+        const ranking = this.recordFromUnknown(question.config).variant === 'ranking';
         question.statOptions.forEach((option, optionIndex) => {
           variables.push({
             name: this.statVariableName(qNumber, optionIndex + 1),
             label: `Q${qNumber}: ${question.title} — ${option.label}`,
             questionId: question.id,
             questionType: question.type,
-            measure: 'nominal',
-            valueLabels: [
+            measure: ranking ? 'ordinal' : 'nominal',
+            valueLabels: ranking ? question.statOptions.map((_, i) => ({ value: i + 1, label: '第 ' + (i + 1) + ' 名' })) : [
               { value: 0, label: 'Not selected' },
               { value: 1, label: 'Selected' },
             ],
@@ -824,7 +828,10 @@ export class ExportService {
     answer: typeof responseAnswers.$inferSelect | undefined,
   ): StatExportCell[] {
     if (question.type === 'multiple_choice') {
-      const selectedIds = new Set(this.stringArrayFromUnknown(answer?.selectedOptionIds));
+      const order = this.stringArrayFromUnknown(answer?.selectedOptionIds);
+      if (this.recordFromUnknown(question.config).variant === 'ranking')
+        return question.statOptions.map(option => order.indexOf(option.id) + 1 || '');
+      const selectedIds = new Set(order);
       if (!selectedIds.size) return question.statOptions.map(() => '');
       return question.statOptions.map((option) => selectedIds.has(option.id) ? 1 : 0);
     }
@@ -866,14 +873,10 @@ export class ExportService {
 
     if (question.type === 'rating') {
       const config = this.recordFromUnknown(question.config);
-      const rawMax = config.maxRating ?? config.max_rating;
-      const maxRating = typeof rawMax === 'number' && Number.isFinite(rawMax)
-        ? Math.max(2, Math.min(10, Math.round(rawMax)))
-        : 5;
-      const minRating = config.scaleStart === 0 ? 0 : 1;
-      return Array.from({ length: maxRating - minRating + 1 }, (_, index) => ({
-        value: minRating + index,
-        label: String(minRating + index),
+      const { min, max, step } = scaleBounds(config);
+      return Array.from({ length: (max - min) / step + 1 }, (_, index) => ({
+        value: min + index * step,
+        label: String(min + index * step),
       }));
     }
 

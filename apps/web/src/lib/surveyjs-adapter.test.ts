@@ -597,3 +597,44 @@ it.each([1.5, 3, 4])('keeps required questions visible for invalid jump target %
   survey.setValue('q1', 'opt-a');
   expect(survey.getAllQuestions(true).map(q => q.name)).toEqual(['q1', 'q2', 'q3']);
 });
+
+describe('extended question models', () => {
+  const rank: PublicQuestion = { ...baseQuestion, id: 'rank', type: 'multiple_choice',
+    config: { variant: 'ranking', skipLogic: [{ selectedOptionId: 'opt-b', skipToQuestionIndex: 2 }] } };
+  const picture: PublicQuestion = { ...baseQuestion, id: 'pic', options: [...baseQuestion.options].reverse(),
+    config: { variant: 'image_choice', imageUrls: ['https://example.com/a.jpg', 'https://example.com/b.jpg'] } };
+  const slider: PublicQuestion = { ...baseQuestion, id: 'slide', type: 'rating',
+    config: { variant: 'slider', scaleStart: 0, maxRating: 100, step: 5 } };
+  const nps: PublicQuestion = { ...slider, id: 'nps', config: { variant: 'nps', scaleStart: 0, maxRating: 10 } };
+  const questions = [rank, picture, slider, nps];
+
+  it('only the first choice triggers branching and changing it clears the hidden image', () => {
+    const json = quanswenToSurveyJs({ title: '排序', questions });
+    expect(json.pages[0].elements[1].choices?.[0]).toMatchObject({ value: 'opt-b', imageLink: 'https://example.com/b.jpg' });
+    const model = new Model(json);
+    expect(model.data).toEqual({});
+    model.setValue('rank', ['opt-a']);
+    expect(model.getQuestionByName('rank').validate()).toBe(false);
+    model.data = { rank: ['opt-a', 'opt-b'], pic: 'opt-b', slide: 95, nps: 0 };
+    expect(model.validate()).toBe(true);
+    expect(extractAnswers(model.data, questions)).toEqual([
+      { questionId: 'rank', selectedOptionIds: ['opt-a', 'opt-b'] },
+      { questionId: 'pic', selectedOptionIds: ['opt-b'] },
+      { questionId: 'slide', ratingValue: 95 }, { questionId: 'nps', ratingValue: 0 },
+    ]);
+    model.setValue('rank', ['opt-b', 'opt-a']);
+    expect(model.getQuestionByName('pic').isVisible).toBe(false);
+    expect(model.data.pic).toBeUndefined();
+    expect(model.validate()).toBe(true);
+  });
+
+  it('allows explicit slider zero and branches at a threshold above ten', () => {
+    const source = { ...slider, config: { ...slider.config, skipLogic: [{ selectedRating: 50, ratingOperator: 'gte', skipToEnd: true }] } };
+    const model = new Model(quanswenToSurveyJs({ title: '測試', questions: [source, nps] }));
+    model.setValue('slide', 0);
+    expect(model.getQuestionByName('nps').isVisible).toBe(true);
+    expect(model.getQuestionByName('slide').isEmpty()).toBe(false);
+    model.setValue('slide', 50);
+    expect(model.getQuestionByName('nps').isVisible).toBe(false);
+  });
+});

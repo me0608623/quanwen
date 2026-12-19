@@ -8,7 +8,7 @@ export const AnswerSchema = z.object({
   // single_choice / multiple_choice
   selectedOptionIds: z.array(z.union([z.string().uuid(), z.literal('yes'), z.literal('no')])).max(50).optional(),
   // rating
-  ratingValue: z.number().int().min(0).max(10).optional(),
+  ratingValue: z.number().int().min(0).max(100).optional(),
 });
 
 // Phase 2: behavior tracker log（quality audit pipeline 用）

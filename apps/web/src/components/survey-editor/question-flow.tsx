@@ -15,7 +15,7 @@ function condition(q: SurveyQuestion, rule: Rule) {
   const id = rule.selectedOptionId;
   if (q.config?.variant === 'yes_no' && (id === 'yes' || id === 'no')) return id === 'yes' ? '是' : '否';
   const label = id ? q.options?.find((o, i) => (o.id ?? 'option-' + i) === id)?.label : rule.selectedOptionLabel;
-  return label?.trim() ? (q.type === 'multiple_choice' ? '包含 ' : '') + label : '';
+  return label?.trim() ? (q.config?.variant === 'ranking' ? '第一名為 ' : q.type === 'multiple_choice' ? '包含 ' : '') + label : '';
 }
 
 export function QuestionFlow({ questions, onSelect, compact = false, current }: {

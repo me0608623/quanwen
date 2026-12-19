@@ -3,6 +3,7 @@
 type ReviewConfig = {
   scaleStart?: number;
   maxRating?: number;
+  step?: number;
   minLabel?: string;
   maxLabel?: string;
   matrix?: { multiple?: boolean; rows?: string[]; columns?: string[] };
@@ -21,7 +22,9 @@ export function reviewQuestion(
   const base = { index, title: question.title };
   if (question.type === 'rating') {
     return {
-      ...base, type: 'rating', min: config.scaleStart === 0 ? 0 : 1, max: config.maxRating ?? 5,
+      ...base, type: config.variant === 'slider' || config.variant === 'nps' ? config.variant : 'rating',
+      min: config.scaleStart ?? 1, max: config.maxRating ?? 5,
+      ...(config.variant === 'slider' ? { step: config.step } : {}),
       minLabel: config.minLabel, maxLabel: config.maxLabel,
     };
   }
@@ -36,9 +39,10 @@ export function reviewQuestion(
   }
   if (config.variant === 'yes_no') return { ...base, type: 'yes_no', options: ['是', '否'] };
   return {
-    ...base, type: config.renderAs === 'dropdown' ? 'dropdown' : question.type,
+    ...base, type: config.variant === 'ranking' || config.variant === 'image_choice' ? config.variant
+      : config.renderAs === 'dropdown' ? 'dropdown' : question.type,
     options: choices.map(o => o.label),
   };
 }
 
-export const REVIEW_FORMAT_HINT = '評分題已自動提供 min 到 max 的每個整數。矩陣題使用 rows 和 columns。只有選擇題使用 options。請勿把不適用的欄位判為缺漏。';
+export const REVIEW_FORMAT_HINT = '評分題已自動提供 min 到 max 的每個整數。矩陣題使用 rows 和 columns。排序題依序排列 options，圖片選擇題只提供選項標籤。NPS 固定 0 至 10 分，滑桿依 step 遞增。請勿把不適用的欄位判為缺漏。';

@@ -37,7 +37,7 @@ describe('QuestionEditor', () => {
     expect(props.onMove.mock.calls).toEqual([[0, 1], [1, 0]]);
   });
 
-  it('groups 13 choices and keeps matrix content when switching modes', () => {
+  it('groups 17 choices and keeps matrix content when switching modes', () => {
     const props = { index: 0, onChange: vi.fn(), onRemove: vi.fn() };
     const question: SurveyQuestion = {
       ...baseQuestion, type: 'matrix', options: undefined,
@@ -46,7 +46,7 @@ describe('QuestionEditor', () => {
     const { rerender } = render(<QuestionEditor {...props} question={question} />);
     const select = screen.getByLabelText('第 1 題類型');
     expect(within(select).getAllByRole('group')).toHaveLength(4);
-    expect(within(select).getAllByRole('option')).toHaveLength(13);
+    expect(within(select).getAllByRole('option')).toHaveLength(17);
     fireEvent.change(select, { target: { value: 'matrix_multi' } });
     const multi = props.onChange.mock.calls[0][0];
     expect(multi.config.matrix).toEqual({ rows: ['服務'], columns: ['好', '普通'], multiple: true });
@@ -378,4 +378,19 @@ describe('QuestionEditor', () => {
     fireEvent.click(screen.getByRole('button', { name: '內容' }));
     assertInDocument(screen.getByPlaceholderText('題目文字'));
   });
+});
+
+it('moves picture URLs together with options and clears incompatible settings on switch', () => {
+  const props = { index: 0, onChange: vi.fn(), onMove: vi.fn(), questionCount: 10, onRemove: vi.fn() };
+  const question = { ...baseQuestion, config: { variant: 'image_choice', imageUrls: ['/uploads/a.jpg', '/uploads/b.png'] } };
+  const { rerender } = render(<QuestionEditor {...props} question={question} />);
+  fireEvent.change(screen.getByLabelText('移動第 1 題至'), { target: { value: '9' } });
+  expect(props.onMove).toHaveBeenCalledWith(0, 9);
+  fireEvent.click(screen.getByLabelText('上移選項 2'));
+  const next = props.onChange.mock.calls[0][0];
+  expect(next.options[0].label).toBe('B');
+  expect(next.config.imageUrls).toEqual(['/uploads/b.png', '/uploads/a.jpg']);
+  rerender(<QuestionEditor {...props} question={next} />);
+  fireEvent.change(screen.getByLabelText('第 1 題類型'), { target: { value: 'slider' } });
+  expect(props.onChange.mock.calls[1][0].config).toEqual({ variant: 'slider', scaleStart: 0, maxRating: 100, step: 1 });
 });

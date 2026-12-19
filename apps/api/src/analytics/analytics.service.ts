@@ -1,3 +1,4 @@
+import { scaleBounds } from '../surveys/scale';
 import { BadRequestException, ForbiddenException, Injectable, Inject, Logger, NotFoundException } from '@nestjs/common';
 import { DB, type AppDb } from '../db';
 import { eq, and, inArray, sql, isNotNull } from 'drizzle-orm';
@@ -217,14 +218,8 @@ export function normalizeScaleValue(value: number, min: number, max: number): nu
 }
 
 export function ratingScaleRange(config: unknown): { min: number; max: number } {
-  const parsed = questionConfig(config);
-  const rawMax = typeof parsed.maxRating === 'number' && Number.isFinite(parsed.maxRating)
-    ? parsed.maxRating
-    : 5;
-  return {
-    min: parsed.scaleStart === 0 ? 0 : 1,
-    max: Math.max(2, Math.min(10, Math.round(rawMax))),
-  };
+  const { min, max } = scaleBounds(questionConfig(config));
+  return { min, max };
 }
 
 function questionConfig(config: unknown): Record<string, unknown> {

@@ -927,6 +927,41 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     }
   });
 
+  it('requires a complete ranking, branches only on first place and exports order with a zero and a high slider value', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: '排序與量表', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 5, rewardPoints: 0,
+    }).returning();
+    const surveyId = survey.id;
+    const [rank, pic, slider, nps] = await db.insert(schema.surveyQuestions).values([
+      { surveyId, type: 'multiple_choice', title: '排序', sortOrder: 0, isRequired: true,
+        config: { variant: 'ranking', skipLogic: [{ selectedOptionLabel: '乙', skipToQuestionIndex: 2 }] } },
+      { surveyId, type: 'single_choice', title: '圖片', sortOrder: 1, isRequired: true, config: { variant: 'image_choice' } },
+      { surveyId, type: 'rating', title: '滑桿', sortOrder: 2, isRequired: true, config: { variant: 'slider', scaleStart: 5, maxRating: 95, step: 5 } },
+      { surveyId, type: 'rating', title: '推薦', sortOrder: 3, isRequired: true, config: { variant: 'nps', scaleStart: 0, maxRating: 10 } },
+    ]).returning();
+    const [first, second] = await db.insert(schema.questionOptions).values(['甲', '乙'].map((label, sortOrder) => ({
+      questionId: rank.id, label, sortOrder,
+    }))).returning();
+    const submit = (selectedOptionIds: string[], ratingValue = 85) => service.submitResponse(surveyId, RESPONDENT_ID, { answers: [
+      { questionId: rank.id, selectedOptionIds }, { questionId: slider.id, ratingValue }, { questionId: nps.id, ratingValue: 0 },
+    ] });
+    await expect(submit([second.id])).rejects.toThrow('排列全部選項');
+    await expect(submit([second.id, first.id], 84)).rejects.toThrow('間距');
+    await expect(submit([first.id, second.id])).rejects.toThrow('尚有必填題目未作答');
+    await submit([second.id, first.id]);
+    // Wait for the background mock audit before accepting this test response for statistics.
+    await vi.waitFor(async () => {
+      const [row] = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.surveyId, surveyId));
+      expect(row.qualityScore).toBe(60);
+    }, { timeout: 5000 });
+    await db.update(schema.surveyResponses).set({ status: 'submitted' }).where(eq(schema.surveyResponses.surveyId, surveyId));
+    const stats = await service.getSurveyStats(surveyId, SURVEYOR_ID);
+    expect(stats.questionStats[0]).toMatchObject({ variant: 'ranking', optionCounts: [{ count: 0 }, { count: 1 }] });
+    expect(stats.questionStats[1]).toMatchObject({ questionId: pic.id, totalAnswers: 0 });
+    expect(stats.questionStats[2]).toMatchObject({ ratingMin: 5, ratingMax: 95, averageRating: 85 });
+    expect(await service.exportSurveyResponsesCsv(surveyId, SURVEYOR_ID)).toContain(',乙|甲,,85,0');
+  });
+
   it('keeps the full CSV header without phantom rows for empty and filtered surveys', async () => {
     const [survey] = await db.insert(schema.surveys).values({
       title: 'Empty CSV', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 1, rewardPoints: 0,

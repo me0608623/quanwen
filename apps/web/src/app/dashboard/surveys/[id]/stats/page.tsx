@@ -64,6 +64,7 @@ interface QuestionStat {
   questionId: string;
   title: string;
   type: string;
+  variant?: string;
   totalAnswers: number;
   optionCounts?: OptionCount[];
   averageRating?: number | null;
@@ -271,13 +272,13 @@ function RespondentsPanel({ surveyId, totalResponses }: { surveyId: string; tota
 // ─── 主頁面 ──────────────────────────────────────────────────────────────────
 
 const QUESTION_TYPE_LABELS: Record<string, string> = {
+  ranking: '排序題 · 第一名次數', image_choice: '圖片選擇題', nps: 'NPS 淨推薦值', slider: '滑桿題', yes_no: '是／否',
   single_choice: '單選',
   multiple_choice: '多選',
   text: '問答',
   rating: '評分',
   numeric: '數字',
   number: '數字',
-  yes_no: '是/否',
   dropdown: '下拉選單',
   matrix: '矩陣',
 };
@@ -699,7 +700,7 @@ export default function SurveyStatsPage() {
       {stats.questionStats.map((q, i) => (
         <section key={q.questionId} className="rounded-lg border border-border p-5 space-y-3">
           <div>
-            <p className="text-xs text-muted-foreground">Q{i + 1} · {QUESTION_TYPE_LABELS[q.type] ?? q.type}</p>
+            <p className="text-xs text-muted-foreground">Q{i + 1} · {QUESTION_TYPE_LABELS[q.variant ?? ''] ?? QUESTION_TYPE_LABELS[q.type] ?? q.type}</p>
             <p className="font-medium mt-0.5">{q.title}</p>
             <p className="text-xs text-muted-foreground">{q.totalAnswers} 人回答</p>
           </div>

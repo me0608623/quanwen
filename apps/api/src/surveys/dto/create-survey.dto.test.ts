@@ -170,3 +170,25 @@ it('validates estimated minutes and multi-select limits', () => {
   }
   expect(SurveyQuestionSchema.safeParse({ ...question, config: { minSelectedChoices: 2, maxSelectedChoices: 2 } }).success).toBe(true);
 });
+
+describe('extended question definitions', () => {
+  const valid = (type: string, config: Record<string, unknown>) => SurveyQuestionSchema.safeParse({
+    type, title: '測試', config, options: ['A','B'].map((label, sortOrder) => ({ label, sortOrder })),
+  }).success;
+  it('requires a safe URL per image and a full ranking', () => {
+    const image = { variant: 'image_choice', imageUrls: ['/uploads/a.jpg', 'https://example.org/b.png'] };
+    expect(valid('single_choice', image)).toBe(true);
+    expect(valid('single_choice', { ...image, imageUrls: ['/uploads/a.jpg'] })).toBe(false);
+    expect(valid('single_choice', { ...image, imageUrls: ['/uploads/a.jpg', 'javascript:alert(1)'] })).toBe(false);
+    expect(valid('multiple_choice', { variant: 'ranking', maxSelectedChoices: 1 })).toBe(false);
+    expect(valid('multiple_choice', { variant: 'ranking' })).toBe(true);
+  });
+  it('pins NPS and validates integer slider bounds and interval', () => {
+    expect(valid('rating', { variant: 'nps', scaleStart: 0, maxRating: 10 })).toBe(true);
+    expect(valid('rating', { variant: 'nps', scaleStart: 1, maxRating: 10 })).toBe(false);
+    const slider = { variant: 'slider', scaleStart: 10, maxRating: 100, step: 5 };
+    expect(valid('rating', slider)).toBe(true);
+    for (const step of [0, 0.5, 7, -5]) expect(valid('rating', { ...slider, step })).toBe(false);
+    expect(valid('rating', { ...slider, maxRating: 200 })).toBe(false);
+  });
+});

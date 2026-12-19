@@ -159,17 +159,18 @@ interface QuestionStat {
   questionId: string;
   title: string;
   type: string;
+  variant?: string;
   totalAnswers: number;
 }
 
 export function NpsSection({ questionStats, surveyId }: { questionStats: QuestionStat[]; surveyId: string }) {
   const ratingQuestions = useMemo(
-    () => questionStats.filter((q) => q.type === 'rating'),
+    () => questionStats.filter((q) => q.type === 'rating' && q.variant !== 'slider'),
     [questionStats],
   );
 
-  const [selectedQuestionId, setSelectedQuestionId] = useState('');
-  const selectedRating = ratingQuestions.find((question) => question.questionId === selectedQuestionId);
+  const [selectedQuestionId, setSelectedQuestionId] = useState<string>();
+  const selectedRating = ratingQuestions.find((question) => selectedQuestionId === undefined ? question.variant === 'nps' : question.questionId === selectedQuestionId);
 
   const { data, isLoading, error } = useNps(surveyId, selectedRating?.questionId, !!selectedRating);
 

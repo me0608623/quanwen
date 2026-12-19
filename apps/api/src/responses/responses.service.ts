@@ -1,8 +1,8 @@
+import { scaleBounds } from '../surveys/scale';
 import { respondentConfig } from '../surveys/respondent-config';
-import { validateAnswerFormat } from './answer-format';
+import { validateSubmission } from './validate-submission';
 import { elapsedSeconds, startTimer, TIME_REVIEW, timingFlag } from './completion-time';
 import { meetsQualityMinimum, qualityDistributionFor } from './quality-distribution';
-import { applyEditorSkips, needsOptionLabels } from './editor-skip';
 import {
   Injectable,
   Inject,
@@ -28,7 +28,7 @@ import {
   users,
   surveyLogicRules,
 } from '../db/schema';
-import type { AnswerDto, BehaviorLogDto, SubmitResponseDto } from './dto/submit-response.dto';
+import type { BehaviorLogDto, SubmitResponseDto } from './dto/submit-response.dto';
 import { AntiCheatService } from './anti-cheat.service';
 import { isProse, QualityAuditService } from './quality-audit.service';
 import { ReputationService } from './reputation.service';
@@ -393,81 +393,8 @@ export class ResponsesService {
       .from(surveyQuestions)
       .where(eq(surveyQuestions.surveyId, surveyId));
 
-    // Validate that every submitted questionId belongs to this survey.
-    // Without this check, a user could submit questionIds from other surveys,
-    // corrupting analytics without a DB-level error.
-    const validQuestionIds = new Set(surveyQRows.map((q) => q.id));
-    const invalidIds = dto.answers
-      .filter((a) => a.questionId && !validQuestionIds.has(a.questionId))
-      .map((a) => a.questionId);
-    if (invalidIds.length > 0) {
-      throw new BadRequestException('填答包含不屬於此問卷的題目');
-    }
-    if (new Set(dto.answers.map((answer) => answer.questionId)).size !== dto.answers.length) {
-      throw new BadRequestException('同一題目只能提交一份答案');
-    }
-    const questionsById = new Map(surveyQRows.map((question) => [question.id, question]));
-    for (const answer of dto.answers) {
-      if (answer.ratingValue === undefined) continue;
-      const question = questionsById.get(answer.questionId)!;
-      if (question.type !== 'rating') {
-        throw new BadRequestException('只有評分題可以提交評分答案');
-      }
-      const config = typeof question.config === 'object' && question.config !== null && !Array.isArray(question.config)
-        ? question.config as Record<string, unknown>
-        : {};
-      const rawMax = typeof config.maxRating === 'number' ? config.maxRating : 5;
-      const max = Math.max(2, Math.min(10, Math.round(rawMax)));
-      const min = config.scaleStart === 0 ? 0 : 1;
-      if (answer.ratingValue < min || answer.ratingValue > max) {
-        throw new BadRequestException(`評分答案必須介於 ${min} 至 ${max} 之間`);
-      }
-    }
-    const selectedOptionIds = dto.answers
-      .flatMap((answer) => answer.selectedOptionIds ?? [])
-      .filter((optionId) => optionId !== 'yes' && optionId !== 'no');
-    if (dto.answers.some((answer) => answer.selectedOptionIds?.length)) {
-      const optionRows = await this.db
-        .select({ id: questionOptions.id, questionId: questionOptions.questionId })
-        .from(questionOptions)
-        .where(selectedOptionIds.length > 0
-          ? inArray(questionOptions.id, [...new Set(selectedOptionIds)])
-          : sql`false`);
-      const optionQuestionIds = new Map(optionRows.map((option) => [option.id, option.questionId]));
-      for (const answer of dto.answers) {
-        if (!answer.selectedOptionIds?.length) continue;
-        const question = questionsById.get(answer.questionId)!;
-        if (question.type !== 'single_choice' && question.type !== 'multiple_choice') {
-          throw new BadRequestException('只有選擇題可以提交選項答案');
-        }
-        if (question.type === 'multiple_choice') {
-          const { minSelectedChoices: min, maxSelectedChoices: max } = (question.config ?? {}) as Record<string, unknown>;
-          if (typeof min === 'number' && answer.selectedOptionIds.length < min)
-            throw new BadRequestException('多選題至少須選 ' + min + ' 項');
-          if (typeof max === 'number' && answer.selectedOptionIds.length > max)
-            throw new BadRequestException('多選題最多可選 ' + max + ' 項');
-        }
-        if (question.type === 'single_choice' && answer.selectedOptionIds.length !== 1) {
-          throw new BadRequestException('單選題只能提交一個選項');
-        }
-        const config = typeof question.config === 'object' && question.config !== null && !Array.isArray(question.config)
-          ? question.config as Record<string, unknown>
-          : {};
-        if (
-          question.type === 'single_choice'
-          && config.variant === 'yes_no'
-          && answer.selectedOptionIds.every((optionId) => optionId === 'yes' || optionId === 'no')
-        ) {
-          continue;
-        }
-        if (
-          new Set(answer.selectedOptionIds).size !== answer.selectedOptionIds.length
-          || answer.selectedOptionIds.some((optionId) => optionQuestionIds.get(optionId) !== answer.questionId)
-        ) {
-          throw new BadRequestException('選項答案不屬於對應題目');
-        }
-      }
-    }
+    const { questionsById, visibleIds, visibleAnswers } =
+      await validateSubmission(this.db, surveyQRows, dto.answers);
 
     // ── 4.5 QUA-204: Accept randomizationSeed from client for reproducibility ─
     const randomizationSeed = dto.randomizationSeed ?? generateSeed();
@@ -481,8 +408,6 @@ export class ResponsesService {
       .where(eq(surveyLogicRules.surveyId, surveyId))
       .orderBy(surveyLogicRules.sortOrder);
 
-    const answersByQuestionId = new Map(dto.answers.map((answer) => [answer.questionId, answer]));
-    const visibleIds = new Set(validQuestionIds);
     if (logicRuleRows.length > 0) {
       // Build answers map for condition evaluation
       const answersMap: Record<string, { textAnswer?: string; selectedOptionIds?: string[]; ratingValue?: number }> = {};
@@ -529,24 +454,7 @@ export class ResponsesService {
 
     }
 
-    const labelSources = surveyQRows.filter(needsOptionLabels).map(q => q.id);
-    const options = labelSources.length ? await this.db
-      .select({ id: questionOptions.id, questionId: questionOptions.questionId, label: questionOptions.label })
-      .from(questionOptions)
-      .where(inArray(questionOptions.questionId, labelSources)) : [];
-    applyEditorSkips(surveyQRows, answersByQuestionId, options, visibleIds);
-    if (dto.answers.some(a => !visibleIds.has(a.questionId)
-      && this.hasAnswerValue(questionsById.get(a.questionId)!.type, a))) {
-      throw new BadRequestException('填答包含了依據跳題邏輯應被隱藏的題目');
-    }
-    if (surveyQRows.some(q => visibleIds.has(q.id) && q.isRequired
-      && !this.hasAnswerValue(q.type, answersByQuestionId.get(q.id)))) {
-      throw new BadRequestException('尚有必填題目未作答');
-    }
-    dto.answers = dto.answers.filter(a => visibleIds.has(a.questionId));
-    for (const answer of dto.answers) {
-      validateAnswerFormat(questionsById.get(answer.questionId)!, answer.textAnswer);
-    }
+    dto.answers = await visibleAnswers();
 
     // Match the background audit for text fields. Keep each row for completion
     // counts and preserve free-form “other” answers on choice questions.
@@ -1429,10 +1337,10 @@ export class ResponsesService {
           label: o.label,
           count: qAnswers.filter((a) => {
             const ids = a.selectedOptionIds as string[] | null;
-            return ids?.includes(o.id) ?? false;
+            return config.variant === 'ranking' ? ids?.[0] === o.id : ids?.includes(o.id) ?? false;
           }).length,
         }));
-        return { questionId: q.id, title: q.title, type: q.type, totalAnswers: answeredChoices.length, optionCounts };
+        return { questionId: q.id, title: q.title, type: q.type, variant: config.variant, totalAnswers: answeredChoices.length, optionCounts };
       }
 
       if (q.type === 'rating') {
@@ -1441,17 +1349,16 @@ export class ResponsesService {
         const config = typeof q.config === 'object' && q.config !== null && !Array.isArray(q.config)
           ? q.config as Record<string, unknown>
           : {};
-        const rawMax = typeof config.maxRating === 'number' ? config.maxRating : 5;
-        const ratingMax = Math.max(2, Math.min(10, Math.round(rawMax)));
-        const ratingMin = config.scaleStart === 0 ? 0 : 1;
+        const { min: ratingMin, max: ratingMax, step } = scaleBounds(config);
         const buckets: { value: number; count: number }[] = [];
-        for (let v = ratingMin; v <= ratingMax; v++) {
+        for (let v = ratingMin; v <= ratingMax; v += step) {
           buckets.push({ value: v, count: ratings.filter((r) => r === v).length });
         }
         return {
           questionId: q.id,
           title: q.title,
           type: q.type,
+          variant: config.variant,
           totalAnswers: ratings.length,
           averageRating: avg,
           ratingMin,
@@ -1905,15 +1812,6 @@ export class ResponsesService {
    * Evaluate a single logic condition against the current answer map.
    * Returns true if the condition is satisfied.
    */
-  private hasAnswerValue(questionType: string, answer?: AnswerDto): boolean {
-    if (!answer) return false;
-    if (questionType === 'rating') return typeof answer.ratingValue === 'number';
-    if (questionType === 'single_choice' || questionType === 'multiple_choice') {
-      return Array.isArray(answer.selectedOptionIds) && answer.selectedOptionIds.length > 0;
-    }
-    return typeof answer.textAnswer === 'string' && answer.textAnswer.trim().length > 0;
-  }
-
   private evaluateLogicCondition(
     triggerQuestionId: string,
     condition: string,

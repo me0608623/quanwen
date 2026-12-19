@@ -5,6 +5,7 @@ import { Model, type Question, type QuestionMatrixDropdownModel, type QuestionMa
 export function isQuestionAnswered(q: Question) {
   if (q.isEmpty()) return false;
   const type = q.getType();
+  if (type === 'ranking') return q.value.length === (q as import('survey-core').QuestionRankingModel).choices.length;
   if (type !== 'matrix' && type !== 'matrixdropdown') return true;
   const rows = (q as QuestionMatrixModel | QuestionMatrixDropdownModel).rows;
   const answered = (row: { value: string }) => {

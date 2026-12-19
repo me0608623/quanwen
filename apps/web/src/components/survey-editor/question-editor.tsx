@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { SECTION_COLORS, findOtherOption } from '@/lib/surveyjs-adapter';
 import { SurveyQuestion, type SkipLogicRule } from '@/hooks/use-surveys';
 import { Button } from '@/components/ui/button';
@@ -44,6 +44,18 @@ export function QuestionEditor({
   const [activeTab, setActiveTab] = useState<ActiveTab>('content');
   const { key: displayType, description, icon: TypeIcon } = questionKind(question);
   const hintId = useId();
+  const latest = useRef({ question, onChange });
+  latest.current = { question, onChange };
+  const images = (question.config?.imageUrls ?? []) as string[];
+  // An upload can finish after the author edits a label or reorders options.
+  const updateImage = (index: number, url: string) => {
+    const { question: current, onChange: save } = latest.current;
+    if (current.config?.variant !== 'image_choice') return;
+    const id = question.options?.[index]?.id;
+    const urls = (current.config.imageUrls ?? []) as string[];
+    const imageUrls = current.options?.map((o, i) => (id ? o.id === id : i === index) ? url : urls[i] ?? '');
+    save({ ...current, config: { ...current.config, imageUrls } });
+  };
 
   const rules = useMemo(() => {
     const raw = question.config?.skipLogic as SkipLogicRule[] | undefined;
@@ -80,8 +92,10 @@ export function QuestionEditor({
       ids.set(o.id ?? 'option-' + i, id);
       return { ...o, id };
     });
+    const urls = new Map(original.map((o, i) => [o.id, images[i]]));
     const options = change(original).map((o, sortOrder) => ({ ...o, sortOrder }));
     const config = { ...question.config };
+    if (displayType === 'image_choice') config.imageUrls = options.map(o => o.id && urls.get(o.id) || '');
     if (rules.length) config.skipLogic = rules.flatMap(rule => {
       if (!rule.selectedOptionId) {
         if ('selectedOptionLabel' in rule && !options.some(o => o.label === rule.selectedOptionLabel)) return [];
@@ -113,14 +127,11 @@ export function QuestionEditor({
   };
   const lines = batch.split(/\r?\n/).map(v => v.trim()).filter(Boolean);
   const remaining = 50 - (question.options ?? []).filter(o => o.label.trim()).length;
-  const addOption = () => {
-    const options = [...(question.options ?? []), { id: crypto.randomUUID(), label: '', sortOrder: question.options?.length ?? 0 }];
-    onChange({ ...question, options });
-  };
+  const addOption = () => addLabels([''], true);
 
   const removeOption = (i: number) => editOptions(items => items.filter((_, idx) => idx !== i));
-  const isChoiceType = displayType === 'single_choice' || displayType === 'multiple_choice' || displayType === 'yes_no' || displayType === 'dropdown';
-  const isRatingLike = displayType === 'rating';
+  const isChoiceType = question.type === 'single_choice' || question.type === 'multiple_choice';
+  const isRatingLike = question.type === 'rating';
   const isNumeric = displayType === 'numeric';
   const isMatrix = question.type === 'matrix';
 
@@ -144,7 +155,8 @@ export function QuestionEditor({
       const firstOption = question.options?.[0];
       next.selectedOptionId = displayType === 'yes_no' ? 'yes' : firstOption?.id ?? 'option-0';
     } else if (isRatingLike) {
-      next.selectedRating = Math.min(3, Number(question.config?.maxRating ?? 5));
+      next.selectedRating = displayType === 'slider' ? Number(question.config?.scaleStart ?? 0)
+        : displayType === 'nps' ? 9 : Math.min(3, Number(question.config?.maxRating ?? 5));
       next.ratingOperator = 'gte';
     } else {
       return;
@@ -169,9 +181,12 @@ export function QuestionEditor({
   const applyDisplayType = (nextType: DisplayQuestionType) => {
     const baseConfig = { ...(question.config ?? {}) } as Record<string, unknown>;
     if (nextType === displayType) return;
-    const keepsChoices = ['dropdown', 'single_choice', 'multiple_choice'].includes(nextType) && isChoiceType && displayType !== 'yes_no';
+    const keepsChoices = ['dropdown', 'single_choice', 'multiple_choice', 'image_choice'].includes(nextType)
+      && isChoiceType && displayType !== 'yes_no' && displayType !== 'ranking';
+    if (!isChoiceType || !['dropdown', 'single_choice', 'multiple_choice', 'image_choice', 'ranking'].includes(nextType))
+      delete baseConfig.shuffleOption;
     if (!keepsChoices) delete baseConfig.skipLogic;
-    for (const key of ['minValue', 'maxValue', 'maxLength', 'matrix', 'scaleStart', 'maxRating', 'reverseOfIndex', 'minLabel', 'maxLabel'])
+    for (const key of ['imageUrls', 'step', 'minValue', 'maxValue', 'maxLength', 'matrix', 'scaleStart', 'maxRating', 'reverseOfIndex', 'minLabel', 'maxLabel'])
       delete baseConfig[key];
     delete baseConfig.variant;
     delete baseConfig.renderAs;
@@ -226,30 +241,13 @@ export function QuestionEditor({
       });
       return;
     }
-    if (nextType === 'dropdown') {
-      onChange({
-        ...question,
-        type: 'single_choice',
-        options: question.options?.length ? question.options : [{ id: crypto.randomUUID(), label: '', sortOrder: 0 }, { id: crypto.randomUUID(), label: '', sortOrder: 1 }],
-        config: { ...baseConfig, renderAs: 'dropdown' },
-      });
-      return;
-    }
-    if (nextType === 'single_choice' || nextType === 'multiple_choice') {
-      onChange({
-        ...question,
-        type: nextType,
-        options: question.options?.length ? question.options : [{ id: crypto.randomUUID(), label: '', sortOrder: 0 }, { id: crypto.randomUUID(), label: '', sortOrder: 1 }],
-        config: baseConfig,
-      });
-      return;
-    }
-    onChange({
-      ...question,
-      type: nextType,
-      options: nextType === 'text' || nextType === 'rating' ? undefined : question.options,
-      config: baseConfig,
-    });
+    const preset = typeGroups.flatMap(group => group.items).find(item => item.key === nextType)!;
+    const config = { ...baseConfig, ...preset.config };
+    const options = preset.value.endsWith('_choice')
+      ? (question.options?.length ? question.options : ['', ''].map((label, sortOrder) => ({ id: crypto.randomUUID(), label, sortOrder })))
+      : undefined;
+    if (nextType === 'image_choice') config.imageUrls = options?.map(() => '');
+    onChange({ ...question, type: preset.value, options, config });
   };
 
   return (
@@ -280,6 +278,13 @@ export function QuestionEditor({
         <div className="flex flex-wrap items-center gap-1">
           {onMove && questionCount > 1 && (
             <div className="flex items-center border-r pr-1">
+              <select className="min-h-11 rounded-md border border-input bg-background px-2 text-sm"
+                aria-label={'移動第 ' + (index + 1) + ' 題至'} value=""
+                onChange={event => onMove(index, Number(event.target.value))}>
+                <option disabled value="">移至</option>
+                {Array.from({ length: questionCount }, (_, i) =>
+                  <option key={i} value={i} disabled={i === index}>第 {i + 1} 題</option>)}
+              </select>
               <Button type="button" variant="ghost" size="icon" className="size-11"
                 aria-label={`上移第 ${index + 1} 題`} title="上移題目" disabled={index === 0}
                 onClick={() => onMove(index, index - 1)}>
@@ -293,7 +298,7 @@ export function QuestionEditor({
             </div>
           )}
           {onDuplicate && (
-            <Button type="button" variant="ghost" size="sm" className="min-h-11 gap-1 px-2" onClick={onDuplicate}>
+            <Button type="button" variant="ghost" size="sm" className="min-h-11 gap-1 px-2" disabled={questionCount >= 50} onClick={onDuplicate}>
               <Copy aria-hidden="true" className="size-4" />複製此題
             </Button>
           )}
@@ -395,7 +400,15 @@ export function QuestionEditor({
           {isChoiceType && displayType !== 'yes_no' && (
             <div className="space-y-2 pl-2">
               {(question.options ?? []).map((opt, i) => (
-                <div key={i} className="flex items-center gap-2">
+                <div key={opt.id ?? i} className="flex flex-wrap items-center gap-2">
+                  {displayType === 'image_choice' && <div className="w-full space-y-2 rounded-md border p-2">
+                    <ImageUploader compact label={'選項 ' + (i + 1) + ' 圖片'} value={images[i]}
+                      onChange={url => updateImage(i, url ?? '')} />
+                    <input type="url" aria-label={'選項 ' + (i + 1) + ' 圖片網址'} value={images[i] ?? ''}
+                      placeholder="或貼上 HTTPS 圖片網址" maxLength={2048}
+                      className="w-full min-w-0 rounded border border-input bg-background px-2 py-2 text-sm"
+                      onChange={event => updateImage(i, event.target.value.trim())} />
+                  </div>}
                   <span className="text-xs text-muted-foreground w-5">{i + 1}.</span>
                   <input
                     type="text"
@@ -415,9 +428,9 @@ export function QuestionEditor({
                 + 新增選項
               </button>
 
-              <button type="button" className="ml-3 text-xs text-primary disabled:opacity-40"
+              {displayType !== 'ranking' && displayType !== 'image_choice' && <button type="button" className="ml-3 text-xs text-primary disabled:opacity-40"
                 disabled={(question.options?.length ?? 0) >= 50 || !!findOtherOption(question.options ?? [])}
-                onClick={() => addLabels(['其他（請填寫）'], true)}>＋ 其他（請填寫）</button>
+                onClick={() => addLabels(['其他（請填寫）'], true)}>＋ 其他（請填寫）</button>}
               <details className="text-sm">
                 <summary className="cursor-pointer text-primary">批次加入選項</summary>
                 <textarea className="mt-2 w-full rounded border bg-background p-2" rows={4} aria-label="每行一個選項"
@@ -468,7 +481,15 @@ export function QuestionEditor({
 
           {isRatingLike && (
             <div className="space-y-2 pl-2">
-              <div className="flex items-center gap-2">
+              {displayType === 'slider' && <div className="flex flex-wrap gap-3">
+                {([['scaleStart', '最小值'], ['maxRating', '最大值'], ['step', '間距']] as const).map(([key, label]) =>
+                  <label key={key} className="grid gap-1 text-sm">{label}
+                    <input type="number" min={key === 'scaleStart' ? 0 : 1} max={100} step={1}
+                      className="w-20 rounded border bg-background p-2" value={String(question.config?.[key] ?? '')}
+                      onChange={event => patchConfig({ ...question.config, [key]: event.target.value === '' ? '' : Number(event.target.value) })} />
+                  </label>)}
+              </div>}
+              {displayType === 'rating' && <div className="flex items-center gap-2">
                 <label className="text-xs">起始分數 <select value={Number(question.config?.scaleStart ?? 1)}
                   onChange={e => patchConfig({ ...question.config, scaleStart: Number(e.target.value) })}>
                   <option value={0}>0</option><option value={1}>1</option>
@@ -482,7 +503,7 @@ export function QuestionEditor({
                   onChange={(e) => patchConfig({ ...(question.config ?? {}), maxRating: Number(e.target.value) })}
                   className="w-16 rounded border border-input bg-background px-2 py-1 text-sm"
                 />
-              </div>
+              </div>}
               <div className="flex items-center gap-2">
                 <span className="text-xs text-muted-foreground">最低分標籤</span>
                 <input
@@ -503,7 +524,7 @@ export function QuestionEditor({
                   className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-sm"
                 />
               </div>
-              {ratingSiblings.length > 0 && (
+              {displayType === 'rating' && ratingSiblings.length > 0 && (
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-muted-foreground">反向題</span>
                   <select
@@ -656,7 +677,7 @@ export function QuestionEditor({
 
               {isChoiceType && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-muted-foreground">若選項為</span>
+                  <span className="text-xs text-muted-foreground">{displayType === 'ranking' ? '若第一名為' : '若選項為'}</span>
                   <select
                     value={rule.selectedOptionId ?? ''}
                     onChange={(e) => updateRule(ruleIndex, { selectedOptionId: e.target.value, selectedRating: undefined })}

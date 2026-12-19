@@ -16,15 +16,10 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 
-const MutualAnswerSchema = z.object({
-  questionId: z.string().uuid(),
-  textAnswer: z.string().max(5000).optional(),
-  selectedOptionIds: z.array(z.string().uuid()).optional(),
-  ratingValue: z.number().int().min(1).max(10).optional(),
-});
+import { AnswerSchema } from '../responses/dto/submit-response.dto';
 
 const SubmitMutualSchema = z.object({
-  answers: z.array(MutualAnswerSchema).max(100),
+  answers: z.array(AnswerSchema).max(100),
 });
 
 type SubmitMutualDto = z.infer<typeof SubmitMutualSchema>;
