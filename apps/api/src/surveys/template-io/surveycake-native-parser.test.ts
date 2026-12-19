@@ -36,6 +36,15 @@ const FIXTURE = {
 };
 
 describe('parseSurveyCakeNative', () => {
+  it('保留全部可匯入題目，讓共用驗證能拒絕超過 50 題的問卷', () => {
+    const subjects = Array.from({ length: 51 }, (_, orders) => ({
+      type: 'TXTSHORT', text: '題目 ' + (orders + 1), orders, invisible: 0,
+    }));
+    const result = parseSurveyCakeNative({ title: '上限測試', subjects });
+    expect(result.questions).toHaveLength(51);
+    expect(result.questions[50].title).toBe('題目 51');
+  });
+
   it('解析標題與描述(HTML 已剝除)', () => {
     const r = parseSurveyCakeNative(FIXTURE);
     expect(r.title).toBe('測試問卷');

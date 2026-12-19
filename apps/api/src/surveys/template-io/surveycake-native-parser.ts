@@ -140,5 +140,5 @@ export function parseSurveyCakeNative(raw: unknown): ParsedSurveyCake {
     questions.push({ ...base, type: 'text' });
   }
 
-  return { title, description, questions: questions.slice(0, 50), warnings };
+  return { title, description, questions, warnings };
 }
