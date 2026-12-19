@@ -381,6 +381,11 @@ export function SurveyRendererSurveyJS({
         .surveyjs-wrapper .sd-table th {
           color: #475569;
         }
+        /* Leave room for five checkbox columns alongside the row title. */
+        .surveyjs-wrapper .sd-matrixdropdown .sd-table__cell--header:not(.sd-table__cell--empty).sd-table__cell--boolean {
+          min-width: 6rem;
+          overflow-wrap: anywhere;
+        }
         .surveyjs-wrapper .sd-table td {
           border-color: rgba(0,0,0,0.06);
         }

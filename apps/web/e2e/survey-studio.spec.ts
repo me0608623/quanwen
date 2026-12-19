@@ -47,6 +47,17 @@ test('手機編輯與跳題導覽，發布後完整填答十三種題型', async
   await expect(page.getByText('確認發布問卷')).toBeHidden();
   const guest = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await guest.goto('/s/' + id);
+  // The document can fit the viewport while the last matrix column is clipped inside its card.
+  await guest.setViewportSize({ width: 1440, height: 900 });
+  const matrix = guest.locator('.surveyjs-wrapper .sd-question').filter({ hasText: '測試項目 12' });
+  const lastChoice = matrix.locator('td').filter({ has: guest.locator('input[type=checkbox]') }).last();
+  await expect(lastChoice).toBeVisible();
+  await expect.poll(async () => {
+    const card = await matrix.boundingBox();
+    const choice = await lastChoice.boundingBox();
+    return Boolean(card && choice && choice.x + choice.width <= card.x + card.width + 1);
+  }).toBe(true);
+  await guest.setViewportSize({ width: 390, height: 844 });
   await answerAll(guest);
   await guest.close();
 });
