@@ -1,5 +1,7 @@
 'use client';
 
+import { Coins, TriangleAlert } from 'lucide-react';
+
 import type { PricingAdvice } from '@/hooks/use-pricing';
 
 interface Props {
@@ -34,7 +36,7 @@ export function PricingAdviceCard({ advice, loading, currentReward, onApplyPrice
   return (
     <div className="space-y-2 rounded-md border border-border bg-muted/20 px-3 py-3">
       <div className="flex items-center gap-2 text-sm font-medium">
-        <span>💡</span>
+        <span><Coins aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /></span>
         <span>建議單份獎勵（參考）</span>
       </div>
 
@@ -66,7 +68,7 @@ export function PricingAdviceCard({ advice, loading, currentReward, onApplyPrice
 
       {belowFair && (
         <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-700">
-          ⚠️ 目前 NT${currentReward} 低於建議公平價，預期完成率偏低、成案可能較慢。
+          <TriangleAlert aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 目前 NT${currentReward} 低於建議公平價，預期完成率偏低、成案可能較慢。
         </p>
       )}
 

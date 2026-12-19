@@ -82,17 +82,17 @@ export function AiImprovePanel({ surveyId }: { surveyId: string }) {
           {/* 4 columns */}
           <div className="grid gap-3 md:grid-cols-2">
             {data.strengths.length > 0 && (
-              <Block label="✅ 優點" items={data.strengths} accent="green" />
+              <Block label="優點" items={data.strengths} accent="green" />
             )}
             {data.missingTypes.length > 0 && (
-              <Block label="📋 建議補充" items={data.missingTypes} accent="blue" />
+              <Block label="建議補充" items={data.missingTypes} accent="blue" />
             )}
           </div>
 
           {data.weaknesses.length > 0 && (
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
-                🔧 具體改進建議
+                具體改進建議
               </p>
               <ul className="space-y-1.5">
                 {data.weaknesses.map((w, i) => (
@@ -111,7 +111,7 @@ export function AiImprovePanel({ surveyId }: { surveyId: string }) {
           )}
 
           {data.wordingTips.length > 0 && (
-            <Block label="✍️ 表達建議" items={data.wordingTips} accent="purple" />
+            <Block label="表達建議" items={data.wordingTips} accent="purple" />
           )}
         </div>
       )}

@@ -6,7 +6,7 @@ import { SurveyQuestion, type SkipLogicRule } from '@/hooks/use-surveys';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Copy, GitBranch, PencilLine, Trash2 } from 'lucide-react';
+import { LockKeyhole,  Copy, GitBranch, PencilLine, Trash2 } from 'lucide-react';
 import { ImageUploader } from './image-uploader';
 
 import { questionKind, typeGroups, type DisplayQuestionType } from './question-types';
@@ -600,7 +600,7 @@ export function QuestionEditor({
 
           {displayType === 'encrypted' && (
             <div className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              🔒 個資加密題：填答者的文字回答會以 AES-256-GCM 加密後儲存。問卷方（你）在統計、匯出、AI 分析中都只會看到「已加密」佔位字串；僅平台超級管理員可解密查看。適用於姓名、電話、地址、身分證等敏感個資。
+              <LockKeyhole aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 個資加密題：填答者的文字回答會以 AES-256-GCM 加密後儲存。問卷方（你）在統計、匯出、AI 分析中都只會看到「已加密」佔位字串；僅平台超級管理員可解密查看。適用於姓名、電話、地址、身分證等敏感個資。
             </div>
           )}
 

@@ -1,6 +1,7 @@
 import { Injectable, Logger, InternalServerErrorException } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { zaiTelemetry } from './telemetry';
+import { DEFAULT_INSIGHT_MODEL, INSIGHT_MODELS } from '../ai/insight-models';
 import { RedisCache } from './redis-cache';
 
 interface ZaiMessage {
@@ -228,7 +229,8 @@ export class ZaiClient {
   ): Promise<string> {
     // 預設用便宜的 routineModel；關鍵審核呼叫端傳 model: this.zai.auditModel 維持高品質
     const reqModel = process.env.QUANWEN_PREVIEW === '1'
-      ? 'glm-4.7-flash' : options.model ?? this.routineModel;
+      ? INSIGHT_MODELS.find(model => model === options.model) ?? DEFAULT_INSIGHT_MODEL
+      : options.model ?? this.routineModel;
     const telemetryOptions = { promptKey: options.promptKey, promptVersion: options.promptVersion, model: reqModel };
     if (!this.apiKey) {
       const e = new ZaiError('http_401', 'ZAI_API_KEY 未設定', 0);

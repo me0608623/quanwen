@@ -6,7 +6,7 @@ import { useCreateSurvey, SurveyQuestion, AiDraftResult, SURVEY_CATEGORY_LABELS,
 import { usePricingAdvice } from '@/hooks/use-pricing';
 import { CompletionTimeField, validMinutes } from '@/components/survey-editor/completion-time-field';
 import { duplicateAt, reindexQuestions } from '@/lib/editor-order';
-import { Eye, GitBranch, ListOrdered, PencilLine } from 'lucide-react';
+import { Coins, FileInput, Handshake, Link2,  Eye, GitBranch, ListOrdered, PencilLine } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { QuestionFlow } from '@/components/survey-editor/question-flow';
 import { cn } from '@/lib/utils';
@@ -239,7 +239,7 @@ export default function NewSurveyPage() {
             }`}
           >
             <div className="mb-1 flex items-center gap-2">
-              <span className="text-lg">💰</span>
+              <Coins aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" />
               <span className="font-semibold text-sm">標準（付費取樣）</span>
               {type === 'standard' && !isExternal && (
                 <span className="ml-auto text-xs font-medium text-primary">✓</span>
@@ -260,7 +260,7 @@ export default function NewSurveyPage() {
             }`}
           >
             <div className="mb-1 flex items-center gap-2">
-              <span className="text-lg">🤝</span>
+              <Handshake aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" />
               <span className="font-semibold text-sm">互惠（兩人互填）</span>
               {type === 'mutual' && (
                 <span className="ml-auto text-xs font-medium text-primary">✓</span>
@@ -281,7 +281,7 @@ export default function NewSurveyPage() {
             }`}
           >
             <div className="mb-1 flex items-center gap-2">
-              <span className="text-lg">🔗</span>
+              <span className="text-lg"><Link2 aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /></span>
               <span className="font-semibold text-sm">外部問卷連結</span>
               {type === 'standard' && isExternal && (
                 <span className="ml-auto text-xs font-medium text-primary">✓</span>
@@ -305,7 +305,7 @@ export default function NewSurveyPage() {
           onClick={() => router.push('/dashboard/surveys/import')}
           className="inline-flex h-10 items-center gap-1.5 self-start rounded-md border border-input bg-background px-4 text-sm font-medium hover:bg-accent transition-colors"
         >
-          📥 匯入表單
+          <FileInput aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 匯入表單
         </button>
       </div>
 
@@ -391,7 +391,7 @@ export default function NewSurveyPage() {
           {isExternal && (
             <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-3">
               <p className="mb-2 text-xs text-sky-800">
-                🔗 外部問卷：填答者會在問卷池看到並跳轉到你的外部頁面填寫，平台不出題、不審核。獎勵由你依填答結果自行發放。
+                <Link2 aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 外部問卷：填答者會在問卷池看到並跳轉到你的外部頁面填寫，平台不出題、不審核。獎勵由你依填答結果自行發放。
               </p>
               <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
                 <div>

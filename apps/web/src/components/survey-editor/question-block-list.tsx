@@ -1,5 +1,7 @@
 'use client';
 
+import { ClipboardList, Flag } from 'lucide-react';
+
 import { useState, useCallback, useRef, type DragEvent } from 'react';
 import type { SurveyQuestion } from '@/hooks/use-surveys';
 import { questionKind, typeGroups } from './question-types';
@@ -120,7 +122,7 @@ export function QuestionBlockList({
         )}
       >
         <div className="flex items-center gap-2">
-          <span className="text-muted-foreground">📋</span>
+          <span className="text-muted-foreground"><ClipboardList aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /></span>
           <span className="font-medium text-foreground">歡迎頁面</span>
           <span className="ml-auto text-[10px] text-muted-foreground">圖片 · AI 工具</span>
         </div>
@@ -333,7 +335,7 @@ export function QuestionBlockList({
         )}
       >
         <div className="flex items-center gap-2">
-          <span className="text-muted-foreground">🏁</span>
+          <span className="text-muted-foreground"><Flag aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /></span>
           <span className="font-medium text-foreground">結束設定</span>
           <span className="ml-auto text-[10px] text-muted-foreground">文字 · 圖片 · 導向</span>
         </div>

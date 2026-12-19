@@ -7,7 +7,19 @@ import { api } from '@/lib/api';
 
 export type ReportType = 'simple' | 'detailed';
 
+export const INSIGHT_MODELS = {
+  'glm-4.7-flash': 'GLM-4.7-Flash',
+  'glm-4.5-flash': 'GLM-4.5-Flash',
+} as const;
+export type InsightModel = keyof typeof INSIGHT_MODELS;
+type InsightOptions = { reportType: ReportType; model: InsightModel };
+
+function insightKey(surveyId: string, options: InsightOptions) {
+  return ['surveys', surveyId, 'ai-insights-saved', options.reportType, options.model] as const;
+}
+
 export interface SurveyAiInsights {
+  model?: InsightModel;
   fallbackReason?: 'low_sample' | 'unavailable';
   reportType: ReportType;
   summary: string;
@@ -57,13 +69,13 @@ export function useAiUsage(enabled = true) {
  * 讀取已保存的 AI 分析報告（DB 持久化，不耗 AI 額度）。
  * 未生成過 → report 為 null。
  */
-export function useSavedAiInsights(surveyId: string, reportType: ReportType = 'simple') {
+export function useSavedAiInsights(surveyId: string, options: InsightOptions) {
   return useQuery<{ report: SurveyAiInsights | null; generatedAt?: string }>({
-    queryKey: ['surveys', surveyId, 'ai-insights-saved', reportType],
+    queryKey: insightKey(surveyId, options),
     queryFn: async () => {
       const { data } = await api.get<{ report: SurveyAiInsights | null; generatedAt?: string }>(
         '/ai/analyze-responses/saved',
-        { params: { surveyId, reportType } },
+        { params: { surveyId, ...options } },
       );
       return data;
     },
@@ -76,16 +88,16 @@ export function useSavedAiInsights(surveyId: string, reportType: ReportType = 's
 export function useGenerateAiInsights(surveyId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (reportType: ReportType) => {
+    mutationFn: async (options: InsightOptions) => {
       const { data } = await api.post<SurveyAiInsights & { generatedAt?: string }>(
         '/ai/analyze-responses',
-        { surveyId, reportType },
+        { surveyId, ...options },
         { timeout: 120_000 },
       );
       return data;
     },
-    onSuccess: (data, reportType) => {
-      queryClient.setQueryData(['surveys', surveyId, 'ai-insights-saved', reportType], {
+    onSuccess: (data, options) => {
+      queryClient.setQueryData(insightKey(surveyId, options), {
         report: data,
         generatedAt: data.generatedAt,
       });

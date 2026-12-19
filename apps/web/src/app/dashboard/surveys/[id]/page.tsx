@@ -1,5 +1,7 @@
 'use client';
 
+import { Clock3, Flag, Gift } from 'lucide-react';
+
 export const dynamic = 'force-static';
 export const dynamicParams = false;
 
@@ -697,7 +699,7 @@ export default function SurveyDetailPage() {
       return (
         <div className="space-y-5">
           <div>
-            <h2 className="text-base font-semibold">🏁 結束設定</h2>
+            <h2 className="text-base font-semibold"><Flag aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 結束設定</h2>
             <p className="mt-1 text-xs text-muted-foreground">
               填答者完成問卷後看到的感謝頁面。可自訂文字、插入圖片，或設定完成後導向的網址。留空則使用預設感謝畫面。
             </p>
@@ -1010,14 +1012,14 @@ export default function SurveyDetailPage() {
 
               {scheduledPublishAt && new Date(scheduledPublishAt).getTime() > Date.now() && (
                 <p className="mt-3 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-700">
-                  🕒 此問卷已排程於 {new Date(scheduledPublishAt).toLocaleString('zh-TW')} 自動發布。立即發布將略過排程、馬上上架。
+                  <Clock3 aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 此問卷已排程於 {new Date(scheduledPublishAt).toLocaleString('zh-TW')} 自動發布。立即發布將略過排程、馬上上架。
                 </p>
               )}
 
               {/* 固定獎金摘要 */}
               {survey?.type !== 'mutual' && rewardMode === 'fixed' && rewardPoints > 0 && (
                 <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
-                  <p className="font-bold">🎁 固定獎金問卷</p>
+                  <p className="font-bold"><Gift aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 固定獎金問卷</p>
                   <ul className="mt-1.5 space-y-1">
                     <li>• 每份獎金：<b>NT${rewardPoints.toLocaleString()}</b></li>
                     <li>• 目標份數：<b>{targetCount.toLocaleString()} 份</b></li>
@@ -1027,7 +1029,7 @@ export default function SurveyDetailPage() {
 
               {rewardMode === 'lottery' && (
                 <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
-                  <p className="font-bold">🎁 此問卷為抽獎問卷</p>
+                  <p className="font-bold"><Gift aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 此問卷為抽獎問卷</p>
                   <ul className="mt-1.5 space-y-1">
                     <li>• 獎項：<b>{lotteryPrize || '（尚未填寫，請先設定獎項）'}</b></li>
                     <li>• 名額：<b>{lotteryWinnerCount} 名</b>中獎者</li>

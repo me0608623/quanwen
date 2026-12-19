@@ -15,14 +15,23 @@ import {
   FileSpreadsheet,
   Presentation,
   ShieldCheck,
-  Sparkles,
+  ChartNoAxesCombined,
+  CircleAlert,
+  ClipboardCheck,
+  Funnel,
+  Link2,
+  LockKeyhole,
+  MessageSquareText,
+  Search,
+  Target,
+  TriangleAlert,
   Users,
   X,
   type LucideIcon,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { getToken } from '@/lib/token';
-import { useSurvey, useSurveyTrend, useSavedAiInsights, useGenerateAiInsights, useQuestionSentiment, useRespondents, useAiUsage, useSurveyLottery, useDrawSurveyLottery, useFulfillSurveyLottery, useFulfillSurveyLotteryWinner, usePauseSurvey, useCloseSurvey, usePublishSurvey, type ReportType, type SurveyAiInsights } from '@/hooks/use-surveys';
+import { useSurvey, useSurveyTrend, useSavedAiInsights, useGenerateAiInsights, useQuestionSentiment, useRespondents, useAiUsage, useSurveyLottery, useDrawSurveyLottery, useFulfillSurveyLottery, useFulfillSurveyLotteryWinner, usePauseSurvey, useCloseSurvey, usePublishSurvey, INSIGHT_MODELS, type InsightModel, type ReportType, type SurveyAiInsights } from '@/hooks/use-surveys';
 import { useSaveScaleSettings, useScaleReliability } from '@/hooks/use-analytics';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import type { BatchAnalysisResult } from '@/hooks/use-analytics';
@@ -428,7 +437,7 @@ export default function SurveyStatsPage() {
                 onClick={copyPublicLink}
                 className="rounded-md border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20"
               >
-                {linkCopied ? '已複製!' : '🔗 複製公開連結'}
+                <Link2 aria-hidden="true" className="inline-block size-3.5 align-text-bottom" /> {linkCopied ? '已複製' : '複製公開連結'}
               </button>
               {survey?.status !== 'paused' && (
                 <a
@@ -472,7 +481,7 @@ export default function SurveyStatsPage() {
                   onClick={() => setShowCloseConfirm(true)}
                   className="rounded-md border border-red-300/60 bg-red-400/20 px-3 py-1.5 text-xs font-medium text-red-100 hover:bg-red-400/30"
                 >
-                  🔒 結案
+                  <LockKeyhole aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 結案
                 </button>
               )}
             </div>
@@ -509,7 +518,7 @@ export default function SurveyStatsPage() {
                 className="flex flex-col items-start rounded-lg border border-[#126b8a]/40 bg-[#126b8a]/5 px-3 py-2 text-left text-xs font-medium text-[#126b8a] hover:bg-[#126b8a]/10"
                 aria-label="下載乾淨 CSV：僅品質分數 70 分以上"
               >
-                <span className="inline-flex items-center gap-1.5"><Sparkles className="h-3.5 w-3.5" /> 乾淨 CSV</span>
+                <span className="inline-flex items-center gap-1.5"><Funnel aria-hidden="true" className="h-3.5 w-3.5" /> 乾淨 CSV</span>
                 <span className="mt-0.5 text-[10px] font-normal text-[#126b8a]/70">僅品質 ≥ 70</span>
               </button>
               <button
@@ -540,7 +549,7 @@ export default function SurveyStatsPage() {
                 className="flex flex-col items-start rounded-lg border border-[#126b8a] bg-[#126b8a] px-3 py-2 text-left text-xs font-semibold text-white hover:bg-[#0f5d78]"
                 aria-label="下載乾淨 Excel：僅品質分數 70 分以上的高品質樣本"
               >
-                <span className="inline-flex items-center gap-1.5"><Sparkles className="h-3.5 w-3.5" /> 乾淨 Excel</span>
+                <span className="inline-flex items-center gap-1.5"><Funnel aria-hidden="true" className="h-3.5 w-3.5" /> 乾淨 Excel</span>
                 <span className="mt-0.5 text-[10px] font-normal text-white/70">僅品質 ≥ 70</span>
               </button>
             </div>
@@ -563,7 +572,7 @@ export default function SurveyStatsPage() {
                 className="flex flex-col items-start rounded-lg border border-indigo-500 bg-indigo-600 px-3 py-2 text-left text-xs font-semibold text-white hover:bg-indigo-700"
                 aria-label="下載乾淨 JASP/SPSS 格式 Excel：僅品質分數 70 分以上，數值編碼、Value Labels、0/1 拆欄"
               >
-                <span className="inline-flex items-center gap-1.5"><Sparkles className="h-3.5 w-3.5" /> 乾淨 JASP/SPSS</span>
+                <span className="inline-flex items-center gap-1.5"><Funnel aria-hidden="true" className="h-3.5 w-3.5" /> 乾淨 JASP/SPSS</span>
                 <span className="mt-0.5 text-[10px] font-normal text-white/70">僅品質 ≥ 70</span>
               </button>
             </div>
@@ -776,7 +785,7 @@ export default function SurveyStatsPage() {
               結案後<strong>永久無法再收答</strong>，問卷將進入統計分析模式。未用預算將退回錢包（cashBalance）。
             </p>
             <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-              ⚠️ 此操作<strong>不可撤銷</strong>，結案後無法重新上架。
+              <CircleAlert aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 此操作<strong>不可撤銷</strong>，結案後無法重新上架。
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button
@@ -1054,7 +1063,7 @@ function ScaleReliabilityPanel({ surveyId }: { surveyId: string }) {
                 className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 px-2.5 py-2"
               >
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="shrink-0 text-sm text-slate-400" title="評分量表題">📊</span>
+                  <span className="shrink-0 text-sm text-slate-400" title="評分量表題"><BarChart3 aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /></span>
                   <span className="truncate text-xs text-slate-700">{item.title}</span>
                 </div>
                 <button
@@ -1261,7 +1270,7 @@ function SentimentPanel({ surveyId, questionId }: { surveyId: string; questionId
         onClick={() => setEnabled(true)}
         className="mt-3 inline-flex items-center gap-1 rounded-md border border-[#126b8a]/30 bg-[#126b8a]/5 px-3 py-1.5 text-xs font-medium text-[#126b8a] hover:bg-[#126b8a]/10"
       >
-        ✨ AI 情緒分類
+        <MessageSquareText aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> AI 情緒分類
       </button>
     );
   }
@@ -1271,7 +1280,7 @@ function SentimentPanel({ surveyId, questionId }: { surveyId: string; questionId
       {(isLoading || isFetching) && (
         <div className="space-y-2">
           <p className="text-xs font-semibold uppercase tracking-wide text-[#126b8a]">
-            ✨ 情緒分析中…
+            <MessageSquareText aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 情緒分析中…
           </p>
           <div className="h-2 animate-pulse rounded bg-slate-200" />
         </div>
@@ -1281,7 +1290,7 @@ function SentimentPanel({ surveyId, questionId }: { surveyId: string; questionId
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-semibold uppercase tracking-wide text-[#126b8a]">
-              ✨ 情緒分析（{data.sampleSize} 則回答）
+              <MessageSquareText aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 情緒分析（{data.sampleSize} 則回答）
             </p>
           </div>
 
@@ -1332,9 +1341,9 @@ function SentimentBar({ pos, neu, neg }: { pos: number; neu: number; neg: number
         {negPct > 0 && <div className="bg-red-400" style={{ width: `${negPct}%` }} title={`負向 ${neg}`} />}
       </div>
       <div className="mt-1.5 flex justify-between text-xs">
-        <span className="text-green-700">😊 正向 {pos}</span>
-        <span className="text-slate-600">😐 中性 {neu}</span>
-        <span className="text-red-700">😟 負向 {neg}</span>
+        <span className="text-green-700">正向 {pos}</span>
+        <span className="text-slate-600">中性 {neu}</span>
+        <span className="text-red-700">負向 {neg}</span>
       </div>
     </div>
   );
@@ -1370,14 +1379,15 @@ function AiInsightsPanel({
   surveyTitle: string;
   totalResponses: number;
 }) {
+  const [model, setModel] = useState<InsightModel>('glm-4.7-flash');
   const [reportType, setReportType] = useState<ReportType>('simple');
   const [presentationOpen, setPresentationOpen] = useState(false);
   // 已保存報告(DB 持久化,免費讀取);生成/重新生成才耗額度
-  const { data: saved, isLoading: savedLoading } = useSavedAiInsights(surveyId, reportType);
+  const { data: saved, isLoading: savedLoading } = useSavedAiInsights(surveyId, { reportType, model });
   const generate = useGenerateAiInsights(surveyId);
   const { data: usage } = useAiUsage();
 
-  const handleGenerate = () => generate.mutate(reportType);
+  const handleGenerate = () => generate.mutate({ reportType, model });
 
   // 切換報告類型:讀取該類型已保存的報告(沒有就顯示「生成報告」提示),不自動耗額度
   const handleSwitchType = (t: ReportType) => {
@@ -1392,21 +1402,19 @@ function AiInsightsPanel({
   const error = generate.error;
   const busy = generate.isPending || savedLoading;
   const isLoading = generate.isPending;
-  const isFetching = false;
+
 
   return (
-    <section className="relative overflow-hidden rounded-xl border border-[#126b8a]/30 bg-gradient-to-br from-[#0F2A5C]/[0.03] via-[#126b8a]/[0.04] to-[#8B5CF6]/[0.03] p-5">
-      {/* 裝飾光暈 */}
-      <div className="pointer-events-none absolute -right-16 -top-16 h-32 w-32 rounded-full bg-[#126b8a]/10 blur-2xl" />
+    <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
 
       <div className="relative flex items-start justify-between gap-3 mb-3">
         <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#126b8a] to-[#8B5CF6] text-white">
-            <SparkleIcon />
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#126b8a]/10 text-[#126b8a]">
+            <ChartNoAxesCombined size={20} aria-hidden="true" />
           </div>
           <div>
             <h2 className="font-bold text-slate-900">{data?.fallbackReason ? '基本統計摘要' : 'AI 數據分析報告'}</h2>
-            <p className="text-[11px] text-slate-500">{data?.fallbackReason ? '本次未產生 AI 洞察，未扣除 AI 額度' : '由後端 AI 分析填答結果生成'}</p>
+            <p className="text-[11px] text-slate-500">{data?.fallbackReason ? '本次未產生 AI 洞察，未扣除 AI 額度' : data ? (data.model ? `由 ${INSIGHT_MODELS[data.model]} 生成` : '舊版報告未記錄模型') : '切換模型與讀取報告不扣額度'}</p>
           </div>
         </div>
         <button
@@ -1414,12 +1422,32 @@ function AiInsightsPanel({
           disabled={busy}
           className="shrink-0 rounded-md bg-[#126b8a] px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#0f5d78] disabled:opacity-60 disabled:hover:translate-y-0"
         >
-          {busy ? '分析中…' : enabled ? '重新生成' : '生成報告'}
+          {isLoading ? '分析中…' : savedLoading ? '讀取中…' : enabled ? '重新生成' : '生成報告'}
         </button>
       </div>
 
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+          分析模型
+          <select
+            className="min-h-10 rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-900"
+            value={model}
+            disabled={isLoading}
+            onChange={event => {
+              generate.reset();
+              setModel(event.target.value as InsightModel);
+            }}
+          >
+            {Object.entries(INSIGHT_MODELS).map(([key, name]) => (
+              <option key={key} value={key}>{name}</option>
+            ))}
+          </select>
+        </label>
+        <p className="text-xs text-slate-600">兩款模型皆免費，成功生成共用每日額度。</p>
+      </div>
+
       {usage && (
-        <p className="relative mb-3 text-[11px] text-slate-500">
+        <p className="relative mb-3 text-xs text-slate-600">
           {usage.tier.toUpperCase()} 方案 · 今日 AI 分析剩餘{' '}
           {Number.isFinite(usage.remaining.analyzeResponses) ? usage.remaining.analyzeResponses : '∞'}/
           {Number.isFinite(usage.limits.analyzeResponses) ? usage.limits.analyzeResponses : '∞'} 次
@@ -1438,7 +1466,8 @@ function AiInsightsPanel({
           <button
             key={opt.key}
             onClick={() => handleSwitchType(opt.key)}
-            disabled={busy}
+            disabled={isLoading}
+            aria-pressed={reportType === opt.key}
             title={opt.hint}
             className={`rounded-md px-3 py-1.5 font-semibold transition-all disabled:opacity-60 ${
               reportType === opt.key
@@ -1451,7 +1480,7 @@ function AiInsightsPanel({
         ))}
       </div>
 
-      {!enabled && !data && (
+      {!enabled && !busy && (
         <div className="relative rounded-md border border-dashed border-[#126b8a]/30 bg-white/40 p-4 text-center">
           <p className="text-sm text-slate-600">
             選擇「簡單 / 詳細」後點「生成報告」，由 AI 分析這 {totalResponses} 份填答
@@ -1460,13 +1489,13 @@ function AiInsightsPanel({
         </div>
       )}
 
-      {(isLoading || isFetching) && (
+      {isLoading && (
         <div className="relative space-y-3">
           {[1, 2, 3].map((i) => (
             <div key={i} className="h-3 animate-pulse rounded bg-slate-200" style={{ width: `${100 - i * 8}%` }} />
           ))}
           <p className="text-xs text-slate-500 mt-2">
-            ⏳ AI {reportType === 'detailed' ? '詳細分析中，可能需要 10-30 秒' : '分析中，通常需要 5-15 秒'}…
+            AI {reportType === 'detailed' ? '詳細分析中，可能需要 10-30 秒' : '分析中，通常需要 5-15 秒'}…
           </p>
         </div>
       )}
@@ -1489,7 +1518,7 @@ function AiInsightsPanel({
         </div>
       )}
 
-      {data && !isLoading && !isFetching && (
+      {data && !isLoading && (
         <div className="relative space-y-4">
           {/* Summary */}
           <div className="rounded-lg bg-white p-4 shadow-sm">
@@ -1501,7 +1530,7 @@ function AiInsightsPanel({
           {data.keyFindings.length > 0 && (
             <InsightList
               label="主要發現"
-              icon="📊"
+              icon={BarChart3}
               items={data.keyFindings}
               accent="green"
             />
@@ -1511,7 +1540,7 @@ function AiInsightsPanel({
           {data.questionBreakdown && data.questionBreakdown.length > 0 && (
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
-                🔍 逐題洞察
+                <Search aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 逐題洞察
               </p>
               <ul className="space-y-2">
                 {data.questionBreakdown.map((b, i) => (
@@ -1526,14 +1555,14 @@ function AiInsightsPanel({
 
           {/* 詳細報告：交叉發現 */}
           {data.crossFindings && data.crossFindings.length > 0 && (
-            <InsightList label="交叉關聯發現" icon="🔗" items={data.crossFindings} accent="blue" />
+            <InsightList label="交叉關聯發現" icon={Link2} items={data.crossFindings} accent="blue" />
           )}
 
           {/* Concerns */}
           {data.concerns.length > 0 && (
             <InsightList
               label="注意事項"
-              icon="⚠️"
+              icon={TriangleAlert}
               items={data.concerns}
               accent="amber"
             />
@@ -1543,7 +1572,7 @@ function AiInsightsPanel({
           {data.recommendations.length > 0 && (
             <InsightList
               label="建議下一步"
-              icon="🎯"
+              icon={Target}
               items={data.recommendations}
               accent="blue"
             />
@@ -1553,7 +1582,7 @@ function AiInsightsPanel({
           {data.methodology && (
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1">
-                📐 方法與信賴度
+                方法與信賴度
               </p>
               <p className="text-sm leading-relaxed text-slate-600">{data.methodology}</p>
             </div>
@@ -1675,9 +1704,9 @@ function AiPresentation({
   );
 }
 
-function InsightList({ label, icon, items, accent }: {
+function InsightList({ label, icon: Icon, items, accent }: {
   label: string;
-  icon: string;
+  icon: LucideIcon;
   items: string[];
   accent: 'green' | 'amber' | 'blue';
 }) {
@@ -1689,7 +1718,7 @@ function InsightList({ label, icon, items, accent }: {
   return (
     <div>
       <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
-        {icon} {label}
+        <Icon aria-hidden="true" className="inline-block size-3.5 align-text-bottom" /> {label}
       </p>
       <ul className="space-y-1.5">
         {items.map((item, i) => (
@@ -1715,7 +1744,7 @@ function QualityDistributionPanel({ data }: { data: QualityDistribution }) {
     <section className="rounded-xl border border-[#126b8a]/30 bg-gradient-to-br from-[#0F2A5C]/[0.03] via-[#126b8a]/[0.05] to-[#8B5CF6]/[0.04] p-5">
       <div className="flex items-start justify-between gap-3 mb-3">
         <div>
-          <h2 className="text-sm font-bold text-slate-900">📊 樣本品質分布</h2>
+          <h2 className="text-sm font-bold text-slate-900">樣本品質分布</h2>
           <p className="text-[11px] text-slate-500">由 AI 品質審核管線分類，可一鍵匯出乾淨樣本</p>
         </div>
         {data.avgScore !== null && (
@@ -1758,7 +1787,7 @@ function QualityDistributionPanel({ data }: { data: QualityDistribution }) {
 
       {audited === 0 && (
         <p className="mt-3 text-xs text-slate-500">
-          ⚠️ 還沒有任何樣本完成 AI 品質審核。
+          <CircleAlert aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 還沒有任何樣本完成 AI 品質審核。
         </p>
       )}
     </section>
@@ -1776,14 +1805,6 @@ function LegendCell({ color, label, count, total }: {
       <span className="font-semibold text-slate-800">{count}</span>
       <span className="text-slate-400">({pct}%)</span>
     </div>
-  );
-}
-
-function SparkleIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="m12 3-1.9 5.7a2 2 0 0 1-1.4 1.4L3 12l5.7 1.9a2 2 0 0 1 1.4 1.4L12 21l1.9-5.7a2 2 0 0 1 1.4-1.4L21 12l-5.7-1.9a2 2 0 0 1-1.4-1.4z" />
-    </svg>
   );
 }
 
@@ -1849,7 +1870,7 @@ function AiQualityAdviceSection({ surveyId }: { surveyId: string }) {
     <section className="rounded-lg border border-border p-5">
       <div className="mb-3 flex items-center justify-between gap-3">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          🤖 AI 品質建議
+          <ClipboardCheck aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> AI 品質建議
         </h2>
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${tone.badge}`}>
           {score} 分 · {tone.label}

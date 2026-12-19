@@ -1,5 +1,7 @@
 'use client';
 
+import { Flag, ListPlus, Search, ShieldCheck } from 'lucide-react';
+
 import { useState } from 'react';
 import {
   useAntiCheatSuggestions,
@@ -63,7 +65,7 @@ export function AntiCheatPanel({ surveyId, questions, onApplyChecks }: Props) {
 
       <div className="relative flex items-center gap-2 mb-3">
         <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-amber-500 to-rose-500 text-white text-lg">
-          🛡️
+          <ShieldCheck aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" />
         </div>
         <div>
           <h2 className="text-base font-bold text-slate-900">AI 反作弊設計輔助</h2>
@@ -74,7 +76,7 @@ export function AntiCheatPanel({ surveyId, questions, onApplyChecks }: Props) {
       {/* ─── A：加注意力檢核題 ─── */}
       <div className="relative space-y-2 mb-4">
         <div className="flex items-center justify-between gap-3">
-          <p className="text-sm font-semibold text-slate-700">✨ AI 加反作弊題</p>
+          <p className="text-sm font-semibold text-slate-700"><ListPlus aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> AI 加反作弊題</p>
           <button
             onClick={() => (acEnabled ? ac.refetch() : setAcEnabled(true))}
             disabled={ac.isLoading || ac.isFetching}
@@ -188,7 +190,7 @@ export function AntiCheatPanel({ surveyId, questions, onApplyChecks }: Props) {
       {/* ─── B：上架前 AI 預審 ─── */}
       <div className="relative space-y-2">
         <div className="flex items-center justify-between gap-3">
-          <p className="text-sm font-semibold text-slate-700">🔍 上架前 AI 預審</p>
+          <p className="text-sm font-semibold text-slate-700"><Search aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 上架前 AI 預審</p>
           <button
             onClick={() => (prEnabled ? pr.refetch() : setPrEnabled(true))}
             disabled={pr.isLoading || pr.isFetching}
@@ -270,7 +272,7 @@ function PreReviewBlock({ result }: { result: ReturnType<typeof usePreReview>['d
       {result.redFlags.length > 0 && (
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-wide text-red-600 mb-1.5">
-            🚩 紅線提醒（{result.redFlags.length}）
+            <Flag aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 紅線提醒（{result.redFlags.length}）
           </p>
           <ul className="space-y-1">
             {result.redFlags.map((f, i) => (

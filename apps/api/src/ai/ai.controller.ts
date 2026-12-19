@@ -12,6 +12,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { DEFAULT_INSIGHT_MODEL, reportSlot } from './insight-models';
 import { z } from 'zod';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
@@ -108,12 +109,13 @@ export class AiController {
     @Body(new ZodValidationPipe(AiAnalyzeResponsesSchema)) dto: AiAnalyzeResponsesDto,
   ) {
     const userId = req.user.id;
-    const dedupeKey = this.dedupe.makeKey(userId, dto);
+    const model = dto.model ?? DEFAULT_INSIGHT_MODEL;
+    const dedupeKey = this.dedupe.makeKey(userId, { ...dto, model });
     const cached = this.dedupe.get<unknown>(dedupeKey);
     if (cached !== undefined) return cached;
 
     const stats = await this.responsesService.getSurveyStats(dto.surveyId, userId);
-    const result = await this.aiInsightsService.analyze(stats, dto.reportType);
+    const result = await this.aiInsightsService.analyze(stats, dto.reportType, model);
     // Post-generation side-effects: usage tracking + report persistence.
     // These are value-add steps — a failure must not prevent the caller from
     // receiving the generated insights (use allSettled so one failure doesn't
@@ -124,7 +126,7 @@ export class AiController {
       result.fallbackReason ? undefined : this.aiUsageService.incrementTokenUsage(
         userId, AiUsageService.estimateTokens(JSON.stringify(dto)),
       ),
-      this.aiReportStore.save(dto.surveyId, dto.reportType, result),
+      this.aiReportStore.save(dto.surveyId, reportSlot(dto.reportType, model), result),
     ]);
     if (usageResult.status === 'rejected') {
       this.logger.error('incrementUsage failed (non-fatal)', usageResult.reason);
@@ -227,7 +229,7 @@ export class AiController {
     @Req() req: Request & { user: AuthenticatedUser },
     @Query(new ZodValidationPipe(AiAnalyzeResponsesSchema)) query: AiAnalyzeResponsesDto,
   ) {
-    const saved = await this.aiReportStore.getSaved(req.user.id, query.surveyId, query.reportType);
+    const saved = await this.aiReportStore.getSaved(req.user.id, query.surveyId, reportSlot(query.reportType, query.model));
     if (!saved) return { report: null };
     return {
       report: saved.payload,

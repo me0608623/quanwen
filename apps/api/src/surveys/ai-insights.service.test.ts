@@ -41,6 +41,15 @@ describe('AiInsightsService — 簡單/詳細報告分級', () => {
     clearInsightsCache();
   });
 
+  it('isolates cached reports by the model sent to Z.ai', async () => {
+    const { svc, zai } = makeService(async (_, options) =>
+      JSON.stringify({ summary: (options as { model: string }).model }));
+    for (const model of ['glm-4.7-flash', 'glm-4.5-flash', 'glm-4.7-flash'] as const) {
+      expect(await svc.analyze(stats, 'simple', model)).toMatchObject({ summary: model, model });
+    }
+    expect(zai.chat).toHaveBeenCalledTimes(2);
+  });
+
   const contactStats = {
     ...stats,
     title: '調查 survey@example.test',

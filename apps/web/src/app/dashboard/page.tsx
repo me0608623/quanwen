@@ -1,5 +1,7 @@
 'use client';
 
+import { ChartColumn, Clock3, Gift, Handshake, ListChecks } from 'lucide-react';
+
 import { useEffect, useState } from 'react';
 import gsap from 'gsap';
 import { relativeTime } from '@/lib/relative-time';
@@ -283,7 +285,7 @@ export default function DashboardPage() {
                     )}
                     {survey.type === 'mutual' ? (
                       <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-xs font-medium">
-                        🤝 互惠
+                        <Handshake aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 互惠
                       </span>
                     ) : (
                       <>
@@ -292,7 +294,7 @@ export default function DashboardPage() {
                         </span>
                         <span className="text-xs text-muted-foreground">·</span>
                         <span className="text-xs font-medium text-[#126b8a]">
-                          {survey.rewardMode === 'lottery' ? `🎁 抽 ${survey.lotteryPrize ?? '獎品'}` : `NT$${survey.rewardPoints}`}
+                          {survey.rewardMode === 'lottery' ? <><Gift aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 抽 {survey.lotteryPrize ?? '獎品'}</> : `NT$${survey.rewardPoints}`}
                         </span>
                       </>
                     )}
@@ -303,7 +305,7 @@ export default function DashboardPage() {
                     )}
                     {survey.scheduledPublishAt && (
                       <span className="rounded-full bg-violet-100 text-violet-700 px-2 py-0.5 text-xs font-medium">
-                        🕒 {new Date(survey.scheduledPublishAt).toLocaleDateString('zh-TW')} 發布
+                        <Clock3 aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> {new Date(survey.scheduledPublishAt).toLocaleDateString('zh-TW')} 發布
                       </span>
                     )}
                   </div>
@@ -445,7 +447,7 @@ function AssistantCard() {
           {/* Primary action card */}
           <div className="rounded-lg bg-white p-4 shadow-sm border border-[#126b8a]/15">
             <p className="text-[10px] font-semibold uppercase tracking-wide text-[#126b8a] mb-1">
-              🎯 建議下一步
+              <ListChecks aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 建議下一步
             </p>
             <p className="text-base font-bold text-slate-900">{data.primaryAction.label}</p>
             <p className="text-sm text-slate-700 mt-1 leading-relaxed">{data.primaryAction.reason}</p>
@@ -464,7 +466,7 @@ function AssistantCard() {
             {data.insights.length > 0 && (
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
-                  📊 洞察
+                  <ChartColumn aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 洞察
                 </p>
                 <ul className="space-y-1">
                   {data.insights.map((it, i) => (

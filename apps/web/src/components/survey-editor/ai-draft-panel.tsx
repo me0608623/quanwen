@@ -1,5 +1,7 @@
 'use client';
 
+import { FilePenLine, RefreshCw } from 'lucide-react';
+
 import { useState } from 'react';
 import {
   useAiDraft,
@@ -140,7 +142,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
         onClick={() => setOpen((v) => !v)}
         className="flex items-center gap-1.5 rounded-md border border-primary/50 bg-primary/10 px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-primary/20"
       >
-        ✨ AI 草稿生成
+        <FilePenLine aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> AI 草稿生成
       </button>
 
       {open && (
@@ -388,10 +390,11 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
                         type="button"
                         onClick={() => handleRegenOne(i)}
                         disabled={regenQ.isPending}
+                        aria-label="換一題"
                         title="換一題"
                         className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted disabled:opacity-50"
                       >
-                        {regenIdx === i ? '…' : '🔄'}
+                        {regenIdx === i ? '…' : <RefreshCw aria-hidden="true" size={14} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" />}
                       </button>
                     </li>
                   );
@@ -412,7 +415,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
                   disabled={aiDraft.isPending}
                   className="rounded-md border border-primary/50 px-4 py-2 text-sm font-medium text-primary hover:bg-primary/10 disabled:opacity-60"
                 >
-                  {aiDraft.isPending ? '重生中…' : '🎲 換個角度重生整份'}
+                  {aiDraft.isPending ? '重新生成中…' : '換個角度重新生成整份'}
                 </button>
                 <button
                   type="button"

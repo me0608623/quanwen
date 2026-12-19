@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Request } from 'express';
+import { AiAnalyzeResponsesSchema } from './dto/analyze-responses.dto';
 import { AiController } from './ai.controller';
 import type { AnalyticsService } from '../analytics/analytics.service';
 import type { AiUsageService } from '../common/ai-usage.service';
@@ -100,6 +101,21 @@ function makeAnalyzeController(overrides: {
 }
 
 describe('AiController.analyzeResponses', () => {
+  it('accepts only the free insight models and keeps report slots separate', async () => {
+    const surveyId = '33333333-3333-4333-8333-333333333301';
+    expect(AiAnalyzeResponsesSchema.safeParse({ surveyId, model: 'glm-4.7-flashx' }).success).toBe(false);
+    const { controller, aiInsights, usage, reportStore } = makeAnalyzeController();
+    for (const model of [undefined, 'glm-4.7-flash', 'glm-4.5-flash']) {
+      const dto = AiAnalyzeResponsesSchema.parse({ surveyId, model });
+      await controller.analyzeResponses(req, dto);
+      await controller.getSavedReport(req, dto);
+    }
+    expect(aiInsights.analyze.mock.calls.map(args => args[2])).toEqual(['glm-4.7-flash', 'glm-4.5-flash']);
+    expect(usage.incrementUsage).toHaveBeenCalledTimes(2);
+    expect(reportStore.save.mock.calls.map(args => args[1])).toEqual(['simple', 'simple:45']);
+    expect(reportStore.getSaved.mock.calls.map(args => args[2])).toEqual(['simple', 'simple', 'simple:45']);
+  });
+
   it.each(['{}', '{"summary":"  "}', '{"summary":{}}', 'invalid JSON'])(
     'preview retries unusable GLM output without spending free quota (%s)',
     async invalid => {

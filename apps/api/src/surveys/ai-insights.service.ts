@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { DEFAULT_INSIGHT_MODEL, type InsightModel } from '../ai/insight-models';
 import { ZaiClient } from '../ai-audit/zai.client';
 import {
   insightsCacheKey,
@@ -10,6 +11,7 @@ import { redactPii } from './analysis/anonymizer';
 export type ReportType = 'simple' | 'detailed';
 
 export interface SurveyInsights {
+  model?: InsightModel;
   fallbackReason?: 'low_sample' | 'unavailable';
   reportType: ReportType;
   summary: string;
@@ -94,6 +96,7 @@ export class AiInsightsService {
   async analyze(
     input: SurveyStatsInput,
     reportType: ReportType = 'simple',
+    model: InsightModel = DEFAULT_INSIGHT_MODEL,
   ): Promise<SurveyInsights> {
     // 先遮蔽再截斷，讓模型、引文、快取與備援報告共用同一份去識別化資料。
     const stats: SurveyStatsInput = {
@@ -114,8 +117,8 @@ export class AiInsightsService {
     }
 
     // 兩層快取(L1 in-process 30 分鐘 + L2 Redis 跨進程共享,degradation-safe):
-    // 相同 stats + reportType 直接回,免 LLM token。fallback 路徑不入 cache → 下次重試。設計文件 §5.4。
-    const cacheKey = insightsCacheKey(stats, reportType);
+    // 相同 stats + model + reportType 直接回,免 LLM token。fallback 路徑不入 cache → 下次重試。設計文件 §5.4。
+    const cacheKey = insightsCacheKey({ stats, model }, reportType);
     const hit = await getCachedInsight<SurveyInsights>(cacheKey);
     if (hit) {
       this.logger.log(`AI insights cache hit (${reportType})`);
@@ -144,7 +147,7 @@ export class AiInsightsService {
           { role: 'user', content: prompt },
         ],
         // Only cache validated reports below. Caching raw output would replay malformed JSON on retry.
-        { temperature: 0.3, maxTokens: detailed ? 14000 : 8000, jsonMode: true, cache: false },
+        { model, temperature: 0.3, maxTokens: detailed ? 14000 : 8000, jsonMode: true, cache: false },
       );
 
       const parsed = this.parseJson(raw);
@@ -153,6 +156,7 @@ export class AiInsightsService {
       }
 
       const base: SurveyInsights = {
+        model,
         reportType,
         summary: parsed.summary.trim().slice(0, detailed ? 600 : 300),
         keyFindings: this.withEvidenceQuotes(

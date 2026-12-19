@@ -1,5 +1,7 @@
 'use client';
 
+import { TriangleAlert } from 'lucide-react';
+
 import { useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
@@ -268,7 +270,7 @@ export function SurveyEditorShell({
               aria-label="結案問卷"
               className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-60"
             >
-              {closePending ? '結案中…' : '🔒 結案'}
+              {closePending ? '結案中…' : '結案'}
             </button>
           )}
         </div>
@@ -416,7 +418,7 @@ export function SurveyEditorShell({
               結案後<strong>永久無法再收答</strong>，問卷將進入統計分析模式。未用預算將退回錢包（cashBalance）。
             </p>
             <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-              ⚠️ 此操作<strong>不可撤銷</strong>，結案後無法重新上架。
+              <TriangleAlert aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 此操作<strong>不可撤銷</strong>，結案後無法重新上架。
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button
