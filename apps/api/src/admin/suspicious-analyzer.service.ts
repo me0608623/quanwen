@@ -1,14 +1,19 @@
+import { z } from 'zod';
 import { redactPayload } from '../common/pii';
 import { Injectable, Logger } from '@nestjs/common';
 import { ZaiClient } from '../ai-audit/zai.client';
 
-export interface SuspiciousAnalysis {
-  severity: 'low' | 'medium' | 'high';
-  reasoning: string;       // 1-2 句白話解釋為何可疑
-  signals: string[];       // 具體訊號條列
-  recommendation: 'reject' | 'review_more' | 'accept';
-  recommendationReason: string;
-}
+// Return only the fields used by the review panel. Extra model output may echo
+// unrelated input, and absent signals must not turn into invented evidence.
+const analysisSchema = z.object({
+  severity: z.enum(['low', 'medium', 'high']),
+  reasoning: z.string().trim().min(1),
+  signals: z.array(z.string()).nullish().transform(items => items ?? []),
+  recommendation: z.enum(['reject', 'review_more', 'accept']),
+  recommendationReason: z.string().trim().min(1),
+});
+
+export type SuspiciousAnalysis = z.infer<typeof analysisSchema>;
 
 interface AnalyzeInput {
   surveyTitle: string;
@@ -27,14 +32,16 @@ export class SuspiciousAnalyzerService {
     input = redactPayload(input);
     const prompt = this.buildPrompt(input);
     try {
-      return redactPayload(await this.zai.jsonChat<SuspiciousAnalysis>(
-        '你是反作弊分析師。基於可疑填答的訊號，用繁體中文給出白話分析。' +
-          '回傳 JSON 包含 severity (low/medium/high)、reasoning (1-2 句解釋)、' +
-          'signals (string array, 具體訊號)、recommendation (reject/review_more/accept)、' +
-          'recommendationReason (理由)。',
+      const raw = await this.zai.jsonChat<unknown>(
+        '你是問卷反作弊分析師。依據提供的訊號用繁體中文說明，不得推測身分或重述個資。' +
+          '只輸出一個 JSON 物件，保留指定的英文鍵名與列舉值，不要包在其他欄位內。',
         prompt,
-        { temperature: 0.3 },
-      ));
+        { temperature: 0.1, promptKey: 'suspicious-response', promptVersion: 'v2' },
+      );
+      const result = analysisSchema.safeParse(raw);
+      if (result.success) return redactPayload(result.data);
+      this.logger.warn('可疑填答分析格式不完整，改用規則判讀');
+      return this.fallback(input);
     } catch {
       this.logger.error('AI 可疑分析失敗');
       return this.fallback(input);
@@ -56,13 +63,22 @@ export class SuspiciousAnalyzerService {
       '',
       '參考標準：',
       '- 一般問卷填答時長：60-300 秒',
-      '- < 30 秒幾乎不可能認真作答',
+      '- 低於 30 秒時應結合題數與其他訊號判讀',
       '- 反作弊分數 ≥ 80：嚴重可疑',
       '- 反作弊分數 60-79：中度可疑',
       '- 反作弊分數 < 60：輕度可疑',
       '',
-      '請給出具體、可行動的分析。recommendation 必須是 reject (建議拒絕)、' +
-        'review_more (需查看更多細節)、accept (其實可以接受) 三選一。',
+      '不得僅憑填答秒數判斷作弊。依據不足時請建議人工複核。',
+      '必須包含以下五個欄位，替換說明文字與範例值。signals 無資料時填 []。',
+      '{',
+      '  "severity": "low",',
+      '  "reasoning": "一至兩句分析",',
+      '  "signals": ["具體訊號"],',
+      '  "recommendation": "review_more",',
+      '  "recommendationReason": "處置理由"',
+      '}',
+      'severity 只能是 low、medium、high。',
+      'recommendation 只能是 reject、review_more、accept。',
     ].join('\n');
   }
 
