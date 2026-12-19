@@ -137,7 +137,8 @@ describe('AiController.analyzeResponses', () => {
         choices: [{ message: { content }, finish_reason: 'stop' }],
       });
       const fetch = vi.spyOn(globalThis, 'fetch')
-        .mockResolvedValueOnce(reply(invalid))
+        .mockResolvedValueOnce(reply(invalid)) // primary
+        .mockResolvedValueOnce(reply(invalid)) // backup also fails on the first operation
         .mockResolvedValueOnce(reply('{"summary":"通路偏好","keyFindings":["便利商店"]}'))
         .mockRejectedValue(new Error('unexpected extra request'));
       try {
@@ -153,7 +154,7 @@ describe('AiController.analyzeResponses', () => {
         expect.soft(second).toMatchObject({ summary: '通路偏好' });
         expect.soft(usage.incrementUsage).toHaveBeenCalledTimes(1);
         expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).model))
-          .toEqual(['glm-4.7-flash', 'glm-4.7-flash']);
+          .toEqual(['glm-4.7-flash', 'glm-4.5-flash', 'glm-4.7-flash']);
       } finally {
         fetch.mockRestore();
         vi.unstubAllEnvs();

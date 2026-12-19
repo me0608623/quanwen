@@ -36,23 +36,46 @@ export async function withModelFallback<M extends string, T>(
   }
 
   const deadline = Date.now() + budgetMs;
-  if (Date.now() >= (retryAt.get(client) ?? 0)) {
+  const cooling = Date.now() < (retryAt.get(client) ?? 0);
+  const primaryBudget = Math.min(30_000, Math.floor(budgetMs / 2));
+  const tryPrimary = async () => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new ZaiError('timeout', 'request deadline exceeded', 1);
     try {
-      const value = await run({
-        model: primary, totalTimeoutMs: Math.min(30_000, Math.floor(budgetMs / 2)), maxRetries: 0,
-      });
+      const value = await run({ model: primary, totalTimeoutMs: Math.min(primaryBudget, remaining), maxRetries: 0 });
       return { value, model: requested };
     } catch (err) {
-      if (!recoverable(err)) throw err;
-      if (err.status === 429 || err.kind === 'timeout') {
+      if (recoverable(err) && (err.status === 429 || err.kind === 'timeout')) {
         // Avoid a new burst from overlapping survey operations. Never store prompts here.
         retryAt.set(client, Math.max(retryAt.get(client) ?? 0, Date.now() + Math.max(45_000, err.retryAfterMs)));
       }
+      throw err;
+    }
+  };
+  if (!cooling) {
+    try {
+      return await tryPrimary();
+    } catch (err) {
+      if (!recoverable(err)) throw err;
       log.warn('GLM-4.7-Flash unavailable (' + (err.status ?? err.kind) + '), switching to GLM-4.5-Flash');
     }
   }
   const totalTimeoutMs = deadline - Date.now();
   if (totalTimeoutMs <= 0) throw new ZaiError('timeout', 'request deadline exceeded', 1);
-  const value = await run({ model: backup, totalTimeoutMs });
-  return { value, model: backup, requestedModel: primary };
+  // During cooldown a *new* operation starts with 4.5. If 4.5 also stalls,
+  // reserve time to try 4.7 once after recovery. Never cycle between models.
+  const reserve = cooling && (retryAt.get(client) ?? 0) + primaryBudget <= deadline ? primaryBudget : 0;
+  try {
+    const value = await run({ model: backup, totalTimeoutMs: totalTimeoutMs - reserve });
+    return { value, model: backup, requestedModel: primary };
+  } catch (err) {
+    if (!cooling || !recoverable(err)) throw err;
+    const readyAt = Math.max(retryAt.get(client) ?? 0, Date.now() + err.retryAfterMs);
+    if (reserve <= 0 || readyAt + Math.min(reserve, 5_000) > deadline) throw err;
+    const wait = readyAt - Date.now();
+    if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+    if (Date.now() < (retryAt.get(client) ?? 0) || deadline <= Date.now()) throw err;
+    log.warn('GLM-4.5-Flash unavailable, trying recovered GLM-4.7-Flash once');
+    return tryPrimary();
+  }
 }

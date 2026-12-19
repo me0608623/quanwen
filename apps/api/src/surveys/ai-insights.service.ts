@@ -180,7 +180,9 @@ export class AiInsightsService {
           { ...options, promptKey: 'survey-insights', temperature: 0.3, maxTokens: detailed ? 14000 : 8000, jsonMode: true, cache: false },
         );
         try {
-          return redactPayload(this.parseJson(raw));
+          const result = redactPayload(this.parseJson(raw));
+          if (typeof result.summary !== 'string' || !result.summary.trim()) throw new Error('Missing summary');
+          return result;
         } catch {
           throw new ZaiError('parse', 'Invalid insight report JSON', 1);
         }
@@ -254,7 +256,7 @@ export class AiInsightsService {
     const fallback = (note: string) => ({
       unavailable: true,
       interpretation: note,
-      caveats: ['AI 解讀暫時不可用，請直接參考上方統計數字，或稍後重試。'],
+      caveats: [],
       generatedAt: new Date().toISOString(),
     });
     try {

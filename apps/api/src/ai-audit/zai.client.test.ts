@@ -163,6 +163,47 @@ describe('ZaiClient', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('recovers from a busy backup when a new request started in cooldown', async () => {
+    vi.useFakeTimers();
+    try {
+      const busy = () => new ZaiError('http_4xx', 'overload', 1, 429, '1305');
+      const run = vi.fn().mockRejectedValueOnce(busy()).mockResolvedValueOnce('first')
+        .mockRejectedValueOnce(busy()).mockResolvedValueOnce('next');
+      await withModelFallback(client, 'glm-4.7-flash', run);
+      const next = withModelFallback(client, 'glm-4.7-flash', run);
+      await vi.advanceTimersByTimeAsync(44_999);
+      expect(run).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await next).toEqual({ model: 'glm-4.7-flash', value: 'next' });
+      expect(run.mock.calls.map(([o]) => o.model)).toEqual([
+        'glm-4.7-flash', 'glm-4.5-flash', 'glm-4.5-flash', 'glm-4.7-flash',
+      ]);
+      expect(run.mock.calls[2][0].totalTimeoutMs).toBe(75_000);
+      expect(run.mock.calls[3][0]).toMatchObject({ maxRetries: 0, totalTimeoutMs: 30_000 });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('keeps the final attempt inside the deadline after a backup timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const timeout = new ZaiError('timeout', 'slow', 1);
+      const run = vi.fn().mockRejectedValueOnce(timeout).mockResolvedValueOnce('first')
+        .mockImplementationOnce(async () => { vi.setSystemTime(Date.now() + 75_030); throw timeout; })
+        .mockResolvedValueOnce('recovered');
+      await withModelFallback(client, 'glm-4.7-flash', run);
+      expect(await withModelFallback(client, 'glm-4.7-flash', run)).toMatchObject({ value: 'recovered' });
+      expect(run.mock.calls[3][0]).toMatchObject({ totalTimeoutMs: 29_970, maxRetries: 0 });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not bounce back in the same operation or wait past a long provider hold', async () => {
+    const busy = new ZaiError('http_4xx', 'busy', 1, 429, '1305', 180_000);
+    const run = vi.fn().mockRejectedValue(busy);
+    await expect(withModelFallback(client, 'glm-4.7-flash', run)).rejects.toBe(busy);
+    await expect(withModelFallback(client, 'glm-4.7-flash', run)).rejects.toBe(busy);
+    expect(run.mock.calls.map(([o]) => o.model)).toEqual(['glm-4.7-flash', 'glm-4.5-flash', 'glm-4.5-flash']);
+  });
+
   it('aborts a slow primary and uses only the remaining deadline for the second model', async () => {
     vi.useFakeTimers();
     try {
