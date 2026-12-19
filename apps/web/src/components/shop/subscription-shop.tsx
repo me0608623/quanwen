@@ -382,7 +382,7 @@ export function SubscriptionShop({ className }: SubscriptionShopProps) {
         </div>
       </section>
 
-      <section data-shop-reveal className="grid gap-4 xl:grid-cols-[0.9fr_1.1fr] xl:items-start">
+      <section data-shop-reveal className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] xl:items-start">
         <article className="rounded-2xl border border-amber-200 bg-amber-50 p-5">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-700">積分兌換 VIP</p>
           <h2 className="mt-2 text-xl font-bold text-amber-950">
@@ -406,9 +406,8 @@ export function SubscriptionShop({ className }: SubscriptionShopProps) {
           </div>
         </article>
 
-        <article className="rounded-2xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">禮券 / 商品兌換</p>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+        <article className="min-w-0 rounded-2xl border border-slate-200 bg-white px-3 py-5 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xl font-bold text-slate-900">禮券商城</h2>
             <Link href="/shop" className="py-2 text-sm font-semibold text-teal-800 underline">查看完整商城</Link>
           </div>
