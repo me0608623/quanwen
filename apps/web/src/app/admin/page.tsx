@@ -1,5 +1,7 @@
 'use client';
 
+import { wenCoins } from '@/lib/rewards';
+
 import { ChartNoAxesCombined, ChevronRight } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
@@ -153,11 +155,11 @@ export default function AdminOverviewPage() {
         <div className="flex gap-8">
           <div>
             <p className="text-xs text-muted-foreground">本月收入</p>
-            <p className="mt-0.5 text-2xl font-bold tabular-nums text-[#126b8a]">NT${(stats.platformRevenueThisMonth ?? 0).toLocaleString()}</p>
+            <p className="mt-0.5 text-2xl font-bold tabular-nums text-[#126b8a]">{wenCoins(stats.platformRevenueThisMonth ?? 0)}</p>
           </div>
           <div>
             <p className="text-xs text-muted-foreground">累計收入</p>
-            <p className="mt-0.5 text-2xl font-bold tabular-nums text-foreground">NT${(stats.platformRevenue ?? 0).toLocaleString()}</p>
+            <p className="mt-0.5 text-2xl font-bold tabular-nums text-foreground">{wenCoins(stats.platformRevenue ?? 0)}</p>
           </div>
         </div>
       </header>

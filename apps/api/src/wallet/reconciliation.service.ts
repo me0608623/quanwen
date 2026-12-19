@@ -18,6 +18,7 @@ export interface ReconciliationReport {
     escrowEcpay: number;       // ECPay 託管端帳上應有的錢
     walletSum: number;          // 所有用戶錢包加總（DB 端）
     platformFeeRevenue: number; // 平台累計手續費收入
+    voucherPayableOutstanding: number;
     rewardPayableOutstanding: number; // 應付未付獎勵（理論上應 = 0）
   };
   unbalancedTransactions: { id: string; debit: number; credit: number }[];
@@ -28,7 +29,7 @@ export interface ReconciliationReport {
  *
  * 核心不變式（complex-entry bookkeeping）：
  * 1. 每筆 transaction 的 debit total = credit total
- * 2. escrow_ecpay 帳餘額 = sum(wallet_*) 餘額 + reward_payable 中間餘額 - sum(platform_revenue)
+ * 2. 託管帳 = 可用及鎖定餘額 + 手續費 + 禮券應付 + 管理員調整淨額
  *    （從受試者 + 問券方角度等於 ECPay 端應有的錢）
  * 3. 所有 wallet_* 餘額（journal 計算）= wallets.cash_balance 加總（兩個來源應一致）
  *
@@ -51,6 +52,7 @@ export class ReconciliationService {
         escrowEcpay: 0,
         walletSum: 0,
         platformFeeRevenue: 0,
+        voucherPayableOutstanding: 0,
         rewardPayableOutstanding: 0,
       },
       unbalancedTransactions: [],
@@ -169,7 +171,7 @@ export class ReconciliationService {
       actual: payableBalance,
     });
 
-    // 7. 不變式：托管帳（escrow_ecpay + escrow_mock）= wallets 加總 + 累計手續費 + 管理員調整淨額
+    // 7. 不變式：托管帳（escrow_ecpay + escrow_mock）= wallets 加總 + 累計手續費 + 禮券應付 + 管理員調整淨額
     //    Dev 環境用 mockDeposit 走 escrow_mock；prod 走 escrow_ecpay；合計才完整
     //    管理員調整（admin_adjustment）不經 ECPay，以 platform_adjustment 帳戶補償：
     //      增加用戶餘額：DR platform_adjustment / CR wallet_* → expectedEscrow += platform_adj_credits - platform_adj_debits
@@ -193,15 +195,24 @@ export class ReconciliationService {
       .where(eq(journalEntries.accountName, 'platform_adjustment'));
     const platformAdjNetCredit = (platformAdjRow[0]?.credits ?? 0) - (platformAdjRow[0]?.debits ?? 0);
 
-    const expectedEscrow = walletCashSum + walletLockedSum + report.totals.platformFeeRevenue + platformAdjNetCredit;
+    // Redeeming coins transfers the wallet liability to voucher_payable.
+    // Point redemptions stay in points_liability, outside this ledger.
+    const [vouchers] = await this.db
+      .select({ net: sql<number>`COALESCE(SUM(credit_amount - debit_amount), 0)::int` })
+      .from(journalEntries)
+      .where(eq(journalEntries.accountName, 'voucher_payable'));
+    report.totals.voucherPayableOutstanding = vouchers?.net ?? 0;
+
+    const expectedEscrow = walletCashSum + walletLockedSum + report.totals.platformFeeRevenue
+      + report.totals.voucherPayableOutstanding + platformAdjNetCredit;
     const escrowDiff = totalEscrow - expectedEscrow;
     report.invariants.push({
-      label: '托管帳 ≈ wallets 加總 + 累計手續費 + 管理員調整（容差 0）',
+      label: '託管帳 = 錢包總和 + 累計手續費 + 禮券應付 + 管理員調整',
       pass: Math.abs(escrowDiff) === 0,
       expected: expectedEscrow,
       actual: totalEscrow,
       note: escrowDiff !== 0
-        ? `差額 ${escrowDiff}（escrow_ecpay=${escrowBalance} escrow_mock=${mockEscrowBalance} wallets=${walletCashSum + walletLockedSum} fees=${report.totals.platformFeeRevenue} adj_net=${platformAdjNetCredit}）`
+        ? `差額 ${escrowDiff}（escrow_ecpay=${escrowBalance} escrow_mock=${mockEscrowBalance} wallets=${walletCashSum + walletLockedSum} fees=${report.totals.platformFeeRevenue} vouchers=${report.totals.voucherPayableOutstanding} adj_net=${platformAdjNetCredit}）`
         : undefined,
     });
 

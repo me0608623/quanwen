@@ -64,7 +64,7 @@ describe('ReconciliationService.runDaily (integration)', () => {
       CREATE TYPE transaction_type AS ENUM (
         'deposit','reward_out','reward_in','platform_fee',
         'withdraw_request','withdraw_complete','refund',
-        'points_in','points_spend'
+        'points_in','points_spend','coin_spend'
       );
       CREATE TYPE transaction_status AS ENUM (
         'pending','processing','success','failed','cancelled'
@@ -274,7 +274,7 @@ describe('ReconciliationService.runDaily (integration)', () => {
       'wallets.cash 加總 = journal wallet_* 餘額',
       'wallets.locked 加總 = journal survey_escrow 餘額',
       'reward_payable 中間帳應為 0',
-      '托管帳 ≈ wallets 加總 + 累計手續費 + 管理員調整（容差 0）',
+      '託管帳 = 錢包總和 + 累計手續費 + 禮券應付 + 管理員調整',
     ]);
   });
 
@@ -285,5 +285,27 @@ describe('ReconciliationService.runDaily (integration)', () => {
       console.error('Final state fails:', JSON.stringify(fails, null, 2));
     }
     expect(fails).toEqual([]);
+  });
+
+  it('問幣兌換轉入禮券應付，積分兌換不改變問幣對帳結果', async () => {
+    const before = await recon.runDaily();
+    for (const type of ['coin_spend', 'points_spend'] as const) {
+      const coins = type === 'coin_spend';
+      const amount = coins ? 50 : 100;
+      const [txn] = await db.insert(schema.transactions).values({
+        userId: RESPONDENT_ID, type, amount, status: 'success', completedAt: new Date(),
+      }).returning({ id: schema.transactions.id });
+      await db.insert(schema.journalEntries).values([
+        { transactionId: txn.id, accountName: coins ? `wallet_${RESPONDENT_ID}` : `points_wallet_${RESPONDENT_ID}`,
+          debitAmount: amount, creditAmount: 0 },
+        { transactionId: txn.id, accountName: coins ? 'voucher_payable' : 'points_liability',
+          debitAmount: 0, creditAmount: amount },
+      ]);
+    }
+    await db.update(schema.wallets).set({ cashBalance: 150 }).where(eq(schema.wallets.userId, RESPONDENT_ID));
+    const report = await recon.runDaily();
+    expect(report.totals.walletSum).toBe(before.totals.walletSum - 50);
+    expect(report.totals.voucherPayableOutstanding).toBe(50);
+    expect(report.invariants.filter(i => !i.pass)).toEqual([]);
   });
 });

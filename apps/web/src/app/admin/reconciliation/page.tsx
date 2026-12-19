@@ -1,5 +1,7 @@
 'use client';
 
+import { wenCoins } from '@/lib/rewards';
+
 import { Check, CircleCheck, CircleX } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
@@ -64,11 +66,12 @@ export default function AdminReconciliationPage() {
         <div className="space-y-6">
           <p className="text-xs text-muted-foreground">產生時間：{new Date(report.generatedAt).toLocaleString('zh-TW')}</p>
 
-          <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <TotalCard label="綠界保管款" value={money(report.totals.escrowEcpay)} />
-            <TotalCard label="錢包總和" value={money(report.totals.walletSum)} />
-            <TotalCard label="平台手續費收入" value={money(report.totals.platformFeeRevenue)} />
-            <TotalCard label="未結獎勵應付" value={money(report.totals.rewardPayableOutstanding)} />
+            <TotalCard label="錢包總和" value={wenCoins(report.totals.walletSum)} />
+            <TotalCard label="平台手續費收入" value={wenCoins(report.totals.platformFeeRevenue)} />
+            <TotalCard label="禮券應付" value={wenCoins(report.totals.voucherPayableOutstanding ?? 0)} />
+            <TotalCard label="未結獎勵應付" value={wenCoins(report.totals.rewardPayableOutstanding)} />
           </section>
 
           <section className="rounded-lg border border-border bg-card p-5">

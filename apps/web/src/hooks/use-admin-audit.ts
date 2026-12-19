@@ -106,6 +106,7 @@ export interface ReconciliationReport {
     escrowEcpay: number;
     walletSum: number;
     platformFeeRevenue: number;
+    voucherPayableOutstanding: number;
     rewardPayableOutstanding: number;
   };
   unbalancedTransactions: Array<{
