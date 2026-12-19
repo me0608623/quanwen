@@ -1,4 +1,4 @@
-import { Injectable, Logger, Inject } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Inject } from '@nestjs/common';
 import { eq, inArray } from 'drizzle-orm';
 import { DB } from '../db';
 import type { AppDb } from '../db';
@@ -14,6 +14,7 @@ import { reviewModel } from '../ai/survey-models';
 import { ZaiClient } from '../ai-audit/zai.client';
 import { parseHolisticJudge } from '../ai-audit/schemas';
 import { HOLISTIC_JUDGE, resolvePrompt } from '../ai-audit/prompts';
+import { validateAnswerFormat } from './answer-format';
 import { applyEditorSkips } from './editor-skip';
 import { CryptoService, ENCRYPTED_ANSWER_PLACEHOLDER, looksEncryptedCipher } from '../common/crypto.service';
 import { AntiCheatService } from './anti-cheat.service';
@@ -24,8 +25,10 @@ function visibleBaselineSeconds(minutes: number | null, visible: number, total: 
 }
 
 export function isProse(q: { type: string; config: unknown }) {
-  const cfg = q.config as { encrypted?: boolean; inputType?: string } | null;
-  return q.type === 'text' && !cfg?.encrypted && !['numeric', 'date', 'time'].includes(cfg?.inputType ?? '');
+  const cfg = q.config as { encrypted?: boolean; inputType?: string; isAttentionCheck?: boolean } | null;
+  // A fixed instruction such as “輸入 2” is scored by correctness, not writing length.
+  return q.type === 'text' && !cfg?.encrypted && cfg?.isAttentionCheck !== true
+    && !['numeric', 'date', 'time'].includes(cfg?.inputType ?? '');
 }
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -178,7 +181,10 @@ export class QualityAuditService {
       selectedOptionIds: Array.isArray(a.selectedOptionIds) ? a.selectedOptionIds : undefined,
       ratingValue: a.ratingValue ?? undefined,
     }])), questionOpts, visible);
-    const questions = data.questions.filter(q => visible.has(q.id));
+    // AI evidence must refer to the same numbers as the original survey and exports.
+    const questions = data.questions
+      .map((q, index) => ({ ...q, number: index + 1 }))
+      .filter(q => visible.has(q.id));
     const encrypted = new Set(questions.filter(q =>
       (q.config as { encrypted?: boolean } | null)?.encrypted).map(q => q.id));
     const answers = data.answers.filter(a => visible.has(a.questionId)).map(a =>
@@ -390,37 +396,51 @@ export class QualityAuditService {
     answers: Array<{ questionId: string; textAnswer: string | null; selectedOptionIds: unknown }>,
     options: Array<{ id: string; questionId: string; label: string }>,
   ): number | null {
-    const checks = questions.filter((q) => {
-      const cfg = q.config as { isAttentionCheck?: boolean } | null;
-      return cfg?.isAttentionCheck === true;
-    });
-    if (checks.length === 0) return null;
-
     let correct = 0;
-    for (const q of checks) {
-      const cfg = q.config as { correctValue?: string } | null;
-      const expected = (cfg?.correctValue ?? '').toString().trim().toLowerCase();
+    let scorable = 0;
+    for (const q of questions) {
+      const cfg = q.config as {
+        isAttentionCheck?: boolean;
+        correctValue?: string;
+        variant?: string;
+        encrypted?: boolean;
+        minSelectedChoices?: number;
+        maxSelectedChoices?: number;
+      } | null;
+      if (cfg?.isAttentionCheck !== true || cfg.encrypted) continue;
+      const expected = String(cfg.correctValue ?? '').trim().toLowerCase();
       if (!expected) continue;
-      const ans = answers.find((a) => a.questionId === q.id);
-      if (!ans) continue;
+      const ans = answers.find(a => a.questionId === q.id);
 
       if (q.type === 'single_choice' || q.type === 'multiple_choice') {
-        const selectedIds = Array.isArray(ans.selectedOptionIds)
-          ? (ans.selectedOptionIds as string[])
-          : [];
-        const selectedLabels = selectedIds
-          .map((id) => options.find((o) => o.id === id)?.label?.trim().toLowerCase() ?? '')
-          .filter(Boolean);
-        if (selectedLabels.length === 1 && selectedLabels[0] === expected) {
-          correct += 1;
+        // An edited question may no longer offer the original answer. Never penalize
+        // respondents for an impossible check, but count unanswered valid checks.
+        if (q.type === 'multiple_choice'
+          && ((cfg.minSelectedChoices ?? 1) > 1 || (cfg.maxSelectedChoices ?? 1) < 1)) continue;
+        const choices = options.filter(o => o.questionId === q.id);
+        const matching = choices.filter(o => o.label.trim().toLowerCase() === expected).map(o => o.id);
+        if (q.type === 'single_choice' && cfg.variant === 'yes_no') {
+          if (expected !== '是' && expected !== '否') continue;
+          matching.push(expected === '是' ? 'yes' : 'no');
         }
+        if (!matching.length) continue;
+        scorable++;
+        const ids = ans?.selectedOptionIds;
+        if (Array.isArray(ids) && ids.length === 1 && matching.includes(ids[0])) correct++;
       } else if (q.type === 'text') {
-        const got = (ans.textAnswer ?? '').trim().toLowerCase();
-        if (got === expected) correct += 1;
+        // Reuse submission constraints when a check is edited into a date, number or short field.
+        try {
+          validateAnswerFormat({ ...q, isRequired: true }, expected);
+        } catch (error) {
+          if (error instanceof BadRequestException) continue;
+          throw error;
+        }
+        scorable++;
+        if (ans?.textAnswer?.trim().toLowerCase() === expected) correct++;
       }
     }
 
-    return Math.round((correct / checks.length) * 100);
+    return scorable ? Math.round((correct / scorable) * 100) : null;
   }
 
   /** Phase 5.3: 計算反向題一致性（0-100），無反向題回傳 null */
@@ -487,7 +507,7 @@ export class QualityAuditService {
     survey: { title: string; description: string | null; estimatedMinutes: number | null };
     totalQuestions: number;
     options: Array<{ id: string; questionId: string; label: string }>;
-    questions: Array<{ id: string; title: string; type: string }>;
+    questions: Array<{ id: string; title: string; type: string; number: number }>;
     answers: Array<{ questionId: string; textAnswer: string | null; ratingValue: number | null; selectedOptionIds: unknown }>;
     behavior: BehaviorMetrics;
     behaviorScore: number;
@@ -503,7 +523,7 @@ export class QualityAuditService {
     summary?: string;
   }> {
     const redact = (value: string) => this.cryptoSvc.redactPii(value);
-    const qaList = input.questions.map((q, i) => {
+    const qaList = input.questions.map(q => {
       const a = input.answers.find((x) => x.questionId === q.id);
       const parts: string[] = [];
       if (Array.isArray(a?.selectedOptionIds)) {
@@ -515,7 +535,7 @@ export class QualityAuditService {
       }
       if (a?.ratingValue != null) parts.push(String(a.ratingValue));
       if (a?.textAnswer) parts.push(redact(a.textAnswer).slice(0, 200));
-      return `Q${i + 1} (${q.type}): ${redact(q.title)}\n  答: ${parts.join('、') || '(未答)'}`;
+      return `Q${q.number} (${q.type}): ${redact(q.title)}\n  答: ${parts.join('、') || '(未答)'}`;
     }).join('\n');
 
     const baseline = visibleBaselineSeconds(input.survey.estimatedMinutes, input.questions.length, input.totalQuestions);

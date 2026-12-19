@@ -189,9 +189,9 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
       survey: { title: '飲品 0912-345-678', description: 'shop@example.test', estimatedMinutes: 2 },
       totalQuestions: 6,
       questions: [
-        { id: 'drink', title: '飲品', type: 'multiple_choice' },
-        { id: 'again', title: '再購', type: 'single_choice' },
-        { id: 'why', title: '理由', type: 'text' },
+        { id: 'drink', number: 1, title: '飲品', type: 'multiple_choice' },
+        { id: 'again', number: 2, title: '再購', type: 'single_choice' },
+        { id: 'why', number: 3, title: '理由', type: 'text' },
       ],
       options: [{ questionId: 'drink', id: 'internal-id', label: '拿鐵 abc@example.test' }],
       answers: [
@@ -208,6 +208,87 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     expect(prompt).toContain('少糖');
     expect(prompt).toContain('答: 否');
     expect(prompt).not.toMatch(/internal-id|0912|@example|hell/);
+  });
+
+  it('excludes unanswerable attention checks without excusing wrong or missing valid answers', () => {
+    const check = (id: string, correctValue: string, variant?: string) => ({
+      id, type: 'single_choice', config: { isAttentionCheck: true, correctValue, variant },
+    });
+    const answer = (questionId: string, ...selectedOptionIds: string[]) =>
+      ({ questionId, selectedOptionIds, textAnswer: null });
+    const options = [
+      { questionId: 'floor', id: 'first', label: '一樓' },
+      { questionId: 'floor', id: 'second', label: '二樓' },
+      { questionId: 'other', id: 'third', label: '三樓' },
+    ];
+    const score = service['scoreAttentionChecks'].bind(service);
+    const stale = check('floor', '三樓');
+    const valid = check('floor', ' 二樓 ');
+    expect(score([stale], [answer('floor', 'second')], options)).toBeNull();
+    expect(score([valid], [answer('floor', 'second')], options)).toBe(100);
+    expect(score([valid], [answer('floor', 'first')], options)).toBe(0);
+    expect(score([valid], [], options)).toBe(0);
+    expect(score([valid], [answer('floor', 'second', 'unknown')], options)).toBe(0);
+    expect(score([check('floor', '')], [], options)).toBeNull();
+    expect(score([{ ...valid, type: 'rating' }], [], options)).toBeNull();
+    const text = { ...valid, type: 'text' };
+    expect(score([text], [{ ...answer('floor'), textAnswer: '二樓' }], options)).toBe(100);
+    expect(score([{ ...text, config: { ...text.config, encrypted: true } }], [], options)).toBeNull();
+    const multi = { ...valid, type: 'multiple_choice' };
+    expect(score([multi], [answer('floor', 'second')], options)).toBe(100);
+    expect(score([multi], [answer('floor', 'first', 'second')], options)).toBe(0);
+    const twoRequired = { ...multi, config: { ...multi.config, minSelectedChoices: 2 } };
+    expect(score([twoRequired], [answer('floor', 'first', 'second')], options)).toBeNull();
+    expect(score([{ ...text, config: { ...text.config, inputType: 'date' } }], [], options)).toBeNull();
+    expect(score([{ ...text, config: { ...text.config, maxLength: 1 } }], [], options)).toBeNull();
+    const binary = check('confirm', '否', 'yes_no');
+    expect(score([stale, binary], [answer('confirm', 'no')], options)).toBe(100);
+    expect(score([binary], [answer('confirm', 'yes')], options)).toBe(0);
+    expect(score([valid, binary], [answer('floor', 'first'), answer('confirm', 'no')], options)).toBe(50);
+  });
+
+  it('scores short instruction answers once and sends ambiguous responses to the saved model', async () => {
+    const zai = new ZaiClient();
+    const chat = vi.spyOn(zai, 'jsonChat');
+    const audit = new QualityAuditService(db as never, zai, antiCheat, new CryptoService());
+    const [survey] = await db.insert(schema.surveys).values({
+      surveyorId: SURVEYOR_ID, title: '閱讀理解', estimatedMinutes: 1, aiReviewEnabled: true,
+      aiReviewModel: 'glm-4.7-flash',
+    }).returning();
+    const [question] = await db.insert(schema.surveyQuestions).values({
+      surveyId: survey.id, type: 'text', title: '請輸入 2', sortOrder: 0,
+      config: { isAttentionCheck: true, correctValue: '2' },
+    }).returning();
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId: survey.id, respondentId: RESPONDENT_ID, status: 'submitted',
+    }).returning();
+    await db.insert(schema.responseAnswers).values({
+      responseId: response.id, surveyId: survey.id, questionId: question.id, textAnswer: '2',
+    });
+    const run = () => audit.audit(response.id, { fillDurationSeconds: 25 });
+    expect(await run()).toMatchObject({
+      status: 'passed', llmScore: null, flags: [],
+      signalScores: { attentionCheck: 100, textQuality: 70, choicePattern: 100 },
+    });
+    expect(chat).not.toHaveBeenCalled();
+
+    await db.update(schema.responseAnswers).set({ textAnswer: '3' })
+      .where(eq(schema.responseAnswers.responseId, response.id));
+    chat.mockResolvedValueOnce({ sincerity_score: 60, recommendation: 'manual_review' });
+    expect(await run()).toMatchObject({
+      behaviorScore: 62, llmScore: 60, finalScore: 61, status: 'suspicious',
+      signalScores: { attentionCheck: 0 },
+    });
+    expect(chat.mock.calls[0][2]?.model).toBe('glm-4.7-flash');
+    await db.update(schema.surveys).set({ aiReviewModel: 'glm-4.5-flash' })
+      .where(eq(schema.surveys.id, survey.id));
+    chat.mockResolvedValueOnce({ sincerity_score: 15, recommendation: 'reject' });
+    expect(await run()).toMatchObject({ finalScore: 34, status: 'rejected' });
+    expect(chat.mock.calls[1][2]?.model).toBe('glm-4.5-flash');
+    await db.update(schema.surveys).set({ aiReviewEnabled: false })
+      .where(eq(schema.surveys.id, survey.id));
+    expect(await run()).toMatchObject({ finalScore: 62, status: 'suspicious', llmScore: null });
+    expect(chat).toHaveBeenCalledTimes(2);
   });
 
   it('excludes skipped questions and protects encrypted text in quality scoring', async () => {
@@ -229,5 +310,13 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     expect(result.signalScores.attentionCheck).toBeNull();
     expect(result.signalScores.textQuality).toBe(70);
     spy.mockRestore();
+
+    const zai = new ZaiClient();
+    const chat = vi.spyOn(zai, 'jsonChat').mockResolvedValue({ sincerity_score: 68 });
+    const judge = new QualityAuditService(db as never, zai, antiCheat, new CryptoService());
+    vi.spyOn(judge as unknown as { weightedBehavior(): number }, 'weightedBehavior').mockReturnValue(60);
+    await judge.audit(RESPONSE_ID, { fillDurationSeconds: 15 }, { force: true });
+    expect(chat.mock.calls[0][1]).toContain('Q3 (text): Protected');
+    expect(chat.mock.calls[0][1]).not.toMatch(/Q2 |Hidden|synthetic-private-text/);
   });
 });

@@ -884,6 +884,9 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     });
     const stats = await service.getSurveyStats(surveyId, SURVEYOR_ID);
     expect(stats.qualityDistribution).toMatchObject({ total: 1, suspicious: 1, rejected: 0 });
+    const list = await service.getRespondents(surveyId, SURVEYOR_ID);
+    expect(list).toMatchObject({ total: 1, respondents: [{ status: 'pending_review', qualityScore: 60 }] });
+    expect(list.respondents[0]).not.toHaveProperty('respondentId');
     expect(result.flagged).toBe(false);
   });
 

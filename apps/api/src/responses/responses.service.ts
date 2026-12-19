@@ -1656,16 +1656,16 @@ export class ResponsesService {
 
     const offset = (page - 1) * pageSize;
 
+    // Match the quality distribution, including submissions awaiting manual review.
+    const submitted = and(
+      eq(surveyResponses.surveyId, surveyId),
+      inArray(surveyResponses.status, ['submitted', 'rewarded', 'pending_review', 'rejected']),
+    );
     const [countRows, rows] = await Promise.all([
       this.db
         .select({ cnt: sql<number>`COUNT(*)::int` })
         .from(surveyResponses)
-        .where(
-          and(
-            eq(surveyResponses.surveyId, surveyId),
-            inArray(surveyResponses.status, ['submitted', 'rewarded', 'rejected']),
-          ),
-        ),
+        .where(submitted),
       this.db
         .select({
           respondentId: surveyResponses.respondentId,
@@ -1675,12 +1675,7 @@ export class ResponsesService {
           qualityScore: surveyResponses.qualityScore,
         })
         .from(surveyResponses)
-        .where(
-          and(
-            eq(surveyResponses.surveyId, surveyId),
-            inArray(surveyResponses.status, ['submitted', 'rewarded', 'rejected']),
-          ),
-        )
+        .where(submitted)
         .orderBy(desc(surveyResponses.submittedAt))
         .limit(pageSize)
         .offset(offset),
