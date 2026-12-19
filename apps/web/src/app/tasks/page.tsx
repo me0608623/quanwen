@@ -27,6 +27,7 @@ function rewardLabel(survey: { rewardMode?: 'fixed' | 'lottery'; rewardPoints: n
 
 const STATUS_LABELS: Record<string, string> = {
   submitted: '已提交',
+  pending_review: '待人工審核',
   rewarded: '已領獎',
   in_progress: '填答中',
   rejected: '未通過',

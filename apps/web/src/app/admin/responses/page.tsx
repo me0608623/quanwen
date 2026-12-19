@@ -133,10 +133,10 @@ function ResponseRow({
 
   return (
     <div className="rounded-xl border border-border bg-card p-4">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+        <div className="min-w-0 md:flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="truncate text-sm font-medium">{r.surveyTitle}</p>
+            <p className="w-full text-sm font-medium [overflow-wrap:anywhere] md:w-auto">{r.surveyTitle}</p>
             <ScoreBadge score={r.antiCheatScore} />
             {r.status === 'rejected' && <Pill tone="neutral">已拒絕</Pill>}
             {r.status === 'pending_review' && <Pill tone="amber">待人工審核</Pill>}
@@ -157,7 +157,7 @@ function ResponseRow({
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 [&>button]:min-h-11 md:flex md:shrink-0 md:items-center md:[&>button]:min-h-9">
           <AiToggleButton open={aiOpen} onClick={() => setAiOpen((v) => !v)} label="AI 分析" />
           {r.status !== 'rejected' && (
             <GhostButton onClick={onReAudit} disabled={reAuditing}>重新審核</GhostButton>
@@ -176,7 +176,7 @@ function ResponseRow({
           {aiLoading && <AiSkeleton label="AI 分析中…（通常 15-30 秒）" />}
           {aiError && <AiError />}
           {ai && (
-            <div className="space-y-3">
+            <div className="space-y-3 [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center gap-3">
                 <AiPanelLabel>AI 分析</AiPanelLabel>
                 <SeverityBadge severity={ai.severity} />
@@ -192,10 +192,12 @@ function ResponseRow({
                 </div>
               )}
 
-              <div>
-                <AiSubLabel>處置建議</AiSubLabel>
-                <AiPara>{ai.recommendationReason}</AiPara>
-              </div>
+              {ai.recommendationReason && (
+                <div>
+                  <AiSubLabel>處置建議</AiSubLabel>
+                  <AiPara>{ai.recommendationReason}</AiPara>
+                </div>
+              )}
 
               <AiDisclaimer />
             </div>

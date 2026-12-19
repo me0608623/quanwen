@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { z } from 'zod';
 
 export interface PlatformStats {
   totalUsers: number;
@@ -83,7 +84,6 @@ export interface SuspiciousResponse {
   id: string;
   surveyId: string;
   surveyTitle: string;
-  respondentId: string;
   status: string;
   antiCheatScore: number;
   suspiciousFlags: string[];
@@ -481,20 +481,25 @@ export function useSurveyAiReview(surveyId: string, enabled = false) {
 
 // ─── Suspicious Response AI Analysis ─────────────────────────────────────────
 
-export interface SuspiciousAnalysis {
-  severity: 'low' | 'medium' | 'high';
-  reasoning: string;
-  signals: string[];
-  recommendation: 'reject' | 'review_more' | 'accept';
-  recommendationReason: string;
-}
+// The model can omit signals when no specific flags are available. Never infer a
+// verdict from malformed output or render arbitrary fields returned by the model.
+const analysisSchema = z.object({
+  severity: z.enum(['low', 'medium', 'high']),
+  reasoning: z.string().trim().min(1),
+  signals: z.array(z.string()).nullish().transform(items => items ?? []),
+  recommendation: z.enum(['reject', 'review_more', 'accept']),
+  recommendationReason: z.string().nullish(),
+});
+export type SuspiciousAnalysis = z.infer<typeof analysisSchema>;
 
 export function useResponseAiAnalysis(responseId: string, enabled = false) {
   return useQuery<SuspiciousAnalysis>({
     queryKey: ['admin', 'ai-analysis', responseId],
     queryFn: async () => {
-      const { data } = await api.get<SuspiciousAnalysis>(`/admin/responses/${responseId}/ai-analysis`);
-      return data;
+      const { data } = await api.get<unknown>(`/admin/responses/${responseId}/ai-analysis`);
+      const result = analysisSchema.safeParse(data);
+      if (!result.success) throw new Error('AI 審核資料不完整');
+      return result.data;
     },
     enabled: enabled && !!responseId,
     staleTime: 5 * 60 * 1000,
