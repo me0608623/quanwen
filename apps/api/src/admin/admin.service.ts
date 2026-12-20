@@ -1,3 +1,4 @@
+import { legacyEvidence } from '../db/preview-rewards';
 import { WorkQueue } from '../db/work-queue';
 import { reviewContext } from '../responses/review-context';
 import { releaseQuota } from '../responses/quota';
@@ -501,10 +502,18 @@ export class AdminService {
 
   // ─── 可疑填答管理 ────────────────────────────────────────────────────────────
 
+  async getLegacyChecks() {
+    if (!this.jobs?.enabled) return [];
+    return (await this.db.execute(sql`SELECT right(response_id::text, 8) AS reference,
+      amount, evidence, right(receipt_id::text, 8) AS receipt
+      FROM preview_reward_checks ORDER BY response_id`)).rows;
+  }
+
   async getRewardBacklog() {
     const rows = await this.db.select({
       id: surveyResponses.id, surveyTitle: surveys.title, amount: surveys.rewardPoints,
       submittedAt: surveyResponses.submittedAt, status: transactions.status,
+      evidence: this.jobs?.enabled ? legacyEvidence : sql<null>`null`,
       scheduled: this.jobs?.enabled
         ? sql<boolean>`EXISTS (SELECT 1 FROM recovery_jobs WHERE kind='reward'
             AND ref=${surveyResponses.id}::text AND state IN ('ready','running'))`
@@ -519,11 +528,15 @@ export class AdminService {
 
   async retryReward(responseId: string, adminId: string) {
     const [reward] = await this.db.select({
+      evidence: this.jobs?.enabled ? legacyEvidence : sql<null>`null`,
       surveyId: surveys.id, surveyorId: surveys.surveyorId, respondentId: surveyResponses.respondentId,
       rewardAmount: surveys.rewardPoints,
     }).from(surveyResponses).innerJoin(surveys, eq(surveys.id, surveyResponses.surveyId))
       .where(and(eq(surveyResponses.id, responseId), rewardEligible));
     if (!reward) throw new ConflictException('找不到符合補發條件的填答');
+    if (reward.evidence && reward.evidence !== 'linked') {
+      throw new ConflictException('歷史獎勵缺少可核實的入帳證據，已暫停補發');
+    }
     const result = await this.wallet.issueReward({ ...reward, responseId, retryBy: adminId });
     if (result.status === 'pending') throw new ConflictException('問幣尚未入帳，請核對發卷方可用餘額後重試');
     return { message: result.status === 'duplicate' ? '問幣已入帳，未重複發放' : '問幣已補發' };

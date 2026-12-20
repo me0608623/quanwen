@@ -1,3 +1,4 @@
+import { legacyEvidence } from '../db/preview-rewards';
 import { Cron } from '@nestjs/schedule';
 import { WorkQueue, type Job } from '../db/work-queue';
 import { guestResponse } from '../wallet/reward-eligibility';
@@ -1458,6 +1459,7 @@ export class ResponsesService {
         surveyId: surveyResponses.surveyId,
         status: surveyResponses.status,
         payment: transactions.status,
+        evidence: this.jobs?.enabled ? legacyEvidence : sql<null>`null`,
         approved: sql<boolean>`${surveyResponses.qualityBreakdown} @> '{"manuallyApproved":true}'::jsonb`,
         submittedAt: surveyResponses.submittedAt,
         surveyTitle: surveys.title,
@@ -1482,10 +1484,10 @@ export class ResponsesService {
       .where(eq(surveyResponses.respondentId, respondentId))
       .orderBy(desc(surveyResponses.submittedAt));
 
-    return rows.map(({ payment, approved, ...r }) => ({
+    return rows.map(({ payment, approved, evidence, ...r }) => ({
       ...r,
       rewardStatus: r.rewardMode !== 'fixed' || r.rewardPoints <= 0 || !['submitted', 'rewarded'].includes(r.status)
-        ? null : payment === 'success' ? 'paid' : payment || approved || r.qualityScore !== null || r.status === 'rewarded'
+        ? null : evidence && evidence !== 'linked' ? 'held' : payment === 'success' ? 'paid' : payment || approved || r.qualityScore !== null || r.status === 'rewarded'
           ? 'pending' : 'review',
       surveyTitle: redactPii(r.surveyTitle),
       qualityBreakdown: redactPayload(r.qualityBreakdown), suspiciousFlags: redactPayload(r.suspiciousFlags),

@@ -1,3 +1,4 @@
+import { PREVIEW_REWARDS_DDL } from '../db/preview-rewards';
 import { WORK_QUEUE_DDL } from '../db/work-queue';
 import { Pool, type ClientBase } from 'pg';
 import { EDITOR_VERSIONS_DDL } from '../db/editor-versions';
@@ -31,7 +32,9 @@ export async function checkIdentity(client: ClientBase, ref: string) {
   await client.query('SET search_path TO qw_preview');
   const { rows } = await client.query(`SELECT project_ref FROM qw_preview.preview_identity
     WHERE current_schema()='qw_preview' AND current_user='qw_preview_app'
-      AND NOT has_table_privilege(current_user, 'qw_preview.preview_identity', 'UPDATE')`);
+      AND NOT has_table_privilege(current_user, 'qw_preview.preview_identity', 'INSERT,UPDATE,DELETE,TRUNCATE')
+      AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname=current_user
+        AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls))`);
   if (rows.length !== 1 || rows[0].project_ref !== ref) throw new Error('Preview identity mismatch');
 }
 
@@ -42,12 +45,24 @@ export async function initializePreview(pool: Pool, ref: string, password: strin
     await checkIdentity(client, ref);
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('quanwen-preview-schema'))");
-    const { rows } = await client.query("SELECT to_regclass('qw_preview.users') AS existing");
-    if (!rows[0].existing) {
+    const { rows: [schema] } = await client.query(`SELECT
+      to_regclass('qw_preview.users') AS existing,
+      to_regclass('qw_preview.preview_reward_checks') AS migrated,
+      to_regclass('qw_preview.editor_draft_versions') AS drafts,
+      to_regclass('qw_preview.recovery_jobs') AS jobs,
+      EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='qw_preview'
+        AND tablename<>'preview_identity') AS populated`);
+    // Do not mistake a partial restore for first boot, or silently replace
+    // persisted drafts and job history with empty tables.
+    if ((!schema.existing && schema.populated) || (schema.migrated && (!schema.jobs || !schema.drafts))) {
+      throw new Error('Incomplete preview schema. Restore the test backup before starting.');
+    }
+    if (!schema.existing) {
       await seed({ exec: sql => client.query(sql), query: sql => client.query(sql) }, password);
     }
     await client.query(EDITOR_VERSIONS_DDL);
     await client.query(WORK_QUEUE_DDL);
+    await client.query(PREVIEW_REWARDS_DDL);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');

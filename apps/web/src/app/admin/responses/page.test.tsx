@@ -118,3 +118,19 @@ it('batches only eligible reviews, separates operational rates and clears stale 
   await waitFor(() => expect(api.post).toHaveBeenCalledWith('/admin/responses/review-batch', { ids: ['open'] }));
   expect(await screen.findByRole('button', { name: '排入重新審核（0）' })).toBeTruthy();
 });
+
+it('shows uncertain historical payments without a manual payout action', async () => {
+  vi.mocked(api.get).mockImplementation(async url => ({
+    data: url.endsWith('/reward-backlog') ? [
+      { id: 'legacy-api', amount: 30, surveyTitle: '尚未核對', status: null },
+      { id: 'aaaaaa03', amount: 50, surveyTitle: '咖啡', evidence: 'payee_mismatch' },
+      { id: 'aaaaaa11', amount: 30, surveyTitle: '外送', evidence: 'missing' },
+    ] : [],
+  }));
+  render(<QueryClientProvider client={new QueryClient()}><AdminResponsesPage /></QueryClientProvider>);
+  expect(await screen.findByText('收款帳號不符')).toBeTruthy();
+  expect(screen.getByText('缺少入帳證據')).toBeTruthy();
+  expect(screen.getByText('等待後端核對')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /補發/ })).toBeNull();
+  expect(api.post).not.toHaveBeenCalled();
+});

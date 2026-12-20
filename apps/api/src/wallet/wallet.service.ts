@@ -1,6 +1,9 @@
+import { WorkQueue } from '../db/work-queue';
+import { legacyEvidence } from '../db/preview-rewards';
 import { acceptedResponse, guestResponse, rewardEligible, surveyEscrow } from './reward-eligibility';
 import {
   Injectable,
+  Optional,
   Inject,
   BadRequestException,
   ConflictException,
@@ -37,6 +40,7 @@ export class WalletService {
     @Inject(forwardRef(() => KycService))
     private readonly kyc: KycService,
     private readonly systemConfig: SystemConfigService,
+    @Optional() private readonly jobs?: WorkQueue,
   ) {}
 
   // ─── 手續費 / 單份成本（獎金 + 手續費率）────────────────────────────────────
@@ -291,7 +295,10 @@ export class WalletService {
     await this.db.transaction(async (tx) => {
       // All callers, including automatic awards and manual retries, must
       // verify the same response, payee, survey, amount and quality decision.
-      const [accepted] = await tx.select({ id: surveyResponses.id })
+      const [accepted] = await tx.select({
+        id: surveyResponses.id,
+        evidence: this.jobs?.enabled ? legacyEvidence : sql<null>`null`,
+      })
         .from(surveyResponses).innerJoin(surveys, eq(surveys.id, surveyResponses.surveyId))
         .where(and(eq(surveyResponses.id, responseId), eq(surveyResponses.respondentId, respondentId),
           eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId),
@@ -299,6 +306,10 @@ export class WalletService {
         .for('update', { of: surveyResponses });
       if (!accepted) throw new ConflictException('填答尚未通過審核或獎勵資格已變更');
 
+      // A stale tab and a reclaimed lease must obey the same historical hold.
+      if (accepted.evidence && accepted.evidence !== 'linked') {
+        throw new ConflictException('歷史獎勵缺少可核實的入帳證據，已暫停補發');
+      }
       const existing = await tx.select({
         id: transactions.id, status: transactions.status, type: transactions.type, amount: transactions.amount,
         userId: transactions.userId, surveyId: transactions.relatedSurveyId,
@@ -315,6 +326,9 @@ export class WalletService {
         }
         txResult.duplicate = true;
         return;
+      }
+      if (accepted.evidence === 'linked') {
+        throw new ConflictException('歷史入帳連結已變更，請先核對帳務');
       }
       if (existing.length) {
         if (!incoming || !outgoing || existing.length !== (fee ? 3 : 2) ||

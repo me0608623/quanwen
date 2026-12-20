@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema';
 import { WorkQueue, WORK_QUEUE_DDL } from './work-queue';
+import { PREVIEW_REWARDS_DDL } from './preview-rewards';
 import { EDITOR_VERSIONS_DDL } from './editor-versions';
 import { connectPreview, initializePreview, type PreviewExecutor } from '../deployment/preview-postgres';
 import { PREVIEW_WALLET_DDL } from './preview-wallet';
@@ -46,6 +47,7 @@ export { DB_TOKEN as DB };
           await seedPreview(client, '000');
           await client.exec(EDITOR_VERSIONS_DDL);
           await client.exec(WORK_QUEUE_DDL);
+          await client.exec(PREVIEW_REWARDS_DDL);
           return drizzlePg(client, { schema }) as unknown as AppDb;
         }
 

@@ -712,7 +712,7 @@ function TasksContent() {
                   'bg-muted text-muted-foreground',
                 ].join(' ')}>
                   {r.rewardStatus === 'paid' ? '問幣已入帳' : r.rewardStatus === 'pending' ? '問幣待入帳'
-                    : r.rewardStatus === 'review' ? '審核中' : STATUS_LABELS[r.status] ?? r.status}
+                    : r.rewardStatus === 'held' ? '歷史獎勵核對中' : r.rewardStatus === 'review' ? '審核中' : STATUS_LABELS[r.status] ?? r.status}
                 </span>
                 <p className="text-sm font-bold mt-1.5 text-[#126b8a]">{rewardLabel(r)}</p>
               </div>

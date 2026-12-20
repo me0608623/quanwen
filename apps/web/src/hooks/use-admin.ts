@@ -270,6 +270,7 @@ export function useInterveneLotteryIssue() {
 
 type RewardBacklogRow = {
   scheduled?: boolean;
+  evidence?: 'linked' | 'missing' | 'payee_mismatch' | 'conflict' | null;
   id: string;
   amount: number;
   surveyTitle: string;

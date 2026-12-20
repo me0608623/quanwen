@@ -99,6 +99,7 @@ export function useSettlementStatus() {
     queryFn: async () => (await api.get<{
       last: { day: string; state: string; reason: string; updated: string } | null;
       waiting: number; recovered: number; manual: number;
+      checks?: { reference: string; amount: number; evidence: 'linked' | 'missing' | 'payee_mismatch' | 'conflict'; receipt: string | null }[];
     } | null>('/admin/reconciliation/status')).data,
     refetchInterval: 60_000,
   });

@@ -2,6 +2,18 @@
 -- No IF NOT EXISTS here. Existing roles or schemas must abort the bootstrap.
 \set ON_ERROR_STOP on
 BEGIN;
+-- Refuse populated projects before creating any role or schema. Supabase
+-- maintains extension and system schemas, which are outside this test.
+DO $guard$
+BEGIN
+  IF EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname IN ('public','qw_preview') AND c.relkind IN ('r','p','v','m','f')
+      AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_class'::regclass
+        AND d.objid=c.oid AND d.deptype='e')) THEN
+    RAISE EXCEPTION 'Expected an empty dedicated test project';
+  END IF;
+END
+$guard$;
 CREATE ROLE qw_preview_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT
   NOREPLICATION NOBYPASSRLS PASSWORD :'preview_password';
 CREATE SCHEMA qw_preview;

@@ -136,7 +136,7 @@ export default function AdminResponsesPage() {
       {!!backlog.data?.length && (
         <section className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-slate-900">
           <h2 className="text-base font-semibold">問幣待補發</h2>
-          <p className="mt-1 text-sm">僅列出審核已通過、尚未入帳的固定獎勵。每次顯示最早的 100 筆。</p>
+          <p className="mt-1 text-sm">列出審核已通過、尚未確認入帳的固定獎勵。每次顯示最早的 100 筆。</p>
           {backlog.data.map(item => (
             <div key={item.id} className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-amber-200 pt-3">
               <div className="min-w-0 flex-1">
@@ -146,14 +146,21 @@ export default function AdminResponsesPage() {
                   <br />{item.submittedAt && new Date(item.submittedAt).toLocaleString('zh-TW')} · {item.id.slice(-8)}
                 </p>
               </div>
-              <PrimaryButton disabled={retryReward.isPending} onClick={async () => {
+              {item.evidence || (item.status === null && item.evidence === undefined) ? (
+                <div className="text-right text-sm">
+                  <strong>暫停補發 {item.amount} 問幣</strong>
+                  <p className="text-xs">{item.evidence === 'payee_mismatch' ? '收款帳號不符'
+                    : item.evidence === 'missing' ? '缺少入帳證據'
+                      : item.evidence === undefined ? '等待後端核對' : '請核對交易連結'}</p>
+                </div>
+              ) : <PrimaryButton disabled={retryReward.isPending} onClick={async () => {
                 const reminder = item.scheduled ? '系統已排程，仍要立即處理嗎？' : '請先確認歷史帳務未曾入帳。';
                 if (!window.confirm(`${reminder}\n確認為這份填答補發 ${item.amount} 問幣？`)) return;
                 try {
                   const result = await retryReward.mutateAsync(item.id);
                   showToast(result.message, 'success');
                 } catch (error) { showToast(extractApiError(error, '補發失敗'), 'error'); }
-              }}>補發 {item.amount} 問幣</PrimaryButton>
+              }}>補發 {item.amount} 問幣</PrimaryButton>}
             </div>
           ))}
         </section>

@@ -22,6 +22,9 @@ export default function AdminReconciliationPage() {
   const status = useSettlementStatus();
   const latest = status.data?.last;
   const report = query.data;
+  const checks = status.data?.checks ?? [];
+  const held = checks.filter(item => item.evidence !== 'linked');
+  const total = (items: typeof checks) => wenCoins(items.reduce((sum, item) => sum + item.amount, 0));
   const hasFail = report?.invariants.some((item) => !item.pass) ?? false;
 
   const run = () => {
@@ -63,6 +66,24 @@ export default function AdminReconciliationPage() {
           <p>已自動補發 {status.data.recovered} 筆 · 排程中 {status.data.waiting} 筆 · 待人工核對 {status.data.manual} 筆</p>
           {status.data.manual > 0 && <p className="text-muted-foreground">有待付獎勵未排入自動補發。請先核對歷史入帳紀錄，避免重複給付。</p>}
           <Link href="/admin/responses" className="inline-block py-1 font-medium text-primary underline">查看待補發清單</Link>
+        </section>
+      )}
+      {checks.length > 0 && (
+        <section className="mb-5 rounded-xl border border-border bg-card p-4 text-sm">
+          <h2 className="font-semibold">歷史獎勵核對</h2>
+          <p className="mt-2">共 {checks.length} 筆，{total(checks)}。其中 {held.length} 筆暫停補發，共 {total(held)}。</p>
+          <p className="mt-1 text-muted-foreground">連結既有交易不會改變錢包餘額。未確認的款項仍計入待付。</p>
+          <details className="mt-2">
+            <summary className="cursor-pointer py-2 font-medium text-primary">逐筆核對結果</summary>
+            {checks.map(item => (
+              <div key={item.reference} className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-t py-3">
+                <span className="tabular-nums">填答 {item.reference} · {wenCoins(item.amount)}</span>
+                <span>{item.evidence === 'linked' ? `已連結交易 ${item.receipt}`
+                  : item.evidence === 'payee_mismatch' ? '收款帳號不符'
+                    : item.evidence === 'missing' ? '缺少入帳證據' : '分錄或填答不符'}</span>
+              </div>
+            ))}
+          </details>
         </section>
       )}
       {hasFail && (

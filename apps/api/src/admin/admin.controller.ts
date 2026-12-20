@@ -257,8 +257,9 @@ export class AdminController {
 
   /** GET /admin/reconciliation — 跑一次對帳並回報結果 */
   @Get('reconciliation/status')
-  settlementStatus() {
-    return this.settlement.latest();
+  async settlementStatus() {
+    const status = await this.settlement.latest();
+    return status ? { ...status, checks: await this.adminService.getLegacyChecks() } : null;
   }
 
   @Get('reconciliation')
