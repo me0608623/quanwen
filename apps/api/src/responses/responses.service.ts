@@ -1,3 +1,4 @@
+import { guestResponse } from '../wallet/reward-eligibility';
 import { canReceive, releaseQuota } from './quota';
 import { matrixStats } from './matrix-stats';
 import { reportQuestionLabel } from './export.service';
@@ -594,11 +595,12 @@ export class ResponsesService {
         : undefined,
     }).catch(() => this.logger.warn(`Audit queued for manual retry: ${responseId}`));
 
+    const guest = timerSubject.startsWith('public:');
     if (finalStatus === 'pending_review') {
       const review = timeFlag ? '正在進行人工複核' : '正在進行品質審核';
       const reward = survey.rewardMode === 'lottery'
         ? '，通過後會取得抽獎資格'
-        : survey.rewardPoints > 0 ? '，通過後會發放獎勵' : '';
+        : survey.rewardPoints > 0 ? (guest ? '，訪客填答不發放獎勵' : '，通過後會發放獎勵') : '';
       return {
         message: `已收到填答，${review}${reward}。`,
         responseId,
@@ -618,7 +620,7 @@ export class ResponsesService {
       message: survey.rewardMode === 'lottery'
         ? `填答已送出，品質審核通過後會取得「${survey.lotteryPrize}」抽獎資格。`
         : survey.rewardPoints > 0
-          ? '填答已送出，品質審核通過後會發放獎勵。'
+          ? (guest ? '填答已送出，訪客填答不發放獎勵。' : '填答已送出，品質審核通過後會發放獎勵。')
           : '填答已送出，正在進行品質審核。',
       responseId,
       flagged: false,
@@ -696,6 +698,7 @@ export class ResponsesService {
     try {
       const [previous] = await this.db
         .select({
+          guest: guestResponse,
           status: surveyResponses.status,
           surveyId: surveyResponses.surveyId,
           respondentId: surveyResponses.respondentId,
@@ -839,7 +842,7 @@ export class ResponsesService {
       // 明明認真填完卻拿不到轉盤，與指南「每完成一份問卷 +1 次轉盤」不符。
       // previous.qualityScore === null 守衛確保只在「首次審核」發放（re-audit 不重複給）。
       if (
-        previous.qualityScore === null
+        !previous.guest && previous.qualityScore === null
         && newStatus !== 'rejected'
         && breakdown.status !== 'rejected'
       ) {
@@ -881,6 +884,7 @@ export class ResponsesService {
 
   private async handleAcceptedResponseAfterAudit(
     survey: {
+      guest: boolean;
       surveyId: string;
       respondentId: string;
       surveyorId: string;
@@ -910,7 +914,7 @@ export class ResponsesService {
     // 轉盤次數已改在「首次審核完成（非 rejected）」時統一發放（見 applyAudit 後的區塊），
     // 此處不再發放，避免 pending_review → 人工核准 路徑重複 +1。
     // 企業品牌問卷:審核通過發優惠券到優惠券夾(同一 response 冪等)
-    if (survey.isBrandSurvey && survey.couponTitle) {
+    if (!survey.guest && survey.isBrandSurvey && survey.couponTitle) {
       this.coupons
         .issueForResponse({
           userId: survey.respondentId,
@@ -925,7 +929,9 @@ export class ResponsesService {
           this.logger.error(`優惠券發放失敗 responseId=${responseId}`),
         );
     }
-    if (survey.rewardMode === 'fixed' && survey.rewardPoints > 0) {
+    if (survey.guest && survey.rewardPoints > 0) {
+      await this.walletService.unlockSurveyBudget(survey.surveyorId, survey.surveyId);
+    } else if (survey.rewardMode === 'fixed' && survey.rewardPoints > 0) {
       await this.walletService
         .issueReward({
           verifyResponse: true,
@@ -962,7 +968,7 @@ export class ResponsesService {
         .catch(() =>
           this.logger.error(`lottery eligibility 通知失敗 respondentId=${survey.respondentId}`),
         );
-    } else {
+    } else if (!survey.guest) {
       this.notifications
         .sendRespondentThankYou(survey.respondentId, survey.title, survey.rewardPoints)
         .catch(() =>
@@ -1020,6 +1026,7 @@ export class ResponsesService {
   async approvePendingResponse(responseId: string): Promise<{ message: string; responseId: string }> {
     const [pending] = await this.db
       .select({
+        guest: guestResponse,
         status: surveyResponses.status,
         surveyId: surveyResponses.surveyId,
         respondentId: surveyResponses.respondentId,

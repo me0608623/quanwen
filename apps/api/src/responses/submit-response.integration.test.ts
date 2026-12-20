@@ -403,6 +403,27 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     expect(failure?.reason.getStatus?.()).toBe(409);
   });
 
+  it('counts approved public responses without granting coins to an inaccessible guest wallet', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: 'Guest survey', surveyorId: SURVEYOR_ID, status: 'published', rewardPoints: 10, targetCount: 2,
+    }).returning();
+    const [question] = await db.insert(schema.surveyQuestions).values({
+      surveyId: survey.id, type: 'text', title: '飲品', sortOrder: 0,
+    }).returning();
+    const result = await service.submitPublicResponse(survey.id, {
+      answers: [{ questionId: question.id, textAnswer: '拿鐵' }],
+    }, 'guest-coins');
+    expect(result.message).toContain('訪客填答不發放獎勵');
+    await vi.waitFor(async () => {
+      const [row] = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.id, result.responseId));
+      expect(row.status).toBe('pending_review');
+    });
+    await service.approvePendingResponse(result.responseId);
+    const [updated] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, survey.id));
+    expect(updated.completedCount).toBe(1);
+    expect(issueReward).not.toHaveBeenCalledWith(expect.objectContaining({ responseId: result.responseId }));
+  });
+
   it('binds a public timer to the anonymous session and permits a normal duration', async () => {
     const [survey] = await db.insert(schema.surveys).values({
       title: 'Anonymous timing', surveyorId: SURVEYOR_ID, status: 'published',

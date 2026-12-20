@@ -5,7 +5,7 @@ export const dynamicParams = false;
 
 import { wenCoins } from '@/lib/rewards';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -113,17 +113,29 @@ function getAnonToken() {
 
 export default function PublicSurveyPage() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const [guest, setGuest] = useState(false);
+  // Resolve identity before requesting a timer. Guest and member start tokens
+  // are bound to different identities and cannot be interchanged at submit.
+  useEffect(() => {
+    if (getToken()) router.replace('/tasks/' + id);
+    else setGuest(true);
+  }, [id, router]);
+
+  if (!guest) return <LoadingSpinner label="正在載入問卷" />;
+  return <GuestSurvey key={id} id={id} />;
+}
+
+function GuestSurvey({ id }: { id: string }) {
   const anonToken = useMemo(() => getAnonToken(), []);
+  const loginHref = '/auth/login?redirect=' + encodeURIComponent('/tasks/' + id);
+
   const startedAtRef = useRef<string>(new Date().toISOString());
   const { data: survey, isLoading } = usePublicLinkSurvey(id, anonToken);
   const submit = useSubmitPublicResponse(id, anonToken);
 
   const [done, setDone] = useState<{ flagged: boolean; message?: string; alreadySubmitted?: boolean } | null>(null);
   const [surveyModel, setSurveyModel] = useState<SurveyModel | null>(null);
-  // 登入偵測放 useEffect，避免 SSR/CSR 不一致造成 hydration mismatch
-  const [hasToken, setHasToken] = useState(false);
-  useEffect(() => setHasToken(!!getToken()), []);
-
   // 問卷主題：建立者設定的色彩與字型
   const accent = survey?.theme?.accentColor ?? DEFAULT_ACCENT;
   const accentDark = darkenHex(accent);
@@ -210,26 +222,22 @@ export default function PublicSurveyPage() {
         </div>
         <div className="mt-5 rounded-[28px] border border-slate-200 bg-white/88 p-5 text-center shadow-[0_16px_60px_rgba(15,23,42,0.07)] backdrop-blur">
           <p className="text-sm leading-6 text-slate-500">
-            {hasToken
-              ? '你已登入券問，前往填答即可參與抽獎。'
-              : '需要登入券問帳號填答，系統才能在開獎後通知你是否中獎。'}
+            需要登入券問帳號填答，系統才能在開獎後通知你是否中獎。
           </p>
           <Link
-            href={hasToken ? `/tasks/${id}` : `/auth/login?redirect=${encodeURIComponent(`/tasks/${id}`)}`}
+            href={loginHref}
             className="mt-4 inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white transition hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2"
             style={{ background: 'var(--qw-accent)' }}
           >
             <LogIn className="h-4 w-4" strokeWidth={1.8} />
-            {hasToken ? '前往填答參與抽獎' : '登入後參與抽獎'}
+            登入後參與抽獎
           </Link>
-          {!hasToken && (
-            <p className="mt-3 text-xs text-slate-500">
+          <p className="mt-3 text-xs text-slate-500">
               還沒有帳號？
               <Link href="/auth/register" className="ml-1 font-medium hover:underline" style={{ color: 'var(--qw-accent)' }}>
                 免費註冊
               </Link>
-            </p>
-          )}
+          </p>
         </div>
       </PublicSurveyShell>
     );
@@ -404,6 +412,15 @@ export default function PublicSurveyPage() {
               </div>
             </div>
           </section>
+          {(survey.rewardPoints > 0 || (survey.isBrandSurvey && survey.couponTitle)) && (
+            <div className="my-4 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+              <p className="min-w-0 flex-1 basis-52 text-sm leading-6 text-slate-700">
+                訪客可直接填答，但無法領取獎勵。若要領取，請在作答前登入，通過審核後才會發放。
+              </p>
+              <Link href={loginHref} className="inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-white"
+                style={{ background: 'var(--qw-accent)' }}>登入後填答</Link>
+            </div>
+          )}
           {submit.error && (
             <p className="my-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
               {extractSubmitError(submit.error)}

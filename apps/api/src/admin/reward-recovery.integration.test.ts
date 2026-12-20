@@ -66,6 +66,28 @@ it('recovers one eligible payout, preserves the original fee and never spends an
     await service.retryReward(zeroFee.id, admin.id);
     expect((await wallet.getWallet(owner.id))?.cashBalance).toBe(10);
     expect((await wallet.getWallet(respondent.id))?.cashBalance).toBe(200);
+    // A guest consumes a sample slot but cannot claim a wallet payout.
+    // While the survey is open, keep the unfilled member slot reserved.
+    rate = 0.1;
+    const [third] = await db.insert(schema.surveys).values({
+      title: '訪客與會員', surveyorId: owner.id, targetCount: 2, completedCount: 1,
+      rewardPoints: 100, status: 'published',
+    }).returning();
+    const [guest] = await db.insert(schema.users).values({
+      role: 'respondent', email: 'anon+0123456789abcdef01234567@guest.quanwen.local', displayName: '訪客',
+    }).returning();
+    const [guestResponse] = await db.insert(schema.surveyResponses).values({
+      surveyId: third.id, respondentId: guest.id, status: 'submitted', submittedAt: new Date(),
+      qualityBreakdown: { manuallyApproved: true },
+    }).returning();
+    await db.update(schema.wallets).set({ cashBalance: 220 }).where(eq(schema.wallets.userId, owner.id));
+    await wallet.lockSurveyBudget(owner.id, third.id);
+    await Promise.all([wallet.unlockSurveyBudget(owner.id, third.id), wallet.unlockSurveyBudget(owner.id, third.id)]);
+    expect(await wallet.getWallet(owner.id)).toMatchObject({ cashBalance: 110, lockedCash: 110 });
+    expect(await service.getRewardBacklog()).toHaveLength(0);
+    await expect(service.retryReward(guestResponse.id, admin.id)).rejects.toThrow('符合補發條件');
+    await wallet.unlockSurveyBudget(owner.id, third.id, 1);
+    expect(await wallet.getWallet(owner.id)).toMatchObject({ cashBalance: 220, lockedCash: 0 });
     const ledger = await db.select().from(schema.journalEntries);
     expect(ledger.reduce((n, row) => n + row.creditAmount - row.debitAmount, 0)).toBe(0);
   } finally { await client.close(); }

@@ -635,10 +635,10 @@ export class SurveysService {
     this.logger.log(`Closed survey ${surveyId} (${title}): ${reason}`);
 
     // 退回未用預算（與自動截止一致）；失敗時 warn 不拋，避免結案成功但回傳 500
-    this.wallet
+    await this.wallet
       .unlockSurveyBudget(surveyorId, surveyId, closed[0]?.completedCount ?? 0)
-      .catch((err) =>
-        this.logger.warn(`結案退款失敗 surveyId=${surveyId}: ${err}`),
+      .catch(() =>
+        this.logger.warn(`結案退款失敗 surveyId=${surveyId}`),
       );
 
     try {

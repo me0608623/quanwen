@@ -421,6 +421,7 @@ export function usePublishSurvey() {
     onSuccess: (_data, id) => {
       queryClient.invalidateQueries({ queryKey: ['surveys', id] });
       queryClient.invalidateQueries({ queryKey: ['surveys', 'mine'] });
+      return queryClient.invalidateQueries({ queryKey: ['wallet'] });
     },
   });
 }
@@ -451,6 +452,7 @@ export function useCloseSurvey() {
     onSuccess: (_data, id) => {
       queryClient.invalidateQueries({ queryKey: ['surveys', id] });
       queryClient.invalidateQueries({ queryKey: ['surveys', 'mine'] });
+      return queryClient.invalidateQueries({ queryKey: ['wallet'] });
     },
   });
 }

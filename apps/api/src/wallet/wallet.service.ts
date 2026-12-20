@@ -1,4 +1,4 @@
-import { rewardEligible, surveyEscrow } from './reward-eligibility';
+import { acceptedResponse, guestResponse, rewardEligible, surveyEscrow } from './reward-eligibility';
 import {
   Injectable,
   Inject,
@@ -964,9 +964,10 @@ export class WalletService {
 
   // ─── 退回未用預算（問卷關閉時呼叫）──────────────────────────────────────────
 
-  async unlockSurveyBudget(surveyorId: string, surveyId: string, completedCount: number): Promise<void> {
+  async unlockSurveyBudget(surveyorId: string, surveyId: string, completedCount?: number): Promise<void> {
     const surveyRows = await this.db
-      .select({ rewardPoints: surveys.rewardPoints, targetCount: surveys.targetCount })
+      .select({ rewardPoints: surveys.rewardPoints, targetCount: surveys.targetCount,
+        status: surveys.status, completedCount: surveys.completedCount })
       .from(surveys)
       .where(eq(surveys.id, surveyId))
       .limit(1);
@@ -986,7 +987,16 @@ export class WalletService {
         paid: sql<number>`count(*)::int`,
       }).from(transactions).where(and(eq(transactions.relatedSurveyId, surveyId),
         eq(transactions.type, 'reward_in'), eq(transactions.status, 'success')));
-      const reserved = Math.max(0, completedCount - balance.paid) * unitCost;
+      // Guest responses still count toward the sample. Return their allowance
+      // once approved. Do not release it twice for legacy payments.
+      const [guests] = await tx.select({ count: sql<number>`count(*)::int` })
+        .from(surveyResponses)
+        .where(and(eq(surveyResponses.surveyId, surveyId), guestResponse, acceptedResponse,
+          sql`NOT EXISTS (SELECT 1 FROM transactions paid
+            WHERE paid.related_response_id = ${surveyResponses.id}
+              AND paid.type = 'reward_in' AND paid.status = 'success')`));
+      const slots = completedCount ?? (survey.status === 'closed' ? survey.completedCount : survey.targetCount);
+      const reserved = Math.max(0, slots - balance.paid - guests.count) * unitCost;
       const toUnlock = Math.min(wallet.locked, balance.escrow - reserved);
       if (toUnlock <= 0) return;
 
@@ -1014,7 +1024,9 @@ export class WalletService {
           amount: toUnlock,
           status: 'success',
           relatedSurveyId: surveyId,
-          note: `問卷關閉，退回未用預算 ${toUnlock} 問幣`,
+          note: completedCount == null
+            ? `訪客填答，退回未用預算 ${toUnlock} 問幣`
+            : `問卷關閉，退回未用預算 ${toUnlock} 問幣`,
           completedAt: new Date(),
         })
         .returning();
