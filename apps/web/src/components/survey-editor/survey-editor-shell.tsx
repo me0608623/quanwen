@@ -131,8 +131,8 @@ export function SurveyEditorShell({
   return (
     <div data-survey-workspace className="flex h-[calc(100dvh-4rem)] flex-col overflow-hidden rounded-lg border border-border">
       {/* ─── Top Bar ─────────────────────────────────────────────── */}
-      {/* On mobile: wrap to two rows (title row + scrollable action row). On md+: single row. */}
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border bg-white px-4 py-2 md:flex-nowrap md:py-2.5">
+      {/* On mobile: wrap to two rows (title row + action row). On md+: single row. */}
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border bg-white px-2 py-2 md:flex-nowrap md:px-4 md:py-2.5">
         {/* Back button */}
         <button
           type="button"
@@ -175,9 +175,9 @@ export function SurveyEditorShell({
           </span>
         </div>
 
-        {/* Action buttons — mobile: full-width scrollable row; md+: inline shrink-0 */}
+        {/* Keep each mobile action visible and tappable, wrapping for larger text sizes. */}
         <div
-          className="flex w-full items-center gap-2 overflow-x-auto max-md:[&_button]:min-h-11 max-md:[&_button]:shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:w-auto md:shrink-0"
+          className="flex w-full flex-wrap items-center gap-1 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11 max-md:[&_button]:flex-auto max-md:[&_button]:px-1.5 md:w-auto md:shrink-0 md:gap-2"
           role="toolbar"
           aria-label="問卷操作工具列"
         >
