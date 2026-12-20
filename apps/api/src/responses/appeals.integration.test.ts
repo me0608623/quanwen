@@ -30,8 +30,9 @@ import * as schema from '../db/schema';
 import { CryptoService } from '../common/crypto.service';
 import { EcpayService } from '../wallet/ecpay.service';
 import { WalletService } from '../wallet/wallet.service';
-import { ReputationService } from './reputation.service';
+import { REJECTION_SUSPENSION, ReputationService } from './reputation.service';
 import { CouponsService } from '../wallet/coupons.service';
+import { AdminService } from '../admin/admin.service';
 import { AppealsService } from './appeals.service';
 import type { SystemConfigService } from '../system-config/system-config.service';
 
@@ -54,6 +55,7 @@ describe('AppealsService + ReputationService (integration)', () => {
   let client: PGlite;
   let db: ReturnType<typeof drizzle<typeof schema>>;
   let appeals: AppealsService;
+  let admin: AdminService;
   let reputation: ReputationService;
 
   beforeAll(async () => {
@@ -121,7 +123,7 @@ describe('AppealsService + ReputationService (integration)', () => {
         is_brand_survey BOOLEAN NOT NULL DEFAULT false,
         coupon_title VARCHAR(200), coupon_brand VARCHAR(100), coupon_code VARCHAR(100),
         coupon_expires_at TIMESTAMPTZ,
-        lottery_drawn_at TIMESTAMPTZ,
+        lottery_drawn_at TIMESTAMPTZ, lottery_prize TEXT,
         deadline_tier       VARCHAR(16) NOT NULL DEFAULT 'standard',
         base_reward_points  INTEGER     NOT NULL DEFAULT 0,
         reward_type  reward_type NOT NULL DEFAULT 'cash',
@@ -145,7 +147,7 @@ describe('AppealsService + ReputationService (integration)', () => {
         acquired_at TIMESTAMPTZ  NOT NULL DEFAULT now()
       );
       CREATE UNIQUE INDEX user_coupons_response_uq ON user_coupons(response_id);
-      CREATE TYPE response_status AS ENUM ('in_progress','submitted','rewarded','rejected');
+      CREATE TYPE response_status AS ENUM ('in_progress','submitted','pending_review','rewarded','rejected');
       CREATE TYPE response_sentiment AS ENUM ('positive','neutral','negative');
       CREATE TABLE survey_responses (
         id                   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -255,6 +257,7 @@ describe('AppealsService + ReputationService (integration)', () => {
     const kyc = { assertKycForWithdrawal: async () => undefined } as never;
 
     const wallet = new WalletService(db as never, notifications, ecpay, crypto, kyc, mockSystemConfig as SystemConfigService);
+    admin = new AdminService(db as never, notifications, wallet, {} as never, qualityAudit);
     reputation = new ReputationService(db as never);
     appeals = new AppealsService(
       db as never,
@@ -511,5 +514,86 @@ describe('AppealsService + ReputationService (integration)', () => {
     expect(survey?.completedCount).toBe(2);
     expect(survey?.status).toBe('closed');
     expect(response?.status).toBe('rewarded');
+  });
+
+  async function newCase(points: number) {
+    const id = crypto.randomUUID();
+    const responseId = crypto.randomUUID();
+    await client.exec(`
+      INSERT INTO surveys (id, surveyor_id, title, status, reward_points)
+      VALUES ('${id}', '${SURVEYOR_ID}', '複核測試', 'published', ${points});
+      INSERT INTO survey_responses (id, survey_id, respondent_id, status, submitted_at,
+        fill_duration_seconds, quality_score, quality_breakdown)
+      VALUES ('${responseId}', '${id}', '${RESPONDENT_ID}', 'rejected', NOW(), 67, 31,
+        '{"llmScore":25, "llmEvidence":["Q1 aa@example.test"], "flags":["待檢查"]}');
+    `);
+    return { id, responseId };
+  }
+
+  it('同一填答同時申訴一次成功，通過與駁回不能覆寫彼此', async () => {
+    const { id, responseId } = await newCase(50);
+    const send = () => appeals.createAppeal(responseId, RESPONDENT_ID, '請複核個案 aa@example.test');
+    const requests = await Promise.allSettled([send(), send()]);
+    expect(requests.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const failed = requests.find(r => r.status === 'rejected');
+    expect(failed?.reason.message).toContain('已提交過申訴');
+    const item = (await appeals.listAppeals('pending')).find(r => r.responseId === responseId)!;
+    expect(item).toMatchObject({
+      fillDurationSeconds: 67, llmScore: 25, llmEvidence: ['Q1 [已遮蔽]'], suspiciousFlags: ['待檢查'],
+      reason: '請複核個案 [已遮蔽]', rewardStatus: null,
+    });
+    const before = await reputationOf(RESPONDENT_ID);
+    const secondAdmin = crypto.randomUUID();
+    await client.exec(`INSERT INTO users (id, email, role, display_name)
+      VALUES ('${secondAdmin}', 'reviewer@example.test', 'admin', '第二位管理員');`);
+    const decisions = await Promise.allSettled([
+      appeals.approveAppeal(item.id, ADMIN_ID, '可恢復填答資格'),
+      appeals.dismissAppeal(item.id, secondAdmin, '維持原先的裁決'),
+    ]);
+    expect(decisions.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const approved = decisions[0].status === 'fulfilled';
+    const mine = (await appeals.getMyAppeals(RESPONDENT_ID)).find(r => r.id === item.id);
+    expect(mine?.status).toBe(approved ? 'approved' : 'dismissed');
+    expect(await reputationOf(RESPONDENT_ID)).toBe(before + (approved ? 5 : 0));
+    const [survey] = await db.select({ count: schema.surveys.completedCount })
+      .from(schema.surveys).where(eq(schema.surveys.id, id));
+    expect(survey.count).toBe(approved ? 1 : 0);
+  });
+
+  it('預算不足只顯示待入帳，補足後重試只入帳一次，無法再次退件', async () => {
+    const { responseId } = await newCase(80);
+    await client.exec(`UPDATE wallets SET cash_balance = 0 WHERE user_id = '${SURVEYOR_ID}'`);
+    const { appeal } = await appeals.createAppeal(responseId, RESPONDENT_ID, '這次複核應恢復資格');
+    const result = await appeals.approveAppeal(appeal.id, ADMIN_ID);
+    expect(result.rewardStatus).toBe('pending');
+    expect(result.message).toContain('80 問幣待入帳');
+    const status = async () => (await appeals.listAppeals('approved')).find(a => a.id === appeal.id)?.rewardStatus;
+    expect(await status()).toBe('pending');
+    await expect(admin.rejectResponse(responseId, '併發退件操作測試')).rejects.toThrow('已完成複核');
+    expect(await admin.getRewardBacklog()).toContainEqual(expect.objectContaining({ id: responseId, amount: 80 }));
+    await client.exec(`UPDATE wallets SET cash_balance = 500 WHERE user_id = '${SURVEYOR_ID}'`);
+    const balance = async () => (await db.select({ cash: schema.wallets.cashBalance })
+      .from(schema.wallets).where(eq(schema.wallets.userId, RESPONDENT_ID)))[0].cash;
+    const before = await balance();
+    await Promise.all([admin.retryReward(responseId, ADMIN_ID), admin.retryReward(responseId, ADMIN_ID)]);
+    expect(await balance()).toBe(before + 80);
+    expect(await status()).toBe('paid');
+    expect((await admin.getRewardBacklog()).some(r => r.id === responseId)).toBe(false);
+  });
+
+  it.each([REJECTION_SUSPENSION, '其他防弊限制'])('申訴只解除此次誤判造成的連續退件限制 %s', async reason => {
+    const { responseId } = await newCase(0);
+    await client.exec(`UPDATE survey_responses SET status = 'pending_review', submitted_at = NOW() WHERE id = '${responseId}'`);
+    await admin.rejectResponse(responseId, '檢核未通過 aa@example.test');
+    await expect(admin.rejectResponse(responseId, '不可二次退件')).rejects.toThrow('已由其他管理員退件');
+    await db.update(schema.respondentProfiles).set({ suspendedUntil: new Date(Date.now() + 50000), suspendedReason: reason })
+      .where(eq(schema.respondentProfiles.userId, RESPONDENT_ID));
+    const { appeal } = await appeals.createAppeal(responseId, RESPONDENT_ID, '符合問卷填答資格');
+    const item = (await appeals.listAppeals('pending')).find(a => a.id === appeal.id);
+    expect(item?.suspiciousFlags).toContain('人工複核：檢核未通過 [已遮蔽]');
+    expect((await appeals.approveAppeal(appeal.id, ADMIN_ID)).rewardStatus).toBeNull();
+    const [profile] = await db.select({ reason: schema.respondentProfiles.suspendedReason })
+      .from(schema.respondentProfiles).where(eq(schema.respondentProfiles.userId, RESPONDENT_ID));
+    expect(profile.reason).toBe(reason === REJECTION_SUSPENSION ? null : reason);
   });
 });

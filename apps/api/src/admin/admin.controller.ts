@@ -25,6 +25,7 @@ type RejectSurveyDto = z.infer<typeof RejectSurveySchema>;
 const RejectWithdrawalSchema = z.object({ reason: z.string().min(1).max(200) });
 type RejectWithdrawalDto = z.infer<typeof RejectWithdrawalSchema>;
 
+const RejectResponseSchema = z.object({ reason: z.string().trim().min(5).max(500) });
 const ApproveAppealSchema = z.object({ adminNote: z.string().max(500).optional() });
 type ApproveAppealDto = z.infer<typeof ApproveAppealSchema>;
 
@@ -171,8 +172,11 @@ export class AdminController {
   /** POST /admin/responses/:id/reject */
   @Post('responses/:id/reject')
   @HttpCode(HttpStatus.OK)
-  rejectResponse(@Param('id') id: string) {
-    return this.adminService.rejectResponse(id);
+  rejectResponse(
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(RejectResponseSchema)) dto: z.infer<typeof RejectResponseSchema>,
+  ) {
+    return this.adminService.rejectResponse(id, dto.reason);
   }
 
   /** POST /admin/responses/:id/approve — 人工核准待審填答 */

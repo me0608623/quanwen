@@ -1,9 +1,10 @@
+import { reviewContext } from '../responses/review-context';
 import { releaseQuota } from '../responses/quota';
 import { rewardEligible } from '../wallet/reward-eligibility';
 import { BadRequestException, Injectable, Inject, NotFoundException, Logger, ConflictException, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { eq, and, desc, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
-import { maskIdentifiers, redactPayload } from '../common/pii';
+import { maskIdentifiers } from '../common/pii';
 import { DB } from '../db';
 import type { AppDb } from '../db';
 import { surveys, surveyResponses, users, transactions, mutualPairs, surveyLotteryResults } from '../db/schema';
@@ -531,6 +532,8 @@ export class AdminService {
       .select({
         id: surveyResponses.id,
         stalled,
+        qualityBreakdown: surveyResponses.qualityBreakdown,
+        qualityScore: surveyResponses.qualityScore,
         surveyId: surveyResponses.surveyId,
         surveyTitle: surveys.title,
         status: surveyResponses.status,
@@ -546,30 +549,44 @@ export class AdminService {
         gte(surveyResponses.antiCheatScore, minScore),
         eq(surveyResponses.status, 'pending_review'),
       ))
-      .orderBy(desc(surveyResponses.antiCheatScore))
+      .orderBy(desc(sql`${surveyResponses.status} = 'pending_review'`), desc(stalled),
+        desc(surveyResponses.antiCheatScore), surveyResponses.submittedAt)
       .limit(100);
 
-    return rows.map(row => ({
+    return rows.map(({ qualityBreakdown, suspiciousFlags, ...row }) => ({
       ...row,
       surveyTitle: maskIdentifiers(row.surveyTitle),
-      suspiciousFlags: redactPayload(row.suspiciousFlags),
+      ...reviewContext(qualityBreakdown, suspiciousFlags),
     }));
   }
 
-  async rejectResponse(responseId: string) {
+  async rejectResponse(responseId: string, reason?: string) {
+    let notifyId: string | undefined;
+    const note = reason?.trim() && '人工複核：' + maskIdentifiers(reason.trim());
     const closed = await this.db.transaction(async tx => {
       const [response] = await tx.select({
         status: surveyResponses.status, surveyId: surveyResponses.surveyId,
+        respondentId: surveyResponses.respondentId,
+        approved: sql<boolean>`${surveyResponses.qualityBreakdown} @> '{"manuallyApproved":true}'::jsonb`,
       }).from(surveyResponses).where(eq(surveyResponses.id, responseId)).for('update');
       if (!response) throw new NotFoundException('填答不存在');
-      if (response.status === 'rejected') return;
+      if (response.status === 'rejected') throw new ConflictException('此填答已由其他管理員退件');
       if (['submitted', 'rewarded'].includes(response.status)) {
         const [paid] = await tx.select({ id: transactions.id }).from(transactions)
           .where(and(eq(transactions.relatedResponseId, responseId), eq(transactions.type, 'reward_in'),
             eq(transactions.status, 'success'))).limit(1);
         if (paid) throw new ConflictException('獎勵已入帳，需先處理款項追回後才能拒絕填答');
       }
-      await tx.update(surveyResponses).set({ status: 'rejected' }).where(eq(surveyResponses.id, responseId));
+      if (response.approved || !['pending_review', 'submitted'].includes(response.status)) {
+        throw new ConflictException('此填答已完成複核或不在可退件狀態');
+      }
+      notifyId = response.respondentId;
+      await tx.update(surveyResponses).set({
+        status: 'rejected',
+        suspiciousFlags: note
+          ? sql`COALESCE(${surveyResponses.suspiciousFlags}, '[]'::jsonb) || ${JSON.stringify([note])}::jsonb`
+          : undefined,
+      }).where(eq(surveyResponses.id, responseId));
       if (!['submitted', 'rewarded'].includes(response.status)) return;
       const [updated] = await tx.update(surveys).set(releaseQuota)
         .where(and(eq(surveys.id, response.surveyId), isNull(surveys.lotteryDrawnAt)))
@@ -578,6 +595,12 @@ export class AdminService {
       if (!updated) throw new ConflictException('抽獎已完成，無法改寫參與名單；請改走平台履約介入流程');
       return updated;
     });
+    if (notifyId && note) {
+      await this.notifications.create({
+        userId: notifyId, type: 'system', title: '填答未通過人工複核',
+        body: note + '。如有疑問，可到填答紀錄申訴。', metadata: { responseId },
+      }).catch(() => this.logger.warn(`退件通知失敗 responseId=${responseId}`));
+    }
     if (closed?.status === 'closed' && closed.mode === 'fixed') {
       await this.wallet.unlockSurveyBudget(closed.owner, closed.id, closed.count);
     }
@@ -626,6 +649,7 @@ export class AdminService {
         id: surveyResponses.id,
         antiCheatScore: surveyResponses.antiCheatScore,
         suspiciousFlags: surveyResponses.suspiciousFlags,
+        qualityBreakdown: surveyResponses.qualityBreakdown,
         fillDurationSeconds: surveyResponses.fillDurationSeconds,
         startedAt: surveyResponses.startedAt,
         submittedAt: surveyResponses.submittedAt,
@@ -643,11 +667,14 @@ export class AdminService {
       throw new NotFoundException('填答紀錄不存在');
     }
 
+    const context = reviewContext(row.qualityBreakdown, row.suspiciousFlags);
     return this.suspiciousAnalyzer.analyze({
       surveyTitle: row.surveyTitle,
       rewardPoints: row.rewardPoints,
       antiCheatScore: row.antiCheatScore ?? 0,
-      suspiciousFlags: Array.isArray(row.suspiciousFlags) ? row.suspiciousFlags as string[] : [],
+      suspiciousFlags: context.suspiciousFlags,
+      behaviorScore: context.behaviorScore,
+      attentionCheck: context.attentionCheck,
       fillDurationSeconds: row.fillDurationSeconds,
     });
   }

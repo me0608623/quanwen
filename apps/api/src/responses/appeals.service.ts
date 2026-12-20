@@ -1,3 +1,5 @@
+import { maskIdentifiers } from '../common/pii';
+import { reviewContext } from './review-context';
 import {
   Injectable,
   Inject,
@@ -7,17 +9,19 @@ import {
   BadRequestException,
   ConflictException,
 } from '@nestjs/common';
-import { and, eq, desc, inArray, sql } from 'drizzle-orm';
+import { and, eq, desc, inArray, isNull, sql } from 'drizzle-orm';
 import { DB } from '../db';
 import type { AppDb } from '../db';
 import {
   responseAppeals,
+  respondentProfiles,
   surveyResponses,
   surveys,
+  transactions,
 } from '../db/schema';
 import { NotificationsService } from '../notifications/notifications.service';
 import { QualityAuditService } from './quality-audit.service';
-import { ReputationService } from './reputation.service';
+import { REJECTION_SUSPENSION, ReputationService } from './reputation.service';
 import { CouponsService } from '../wallet/coupons.service';
 import { WalletService } from '../wallet/wallet.service';
 
@@ -59,36 +63,15 @@ export class AppealsService {
       throw new BadRequestException('僅退件的填答可申訴');
     }
 
-    // 一筆只能申訴一次
-    const exist = await this.db
-      .select({ id: responseAppeals.id })
-      .from(responseAppeals)
-      .where(eq(responseAppeals.responseId, responseId))
-      .limit(1);
-    if (exist.length > 0) {
-      throw new ConflictException('此填答已提交過申訴');
-    }
-
-    let inserted: typeof responseAppeals.$inferSelect[];
-    try {
-      inserted = await this.db
-        .insert(responseAppeals)
-        .values({
-          responseId,
-          respondentId,
-          reason: reason.trim().slice(0, 2000),
-        })
-        .returning();
-    } catch (err: unknown) {
-      // Concurrent appeal race: unique constraint on responseId hit
-      if ((err as { code?: string })?.code === '23505') {
-        throw new ConflictException('此填答已提交過申訴');
-      }
-      throw err;
-    }
+    // 由唯一索引裁決同時送出的申訴。
+    const [appeal] = await this.db.insert(responseAppeals)
+      .values({ responseId, respondentId, reason: reason.trim().slice(0, 2000) })
+      .onConflictDoNothing({ target: responseAppeals.responseId })
+      .returning();
+    if (!appeal) throw new ConflictException('此填答已提交過申訴');
 
     this.logger.log(`受試者 ${respondentId} 申訴 response=${responseId}`);
-    return { message: '申訴已提交，請等待管理員處理', appeal: inserted[0] };
+    return { message: '申訴已提交，請等待管理員處理', appeal };
   }
 
   /** 受試者：查看自己的申訴狀態列表 */
@@ -111,11 +94,14 @@ export class AppealsService {
   /** Admin：列出申訴 */
   async listAppeals(status?: 'pending' | 'approved' | 'dismissed') {
     const condition = status ? eq(responseAppeals.status, status) : undefined;
-    return this.db
+    const rows = await this.db
       .select({
         id: responseAppeals.id,
         responseId: responseAppeals.responseId,
-        respondentId: responseAppeals.respondentId,
+        payment: transactions.status,
+        fillDurationSeconds: surveyResponses.fillDurationSeconds,
+        qualityBreakdown: surveyResponses.qualityBreakdown,
+        suspiciousFlags: surveyResponses.suspiciousFlags,
         reason: responseAppeals.reason,
         status: responseAppeals.status,
         adminNote: responseAppeals.adminNote,
@@ -132,9 +118,20 @@ export class AppealsService {
       .from(responseAppeals)
       .innerJoin(surveyResponses, eq(responseAppeals.responseId, surveyResponses.id))
       .innerJoin(surveys, eq(surveyResponses.surveyId, surveys.id))
+      .leftJoin(transactions, and(eq(transactions.relatedResponseId, surveyResponses.id),
+        eq(transactions.userId, responseAppeals.respondentId), eq(transactions.type, 'reward_in')))
       .where(condition)
       .orderBy(desc(responseAppeals.createdAt))
       .limit(200);
+    return rows.map(({ payment, qualityBreakdown, suspiciousFlags, ...row }) => ({
+      ...row,
+      surveyTitle: maskIdentifiers(row.surveyTitle),
+      reason: maskIdentifiers(row.reason),
+      adminNote: row.adminNote && maskIdentifiers(row.adminNote),
+      ...reviewContext(qualityBreakdown, suspiciousFlags),
+      rewardStatus: row.status !== 'approved' || row.rewardMode !== 'fixed' || row.rewardPoints <= 0
+        ? null : payment === 'success' ? 'paid' : 'pending',
+    }));
   }
 
   /** Admin：通過申訴 — 補回配額、恢復有效填答、補發固定獎勵、reputation +5 */
@@ -184,13 +181,20 @@ export class AppealsService {
 
     const now = new Date();
     await this.db.transaction(async (tx) => {
+      const [claimed] = await tx.update(surveyResponses)
+        .set({ status: 'rewarded' })
+        .where(and(eq(surveyResponses.id, resp.id), eq(surveyResponses.status, 'rejected'),
+          eq(surveyResponses.respondentId, appeal.respondentId)))
+        .returning({ id: surveyResponses.id });
+      if (!claimed) throw new ConflictException('無法重複恢復填答資格');
+
       const quota = await tx
         .update(surveys)
         .set({ completedCount: sql`${surveys.completedCount} + 1` })
         .where(and(
           eq(surveys.id, survey.id),
           survey.rewardMode === 'lottery'
-            ? inArray(surveys.status, ['published', 'closed'])
+            ? and(inArray(surveys.status, ['published', 'closed']), isNull(surveys.lotteryDrawnAt))
             : eq(surveys.status, 'published'),
           sql`${surveys.completedCount} < ${surveys.targetCount}`,
         ))
@@ -204,11 +208,6 @@ export class AppealsService {
           .set({ status: 'closed' })
           .where(eq(surveys.id, survey.id));
       }
-
-      await tx
-        .update(surveyResponses)
-        .set({ status: 'rewarded' })
-        .where(eq(surveyResponses.id, resp.id));
 
       const resolved = await tx
         .update(responseAppeals)
@@ -228,11 +227,22 @@ export class AppealsService {
           code: survey.couponCode, expiresAt: survey.couponExpiresAt,
         }, tx);
       }
+      await this.reputation.adjust(resp.respondentId, 5, '申訴通過補償', tx);
+      // Only lift an automatic three-rejection hold if this response was part of it.
+      const recent = tx.select({ id: surveyResponses.id }).from(surveyResponses)
+        .where(and(eq(surveyResponses.respondentId, resp.respondentId),
+          inArray(surveyResponses.status, ['rejected', 'rewarded', 'submitted'])))
+        .orderBy(desc(surveyResponses.submittedAt)).limit(3);
+      await tx.update(respondentProfiles)
+        .set({ suspendedUntil: null, suspendedReason: null, updatedAt: now })
+        .where(and(eq(respondentProfiles.userId, resp.respondentId),
+          eq(respondentProfiles.suspendedReason, REJECTION_SUSPENSION),
+          sql`${resp.id}::uuid IN (${recent})`));
     });
 
     // 2) 補發獎勵（透過 wallet service）。
     //    付款結果決定通知措辭：不可在實際 pending/失敗 時謊稱「已補發」。
-    let rewardPaid = true;
+    let rewardStatus: 'paid' | 'pending' | null = null;
     if (survey.rewardMode === 'fixed' && survey.rewardPoints > 0) {
       try {
         const outcome = await this.wallet.issueReward({
@@ -242,38 +252,29 @@ export class AppealsService {
           surveyorId: survey.surveyorId,
           rewardAmount: survey.rewardPoints,
         });
-        rewardPaid = outcome.status === 'success' || outcome.status === 'duplicate';
+        rewardStatus = outcome.status === 'pending' ? 'pending' : 'paid';
       } catch {
-        rewardPaid = false;
+        rewardStatus = 'pending';
         this.logger.error(`申訴通過補發獎勵失敗 responseId=${resp.id}`);
       }
     }
 
-    // 3) reputation +5（補償被誤判，走 ReputationService 寫歷史）
-    await this.reputation.adjust(resp.respondentId, 5, '申訴通過補償');
-
-    // 5) 通知受試者
     const resultMessage = survey.rewardMode === 'lottery'
-      ? '您的申訴已通過，抽獎資格已恢復，信譽分 +5。'
-      : survey.rewardPoints <= 0
-        ? '您的申訴已通過，信譽分 +5。'
-        : rewardPaid
-        ? `您的申訴已通過，獎勵 ${survey.rewardPoints} 問幣已補發，信譽分 +5。`
-        : `您的申訴已通過，信譽分 +5；獎勵 ${survey.rewardPoints} 問幣將於發卷方補足預算後自動發放。`;
+      ? '申訴已通過，抽獎資格已恢復。'
+      : rewardStatus === 'paid'
+        ? `申訴已通過，獎勵 ${survey.rewardPoints} 問幣已補發。`
+        : rewardStatus === 'pending'
+          ? `申訴已通過，${survey.rewardPoints} 問幣待入帳，已列入管理員補發清單。`
+          : '申訴已通過，填答已恢復為有效。';
     await this.notifications.create({
       userId: resp.respondentId,
       type: 'system',
       title: `申訴成功：「${survey.title}」`,
       body: `${resultMessage}${adminNote ? `\n管理員說明：${adminNote}` : ''}`,
       metadata: { appealId, responseId: resp.id },
-    });
+    }).catch(() => this.logger.warn(`申訴通過通知失敗 appealId=${appealId}`));
 
-    return {
-      message: survey.rewardMode === 'lottery'
-        ? '申訴已通過，抽獎資格與信譽分已恢復'
-        : '申訴已通過，獎勵與信譽分已補發',
-      appealId,
-    };
+    return { message: resultMessage, rewardStatus, appealId };
   }
 
   /** Admin：駁回申訴 */
@@ -285,7 +286,7 @@ export class AppealsService {
     const appeal = await this.loadAppealForResolve(appealId);
 
     const now = new Date();
-    await this.db
+    const [dismissed] = await this.db
       .update(responseAppeals)
       .set({
         status: 'dismissed',
@@ -293,7 +294,9 @@ export class AppealsService {
         resolvedBy: adminId,
         resolvedAt: now,
       })
-      .where(eq(responseAppeals.id, appealId));
+      .where(and(eq(responseAppeals.id, appealId), eq(responseAppeals.status, 'pending')))
+      .returning({ id: responseAppeals.id });
+    if (!dismissed) throw new ConflictException('此申訴已被其他管理員處理');
 
     // 取得 respondent + survey title 用於通知
     const respRows = await this.db
@@ -316,7 +319,7 @@ export class AppealsService {
         title: `申訴駁回：「${surveyTitleRows[0]?.title ?? '填答紀錄'}」`,
         body: `管理員審核結果：${adminNote.trim()}`,
         metadata: { appealId },
-      });
+      }).catch(() => this.logger.warn(`申訴駁回通知失敗 appealId=${appealId}`));
     }
 
     return { message: '申訴已駁回', appealId };

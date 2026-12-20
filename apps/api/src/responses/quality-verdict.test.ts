@@ -8,9 +8,12 @@ describe('resolveQualityVerdict 三段裁決 + 動態容錯救回', () => {
     expect(resolveQualityVerdict(30, null, { textQuality: 50 }).status).toBe('rejected');
   });
 
-  it('LLM 建議往嚴格方向覆寫', () => {
+  it('裁決矛盾、要求人工或檢核未過均保留人工判斷', () => {
     expect(resolveQualityVerdict(85, 'manual_review', { textQuality: 50 }).status).toBe('suspicious');
-    expect(resolveQualityVerdict(85, 'reject', { textQuality: 90 }).status).toBe('rejected');
+    expect(resolveQualityVerdict(85, 'reject', { textQuality: 90 }).status).toBe('suspicious');
+    expect(resolveQualityVerdict(20, 'manual_review', { textQuality: 0 }).status).toBe('suspicious');
+    expect(resolveQualityVerdict(20, 'approve', { textQuality: 0 }).status).toBe('suspicious');
+    expect(resolveQualityVerdict(84, 'approve', { textQuality: 50, attentionCheck: 50 }).status).toBe('suspicious');
   });
 
   it('救回：40-49 邊緣分 + 文字品質 >=70 → suspicious 並附說明 flag', () => {

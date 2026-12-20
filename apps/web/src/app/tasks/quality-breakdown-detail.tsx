@@ -2,8 +2,9 @@ import type { MyResponseRecord } from '@/hooks/use-responses';
 import { SURVEY_MODELS } from '@/lib/survey-models';
 
 /** 品質審核扣分明細（被拒/可疑填答的透明化說明） */
-export function QualityBreakdownDetail({ breakdown, status, statusLabel }: {
+export function QualityBreakdownDetail({ breakdown, status, statusLabel, hasAppeal }: {
   breakdown: MyResponseRecord['qualityBreakdown'];
+  hasAppeal?: boolean;
   status: string;
   statusLabel: string;
 }) {
@@ -49,7 +50,7 @@ export function QualityBreakdownDetail({ breakdown, status, statusLabel }: {
         綜合品質分 {breakdown.finalScore} · {statusLabel}
       </p>
       {status === 'pending_review' && <p>請等待人工審核完成，結果會更新在填答紀錄。</p>}
-      {status === 'rejected' && <p>若對結果有疑問，可透過「我要申訴」申請人工複審。</p>}
+      {status === 'rejected' && !hasAppeal && <p>若對結果有疑問，可透過「我要申訴」申請人工複審。</p>}
     </div>
   );
 }

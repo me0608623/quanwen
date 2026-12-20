@@ -23,17 +23,15 @@ describe('parseHolisticJudge', () => {
     expect(r.evidence).toHaveLength(2);
   });
 
-  it('score 超出 0-100 範圍 → 0 fallback（保守拒絕）', () => {
-    expect(parseHolisticJudge({ sincerity_score: 150 }).sincerity_score).toBe(0);
-    expect(parseHolisticJudge({ sincerity_score: -20 }).sincerity_score).toBe(0);
-  });
+  it.each([150, -20, null, 'abc', '', '  ', '0x10', undefined, NaN, Infinity])(
+    '無效分數 %s 必須觸發備援', value => {
+      expect(() => parseHolisticJudge({ sincerity_score: value })).toThrow();
+    },
+  );
 
-  it('score 是字串 → 嘗試轉 number', () => {
+  it('保留合法的零分及數字字串', () => {
+    expect(parseHolisticJudge({ sincerity_score: 0 }).sincerity_score).toBe(0);
     expect(parseHolisticJudge({ sincerity_score: '85' }).sincerity_score).toBe(85);
-  });
-
-  it('score 是無法解析的字串 → 0', () => {
-    expect(parseHolisticJudge({ sincerity_score: 'abc' }).sincerity_score).toBe(0);
   });
 
   it('recommendation 不在 enum → 退回 manual_review', () => {
@@ -74,13 +72,6 @@ describe('parseHolisticJudge', () => {
       mysterious_extra: 'should be ignored',
     });
     expect(r.sincerity_score).toBe(70);
-  });
-
-  it('全空物件 → score=0、recommendation undefined、evidence=[]', () => {
-    const r = parseHolisticJudge({});
-    expect(r.sincerity_score).toBe(0);
-    expect(r.recommendation).toBeUndefined();
-    expect(r.evidence).toEqual([]);
   });
 });
 

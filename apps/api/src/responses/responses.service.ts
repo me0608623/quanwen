@@ -37,7 +37,7 @@ import {
 import type { BehaviorLogDto, SubmitResponseDto } from './dto/submit-response.dto';
 import { AntiCheatService } from './anti-cheat.service';
 import { isProse, QualityAuditService } from './quality-audit.service';
-import { ReputationService } from './reputation.service';
+import { REJECTION_SUSPENSION, ReputationService } from './reputation.service';
 import { WalletService } from '../wallet/wallet.service';
 import { CouponsService } from '../wallet/coupons.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -1294,7 +1294,7 @@ export class ResponsesService {
 
     if (recent.length === 3 && recent.every((r) => r.status === 'rejected')) {
       const suspendedUntil = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-      const suspendedReason = '連續 3 次填答被退件，暫停接案 7 天';
+      const suspendedReason = REJECTION_SUSPENSION;
 
       const profileRows = await this.db
         .select({ id: respondentProfiles.id })

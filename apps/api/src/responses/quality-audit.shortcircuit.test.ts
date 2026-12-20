@@ -309,6 +309,21 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
       .where(eq(schema.surveys.id, survey.id));
     expect(await run()).toMatchObject({ finalScore: 62, status: 'suspicious', llmScore: null });
     expect(chat).toHaveBeenCalledTimes(2);
+
+    await db.update(schema.surveys).set({ aiReviewEnabled: true, aiReviewModel: 'glm-4.7-flash' })
+      .where(eq(schema.surveys.id, survey.id));
+    chat.mockResolvedValueOnce({ sincerity_score: '' }).mockResolvedValueOnce({
+      sincerity_score: 100, recommendation: 'approve',
+    });
+    expect(await run()).toMatchObject({
+      llmRequestedModel: 'glm-4.7-flash', llmModel: 'glm-4.5-flash', llmScore: 100, status: 'suspicious',
+    });
+    chat.mockResolvedValueOnce({ sincerity_score: 1, recommendation: 'reject', evidence: ['Q99 錯答'] });
+    expect(await run()).toMatchObject({ llmScore: null, status: 'suspicious', llmEvidence: [] });
+    chat.mockResolvedValue({ sincerity_score: 300, recommendation: 'reject' });
+    expect(await run()).toMatchObject({
+      llmScore: null, status: 'suspicious', flags: expect.arrayContaining([expect.stringContaining('無法完成評分')]),
+    });
   });
 
   it('does not penalize optional blanks in timing, completion, text or AI review', async () => {

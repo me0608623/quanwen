@@ -1,6 +1,8 @@
 'use client';
 
 import { wenCoins } from '@/lib/rewards';
+import { AppealStatus } from './appeal-status';
+import { extractApiError } from '@/lib/extract-error';
 import { QualityBreakdownDetail } from './quality-breakdown-detail';
 import { PromotionSlot } from '@/components/promotions/promotion-card';
 
@@ -39,7 +41,7 @@ function rewardLabel(survey: { rewardMode?: 'fixed' | 'lottery'; rewardPoints: n
 const STATUS_LABELS: Record<string, string> = {
   submitted: '已提交',
   pending_review: '待人工審核',
-  rewarded: '已領獎',
+  rewarded: '已通過',
   in_progress: '填答中',
   rejected: '未通過',
 };
@@ -55,7 +57,7 @@ export default function TasksPage() {
 function TasksContent() {
   const params = useSearchParams();
   const { data: earnings } = useEarningsSummary();
-  const [tab, setTab] = useState<TabKey>(params.get('tab') === 'brand' ? 'brand' : 'available');
+  const [tab, setTab] = useState<TabKey>(TAB_KEYS.find(key => key === params.get('tab')) ?? 'available');
   const { handleKeyDown: handleTabKeyDown, registerRef: registerTabRef } = useTabsKeyboard(TAB_KEYS, tab, setTab);
   const [category, setCategory] = useState<SurveyCategory | ''>('');
   const [sortBy, setSortBy] = useState<'recommended' | 'reward' | 'newest'>('recommended');
@@ -70,12 +72,12 @@ function TasksContent() {
   const { data: catCounts = {} } = useTaskCategoryCounts();
   const { data: history = [], isLoading: historyLoading, isError: historyError, refetch: refetchHistory } = useMyResponses();
   const { data: lotteryResults = [], isLoading: lotteryResultsLoading } = useLotteryResults();
-  const { data: myAppeals = [] } = useMyAppeals();
+  const appeals = useMyAppeals();
   const createAppeal = useCreateAppeal();
   const [breakdownOpen, setBreakdownOpen] = useState<string | null>(null);
   const [appealTarget, setAppealTarget] = useState<MyResponseRecord | null>(null);
   const [appealReason, setAppealReason] = useState('');
-  const appealedResponseIds = new Set(myAppeals.map((a) => a.responseId));
+  const byResponse = new Map(appeals.data?.map(a => [a.responseId, a]));
 
   // 還原/保存任務排序偏好（client-only，避免 hydration 不一致）
   useEffect(() => {
@@ -131,30 +133,33 @@ function TasksContent() {
       {appealTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4"
-          onClick={() => setAppealTarget(null)}
+          onClick={() => { if (!createAppeal.isPending) setAppealTarget(null); }}
         >
           <div
-            className="w-full max-w-md rounded-xl border border-border bg-background p-6 shadow-xl"
+            role="dialog" aria-labelledby="appeal-title" aria-modal="true"
+            className="max-h-[90dvh] w-full max-w-md overflow-auto rounded-xl border border-border bg-background p-6 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-base font-semibold mb-1">申訴填答審核結果</h3>
+            <h3 id="appeal-title" className="text-base font-semibold mb-1">申訴填答審核結果</h3>
             <p className="text-sm text-muted-foreground mb-3 truncate">{appealTarget.surveyTitle}</p>
             <p className="mb-3 rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-              請說明你認為審核結果有誤的原因（例如：開放題是依親身經驗認真作答、填答快是因為對主題熟悉）。
-              管理員人工複審通過後會補發獎勵並回復信譽分。每筆填答僅能申訴一次。
+              請說明作答情況與你認為誤判的原因，避免填入個資。每筆填答僅能申訴一次，複核結果會顯示在填答紀錄。
             </p>
             <textarea
-              className="h-28 w-full resize-none rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+              className="h-28 w-full resize-none rounded-md border border-border bg-background px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-primary"
+              aria-label="申訴理由"
+              maxLength={2000}
               placeholder="申訴理由（至少 5 字）"
               value={appealReason}
               onChange={(e) => setAppealReason(e.target.value)}
             />
+            <p className="text-right text-xs text-muted-foreground">{appealReason.trim().length} / 2000</p>
             {createAppeal.error ? (
-              <p className="mt-2 text-sm text-destructive">申訴送出失敗，請稍後再試</p>
+              <p role="alert" className="mt-2 text-sm text-destructive">{extractApiError(createAppeal.error, '申訴送出失敗，請稍後再試')}</p>
             ) : null}
             <div className="mt-4 flex justify-end gap-2">
               <button
-                onClick={() => setAppealTarget(null)}
+                onClick={() => { if (!createAppeal.isPending) setAppealTarget(null); }}
                 className="rounded-md border border-border px-4 py-2 text-sm hover:bg-muted"
               >
                 取消
@@ -585,6 +590,14 @@ function TasksContent() {
       {/* History */}
       {tab === 'history' && (
         <div role="tabpanel" id="tasks-panel-history" aria-labelledby="tasks-tab-history" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
+            {appeals.isError && <span role="alert">無法取得申訴進度，請重試。</span>}
+            <button type="button" disabled={appeals.isFetching || historyLoading}
+              onClick={() => { void refetchHistory(); void appeals.refetch(); }}
+              className="min-h-11 rounded-lg border border-border px-3 hover:bg-muted disabled:opacity-60">
+              {appeals.isFetching ? '更新中…' : '更新審核進度'}
+            </button>
+          </div>
           {historyLoading && (
             <div className="space-y-3" aria-hidden>
               {[0, 1].map((i) => (
@@ -642,7 +655,7 @@ function TasksContent() {
           )}
 
           {history.slice(0, historyLimit).map((r) => (
-            <div key={r.responseId} className="rounded-xl border border-border bg-background p-4 flex items-center justify-between">
+            <div key={r.responseId} className="rounded-xl border border-border bg-background p-4 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
               <div className="flex-1 min-w-0">
                 <p className="font-medium truncate">{r.surveyTitle}</p>
                 <p className="text-xs text-muted-foreground mt-1">
@@ -660,17 +673,14 @@ function TasksContent() {
                           ? 'bg-amber-50 text-amber-700'
                           : 'bg-emerald-50 text-emerald-700',
                     ].join(' ')}
-                    title="AI 品質審核分數"
+                    title="品質審核分數"
                   >
-                    品質分 {r.qualityScore}
+                    {r.status === 'rewarded' ? '初審品質分' : '品質分'} {r.qualityScore}
                   </span>
                 )}
-                {(r.qualityBreakdown?.status === 'rejected' || r.qualityBreakdown?.status === 'suspicious') &&
-                  !!r.qualityBreakdown?.flags?.length && (
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                      可改進：{r.qualityBreakdown.flags.slice(0, 3).join('、')}
-                    </p>
-                  )}
+                <AppealStatus response={r} appeal={byResponse.get(r.responseId)}
+                  ready={appeals.isSuccess && !appeals.isFetching}
+                  onAppeal={() => { createAppeal.reset(); setAppealTarget(r); setAppealReason(''); }} />
                 {(r.qualityBreakdown?.status === 'rejected' || r.qualityBreakdown?.status === 'suspicious') && (
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                     <button
@@ -680,25 +690,10 @@ function TasksContent() {
                     >
                       {breakdownOpen === r.responseId ? '收合扣分明細' : '查看扣分明細'}
                     </button>
-                    {r.status === 'rejected' && (
-                      appealedResponseIds.has(r.responseId) ? (
-                        <span className="text-[11px] text-muted-foreground">
-                          已申訴（{myAppeals.find((a) => a.responseId === r.responseId)?.status === 'pending' ? '處理中' : '已處理'}）
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => { setAppealTarget(r); setAppealReason(''); }}
-                          className="rounded border border-[#126b8a] px-2 py-0.5 text-[11px] font-medium text-[#126b8a] hover:bg-[#126b8a]/5"
-                        >
-                          我要申訴
-                        </button>
-                      )
-                    )}
                   </div>
                 )}
                 {breakdownOpen === r.responseId && (
-                  <QualityBreakdownDetail breakdown={r.qualityBreakdown} status={r.status} statusLabel={STATUS_LABELS[r.status] ?? r.status} />
+                  <QualityBreakdownDetail breakdown={r.qualityBreakdown} hasAppeal={byResponse.has(r.responseId)} status={r.status} statusLabel={STATUS_LABELS[r.status] ?? r.status} />
                 )}
                 {r.rewardMode === 'lottery' && ['submitted', 'rewarded'].includes(r.status) && (
                   <p className="mt-1 text-xs font-semibold text-amber-800">
@@ -708,7 +703,7 @@ function TasksContent() {
                   </p>
                 )}
               </div>
-              <div className="text-right shrink-0 ml-3">
+              <div className="order-first flex min-w-0 flex-wrap items-center justify-between gap-x-2 sm:order-last sm:block sm:max-w-[40%] sm:text-right [overflow-wrap:anywhere]">
                 <span className={[
                   'inline-block rounded-full px-2.5 py-0.5 text-xs font-medium',
                   r.rewardStatus === 'paid' || (!r.rewardStatus && r.status === 'rewarded') ? 'bg-green-100 text-green-700' :
@@ -805,7 +800,7 @@ function LotteryWinningCard({ winning }: { winning: LotteryResult }) {
           )}
           {canReport && (
             <>
-              <textarea
+              <textarea aria-label="獎品未收到的原因"
                 value={issueNote}
                 onChange={(event) => setIssueNote(event.target.value)}
                 placeholder="若尚未收到獎品，請說明問題，平台會介入協助。"

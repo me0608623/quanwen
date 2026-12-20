@@ -1,5 +1,7 @@
 'use client';
 
+import { ReviewEvidence } from '@/components/admin/review-evidence';
+import type { SuspiciousResponse } from '@/hooks/use-admin';
 import { useState } from 'react';
 import {
   useApproveResponse,
@@ -32,17 +34,6 @@ import {
   EmptyState,
 } from '@/components/admin/ui';
 
-type SuspiciousRow = {
-  id: string;
-  surveyTitle: string;
-  antiCheatScore: number;
-  suspiciousFlags: string[];
-  fillDurationSeconds: number | null;
-  submittedAt: string;
-  status: string;
-  stalled?: boolean;
-};
-
 function ScoreBadge({ score }: { score: number }) {
   return <Pill tone={score >= 80 ? 'red' : 'amber'}>可疑分 {score}</Pill>;
 }
@@ -54,7 +45,7 @@ function formatDuration(seconds: number | null): string {
 }
 
 export default function AdminResponsesPage() {
-  const { data: responses = [], isLoading } = useSuspiciousResponses();
+  const { data: responses = [], isLoading, isError, refetch } = useSuspiciousResponses();
   const backlog = useRewardBacklog();
   const retryReward = useRetryReward();
   const rejectResponse = useRejectResponse();
@@ -62,9 +53,9 @@ export default function AdminResponsesPage() {
   const reAuditResponse = useReAuditResponse();
   const { showToast, toastNode } = useAppToast();
 
-  const handleReject = async (id: string) => {
+  const handleReject = async (id: string, reason: string) => {
     try {
-      await rejectResponse.mutateAsync(id);
+      await rejectResponse.mutateAsync({ id, reason });
       showToast('已標記為無效填答', 'success');
     } catch (err) {
       showToast(extractApiError(err, '標記無效失敗'), 'error');
@@ -126,14 +117,15 @@ export default function AdminResponsesPage() {
 
       {isLoading && <RowsSkeleton rows={4} />}
 
-      {!isLoading && responses.length === 0 && <EmptyState>目前沒有可疑填答</EmptyState>}
+      {isError && <p role="alert">無法取得複核清單。<button onClick={() => refetch()} className="underline">重試</button></p>}
+      {!isLoading && !isError && responses.length === 0 && <EmptyState>目前沒有可疑填答</EmptyState>}
 
       <div className="space-y-3">
         {responses.map((r) => (
           <ResponseRow
             key={r.id}
-            r={r as SuspiciousRow}
-            onReject={() => handleReject(r.id)}
+            r={r}
+            onReject={reason => handleReject(r.id, reason)}
             onApprove={() => handleApprove(r.id)}
             onReAudit={() => handleReAudit(r.id)}
             rejecting={rejectResponse.isPending}
@@ -151,14 +143,18 @@ export default function AdminResponsesPage() {
 function ResponseRow({
   r, onReject, onApprove, onReAudit, rejecting, approving, reAuditing,
 }: {
-  r: SuspiciousRow;
-  onReject: () => void;
+  r: SuspiciousResponse;
+  onReject: (reason: string) => void;
   onApprove: () => void;
   onReAudit: () => void;
   rejecting: boolean;
   approving: boolean;
   reAuditing: boolean;
 }) {
+  const [confirmReject, setConfirmReject] = useState(false);
+  const [reason, setReason] = useState('');
+  const busy = rejecting || approving || reAuditing;
+  const canReview = !r.manuallyApproved && (r.status === 'pending_review' || r.status === 'submitted');
   const [aiOpen, setAiOpen] = useState(false);
   const { data: ai, isLoading: aiLoading, error: aiError } = useResponseAiAnalysis(r.id, aiOpen);
 
@@ -169,19 +165,12 @@ function ResponseRow({
           <div className="flex flex-wrap items-center gap-2">
             <p className="w-full text-sm font-medium [overflow-wrap:anywhere] md:w-auto">{r.surveyTitle}</p>
             {r.stalled ? <Pill tone="amber">審核逾時</Pill> : <ScoreBadge score={r.antiCheatScore} />}
+            {(r.manuallyApproved || r.status === 'rewarded') && <Pill tone="neutral">已複核通過</Pill>}
             {r.status === 'rejected' && <Pill tone="neutral">已拒絕</Pill>}
             {r.status === 'pending_review' && <Pill tone="amber">待人工審核</Pill>}
           </div>
 
-          {r.suspiciousFlags.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1">
-              {r.suspiciousFlags.map((flag) => (
-                <span key={flag} className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                  {flag}
-                </span>
-              ))}
-            </div>
-          )}
+          <ReviewEvidence review={r} />
 
           <p className="mt-2 text-xs text-muted-foreground">
             填答時長 {formatDuration(r.fillDurationSeconds)} · 提交於 {new Date(r.submittedAt).toLocaleString('zh-TW')}
@@ -190,17 +179,37 @@ function ResponseRow({
 
         <div className="grid grid-cols-2 gap-2 [&>button]:min-h-11 md:flex md:shrink-0 md:items-center md:[&>button]:min-h-9">
           <AiToggleButton open={aiOpen} onClick={() => setAiOpen((v) => !v)} label="AI 分析" />
-          {r.status !== 'rejected' && (
-            <GhostButton onClick={onReAudit} disabled={reAuditing}>重新審核</GhostButton>
+          {canReview && !confirmReject && (
+            <GhostButton onClick={onReAudit} disabled={busy}>重新審核</GhostButton>
           )}
-          {r.status !== 'rejected' && (
-            <DangerButton onClick={onReject} disabled={rejecting}>標記無效</DangerButton>
+          {canReview && !confirmReject && (
+            <DangerButton onClick={() => setConfirmReject(true)} disabled={busy}>標記無效</DangerButton>
           )}
-          {r.status === 'pending_review' && (
-            <PrimaryButton onClick={onApprove} disabled={approving}>核准有效</PrimaryButton>
+          {r.status === 'pending_review' && !confirmReject && (
+            <PrimaryButton onClick={onApprove} disabled={busy}>核准有效</PrimaryButton>
           )}
         </div>
       </div>
+
+      {canReview && confirmReject && (
+        <div className="mt-4 space-y-2 border-t border-border pt-3">
+          <label className="block text-sm font-medium">
+            退件原因（填答者可見）
+            <textarea aria-label="退件原因（填答者可見）"
+              className="mt-2 block w-full rounded-lg border border-input bg-background p-3 text-base"
+              value={reason} onChange={event => setReason(event.target.value)}
+              maxLength={500} rows={3} placeholder="請說明具體依據，至少 5 字，請勿填寫個資"
+            />
+          </label>
+          <div className="flex flex-wrap items-center justify-end gap-2 [&>button]:min-h-11">
+            <span className="mr-auto text-xs text-muted-foreground">{reason.trim().length} / 500</span>
+            <GhostButton disabled={busy} onClick={() => { setConfirmReject(false); setReason(''); }}>取消</GhostButton>
+            <DangerButton disabled={busy || reason.trim().length < 5} onClick={() => onReject(reason.trim())}>
+              {rejecting ? '處理中…' : '確認退件'}
+            </DangerButton>
+          </div>
+        </div>
+      )}
 
       {aiOpen && (
         <AiPanel>
@@ -209,7 +218,7 @@ function ResponseRow({
           {ai && (
             <div className="space-y-3 [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center gap-3">
-                <AiPanelLabel>AI 分析</AiPanelLabel>
+                <AiPanelLabel>AI 分析 {ai.model?.toUpperCase()}</AiPanelLabel>
                 <SeverityBadge severity={ai.severity} />
                 <RecommendationBadge recommendation={ai.recommendation} />
               </div>

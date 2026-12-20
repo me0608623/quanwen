@@ -422,10 +422,10 @@ export function useCreateAppeal() {
       );
       return data;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks', 'appeals'] });
-      queryClient.invalidateQueries({ queryKey: ['tasks', 'history'] });
-    },
+    onSettled: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['tasks', 'appeals'] }),
+      queryClient.invalidateQueries({ queryKey: ['tasks', 'history'] }),
+    ]),
   });
 }
 

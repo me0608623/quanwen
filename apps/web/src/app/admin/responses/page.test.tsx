@@ -79,3 +79,19 @@ it.each([409, 504])('refreshes the review queue after an uncertain or conflictin
   await waitFor(() => expect(screen.queryByRole('button', { name: '核准有效' })).toBeNull());
   expect(api.post).toHaveBeenCalledExactlyOnceWith('/admin/responses/stale/approve');
 });
+
+it('requires a specific explanation before rejecting a response', async () => {
+  await analyze(advice);
+  vi.mocked(api.post).mockResolvedValue({ data: {} });
+  fireEvent.click(screen.getByRole('button', { name: '標記無效' }));
+  const confirm = screen.getByRole('button', { name: '確認退件' });
+  const reason = screen.getByRole('textbox', { name: /退件原因/ });
+  fireEvent.change(reason, { target: { value: '  短  ' } });
+  fireEvent.click(confirm);
+  expect(api.post).not.toHaveBeenCalled();
+  fireEvent.change(reason, { target: { value: '  重複填入無關文字  ' } });
+  fireEvent.click(confirm);
+  await waitFor(() => expect(api.post).toHaveBeenCalledExactlyOnceWith(
+    '/admin/responses/review/reject', { reason: '重複填入無關文字' },
+  ));
+});

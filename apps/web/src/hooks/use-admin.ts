@@ -80,15 +80,27 @@ export interface LotteryPlatformIntervention {
   note: string;
 }
 
-export interface SuspiciousResponse {
+export interface ReviewSignals {
+  qualityScore: number | null;
+  behaviorScore: number | null;
+  attentionCheck: number | null;
+  llmScore: number | null;
+  llmModel: string | null;
+  llmReasoning: string | null;
+  llmEvidence: string[];
+  suspiciousFlags: string[];
+  fillDurationSeconds: number | null;
+  manuallyApproved: boolean;
+}
+
+export interface SuspiciousResponse extends ReviewSignals {
+  stalled?: boolean;
   id: string;
   surveyId: string;
   surveyTitle: string;
   status: string;
   antiCheatScore: number;
-  suspiciousFlags: string[];
   submittedAt: string;
-  fillDurationSeconds: number | null;
 }
 
 export interface AdminMutualPair {
@@ -272,10 +284,10 @@ export function useRewardBacklog() {
 }
 
 export function useRetryReward() {
-  const client = useQueryClient();
+  const refresh = useRefreshReviewQueue();
   return useMutation({
     mutationFn: async (id: string) => (await api.post<{message: string}>(`/admin/responses/${id}/retry-reward`)).data,
-    onSettled: () => client.invalidateQueries({ queryKey: ['admin', 'responses'] }),
+    onSettled: refresh,
   });
 }
 
@@ -296,6 +308,8 @@ function useRefreshReviewQueue() {
   const client = useQueryClient();
   return () => Promise.all([
     client.invalidateQueries({ queryKey: ['admin', 'responses'] }),
+    client.invalidateQueries({ queryKey: ['admin', 'appeals'] }),
+    client.invalidateQueries({ queryKey: ['admin', 'ai-analysis'], refetchType: 'none' }),
     client.invalidateQueries({ queryKey: ['admin', 'stats'] }),
   ]);
 }
@@ -303,8 +317,8 @@ function useRefreshReviewQueue() {
 export function useRejectResponse() {
   const refresh = useRefreshReviewQueue();
   return useMutation({
-    mutationFn: async (id: string) => {
-      await api.post(`/admin/responses/${id}/reject`);
+    mutationFn: async ({ id, reason }: { id: string; reason: string }) => {
+      await api.post(`/admin/responses/${id}/reject`, { reason });
     },
     onSettled: refresh,
   });
@@ -381,17 +395,16 @@ export function useRejectWithdrawal() {
 
 // ─── Phase 6: 申訴管理 ──────────────────────────────────────────────────────
 
-export interface AdminAppealRow {
+export interface AdminAppealRow extends ReviewSignals {
   id: string;
   responseId: string;
-  respondentId: string;
+  rewardStatus: 'pending' | 'paid' | null;
   reason: string;
   status: 'pending' | 'approved' | 'dismissed';
   adminNote: string | null;
   createdAt: string;
   resolvedAt: string | null;
   surveyId: string;
-  qualityScore: number | null;
   surveyTitle: string;
   rewardPoints: number;
   rewardMode: 'fixed' | 'lottery';
@@ -410,26 +423,24 @@ export function useAdminAppeals(status: 'pending' | 'approved' | 'dismissed' = '
 }
 
 export function useApproveAppeal() {
-  const queryClient = useQueryClient();
+  const refresh = useRefreshReviewQueue();
   return useMutation({
     mutationFn: async ({ id, adminNote }: { id: string; adminNote?: string }) => {
-      await api.post(`/admin/appeals/${id}/approve`, { adminNote: adminNote ?? '' });
+      return (await api.post<{ message: string; rewardStatus: 'paid' | 'pending' | null }>(
+        `/admin/appeals/${id}/approve`, { adminNote: adminNote ?? '' },
+      )).data;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin', 'appeals'] });
-    },
+    onSettled: refresh,
   });
 }
 
 export function useDismissAppeal() {
-  const queryClient = useQueryClient();
+  const refresh = useRefreshReviewQueue();
   return useMutation({
     mutationFn: async ({ id, adminNote }: { id: string; adminNote: string }) => {
       await api.post(`/admin/appeals/${id}/dismiss`, { adminNote });
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin', 'appeals'] });
-    },
+    onSettled: refresh,
   });
 }
 
@@ -509,6 +520,7 @@ export function useSurveyAiReview(surveyId: string, enabled = false) {
 // The model can omit signals when no specific flags are available. Never infer a
 // verdict from malformed output or render arbitrary fields returned by the model.
 const analysisSchema = z.object({
+  model: z.enum(['glm-4.7-flash', 'glm-4.5-flash']).optional(),
   severity: z.enum(['low', 'medium', 'high']),
   reasoning: z.string().trim().min(1),
   signals: z.array(z.string()).nullish().transform(items => items ?? []),

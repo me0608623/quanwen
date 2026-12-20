@@ -10,7 +10,7 @@ import { z } from 'zod';
  *   - 多塞 markdown / 多餘欄位
  *
  * 用 Zod parse 一次就能：
- *   1. clip 數值到合法範圍
+ *   1. 驗證數值範圍
  *   2. unknown recommendation → 退回 'manual_review'（保守）
  *   3. evidence 不是 array → 轉成空 array
  *   4. 額外欄位忽略
@@ -30,17 +30,10 @@ const recommendationSchema = z
 
 export const holisticJudgeSchema = z
   .object({
-    // sincerity_score 缺失/出界自動 fallback 到 0（最保守 — 0 分 = rejected）
+    // 無效輸出交由免費備援或人工處理，不能當成真實的零分。
     sincerity_score: z.preprocess(
-      (v) => {
-        if (typeof v === 'number') return v;
-        if (typeof v === 'string') {
-          const n = Number(v);
-          return Number.isFinite(n) ? n : 0;
-        }
-        return 0;
-      },
-      z.number().min(0).max(100).catch(0),
+      v => typeof v === 'string' && /^\d+(?:\.\d+)?$/.test(v.trim()) ? Number(v) : v,
+      z.number().finite().min(0).max(100),
     ),
 
     primary_concern: z.string().max(500).optional().catch(undefined),

@@ -32,4 +32,16 @@ describe('可疑填答的個資遮蔽', () => {
     expect(result.reasoning).toContain('規則');
     expect(JSON.stringify(result)).not.toContain('private-note');
   });
+
+  it('免費備援不得只憑短時間退件，或替未通過檢核的填答背書', async () => {
+    const advice = { severity: 'high', recommendation: 'reject', reasoning: '時間短', recommendationReason: '速度' };
+    const jsonChat = vi.fn().mockResolvedValueOnce({}).mockResolvedValueOnce(advice)
+      .mockResolvedValueOnce({ ...advice, recommendation: 'accept' });
+    const service = new SuspiciousAnalyzerService({ jsonChat } as unknown as ZaiClient);
+    const input = { surveyTitle: '短問卷', rewardPoints: 80, antiCheatScore: 0,
+      suspiciousFlags: [], fillDurationSeconds: 12 };
+    expect(await service.analyze(input)).toMatchObject({ model: 'glm-4.5-flash', recommendation: 'review_more' });
+    expect(jsonChat.mock.calls[0][2].model).toBe('glm-4.7-flash');
+    expect((await service.analyze({ ...input, attentionCheck: 0 })).recommendation).toBe('review_more');
+  });
 });
