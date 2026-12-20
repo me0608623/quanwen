@@ -17,6 +17,8 @@ const rules: [string, RegExp][] = [
 
 export function maskIdentifiers(input: string, typed = false): string {
   if (!input) return input;
+  // Pasted text may contain invisible separators inside a phone number or email.
+  input = input.replace(/[\u200b\u2060\ufeff\u00ad]/g, '');
   const comparison = input
     .replace(/[！-～]/g, char => String.fromCharCode(char.charCodeAt(0) - 0xfee0))
     .replace(/[‐‑‒–—−]/g, '-').replace(/[\u3000\u00a0\t]/g, ' ');
@@ -57,5 +59,7 @@ export function redactPayload<T>(value: T): T {
 
 /** A bare name or street address cannot reliably be recognized by shape alone. */
 export function isContactField(title: string): boolean {
+  title = title.normalize('NFKC').replace(/[\u200b\u2060\ufeff\u00ad]/g, '')
+    .replace(/([\p{Script=Han}])[\s_-]+(?=\p{Script=Han})/gu, '$1');
   return /姓名|收件人|聯絡人|出生日期|出生年月日|生日|date of birth|birthdate|真實名字|您的名字|你的名字|住址|地址|身分證|身份證|居留證|護照號|聯絡方式|手機號|電話號|聯絡電話|聯絡手機|電子郵件|電子信箱|銀行帳號|匯款帳號|信用卡號|line[ _-]*id|e-?mail|full name|phone number|^(?:姓名|名字|電話|手機|信箱|帳號|name|address)$/i.test(title.trim());
 }

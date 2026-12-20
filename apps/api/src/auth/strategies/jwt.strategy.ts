@@ -48,7 +48,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       .limit(1);
 
     const user = rows[0];
-    if (!user || user.status !== 'active') {
+    if (!user || user.status !== 'active' || user.email !== payload.email) {
       throw new UnauthorizedException('帳號不存在或已停用');
     }
     return user;

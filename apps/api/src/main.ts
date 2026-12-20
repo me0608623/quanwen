@@ -5,6 +5,7 @@ import { resolve } from 'path';
 config({ path: resolve(__dirname, '../../../.env') });
 
 import { z } from 'zod';
+import { requestAudit } from './common/request-audit';
 import { randomUUID } from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { parseAllowedOrigins, isValidOriginList } from './deployment/web-origins';
@@ -175,27 +176,17 @@ async function bootstrap() {
   expressApp.use((req: RequestWithContext, res: Response, next: NextFunction) => {
     const requestIdHeader = req.headers['x-request-id'];
     const requestId =
-      typeof requestIdHeader === 'string' && requestIdHeader.trim() !== ''
+      typeof requestIdHeader === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestIdHeader)
         ? requestIdHeader
         : randomUUID();
 
     req.requestId = requestId;
     res.setHeader('x-request-id', requestId);
 
+    if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'private, no-store');
     const startedAt = Date.now();
     res.on('finish', () => {
-      console.log(JSON.stringify({
-        level: 'info',
-        msg: 'http_request',
-        requestId,
-        method: req.method,
-        path: req.path,
-        statusCode: res.statusCode,
-        durationMs: Date.now() - startedAt,
-        ip: req.ip,
-        userAgent: req.headers['user-agent'] ?? null,
-        timestamp: new Date().toISOString(),
-      }));
+      console.log(JSON.stringify(requestAudit(req, res.statusCode, Date.now() - startedAt, requestId)));
     });
 
     next();

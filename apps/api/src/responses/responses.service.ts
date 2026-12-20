@@ -1504,6 +1504,8 @@ export class ResponsesService {
       .where(
         and(
           eq(responseAnswers.surveyId, surveyId),
+          eq(surveyQuestions.surveyId, surveyId),
+          eq(surveyResponses.surveyId, surveyId),
           eq(responseAnswers.questionId, questionId),
           inArray(surveyResponses.status, ['submitted', 'rewarded']),
         ),
@@ -1525,6 +1527,7 @@ export class ResponsesService {
         responseId: responseAnswers.responseId,
         questionId: responseAnswers.questionId,
         questionTitle: surveyQuestions.title,
+        config: surveyQuestions.config,
         textAnswer: responseAnswers.textAnswer,
         submittedAt: surveyResponses.submittedAt,
       })
@@ -1534,16 +1537,18 @@ export class ResponsesService {
       .where(
         and(
           eq(responseAnswers.surveyId, surveyId),
+          eq(surveyQuestions.surveyId, surveyId),
+          eq(surveyResponses.surveyId, surveyId),
           inArray(surveyResponses.status, ['submitted', 'rewarded']),
         ),
       );
 
     return rows
-      .filter((r) => looksEncryptedCipher(r.textAnswer))
+      .filter((r) => (r.config as { encrypted?: boolean } | null)?.encrypted === true && looksEncryptedCipher(r.textAnswer))
       .map((r) => ({
         responseId: r.responseId,
         questionId: r.questionId,
-        questionTitle: r.questionTitle,
+        questionTitle: redactPii(r.questionTitle),
         value: this.crypto.tryDecrypt(r.textAnswer),
         submittedAt: r.submittedAt,
       }));

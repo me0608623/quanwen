@@ -2,7 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { setToken, removeToken } from '@/lib/token';
+import { getToken, setToken, removeToken } from '@/lib/token';
 import { useRouter } from 'next/navigation';
 
 export interface AuthUser {
@@ -39,6 +39,12 @@ export function useMe() {
   });
 }
 
+// 清除 React Query 快取不會停止已送出的請求。登出或換帳號後，忽略舊登入的回應。
+function captureSession() {
+  const original = getToken();
+  return () => original !== null && getToken() === original;
+}
+
 /**
  * Phase P: refresh JWT — 在 /me 拿成功後若 token 快過期可呼叫；
  * 也可由 axios interceptor 在 401 時嘗試 refresh。
@@ -49,8 +55,9 @@ export function useRefreshToken() {
       const { data } = await api.post<{ token: string; user: AuthUser }>('/auth/refresh');
       return data;
     },
-    onSuccess: ({ token }) => {
-      setToken(token);
+    onMutate: captureSession,
+    onSuccess: ({ token }, _, isCurrentSession) => {
+      if (isCurrentSession?.()) setToken(token);
     },
   });
 }
@@ -65,7 +72,7 @@ export function useLogin(destination?: string) {
       return data;
     },
     onSuccess: ({ user, token }) => {
-      setToken(token);
+      setToken(token, user.id);
       queryClient.clear(); // 清除前一個用戶的快取，避免跨帳號資料污染
       queryClient.setQueryData(['auth', 'me'], user);
       router.push(destination ?? (user.role === 'admin' ? '/admin' : '/dashboard'));
@@ -88,7 +95,7 @@ export function useRegister() {
       return data;
     },
     onSuccess: ({ user, token }) => {
-      setToken(token);
+      setToken(token, user.id);
       queryClient.clear(); // 清除前一個用戶的快取，避免跨帳號資料污染
       queryClient.setQueryData(['auth', 'me'], user);
       // profile 自動建立 + 已 onboarding 完成, 直接進 dashboard
@@ -124,7 +131,9 @@ export function useChangeEmail() {
       );
       return data;
     },
-    onSuccess: ({ user, token }) => {
+    onMutate: captureSession,
+    onSuccess: ({ user, token }, _, isCurrentSession) => {
+      if (!isCurrentSession?.()) return;
       if (token) {
         setToken(token);
         queryClient.setQueryData(['auth', 'me'], user);

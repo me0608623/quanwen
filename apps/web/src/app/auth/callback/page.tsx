@@ -22,7 +22,7 @@ export default function AuthCallbackPage() {
     pending.current.then(({ login, path }) => {
       if (cancelled) return;
       if (login) {
-        setToken(login.token);
+        setToken(login.token, login.user.id);
         queryClient.clear();
         queryClient.setQueryData(['auth', 'me'], login.user);
       } else {

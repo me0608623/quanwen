@@ -1287,6 +1287,17 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     expect(output).toContain(ENCRYPTED_ANSWER_PLACEHOLDER);
   });
 
+  it('rejects other accounts across statistics, individual responses, sentiment inputs and both exports', async () => {
+    for (const read of [
+      () => service.getSurveyStats(SURVEY_ID, RESPONDENT_ID),
+      () => service.getSurveyTrend(SURVEY_ID, RESPONDENT_ID),
+      () => service.getRespondents(SURVEY_ID, RESPONDENT_ID),
+      () => service.getTextAnswersForQuestion(SURVEY_ID, QUESTION_ID, RESPONDENT_ID),
+      () => service.exportSurveyResponsesJson(SURVEY_ID, RESPONDENT_ID),
+      () => service.exportSurveyResponsesCsv(SURVEY_ID, RESPONDENT_ID),
+    ]) await expect(read()).rejects.toMatchObject({ status: 403 });
+  });
+
   it('retains manual closure after a late audit downgrades a submitted response', async () => {
     const [survey] = await db.insert(schema.surveys).values({
       surveyorId: SURVEYOR_ID, title: 'Late audit', status: 'published', targetCount: 5,

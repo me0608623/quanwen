@@ -26,8 +26,9 @@ api.interceptors.response.use(
       typeof window !== 'undefined' &&
       !window.location.pathname.startsWith('/auth/')
     ) {
-      const hadToken = !!getToken();
-      if (hadToken) {
+      // 訪客或前一個帳號的請求可能在重新登入後才回傳 401。
+      const currentToken = getToken();
+      if (currentToken && err.config?.headers?.get?.('Authorization') === `Bearer ${currentToken}`) {
         removeToken();
         window.location.href = '/auth/login?expired=1';
       }

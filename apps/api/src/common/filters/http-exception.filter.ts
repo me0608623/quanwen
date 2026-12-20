@@ -57,10 +57,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
           msg: 'http_exception',
           requestId: request.requestId ?? null,
           method: request.method,
-          path: request.url.split('?')[0],
+          path: typeof request.route?.path === 'string' ? request.route.path : 'unmatched',
           statusCode: status,
-          error: exception instanceof Error ? exception.message : String(exception),
-          stack: exception instanceof Error ? exception.stack : undefined,
+          category: exception instanceof HttpException ? 'http' : 'internal',
           timestamp: new Date().toISOString(),
         }),
       );
@@ -71,7 +70,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       statusCode: status,
       requestId: request.requestId,
       timestamp: new Date().toISOString(),
-      path: request.url.split('?')[0],
+      path: typeof request.route?.path === 'string' ? request.route.path : 'unmatched',
       ...(typeof message === 'object' ? message : { message }),
     });
   }

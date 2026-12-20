@@ -7,7 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { eq, and, isNull } from 'drizzle-orm';
+import { eq, and, gt, isNull } from 'drizzle-orm';
 import * as bcrypt from 'bcryptjs';
 import { randomBytes, createHash } from 'crypto';
 import { DB } from '../db';
@@ -327,7 +327,11 @@ export class AuthService {
 
     await this.db
       .update(users)
-      .set({ email: newEmail, emailVerified: false, updatedAt: new Date() })
+      .set({
+        email: newEmail, emailVerified: false, updatedAt: new Date(),
+        passwordResetToken: null, passwordResetExpiresAt: null,
+        emailVerificationToken: null, emailVerificationExpiresAt: null,
+      })
       .where(eq(users.id, userId));
 
     const rows = await this.db
@@ -348,7 +352,7 @@ export class AuthService {
     const token = this.signToken({ sub: user.id, email: user.email, role: user.role });
 
     // Send verification email to new address non-blocking
-    void this.sendVerificationEmail(userId);
+    void this.sendVerificationEmail(userId).catch(() => this.logger.warn('Email verification could not be queued'));
 
     return { user, token, message: '電子郵件已更新，驗證信已發送' };
   }
@@ -370,7 +374,10 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
-    await this.db.update(users).set({ passwordHash, updatedAt: new Date() }).where(eq(users.id, userId));
+    const [changed] = await this.db.update(users).set({
+      passwordHash, updatedAt: new Date(), passwordResetToken: null, passwordResetExpiresAt: null,
+    }).where(and(eq(users.id, userId), isNull(users.passwordHash))).returning({ id: users.id });
+    if (!changed) throw new ConflictException('密碼已設定，請重新登入');
     return { message: '密碼設定成功，現在可以用電子郵件登入' };
   }
 
@@ -393,7 +400,10 @@ export class AuthService {
     if (!valid) throw new UnauthorizedException('目前密碼不正確');
 
     const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
-    await this.db.update(users).set({ passwordHash, updatedAt: new Date() }).where(eq(users.id, userId));
+    const [changed] = await this.db.update(users).set({
+      passwordHash, updatedAt: new Date(), passwordResetToken: null, passwordResetExpiresAt: null,
+    }).where(and(eq(users.id, userId), eq(users.passwordHash, existing.passwordHash))).returning({ id: users.id });
+    if (!changed) throw new ConflictException('密碼已變更，請重新登入');
     return { message: '密碼已更新' };
   }
 
@@ -428,26 +438,18 @@ export class AuthService {
   }
 
   async unbindProvider(userId: string, provider: string) {
-    // Ensure user has at least one other login method
-    const linked = await this.getLinkedProviders(userId);
-    const userRows = await this.db
-      .select({ passwordHash: users.passwordHash })
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1);
-
-    const hasPassword = !!userRows[0]?.passwordHash;
-    const hasOtherProvider = linked.some((l) => l.provider !== provider);
-
-    if (!hasPassword && !hasOtherProvider) {
-      throw new BadRequestException('必須保留至少一種登入方式');
-    }
-
-    await this.db
-      .delete(oauthAccounts)
-      .where(
-        and(eq(oauthAccounts.userId, userId), eq(oauthAccounts.provider, provider as any)),
-      );
+    await this.db.transaction(async tx => {
+      const [account] = await tx.select({ passwordHash: users.passwordHash }).from(users)
+        .where(eq(users.id, userId)).for('update');
+      const linked = await tx.select({ id: oauthAccounts.id, provider: oauthAccounts.provider })
+        .from(oauthAccounts).where(eq(oauthAccounts.userId, userId));
+      const target = linked.find(row => row.provider === provider);
+      if (!account || !target) throw new BadRequestException('找不到已連結的帳號');
+      if (!account.passwordHash && !linked.some(row => row.provider !== provider)) {
+        throw new BadRequestException('必須保留至少一種登入方式');
+      }
+      await tx.delete(oauthAccounts).where(and(eq(oauthAccounts.id, target.id), eq(oauthAccounts.userId, userId)));
+    });
 
     return { message: '已解除綁定' };
   }
@@ -468,41 +470,28 @@ export class AuthService {
     const token = randomBytes(48).toString('hex');
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
 
-    await this.db
-      .update(users)
+    const [sent] = await this.db.update(users)
       .set({ emailVerificationToken: token, emailVerificationExpiresAt: expiresAt, updatedAt: new Date() })
-      .where(eq(users.id, user.id));
+      .where(and(eq(users.id, user.id), eq(users.email, user.email), eq(users.emailVerified, false)))
+      .returning({ id: users.id });
+    if (!sent) return;
 
     const webUrl = process.env.WEB_URL ?? 'http://localhost:3000';
     const verifyUrl = `${webUrl}/auth/verify-email?token=${token}`;
 
     // Fire-and-forget — don't fail the request if email delivery fails
-    this.mailService.sendVerificationEmail(user.email, user.displayName, verifyUrl).catch((err) => {
-      this.logger.error(`Failed to send verification email for user ${user.id}`, err);
+    this.mailService.sendVerificationEmail(user.email, user.displayName, verifyUrl).catch(() => {
+      this.logger.error('Verification email delivery failed');
     });
   }
 
   async verifyEmail(token: string): Promise<void> {
-    const rows = await this.db
-      .select({
-        id: users.id,
-        emailVerificationToken: users.emailVerificationToken,
-        emailVerificationExpiresAt: users.emailVerificationExpiresAt,
-        emailVerified: users.emailVerified,
-      })
-      .from(users)
-      .where(eq(users.emailVerificationToken, token))
-      .limit(1);
-
-    const user = rows[0];
-    if (!user || !user.emailVerificationExpiresAt || user.emailVerificationExpiresAt < new Date()) {
-      throw new BadRequestException('驗證連結已失效或無效，請重新申請');
-    }
-
-    await this.db
-      .update(users)
+    if (!token || typeof token !== 'string') throw new BadRequestException('驗證連結無效');
+    const [verified] = await this.db.update(users)
       .set({ emailVerified: true, emailVerificationToken: null, emailVerificationExpiresAt: null, updatedAt: new Date() })
-      .where(eq(users.id, user.id));
+      .where(and(eq(users.emailVerificationToken, token), gt(users.emailVerificationExpiresAt, new Date()), isNull(users.deletedAt)))
+      .returning({ id: users.id });
+    if (!verified) throw new BadRequestException('驗證連結已失效或無效，請重新申請');
   }
 
   // ─── Password Reset ────────────────────────────────────────────────────────
@@ -522,10 +511,11 @@ export class AuthService {
     const token = randomBytes(48).toString('hex');
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
 
-    await this.db
-      .update(users)
+    const [sent] = await this.db.update(users)
       .set({ passwordResetToken: token, passwordResetExpiresAt: expiresAt, updatedAt: new Date() })
-      .where(eq(users.id, user.id));
+      .where(and(eq(users.id, user.id), eq(users.email, email), eq(users.passwordHash, user.passwordHash!),
+        eq(users.status, 'active'), isNull(users.deletedAt))).returning({ id: users.id });
+    if (!sent) return;
 
     const webUrl = process.env.WEB_URL ?? 'http://localhost:3000';
     const resetUrl = `${webUrl}/auth/reset-password?token=${token}`;
@@ -549,10 +539,12 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
-    await this.db
-      .update(users)
+    const [changed] = await this.db.update(users)
       .set({ passwordHash, passwordResetToken: null, passwordResetExpiresAt: null, updatedAt: new Date() })
-      .where(eq(users.id, user.id));
+      .where(and(eq(users.id, user.id), eq(users.passwordResetToken, token),
+        gt(users.passwordResetExpiresAt, new Date()), eq(users.status, 'active'), isNull(users.deletedAt)))
+      .returning({ id: users.id });
+    if (!changed) throw new BadRequestException('重設密碼連結已失效或無效，請重新申請');
   }
 
   // Phase P: token refresh — 把 still-valid JWT 換成全新 7d token
