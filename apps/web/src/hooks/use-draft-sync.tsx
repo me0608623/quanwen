@@ -2,6 +2,7 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { History } from 'lucide-react';
+import { serializeDraft } from '@/lib/draft-storage';
 import { api } from '@/lib/api';
 import { getToken, SESSION_OWNER } from '@/lib/token';
 
@@ -35,6 +36,7 @@ export function useDraftSync<T>({ owner, scope, json, edited, pending, revision,
   async function load(s: Session, conflict = false) {
     if (!active(s)) return;
     setState('loading');
+    setOpen(false);
     try {
       const { data } = await api.get<Listing>(s.url, { timeout: 12000 });
       if (!active(s)) return;
@@ -54,7 +56,6 @@ export function useDraftSync<T>({ owner, scope, json, edited, pending, revision,
     if (!owner || !scope) return;
     const s: Session = { url: '/editor-drafts/' + scope, owner };
     current.current = s;
-    setOpen(false);
     s.loaded = loadSession(s);
     return () => { current.current = null; };
   }, [owner, scope]);
@@ -142,7 +143,7 @@ export function useDraftSync<T>({ owner, scope, json, edited, pending, revision,
       apply(data.content);
       if (s.blocked) s.resolvedRevision = s.listing?.revision;
       s.blocked = false;
-      s.last = historical ? undefined : JSON.stringify(data.content);
+      s.last = historical ? undefined : serializeDraft(data.content);
       s.committed = false;
       setOpen(false);
       setSelected(0);

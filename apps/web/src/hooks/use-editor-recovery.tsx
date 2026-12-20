@@ -3,7 +3,7 @@
 import { Redo2, Undo2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { SurveyQuestion } from '@/hooks/use-surveys';
-import { draftKey } from '@/lib/draft-storage';
+import { draftKey, serializeDraft } from '@/lib/draft-storage';
 import { MAX_SURVEY_QUESTIONS } from '@/lib/editor-order';
 import { getToken, SESSION_OWNER } from '@/lib/token';
 import { useDraftSync } from './use-draft-sync';
@@ -41,7 +41,7 @@ export function useEditorRecovery<T extends Content>({ scope, revision, dirty, v
   const { data: me } = useMe();
   const owner = me?.id;
   const key = owner && scope ? draftKey(owner, scope) : null;
-  const json = JSON.stringify(value);
+  const json = serializeDraft(value);
   const [initial] = useState(json);
   const changed = dirty ?? json !== initial;
   const [pending, setPending] = useState<Backup<T> | null>(null);
@@ -137,7 +137,7 @@ export function useEditorRecovery<T extends Content>({ scope, revision, dirty, v
     if (!next) return;
     (back ? h.future : h.past).push(h.current);
     h.current = next;
-    h.json = JSON.stringify(next);
+    h.json = serializeDraft(next);
     typing.current = null;
     syncButtons();
     apply(next);

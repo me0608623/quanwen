@@ -13,3 +13,12 @@ export function clearEditorDrafts() {
     // Browsers can disallow session storage. Sign-out must still succeed.
   }
 }
+
+// PostgreSQL JSONB can return object keys in a different order. Preserve array
+// order (questions, choices and branches) while comparing object values.
+export function serializeDraft(value: unknown): string {
+  return JSON.stringify(value, (_key, field) => {
+    if (typeof field !== 'object' || field === null || Array.isArray(field)) return field;
+    return Object.fromEntries(Object.keys(field).sort().map(key => [key, field[key]]));
+  });
+}

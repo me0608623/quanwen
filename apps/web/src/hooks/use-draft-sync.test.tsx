@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { serializeDraft } from '@/lib/draft-storage';
 import { api } from '@/lib/api';
 import { removeToken, setToken } from '@/lib/token';
 import { useDraftSync } from './use-draft-sync';
@@ -9,10 +10,10 @@ vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 const head = { version: 2, title: '最新', savedAt: new Date().toISOString(), committed: false };
 const listing = { versions: [head, { ...head, version: 1, title: '舊版' }] };
 let manual: () => Promise<unknown>;
-function Form() {
+function Form({ structured = false }: { structured?: boolean }) {
   const [title, setTitle] = useState('');
   const remote = useDraftSync<{ title: string }>({
-    owner: 'one', scope: 'new', json: JSON.stringify({ title }), edited: !!title, pending: false,
+    owner: 'one', scope: 'new', json: serializeDraft(structured ? { title, questions: [{ id: 1, title: '題目' }] } : { title }), edited: !!title, pending: false,
     apply: data => setTitle(data.title), clearLocal: () => {},
   });
   useEffect(() => { manual = remote.prepareSave; });
@@ -63,4 +64,17 @@ it('stops on a conflict, fetches the winner, and cannot write under another acco
   await tick(1800);
   expect(api.post).toHaveBeenCalledTimes(1);
   await expect(manual()).rejects.toThrow();
+});
+
+it('does not append a version just because JSONB returned reordered keys on another device', async () => {
+  vi.mocked(api.get).mockResolvedValueOnce({ data: structuredClone(listing) })
+    .mockResolvedValueOnce({ data: { content: { title: '最新', questions: [{ title: '題目', id: 1 }] } } });
+  render(<Form structured />);
+  await tick();
+  click('繼續最新草稿');
+  await tick();
+  await tick(2100);
+  expect(api.post).not.toHaveBeenCalled();
+  expect(screen.getByText('已同步 · 第 2 版')).toBeTruthy();
+  expect(serializeDraft({ questions: [1, 2] })).not.toBe(serializeDraft({ questions: [2, 1] }));
 });
