@@ -14,7 +14,9 @@ type Day = {
   valid: number;
   pending: number;
 };
+import { FinanceReport, type Finance } from './finance';
 type Report = {
+  finance: Finance;
   daily: Day[];
   since: string;
   until: string;
@@ -197,6 +199,7 @@ function Overview({ data: d }: { data: Report }) {
 }
 export default function OperationsPage() {
   const { data: me, isError } = useMe();
+  const [finance, setFinance] = useState(false);
   const [days, setDays] = useState(7);
   const q = useQuery<Report>({
     queryKey: ['management', me?.id, days],
@@ -243,10 +246,27 @@ export default function OperationsPage() {
           </button>
         </div>
       </div>
+      <div role="group" aria-label="報表類型" className="flex flex-wrap gap-2">
+        {['營運概況', '營收與成本'].map((name, i) => (
+          <button
+            type="button"
+            key={name}
+            className="min-h-11 rounded-lg border px-4 text-sm font-semibold aria-pressed:bg-slate-900 aria-pressed:text-white"
+            aria-pressed={finance === !!i}
+            onClick={() => setFinance(!!i)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
       {q.isError ? (
         <p role="alert">無法更新報表，請稍後再試。</p>
       ) : q.data ? (
-        <Overview data={q.data} />
+        finance ? (
+          <FinanceReport data={q.data.finance} />
+        ) : (
+          <Overview data={q.data} />
+        )
       ) : (
         <p role="status">正在彙整資料…</p>
       )}

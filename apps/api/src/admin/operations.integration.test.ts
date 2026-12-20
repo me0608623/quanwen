@@ -87,18 +87,16 @@ beforeAll(async () => {
       dailyLimit: 2,
     })
     .returning();
-  await db
-    .insert(schema.promotionEvents)
-    .values(
-      [1, 2].map((i) => ({
-        campaignId: ad.id,
-        viewerId: user,
-        servedAt: start,
-        viewedAt: start,
-        clickedAt: new Date(+start + i * 1000),
-        placement: 'complete' as const,
-      })),
-    );
+  await db.insert(schema.promotionEvents).values(
+    [1, 2].map((i) => ({
+      campaignId: ad.id,
+      viewerId: user,
+      servedAt: start,
+      viewedAt: start,
+      clickedAt: new Date(+start + i * 1000),
+      placement: 'complete' as const,
+    })),
+  );
   await db.execute(
     sql`INSERT INTO merchant_campaigns(survey_id,enterprise_id) VALUES (${survey},${company.id})`,
   );
@@ -127,4 +125,54 @@ it('uses Taipei dates, current quality, last-click attribution, invite activatio
   expect(week.daily).toHaveLength(7);
   expect(week.daily[5].joined).toBe(1);
   expect(week.daily[0].joined).toBe(0);
+});
+
+it('does not count ad points, deposits, unspent escrow or reward pass-through as platform profit', async () => {
+  for (const [type, amount, provider, debit, credit] of [
+    ['deposit', 500, 'ecpay', 'escrow_ecpay', 'wallet_qa'],
+    ['platform_fee', 12, null, 'reward_payable', 'platform_revenue'],
+    ['reward_in', 120, null, 'reward_payable', 'wallet_qa'],
+    ['refund', 100, null, 'survey_escrow', 'wallet_qa'],
+    ['refund', 55, 'rush_guarantee', 'platform_adjustment', 'wallet_qa'],
+    ['reward_in', 20, 'growth_referral', 'platform_adjustment', 'wallet_qa'],
+    ['reward_in', 300, 'pool_prize', 'reward_payable', 'wallet_qa'],
+    ['points_spend', 40, 'promotion', 'points_wallet_qa', 'points_ad_revenue'],
+    ['points_spend', 70, null, 'points_wallet_qa', 'points_subscription_revenue'],
+  ] as const) {
+    const [t] = await db
+      .insert(schema.transactions)
+      .values({
+        userId: owner,
+        relatedSurveyId: survey,
+        type,
+        amount,
+        externalProvider: provider,
+        status: 'success',
+        completedAt: start,
+      })
+      .returning();
+    await db.insert(schema.journalEntries).values([
+      { transactionId: t.id, accountName: debit, debitAmount: amount },
+      { transactionId: t.id, accountName: credit, creditAmount: amount },
+    ]);
+  }
+  await db.insert(schema.transactions).values([
+    { userId: owner, type: 'platform_fee', amount: 999, status: 'pending', completedAt: start },
+    { userId: owner, type: 'deposit', amount: 900, status: 'success', completedAt: before },
+  ]);
+  const data = await operations(db, 1, now);
+  expect(data).toMatchObject({
+    finance: {
+      deposits: 500,
+      adPoints: 40,
+      subscriptionPoints: 70,
+      incomplete: 0,
+      models: expect.arrayContaining([
+        { model: 'survey', fees: 12, rewards: 120, returned: 100, subsidy: 0 },
+        { model: 'rush', fees: 0, rewards: 0, returned: 0, subsidy: 55 },
+        { model: 'referral', fees: 0, rewards: 20, returned: 0, subsidy: 20 },
+        { model: 'pool', fees: 0, rewards: 300, returned: 0, subsidy: 0 },
+      ]),
+    },
+  });
 });

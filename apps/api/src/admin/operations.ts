@@ -1,3 +1,4 @@
+import { operatingMargin } from './operating-margin';
 import { Controller, Get, Header, Inject, Query, UseGuards } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -65,6 +66,7 @@ export async function operations(db: AppDb, days: number, now = new Date()) {
   )
   SELECT json_build_object(
     'daily',(SELECT json_agg(daily ORDER BY day) FROM daily),
+    'finance',${operatingMargin},
     'cash',(SELECT coalesce(sum(cash_balance),0) FROM wallets),
     'locked',(SELECT coalesce(sum(locked_cash),0) FROM wallets),
     'rewards',(SELECT coalesce(sum(amount),0) FROM transactions WHERE type='reward_in' AND status='success' AND completed_at BETWEEN since AND until),
