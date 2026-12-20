@@ -45,3 +45,20 @@ it('permits the last duplicate and rejects a 51st question without modifying the
   expect(duplicateAt(full, 0)).toBe(full);
   expect(validateSurveyQuestions([...full, draft[0]])[0].message).toContain('50 題');
 });
+
+it.each(['option-1', 'legacy-no', 'no'])('preserves an imported yes/no rule on duplication (%s)', selectedOptionId => {
+  const options = ['是', '否'].map((label, sortOrder) => ({
+    label, sortOrder, id: selectedOptionId === 'option-1' ? undefined : ['legacy-yes', 'legacy-no'][sortOrder],
+  }));
+  const question: SurveyQuestion = {
+    type: 'single_choice', title: '參加活動？', sortOrder: 0, isRequired: true, options,
+    config: { variant: 'yes_no', skipLogic: [{ selectedOptionId, skipToQuestionIndex: 2 }] },
+  };
+  const next = duplicateAt([question,
+    { type: 'text', title: '時間', sortOrder: 1, isRequired: true },
+    { type: 'text', title: '意見', sortOrder: 2, isRequired: false },
+  ], 0);
+  expect(validateSurveyQuestions(next)).toEqual([]);
+  expect(next[1].config?.skipLogic).toEqual([{ selectedOptionId: 'no', skipToQuestionIndex: 3 }]);
+  expect(question.config?.skipLogic).toEqual([{ selectedOptionId, skipToQuestionIndex: 2 }]);
+});

@@ -33,6 +33,7 @@ import { AudienceTargeting } from '@/components/survey-editor/audience-targeting
 import { SurveyPreviewPlayer } from '@/components/survey-editor/survey-preview-player';
 import { ImageUploader } from '@/components/survey-editor/image-uploader';
 import { WelcomeImagesEditor } from '@/components/survey-editor/welcome-images-editor';
+import { useEditorRecovery } from '@/hooks/use-editor-recovery';
 import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 import { extractApiError } from '@/lib/extract-error';
 import { firstCompletenessMessage, validateSurveyQuestions } from '@/lib/survey-completeness';
@@ -90,14 +91,44 @@ export default function NewSurveyPage() {
   const [questions, setQuestions] = useState<SurveyQuestion[]>([defaultQuestion()]);
   const savedRef = useRef(false);
 
-  const hasContent =
-    title.trim() !== '' ||
-    description.trim() !== '' ||
-    externalUrl.trim() !== '' ||
-    rewardPoints > 0 ||
-    lotteryPrize.trim() !== '' ||
-    minutes !== '' || questions.some((q) => (q.title ?? '').trim() !== '');
-
+  const [current, setCurrent] = useState(0);
+  const recovery = useEditorRecovery({
+    scope: 'new',
+    value: {
+      type, category, reviewModel, aiReviewEnabled, externalUrl,
+      isExternal, estimatedMinutes, title, description, coverImageUrl,
+      welcomeImages, rewardMode, rewardPoints, lotteryPrize, lotteryWinnerCount,
+      lotteryDrawMode, lotteryDrawAt, deadlineTier, targetCount, audience,
+      minutes, questions,
+    },
+    apply: draft => {
+      setType(draft.type);
+      setCategory(draft.category);
+      setReviewModel(draft.reviewModel);
+      setAiReviewEnabled(draft.aiReviewEnabled);
+      setExternalUrl(draft.externalUrl);
+      setIsExternal(draft.isExternal);
+      setEstimatedMinutes(draft.estimatedMinutes);
+      setTitle(draft.title);
+      setDescription(draft.description);
+      setCoverImageUrl(draft.coverImageUrl);
+      setWelcomeImages(draft.welcomeImages);
+      setRewardMode(draft.rewardMode);
+      setRewardPoints(draft.rewardPoints);
+      setLotteryPrize(draft.lotteryPrize);
+      setLotteryWinnerCount(draft.lotteryWinnerCount);
+      setLotteryDrawMode(draft.lotteryDrawMode);
+      setLotteryDrawAt(draft.lotteryDrawAt);
+      setDeadlineTier(draft.deadlineTier);
+      setTargetCount(draft.targetCount);
+      setAudience(draft.audience);
+      setMinutes(draft.minutes);
+      setQuestions(draft.questions);
+      setLotteryTermsAccepted(false);
+      setCurrent(i => Math.max(0, Math.min(i, draft.questions.length - 1)));
+    },
+  });
+  const hasContent = recovery.changed;
   useUnsavedChangesGuard(hasContent && !savedRef.current);
 
   // 定價顧問：依題目估算「建議單份獎勵」（debounced；發問卷者完全自訂）
@@ -138,7 +169,6 @@ export default function NewSurveyPage() {
   };
 
   const [view, setView] = useState<'edit' | 'outline' | 'flow' | 'preview'>('edit');
-  const [current, setCurrent] = useState(0);
   const goToQuestion = (index: number) => {
     setCurrent(index);
     setView('edit');
@@ -220,6 +250,7 @@ export default function NewSurveyPage() {
         // 外部問卷站內不出題
         questions: type === 'standard' && isExternal ? [] : questions,
       });
+      recovery.saved();
       savedRef.current = true;
       router.push(`/dashboard/surveys/${survey.id}`);
     } catch (err) {
@@ -228,9 +259,10 @@ export default function NewSurveyPage() {
   };
 
   return (
-    <main className="mx-auto max-w-[1440px] space-y-6" data-survey-workspace>
+    <main inert={createSurvey.isPending} className="mx-auto max-w-[1440px] space-y-6" data-survey-workspace>
       <div id="survey-settings" className="mx-auto max-w-3xl space-y-6 scroll-mt-20">
       {toastNode}
+      {recovery.controls}
       {/* Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">新增問卷</h1>

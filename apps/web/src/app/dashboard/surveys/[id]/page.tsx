@@ -41,6 +41,7 @@ import { SurveyEditorShell } from '@/components/survey-editor/survey-editor-shel
 import { SurveyPreviewModal } from '@/components/survey-editor/survey-preview-modal';
 import { SurveyPreviewPlayer } from '@/components/survey-editor/survey-preview-player';
 import { SurveyStylePanel } from '@/components/survey-editor/survey-style-panel';
+import { useEditorRecovery } from '@/hooks/use-editor-recovery';
 import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 import { usePricingAdvice } from '@/hooks/use-pricing';
 import { estimateFillMinutes } from '@/lib/fill-time';
@@ -206,6 +207,48 @@ export default function SurveyDetailPage() {
     markDirty();
   };
 
+  const recovery = useEditorRecovery({
+    scope: canEdit && initialized && survey?.id === id ? id : null,
+    revision: survey?.updatedAt,
+    dirty,
+    value: {
+      title, description, minutes, questions, minReputation,
+      rewardPoints, rewardMode, lotteryPrize, lotteryWinnerCount, lotteryDrawMode,
+      lotteryDrawAt, targetCount, deadlineTier, scheduledPublishAt, autoCloseAt,
+      autoCloseAfterN, audience, reviewModel, theme, coverImageUrl,
+      welcomeImages, thankYouMessage, thankYouImages, thankYouRedirectUrl,
+    },
+    apply: draft => {
+      setTitle(draft.title);
+      setDescription(draft.description);
+      setMinutes(draft.minutes);
+      setQuestions(draft.questions);
+      setMinReputation(draft.minReputation);
+      setRewardPoints(draft.rewardPoints);
+      setRewardMode(draft.rewardMode);
+      setLotteryPrize(draft.lotteryPrize);
+      setLotteryWinnerCount(draft.lotteryWinnerCount);
+      setLotteryDrawMode(draft.lotteryDrawMode);
+      setLotteryDrawAt(draft.lotteryDrawAt);
+      setTargetCount(draft.targetCount);
+      setDeadlineTier(draft.deadlineTier);
+      setScheduledPublishAt(draft.scheduledPublishAt);
+      setAutoCloseAt(draft.autoCloseAt);
+      setAutoCloseAfterN(draft.autoCloseAfterN);
+      setAudience(draft.audience);
+      setReviewModel(draft.reviewModel);
+      setTheme(draft.theme);
+      setCoverImageUrl(draft.coverImageUrl);
+      setWelcomeImages(draft.welcomeImages);
+      setThankYouMessage(draft.thankYouMessage);
+      setThankYouImages(draft.thankYouImages);
+      setThankYouRedirectUrl(draft.thankYouRedirectUrl);
+      setLotteryTermsAccepted(false);
+      setSelectedQuestionIndex(i => i != null && i < draft.questions.length ? i : null);
+      setFeeAcknowledged(false);
+      markDirty();
+    },
+  });
   useUnsavedChangesGuard(dirty);
 
   const showAxiosError = (err: unknown, fallback: string) => {
@@ -282,6 +325,10 @@ export default function SurveyDetailPage() {
           thankYouRedirectUrl: thankYouRedirectUrl.trim() || undefined,
           ...rewardFields, ...scheduleFields,
         });
+      }
+      if (canEdit && !recovery.saved()) {
+        showToast('已儲存前一版，請再儲存最新變更', 'error');
+        return false;
       }
       setDirty(false);
       if (!opts?.silent) showToast('已儲存變更', 'success');
@@ -997,6 +1044,7 @@ export default function SurveyDetailPage() {
           />
         }
       >
+        {recovery.controls}
         {centerContent}
       </SurveyEditorShell>
 

@@ -1332,7 +1332,10 @@ export class SurveysService {
         const skipLogic = config.skipLogic.map(rule => {
           const selected = rule?.selectedOptionId;
           if (qDto.config?.variant === 'yes_no') {
-            const label = qDto.options?.find(o => o.id === selected)?.label ?? rule?.selectedOptionLabel;
+            // 固定值優先於舊標籤。匯入選項尚無 ID 時，沿用編輯器的位置代號。
+            if (selected === 'yes' || selected === 'no') return rule;
+            const label = qDto.options?.find((o, i) => (o.id ?? `option-${i}`) === selected)?.label
+              ?? rule?.selectedOptionLabel;
             return { ...rule, selectedOptionId: label === '是' ? 'yes' : label === '否' ? 'no' : selected };
           }
           const id = ids.get(selected);

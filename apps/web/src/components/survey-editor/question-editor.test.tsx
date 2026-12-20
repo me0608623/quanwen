@@ -10,6 +10,7 @@ function assertNotInDocument(element: HTMLElement | null, message?: string) {
 }
 import { QuestionBlockList } from './question-block-list';
 import { QuestionEditor } from './question-editor';
+import { validateSurveyQuestions } from '@/lib/survey-completeness';
 import type { SurveyQuestion } from '@/hooks/use-surveys';
 
 const baseQuestion: SurveyQuestion = {
@@ -243,6 +244,54 @@ describe('QuestionEditor', () => {
   });
 
   // ─── Logic builder UI ─────────────────────────────────────────────
+  it.each([
+    { selectedOptionId: 'option-1' },
+    { selectedOptionLabel: '否' },
+    { selectedOptionId: 'no', selectedOptionLabel: '是' },
+  ])('displays the imported yes/no condition for %o', rule => {
+    const question = {
+      ...baseQuestion, options: ['是', '否'].map((label, sortOrder) => ({ label, sortOrder })),
+      config: { variant: 'yes_no', skipLogic: [{ ...rule, skipToEnd: true }] },
+    };
+    const onChange = vi.fn();
+    render(<QuestionEditor question={question} index={0} onChange={onChange} onRemove={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '邏輯' }));
+    const select = screen.getByLabelText('跳題條件:選項') as HTMLSelectElement;
+    expect(select.value).toBe('no');
+    fireEvent.change(select, { target: { value: 'yes' } });
+    expect(onChange.mock.calls[0][0].config.skipLogic[0].selectedOptionId).toBe('yes');
+  });
+
+  it.each([
+    { rule: { selectedOptionLabel: 'B' }, expected: 'opt-b' },
+    { rule: { selectedOptionId: 'opt-b', selectedOptionLabel: 'A' }, expected: 'opt-b' },
+    { rule: { selectedOptionId: 'deleted', selectedOptionLabel: 'B' }, expected: '' },
+    { rule: { selectedOptionLabel: 'B' }, duplicate: true, expected: '' },
+  ])('displays the imported choice condition without guessing for %o', ({ rule, duplicate, expected }) => {
+    const question = {
+      ...baseQuestion,
+      options: duplicate ? baseQuestion.options?.map(o => ({ ...o, label: 'B' })) : baseQuestion.options,
+      config: { skipLogic: [{ ...rule, skipToEnd: true }] },
+    };
+    render(<QuestionEditor question={question} index={0} onChange={vi.fn()} onRemove={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '邏輯' }));
+    const select = screen.getByLabelText('跳題條件:選項') as HTMLSelectElement;
+    expect(select.value).toBe(expected);
+  });
+
+  it.each(['single_choice', 'multiple_choice'] as const)('keeps a label-only branch when renaming a %s option', type => {
+    const onChange = vi.fn();
+    const question = {
+      ...baseQuestion, type,
+      config: { skipLogic: [{ selectedOptionLabel: 'B', skipToEnd: true }] },
+    };
+    render(<QuestionEditor question={question} index={0} onChange={onChange} onRemove={vi.fn()} />);
+    fireEvent.change(screen.getByPlaceholderText('選項 2'), { target: { value: '新版 B' } });
+    const next: SurveyQuestion = onChange.mock.calls[0][0];
+    expect(next.config?.skipLogic).toEqual([{ selectedOptionId: 'opt-b', skipToEnd: true }]);
+    expect(validateSurveyQuestions([next])).toEqual([]);
+  });
+
   it('adds logic rule and syncs into config.skipLogic', () => {
     const onChange = vi.fn();
     render(

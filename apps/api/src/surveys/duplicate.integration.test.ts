@@ -10,6 +10,8 @@ import * as schema from '../db/schema';
 import type { AppDb } from '../db';
 import { FULL_SCHEMA_DDL } from '../test-helpers/pglite-ddl';
 import { SurveysService } from './surveys.service';
+import { CreateSurveySchema } from './dto/create-survey.dto';
+import { applyEditorSkips } from '../responses/editor-skip';
 import type { ZaiClient } from '../ai-audit/zai.client';
 import type { AiAuditService } from '../ai-audit/ai-audit.service';
 import type { WalletService } from '../wallet/wallet.service';
@@ -69,6 +71,33 @@ describe('SurveysService.duplicate (integration)', () => {
     const srcRows = await db.select().from(schema.surveys).where(eq(schema.surveys.id, SRC));
     expect(srcRows[0].status).toBe('published');
     expect(srcRows[0].title).toBe('原問卷');
+  });
+
+  it('preserves the intended yes/no branch when saving and duplicating imported options', async () => {
+    for (const rule of [
+      { selectedOptionLabel: '否' },
+      { selectedOptionId: 'option-1' },
+      { selectedOptionId: 'no', selectedOptionLabel: '是' },
+    ]) {
+      const draft = await service.create(SURVEYOR, CreateSurveySchema.parse({
+        title: '活動意願',
+        questions: [
+          { type: 'single_choice', title: '是否參加？', sortOrder: 0,
+            options: [{ label: '是', sortOrder: 0 }, { label: '否', sortOrder: 1 }],
+            config: { variant: 'yes_no', skipLogic: [{ ...rule, skipToEnd: true }] } },
+          { type: 'text', title: '希望的活動時間', sortOrder: 1 },
+        ],
+      }));
+      const copy = await service.duplicate(draft.id, SURVEYOR);
+      for (const { questions } of [draft, copy]) {
+        const [first, followUp] = questions;
+        for (const choice of ['yes', 'no']) {
+          const visible = new Set(questions.map(q => q.id));
+          applyEditorSkips(questions, new Map([[first.id, { selectedOptionIds: [choice] }]]), first.options, visible);
+          expect.soft(visible.has(followUp.id), JSON.stringify({ rule, choice })).toBe(choice === 'yes');
+        }
+      }
+    }
   });
 
   it('非擁有者複製被拒', async () => {

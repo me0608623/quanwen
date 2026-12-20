@@ -32,6 +32,16 @@ export function moveQuestion(questions: SurveyQuestion[], from: number, to: numb
   return reindexQuestions(reordered);
 }
 
+// Resolve imported references before a copy receives new option IDs.
+export function yesNoRuleValue(question: SurveyQuestion, rule: SkipLogicRule & { selectedOptionLabel?: string }) {
+  const id = rule.selectedOptionId;
+  if (id === 'yes' || id === 'no') return id;
+  const label = id
+    ? question.options?.find((o, i) => (o.id ?? 'option-' + i) === id)?.label
+    : rule.selectedOptionLabel;
+  return label === '是' ? 'yes' : label === '否' ? 'no' : undefined;
+}
+
 export function duplicateAt(questions: SurveyQuestion[], index: number) {
   const src = questions[index];
   if (!src || questions.length >= MAX_SURVEY_QUESTIONS) return questions;
@@ -43,10 +53,13 @@ export function duplicateAt(questions: SurveyQuestion[], index: number) {
     ids.set(o.id ?? 'option-' + i, id);
     return { ...o, id };
   });
-  if (Array.isArray(config.skipLogic) && config.variant !== 'yes_no') {
-    config.skipLogic = config.skipLogic.map((r: SkipLogicRule) => ({
-      ...r, selectedOptionId: r.selectedOptionId && (ids.get(r.selectedOptionId) ?? r.selectedOptionId),
-    }));
+  if (Array.isArray(config.skipLogic)) {
+    config.skipLogic = config.skipLogic.map((rule: SkipLogicRule) => {
+      const id = config.variant === 'yes_no'
+        ? yesNoRuleValue(src, rule)
+        : rule.selectedOptionId && ids.get(rule.selectedOptionId);
+      return id ? { ...rule, selectedOptionId: id } : { ...rule };
+    });
   }
   const copy = { ...src, id: undefined, title: src.title && src.title + '（複本）', config, options, sortOrder: -1 };
   return reindexQuestions([...questions.slice(0, index + 1), copy, ...questions.slice(index + 1)]);

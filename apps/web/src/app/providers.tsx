@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { useEffect, useState } from 'react';
+import { clearEditorDrafts } from '@/lib/draft-storage';
 import { SESSION_OWNER, TOKEN_KEY } from '@/lib/token';
 import { WelcomeModal } from '@/components/welcome-modal';
 
@@ -26,6 +27,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       if (event.storageArea !== window.localStorage) return;
       const switched = event.key === SESSION_OWNER && event.oldValue !== event.newValue;
       if (!switched && event.key !== null && !(event.key === TOKEN_KEY && !event.newValue)) return;
+      clearEditorDrafts();
       queryClient.clear();
       window.location.replace(localStorage.getItem(TOKEN_KEY) ? '/dashboard' : '/auth/login');
     };

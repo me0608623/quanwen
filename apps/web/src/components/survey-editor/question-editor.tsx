@@ -1,6 +1,6 @@
 'use client';
 
-import { MAX_SURVEY_QUESTIONS } from '@/lib/editor-order';
+import { MAX_SURVEY_QUESTIONS, yesNoRuleValue } from '@/lib/editor-order';
 import { useId, useMemo, useRef, useState } from 'react';
 import { SECTION_COLORS, findOtherOption } from '@/lib/surveyjs-adapter';
 import { SurveyQuestion, type SkipLogicRule } from '@/hooks/use-surveys';
@@ -59,9 +59,21 @@ export function QuestionEditor({
   };
 
   const rules = useMemo(() => {
-    const raw = question.config?.skipLogic as SkipLogicRule[] | undefined;
-    return Array.isArray(raw) ? raw : [];
-  }, [question.config]);
+    const raw = question.config?.skipLogic as Array<SkipLogicRule & { selectedOptionLabel?: string }> | undefined;
+    if (!Array.isArray(raw)) return [];
+    if (displayType === 'yes_no' || !question.options) return raw;
+    // Bind imported label-only conditions before a rename can change their meaning.
+    const options = question.options;
+    return raw.map(rule => {
+      if (rule.selectedOptionId || !rule.selectedOptionLabel) return rule;
+      const matches = options.flatMap((option, i) =>
+        option.label === rule.selectedOptionLabel ? [option.id ?? 'option-' + i] : []);
+      if (matches.length !== 1) return rule;
+      const next = { ...rule, selectedOptionId: matches[0] };
+      delete next.selectedOptionLabel;
+      return next;
+    });
+  }, [question.config, question.options, displayType]);
 
   const updateField = <K extends keyof SurveyQuestion>(key: K, value: SurveyQuestion[K]) =>
     onChange({ ...question, [key]: value });
@@ -82,7 +94,10 @@ export function QuestionEditor({
 
   const updateOption = (i: number, label: string) => {
     const options = (question.options ?? []).map((o, idx) => (idx === i ? { ...o, label } : o));
-    onChange({ ...question, options });
+    onChange({
+      ...question, options,
+      ...(rules.length ? { config: { ...question.config, skipLogic: rules } } : {}),
+    });
   };
 
   // Imported options can have positional IDs. Bind rules before positions change.
@@ -688,11 +703,14 @@ export function QuestionEditor({
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs text-muted-foreground">{displayType === 'ranking' ? '若第一名為' : '若選項為'}</span>
                   <select
-                    value={rule.selectedOptionId ?? ''}
+                    value={(displayType === 'yes_no'
+                      ? yesNoRuleValue(question, rule)
+                      : optionItems.find(item => item.value === rule.selectedOptionId)?.value) ?? ''}
                     onChange={(e) => updateRule(ruleIndex, { selectedOptionId: e.target.value, selectedRating: undefined })}
                     aria-label="跳題條件:選項"
                     className="rounded border border-input bg-background px-2 py-1 text-xs"
                   >
+                    <option value="" disabled>請重新選擇條件</option>
                     {optionItems.map((item) => (
                       <option key={item.value} value={item.value}>
                         {item.label}
