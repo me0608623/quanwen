@@ -221,6 +221,7 @@ export default function NewSurveyPage() {
     }
     try {
       const survey = await createSurvey.mutateAsync({
+        ...await recovery.prepareSave(),
         title: title || '未命名問卷',
         description: description || undefined,
         coverImageUrl: coverImageUrl || undefined,
@@ -254,6 +255,7 @@ export default function NewSurveyPage() {
       savedRef.current = true;
       router.push(`/dashboard/surveys/${survey.id}`);
     } catch (err) {
+      recovery.failed(err);
       showToast(extractApiError(err, '儲存失敗，請稍後再試'), 'error');
     }
   };

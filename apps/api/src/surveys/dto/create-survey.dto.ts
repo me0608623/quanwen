@@ -124,6 +124,8 @@ export const AudienceCriteriaSchema = z.object({
 });
 
 export const CreateSurveyBaseSchema = z.object({
+  editorVersion: z.number().int().positive().optional(),
+  editorRevision: z.string().datetime().optional(),
   title: z.string().min(1).max(200),
   description: z.string().max(2000).optional(),
   // standard = 走獎勵媒合；mutual = 互惠配對 (兩人互填)

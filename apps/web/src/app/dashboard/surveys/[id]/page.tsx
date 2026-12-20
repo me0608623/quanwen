@@ -317,6 +317,7 @@ export default function SurveyDetailPage() {
         });
       } else {
         await updateSurvey.mutateAsync({
+          ...await recovery.prepareSave(),
           title, description, questions, audienceCriteria, theme, coverImageUrl, welcomeImages,
           aiReviewModel: survey?.type === 'standard' && survey.aiReviewEnabled && !survey.externalUrl ? reviewModel : undefined,
           estimatedMinutes: survey?.externalUrl ? undefined : minutes ? Number(minutes) : null,
@@ -334,6 +335,7 @@ export default function SurveyDetailPage() {
       if (!opts?.silent) showToast('已儲存變更', 'success');
       return true;
     } catch (err) {
+      recovery.failed(err);
       showAxiosError(err, '儲存失敗，請稍後再試。');
       return false;
     }

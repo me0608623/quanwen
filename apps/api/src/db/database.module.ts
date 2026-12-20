@@ -2,6 +2,8 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema';
+import { EDITOR_VERSIONS_DDL } from './editor-versions';
+import { connectPreview, initializePreview, type PreviewExecutor } from '../deployment/preview-postgres';
 import { PREVIEW_WALLET_DDL } from './preview-wallet';
 import { PROMOTIONS_DDL } from './preview-promotions';
 
@@ -24,7 +26,12 @@ export { DB_TOKEN as DB };
     {
       provide: DB_TOKEN,
       useFactory: async (): Promise<AppDb> => {
-        if (process.env.USE_PG_MEM === 'true') {
+        if (process.env.USE_PG_MEM === 'true' || process.env.QUANWEN_PREVIEW === '1') {
+          if (process.env.QUANWEN_PREVIEW === '1' && process.env.USE_PG_MEM !== 'true') {
+            const pool = await connectPreview();
+            await initializePreview(pool, process.env.QW_TEST_PROJECT_REF!, process.env.QW_TEST_DEMO_PASSWORD!, seedPreview);
+            return drizzle(pool, { schema });
+          }
           const { PGlite } = await import('@electric-sql/pglite');
           const { drizzle: drizzlePg } = await import('drizzle-orm/pglite');
 
@@ -34,6 +41,32 @@ export { DB_TOKEN as DB };
               })
             : new PGlite();
 
+          await seedPreview(client, '000');
+          await client.exec(EDITOR_VERSIONS_DDL);
+          return drizzlePg(client, { schema }) as unknown as AppDb;
+        }
+
+        // 真實 PostgreSQL
+        const poolMax = Number(process.env.DB_POOL_MAX ?? 10);
+        const poolIdleTimeoutMs = Number(process.env.DB_POOL_IDLE_TIMEOUT_MS ?? 30_000);
+        const poolConnectionTimeoutMs = Number(process.env.DB_POOL_CONNECTION_TIMEOUT_MS ?? 2_000);
+        const pool = new Pool({
+          connectionString: process.env.DATABASE_URL,
+          max: Number.isFinite(poolMax) && poolMax > 0 ? poolMax : 10,
+          idleTimeoutMillis: Number.isFinite(poolIdleTimeoutMs) && poolIdleTimeoutMs >= 0 ? poolIdleTimeoutMs : 30_000,
+          connectionTimeoutMillis: Number.isFinite(poolConnectionTimeoutMs) && poolConnectionTimeoutMs >= 0 ? poolConnectionTimeoutMs : 2_000,
+        });
+        return drizzle(pool, { schema });
+      },
+    },
+  ],
+  exports: [DB_TOKEN],
+})
+export class DatabaseModule {}
+
+// Seed only a fresh, isolated test schema. Persistent previews use a private
+// password. Keep the same fixtures for local PGlite and PostgreSQL tests.
+export async function seedPreview(client: PreviewExecutor, password: string) {
           // Sprint 1: users + oauth_accounts
           await client.exec(`
             CREATE TYPE user_role     AS ENUM ('surveyor', 'respondent', 'admin');
@@ -647,7 +680,7 @@ export { DB_TOKEN as DB };
           await client.exec(PROMOTIONS_DDL);
           // Phase A 後：帳號與 seed.ts / e2e helper 同步 — 統一 user/user1/user2@quanwen.com，密碼皆 '000'
           // （UUID 維持不變，下方所有 demo 資料引用照舊）
-          const devHash = await bcrypt.hash('000', 4);
+          const devHash = await bcrypt.hash(password, password === '000' ? 4 : 10);
           const aaHash = devHash; // demo-* 帳號沿用
           await client.exec(`
             INSERT INTO users (id, email, password_hash, role, status, display_name, email_verified, role_selected_at)
@@ -1137,30 +1170,4 @@ export { DB_TOKEN as DB };
               ('${AA_ID}',  5, 62, '申訴通過補償',     NOW() - INTERVAL '9 days'),
               ('${AA_ID}',  1, 63, '完成 30 份問卷',   NOW() - INTERVAL '3 days');
           `);
-
-          console.log('✅ PGlite in-memory DB initialized');
-          console.log('🔑 Dev seed accounts (password: 000):');
-          console.log('   📨 user@quanwen.com   (admin)');
-          console.log('   📨 user1@quanwen.com  (一般用戶 #1)');
-          console.log('   📨 user2@quanwen.com  (一般用戶 #2)');
-          console.log('📋 Seeded 4 sample published surveys + profiles + notifications');
-          return drizzlePg(client, { schema }) as unknown as AppDb;
-        }
-
-        // 真實 PostgreSQL
-        const poolMax = Number(process.env.DB_POOL_MAX ?? 10);
-        const poolIdleTimeoutMs = Number(process.env.DB_POOL_IDLE_TIMEOUT_MS ?? 30_000);
-        const poolConnectionTimeoutMs = Number(process.env.DB_POOL_CONNECTION_TIMEOUT_MS ?? 2_000);
-        const pool = new Pool({
-          connectionString: process.env.DATABASE_URL,
-          max: Number.isFinite(poolMax) && poolMax > 0 ? poolMax : 10,
-          idleTimeoutMillis: Number.isFinite(poolIdleTimeoutMs) && poolIdleTimeoutMs >= 0 ? poolIdleTimeoutMs : 30_000,
-          connectionTimeoutMillis: Number.isFinite(poolConnectionTimeoutMs) && poolConnectionTimeoutMs >= 0 ? poolConnectionTimeoutMs : 2_000,
-        });
-        return drizzle(pool, { schema });
-      },
-    },
-  ],
-  exports: [DB_TOKEN],
-})
-export class DatabaseModule {}
+}

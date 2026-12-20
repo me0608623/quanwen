@@ -149,7 +149,7 @@ initSentry();
 async function bootstrap() {
   // Prestart: align live schema before accepting traffic (root-cause fix for
   // recurring Neon schema drift — idempotent, best-effort, never blocks boot).
-  await runStartupSchemaAlignment();
+  if (process.env.QUANWEN_PREVIEW !== '1') await runStartupSchemaAlignment();
 
   const app = await NestFactory.create(AppModule, {
     logger: ['error', 'warn', 'log'],
@@ -166,6 +166,7 @@ async function bootstrap() {
     expressApp.use(previewAccess);
   }
    
+  expressApp.use('/api/v1/editor-drafts', require('express').json({ limit: '512kb' }));
   expressApp.use(require('express').urlencoded({ extended: true }));
 
    

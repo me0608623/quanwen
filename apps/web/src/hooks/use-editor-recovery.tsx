@@ -6,6 +6,7 @@ import type { SurveyQuestion } from '@/hooks/use-surveys';
 import { draftKey } from '@/lib/draft-storage';
 import { MAX_SURVEY_QUESTIONS } from '@/lib/editor-order';
 import { getToken, SESSION_OWNER } from '@/lib/token';
+import { useDraftSync } from './use-draft-sync';
 import { useMe } from './use-auth';
 
 type Content = { title: string; questions: SurveyQuestion[] };
@@ -163,8 +164,14 @@ export function useEditorRecovery<T extends Content>({ scope, revision, dirty, v
     catch { setStatus('error'); }
   }
 
+  const remote = useDraftSync<T>({
+    owner, scope, json, edited: changed, pending: !!pending || loaded !== key,
+    revision: dirty ? revisionAtEdit.current : revision, apply, clearLocal: remove,
+  });
+
   // A save may finish after the user has made another edit.
   function saved() {
+    remote.saved();
     if (history.current.json !== json) return false;
     remove();
     return true;
@@ -179,9 +186,10 @@ export function useEditorRecovery<T extends Content>({ scope, revision, dirty, v
       <button type="button" className={button} disabled={!actions.redo} onClick={() => travel(false)}>
         <Redo2 className="size-4" aria-hidden />重做
       </button>
+      {remote.controls}
       <span role="status" className="ml-auto py-1 text-xs text-muted-foreground">
         {pending ? '上次編輯尚未儲存' : status === 'error' ? '暫存失敗，請手動儲存' :
-          status === 'saving' ? '暫存中…' : status === 'saved' ? '僅暫存於此分頁' : ''}
+          status === 'saving' ? '暫存中…' : status === 'saved' ? '此分頁已暫存' : ''}
       </span>
       {pending && <div className="mb-2 flex w-full flex-wrap items-center gap-1 rounded-lg bg-muted p-2 text-sm">
         <span className="min-w-0 flex-1 basis-40 break-words">
@@ -196,5 +204,5 @@ export function useEditorRecovery<T extends Content>({ scope, revision, dirty, v
       </div>}
     </div>
   );
-  return { controls, saved, changed };
+  return { controls, saved, changed, prepareSave: remote.prepareSave, failed: remote.failed };
 }

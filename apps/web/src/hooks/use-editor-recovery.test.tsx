@@ -6,6 +6,7 @@ import { removeToken, setToken } from '@/lib/token';
 import type { SurveyQuestion } from './use-surveys';
 import { useEditorRecovery } from './use-editor-recovery';
 
+vi.mock('./use-draft-sync', () => ({ useDraftSync: () => ({ saved: vi.fn() }) }));
 vi.mock('./use-auth', () => ({ useMe: () => ({ data: { id: 'one' } }) }));
 
 const key = draftKey('one', 'new');

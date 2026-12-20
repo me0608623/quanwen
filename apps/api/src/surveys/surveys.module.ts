@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { EditorDraftsController } from './editor-drafts';
 import { SurveysController } from './surveys.controller';
 import { SurveysService } from './surveys.service';
 import { AiInsightsService } from './ai-insights.service';
@@ -29,7 +30,7 @@ import { MutualModule } from '../mutual/mutual.module';
 
 @Module({
   imports: [AiAuditModule, WalletModule, NotificationsModule, MutualModule],
-  controllers: [SurveysController],
+  controllers: [SurveysController, EditorDraftsController],
   providers: [
     SurveysService,
     AiInsightsService,

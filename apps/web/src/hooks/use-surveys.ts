@@ -385,7 +385,7 @@ export function useCreateSurvey() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (dto: Partial<Survey> & { questions?: SurveyQuestion[] }) => {
+    mutationFn: async (dto: Partial<Survey> & { questions?: SurveyQuestion[]; editorVersion?: number; editorRevision?: string }) => {
       const { data } = await api.post<Survey>('/surveys', dto);
       return data;
     },
@@ -399,7 +399,7 @@ export function useUpdateSurvey(id: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (dto: Partial<Survey> & { questions?: SurveyQuestion[] }) => {
+    mutationFn: async (dto: Partial<Survey> & { questions?: SurveyQuestion[]; editorVersion?: number; editorRevision?: string }) => {
       const { data } = await api.patch<Survey>(`/surveys/${id}`, dto);
       return data;
     },

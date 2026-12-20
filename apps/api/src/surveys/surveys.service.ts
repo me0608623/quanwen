@@ -10,6 +10,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { and, eq, desc, inArray } from 'drizzle-orm';
+import { attachNewHistory, commitEditorVersion } from './editor-drafts';
 import { DB } from '../db';
 import type { AppDb } from '../db';
 import { surveys, surveyQuestions, questionOptions, surveyLogicRules, mutualPairs, surveyLotteryResults } from '../db/schema';
@@ -92,6 +93,7 @@ export class SurveysService {
 
     let survey = {} as typeof surveys.$inferSelect;
     await this.db.transaction(async (tx) => {
+      if (dto.editorVersion) await commitEditorVersion(tx, surveyorId, 'new', dto.editorVersion);
       const inserted = await tx
         .insert(surveys)
         .values({
@@ -143,6 +145,7 @@ export class SurveysService {
         .returning();
 
       survey = inserted[0];
+      if (dto.editorVersion) await attachNewHistory(tx, surveyorId, survey.id, dto.editorVersion);
 
       if (dto.questions?.length) {
         await this.replaceQuestionsInTx(tx, survey.id, dto.questions);
@@ -462,6 +465,7 @@ export class SurveysService {
     // if replaceQuestions fails mid-loop (partial inserts), the survey
     // update rolls back too — prevents inconsistent state.
     await this.db.transaction(async (tx) => {
+      if (dto.editorVersion) await commitEditorVersion(tx, surveyorId, surveyId, dto.editorVersion, dto.editorRevision);
       await tx.update(surveys).set(updateData).where(eq(surveys.id, surveyId));
       if (questions !== undefined) {
         await this.replaceQuestionsInTx(tx, surveyId, questions);

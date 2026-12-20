@@ -66,7 +66,7 @@ export class HealthController {
   }
 
   private async checkRedis(): Promise<DepCheck> {
-    if (process.env.NODE_ENV !== 'production' && process.env.USE_PG_MEM === 'true' && !this.redis.configured) {
+    if (process.env.NODE_ENV !== 'production' && (process.env.USE_PG_MEM === 'true' || process.env.QUANWEN_PREVIEW === '1') && !this.redis.configured) {
       return { status: 'disabled' };
     }
     const start = Date.now();

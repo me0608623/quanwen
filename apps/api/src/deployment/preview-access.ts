@@ -27,7 +27,7 @@ export async function previewAccess(req: Request, res: Response, next: NextFunct
   }
   delete req.headers['x-quanwen-preview'];
   if (req.method === 'GET' && req.path === '/preview-status') {
-    return res.json({ database: 'pglite', commit: process.env.RENDER_GIT_COMMIT,
+    return res.json({ database: process.env.QW_TEST_PROJECT_REF ? 'supabase' : 'pglite', commit: process.env.RENDER_GIT_COMMIT,
       aiConfigured: Boolean(process.env.ZAI_API_KEY) });
   }
   next();
