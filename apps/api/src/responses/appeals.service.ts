@@ -244,9 +244,9 @@ export class AppealsService {
           rewardAmount: survey.rewardPoints,
         });
         rewardPaid = outcome.status === 'success' || outcome.status === 'duplicate';
-      } catch (err) {
+      } catch {
         rewardPaid = false;
-        this.logger.error(`申訴通過補發獎勵失敗 responseId=${resp.id}`, err);
+        this.logger.error(`申訴通過補發獎勵失敗 responseId=${resp.id}`);
       }
     }
 

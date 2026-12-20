@@ -845,8 +845,8 @@ export class ResponsesService {
       ) {
         this.spin
           .grantChance(previous.respondentId, 1, '完成填答')
-          .catch((err: unknown) =>
-            this.logger.error(`轉盤次數發放失敗 respondentId=${previous.respondentId}`, err),
+          .catch(() =>
+            this.logger.error(`轉盤次數發放失敗 respondentId=${previous.respondentId}`),
           );
       }
 
@@ -902,8 +902,8 @@ export class ResponsesService {
     if (acceptedCount >= survey.targetCount && survey.rewardMode === 'lottery' && survey.lotteryDrawMode === 'when_full') {
       this.surveyLottery
         ?.draw(survey.surveyId)
-        .catch((err: unknown) =>
-          this.logger.error(`問卷抽獎失敗 surveyId=${survey.surveyId}`, err),
+        .catch(() =>
+          this.logger.error(`問卷抽獎失敗 surveyId=${survey.surveyId}`),
         );
     }
     await this.updateRespondentStats(survey.respondentId);
@@ -921,8 +921,8 @@ export class ResponsesService {
           code: survey.couponCode ?? null,
           expiresAt: survey.couponExpiresAt ?? null,
         })
-        .catch((err: unknown) =>
-          this.logger.error(`優惠券發放失敗 responseId=${responseId}`, err),
+        .catch(() =>
+          this.logger.error(`優惠券發放失敗 responseId=${responseId}`),
         );
     }
     if (survey.rewardMode === 'fixed' && survey.rewardPoints > 0) {
@@ -935,8 +935,8 @@ export class ResponsesService {
           surveyorId: survey.surveyorId,
           rewardAmount: survey.rewardPoints,
         })
-        .catch((err: unknown) =>
-          this.logger.error(`獎勵發放失敗 responseId=${responseId}`, err),
+        .catch(() =>
+          this.logger.error(`獎勵發放失敗 responseId=${responseId}`),
         );
     }
     this.notifications
@@ -947,8 +947,8 @@ export class ResponsesService {
         body: `您的問卷「${survey.title}」收到一份新填答（累計 ${acceptedCount} / ${survey.targetCount} 份）`,
         metadata: { surveyId: survey.surveyId, responseId },
       })
-      .catch((err: unknown) =>
-        this.logger.error(`new_response 通知失敗 surveyId=${survey.surveyId}`, err),
+      .catch(() =>
+        this.logger.error(`new_response 通知失敗 surveyId=${survey.surveyId}`),
       );
     if (survey.rewardMode === 'lottery') {
       this.notifications
@@ -959,14 +959,14 @@ export class ResponsesService {
           body: `您已取得問卷「${survey.title}」的抽獎資格${survey.lotteryPrize ? `：「${survey.lotteryPrize}」` : ''}。開獎後系統會通知您是否中獎。`,
           metadata: { surveyId: survey.surveyId, responseId, lottery: true },
         })
-        .catch((err: unknown) =>
-          this.logger.error(`lottery eligibility 通知失敗 respondentId=${survey.respondentId}`, err),
+        .catch(() =>
+          this.logger.error(`lottery eligibility 通知失敗 respondentId=${survey.respondentId}`),
         );
     } else {
       this.notifications
         .sendRespondentThankYou(survey.respondentId, survey.title, survey.rewardPoints)
-        .catch((err: unknown) =>
-          this.logger.error(`thank-you email 失敗 respondentId=${survey.respondentId}`, err),
+        .catch(() =>
+          this.logger.error(`thank-you email 失敗 respondentId=${survey.respondentId}`),
         );
     }
 
@@ -985,8 +985,8 @@ export class ResponsesService {
           }`,
           metadata: { surveyId: survey.surveyId, milestone: hitMilestone, completedCount: acceptedCount, targetCount: survey.targetCount },
         })
-        .catch((err: unknown) =>
-          this.logger.error(`milestone 通知失敗 surveyId=${survey.surveyId} milestone=${hitMilestone}`, err),
+        .catch(() =>
+          this.logger.error(`milestone 通知失敗 surveyId=${survey.surveyId} milestone=${hitMilestone}`),
         );
     }
   }

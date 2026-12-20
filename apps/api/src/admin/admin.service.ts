@@ -205,8 +205,8 @@ export class AdminService {
             eq(surveyLotteryResults.id, row.id),
             isNull(surveyLotteryResults.platformVerifiedNotifiedAt),
           ));
-      } catch (err) {
-        this.logger.warn(`Lottery platform verification notification retry pending: result=${row.id} reason=${String(err)}`);
+      } catch {
+        this.logger.warn(`Lottery platform verification notification retry pending: result=${row.id}`);
       }
     }
   }
@@ -344,8 +344,8 @@ export class AdminService {
             eq(surveyLotteryResults.id, row.id),
             isNull(surveyLotteryResults.platformInterventionNotifiedAt),
           ));
-      } catch (err) {
-        this.logger.warn(`Lottery platform intervention notification retry pending: result=${row.id} reason=${String(err)}`);
+      } catch {
+        this.logger.warn(`Lottery platform intervention notification retry pending: result=${row.id}`);
       }
     }
   }
@@ -475,7 +475,7 @@ export class AdminService {
     // 退回未用預算（fire-and-forget）
     this.wallet
       .unlockSurveyBudget(survey.surveyorId, surveyId, closed.completedCount)
-      .catch((err) => this.logger.error(`問卷關閉退款失敗 surveyId=${surveyId}`, err));
+      .catch(() => this.logger.error(`問卷關閉退款失敗 surveyId=${surveyId}`));
 
     return { message: '問卷已強制關閉', surveyId };
   }
@@ -794,7 +794,7 @@ export class AdminService {
       .set({ status: 'cancelled', updatedAt: new Date() })
       .where(eq(mutualPairs.id, pairId));
 
-    this.logger.warn(`Admin force-cancelled mutual pair ${pairId}: ${reason} by ${adminId.slice(0, 8)}`);
+    this.logger.warn(`Admin force-cancelled mutual pair ${pairId} by ${adminId.slice(0, 8)}`);
 
     await this.notifications.create({
       userId: pair.aUserId,

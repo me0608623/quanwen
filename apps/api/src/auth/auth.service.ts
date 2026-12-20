@@ -107,16 +107,14 @@ export class AuthService {
     }
   }
 
-  async login(dto: LoginDto, requestMeta?: { ip?: string; userAgent?: string }) {
+  async login(dto: LoginDto) {
     const rows = await this.db.select().from(users).where(and(eq(users.email, dto.email), isNull(users.deletedAt))).limit(1);
     const user = rows[0];
 
-    // Phase K.5: 把 email 做雜湊再 log，避免 PII 進 log；同時記 IP/UA 給 brute force 監測
+    // Group repeated login failures without retaining raw request headers, IP or email.
     const logLoginFail = (reason: string) => {
       const emailHash = createHash('sha256').update(dto.email.toLowerCase()).digest('hex').slice(0, 12);
-      this.logger.warn(
-        `Login failed: reason=${reason} emailHash=${emailHash} ip=${requestMeta?.ip ?? 'n/a'} ua=${requestMeta?.userAgent?.slice(0, 60) ?? 'n/a'}`,
-      );
+      this.logger.warn(`Login failed: reason=${reason} emailHash=${emailHash}`);
     };
 
     if (!user || !user.passwordHash) {

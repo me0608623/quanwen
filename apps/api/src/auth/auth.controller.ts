@@ -45,11 +45,8 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @Throttle({ medium: { ttl: 60_000, limit: 10 } })
   @UsePipes(new ZodValidationPipe(LoginSchema))
-  async login(@Body() dto: LoginDto, @Req() req: Request) {
-    // Phase K.5: 把 IP / UA 帶進 service 用於 brute-force 監測 log
-    const ip = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.socket?.remoteAddress || undefined;
-    const userAgent = req.headers['user-agent'];
-    return this.authService.login(dto, { ip, userAgent });
+  async login(@Body() dto: LoginDto) {
+    return this.authService.login(dto);
   }
 
   @Get('me')

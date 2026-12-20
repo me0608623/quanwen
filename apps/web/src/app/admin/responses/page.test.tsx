@@ -1,18 +1,22 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '@/lib/api';
 import AdminResponsesPage from './page';
 
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
-afterEach(() => vi.resetAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.resetAllMocks(); });
 
 async function analyze(data: unknown) {
   const client = new QueryClient();
-  vi.mocked(api.get).mockResolvedValueOnce({ data: [{
-    id: 'review', surveyTitle: '圖書館 [已遮蔽]', antiCheatScore: 0, status: 'pending_review',
-    suspiciousFlags: [], submittedAt: '2026-12-19T00:00:00Z', fillDurationSeconds: 16,
-  }] }).mockResolvedValueOnce({ data });
+  vi.mocked(api.get).mockImplementation(async url => {
+    if (url.endsWith('/reward-backlog')) return { data: [] };
+    if (url.endsWith('/ai-analysis')) return { data };
+    return { data: [{
+      id: 'review', surveyTitle: '圖書館 [已遮蔽]', antiCheatScore: 0, status: 'pending_review',
+      suspiciousFlags: [], submittedAt: '2026-12-19T00:00:00Z', fillDurationSeconds: 16,
+    }] };
+  });
   render(<QueryClientProvider client={client}><AdminResponsesPage /></QueryClientProvider>);
   fireEvent.click(await screen.findByRole('button', { name: 'AI 分析' }));
 }
@@ -35,4 +39,25 @@ it('keeps the review open for manual handling when the AI result is malformed', 
   expect(screen.getByRole('button', { name: '核准有效' })).toBeTruthy();
   expect(screen.queryByText('未發現異常')).toBeNull();
   expect(api.post).not.toHaveBeenCalled();
+});
+
+it('only retries an outstanding payment after confirmation and updates the list', async () => {
+  let paid = false;
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  vi.mocked(api.get).mockImplementation(async url => ({
+    data: !paid && url.endsWith('/reward-backlog')
+      ? [{ id: 'unpaid', surveyTitle: '回饋調查', amount: 12, status: 'failed' }] : [],
+  }));
+  vi.mocked(api.post).mockImplementation(async () => {
+    paid = true;
+    return { data: { message: '已入帳' } };
+  });
+  render(<QueryClientProvider client={new QueryClient()}><AdminResponsesPage /></QueryClientProvider>);
+  const pay = await screen.findByRole('button', { name: '補發 12 問幣' });
+  fireEvent.click(pay);
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('12 問幣'));
+  expect(api.post).not.toHaveBeenCalled();
+  fireEvent.click(pay);
+  await waitFor(() => expect(screen.queryByText('問幣待補發')).toBeNull());
+  expect(api.post).toHaveBeenCalledExactlyOnceWith('/admin/responses/unpaid/retry-reward');
 });

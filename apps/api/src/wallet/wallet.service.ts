@@ -447,8 +447,8 @@ export class WalletService {
           body: '感謝你完成問卷填答，獎勵已發放至你的錢包。',
           metadata: { surveyId, responseId, amount: rewardAmount },
         })
-        .catch((err: unknown) =>
-          this.logger.error(`reward_issued 通知失敗 responseId=${responseId}`, err),
+        .catch(() =>
+          this.logger.error(`reward_issued 通知失敗 responseId=${responseId}`),
         );
     }
 
@@ -810,8 +810,8 @@ export class WalletService {
         body: `感謝你完成問卷！${pointsAmount} 積分已存入錢包。`,
         metadata: { surveyId, responseId, points: pointsAmount },
       })
-      .catch((err: unknown) =>
-        this.logger.error(`points reward 通知失敗 responseId=${responseId}`, err),
+      .catch(() =>
+        this.logger.error(`points reward 通知失敗 responseId=${responseId}`),
       );
   }
 
@@ -1115,8 +1115,8 @@ export class WalletService {
         body: `調整原因：${reason}`,
         metadata: { adminId, amount, reason },
       })
-      .catch((err: unknown) =>
-        this.logger.error(`admin_adjustment 通知失敗 userId=${userId}`, err),
+      .catch(() =>
+        this.logger.error(`admin_adjustment 通知失敗 userId=${userId}`),
       );
   }
 

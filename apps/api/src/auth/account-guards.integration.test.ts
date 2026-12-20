@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { Logger } from '@nestjs/common';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { JwtService } from '@nestjs/jwt';
@@ -17,6 +18,15 @@ it('consumes email and password links once, invalidates old links on email chang
     const db = drizzle(client);
     const auth = new AuthService(db as unknown as AppDb, new JwtService({secret: 'test-only'}),
       {sendVerificationEmail: async () => undefined} as never);
+    const warning = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      await expect(auth.login({ email: 'private@example.test', password: 'private-pass' })).rejects.toThrow('密碼錯誤');
+      const logged = JSON.stringify(warning.mock.calls);
+      expect(logged).toContain('emailHash=');
+      expect(logged).not.toMatch(/private|ip=|ua=/);
+    } finally {
+      warning.mockRestore();
+    }
     const expiry = new Date(Date.now() + 120000);
     const [u] = await db.insert(users).values({
       email: 'test@example.test', role: 'respondent', displayName: 'test',
