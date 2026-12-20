@@ -11,6 +11,23 @@ import { canSendReminder, sendReminderMail } from './reminder-mail';
 import { listUnfinished } from './unfinished';
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+// Persist only known protocol errors. Provider text can include the private
+// endpoint or an authorization value, so never store or log arbitrary bodies.
+export function pushFailure(error: unknown) {
+  const err = error as { statusCode?: number; code?: string; body?: string } | null;
+  const status = Number(err?.statusCode);
+  let reason: unknown;
+  try { reason = JSON.parse(err?.body || '{}').reason; } catch { /* Some responses are plain text. */ }
+  const allowed = ['BadTtl', 'BadUrgency', 'BadWebPushRequest', 'BadWebPushTopic', 'VapidPkHashMismatch',
+    'BadAuthorizationHeader', 'BadJwtToken', 'BadVapidPublicKey', 'IdleTimeout', 'BadDeviceToken',
+    'Unregistered', 'TooManyRequests', 'ServiceUnavailable', 'Forbidden', 'BadPath'];
+  const network = ['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH'];
+  return {
+    status: Number.isInteger(status) && status >= 100 && status <= 599 ? status : 0,
+    reason: typeof reason === 'string' && allowed.includes(reason) ? reason :
+      err?.code && network.includes(err.code) ? err.code : status ? 'ProviderError' : 'Unconfirmed',
+  };
+}
 const lead = [15, 30, 60, 120, 360, 720];
 const repeat = [0, 15, 30, 60, 120];
 const subscription = z.object({
@@ -164,7 +181,10 @@ export class DraftDelivery {
     const ttl = Math.min(3600, Math.floor((expires - Date.now()) / 1000));
     if (ttl <= 0) return 0;
     const result = await webpush.sendNotification(device, JSON.stringify({ body, tag, expires, testId }), {
-      topic: tag, TTL: ttl, timeout: 10000, vapidDetails: {
+      // Use a fixed-length base64url-compatible topic for the provider,
+      // keeping the service worker's human-readable test tag separate.
+      topic: testId ? hash(tag).slice(0, 32) : tag, TTL: ttl, timeout: 15000,
+      urgency: testId ? 'high' : 'normal', vapidDetails: {
         subject: 'https://quanwen-api-survey-preview.onrender.com',
         publicKey: keys.public_key, privateKey: this.crypto.decrypt(keys.sealed_private),
       },
@@ -192,16 +212,17 @@ export class DraftDelivery {
       if (!d) throw new ForbiddenException();
       const { rows: [test] } = await tx.execute<{ id: string }>(sql`INSERT INTO draft_push_tests AS t(endpoint_hash,owner_hash)
         VALUES (${target},${owner}) ON CONFLICT(endpoint_hash) DO UPDATE SET owner_hash=excluded.owner_hash,
-          requested_at=now(),accepted=NULL,displayed_at=NULL,id=gen_random_uuid()
+          requested_at=now(),accepted=NULL,displayed_at=NULL,provider_status=NULL,failure_reason=NULL,id=gen_random_uuid()
         WHERE t.requested_at<=now()-interval '5 minutes' RETURNING id`);
       if (!test) return;
       const { subscription }: Sealed = JSON.parse(this.crypto.decrypt(d.sealed));
       return { id: test.id, subscription };
     });
     if (job) {
-      const status = await this.push(job.subscription, 'qw-draft-test', '已收到券問的測試推播。', Date.now() + 120000, job.id)
-        .catch(err => Number(err?.statusCode ?? 0));
-      await this.db.execute(sql`UPDATE draft_push_tests SET accepted=${status >= 200 && status < 300} WHERE id=${job.id}`);
+      const { status, reason } = await this.push(job.subscription, 'qw-draft-test', '已收到券問的測試推播。', Date.now() + 120000, job.id)
+        .then(status => ({ status, reason: null })).catch(pushFailure);
+      await this.db.execute(sql`UPDATE draft_push_tests SET accepted=${status >= 200 && status < 300},
+        provider_status=${status},failure_reason=${reason} WHERE id=${job.id}`);
       if (status === 404 || status === 410) {
         await this.db.execute(sql`DELETE FROM draft_push_devices WHERE owner_hash=${owner} AND endpoint_hash=${target}`);
       }

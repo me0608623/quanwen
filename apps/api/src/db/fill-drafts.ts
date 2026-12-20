@@ -52,6 +52,8 @@ export const FILL_DRAFTS_DDL = `
     accepted boolean,
     displayed_at timestamptz
   );
+  ALTER TABLE draft_push_tests ADD COLUMN IF NOT EXISTS provider_status integer,
+    ADD COLUMN IF NOT EXISTS failure_reason text;
   CREATE TABLE IF NOT EXISTS draft_delivery_receipts (
     owner_hash text NOT NULL,
     survey_id uuid NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,

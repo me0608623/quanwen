@@ -12,7 +12,7 @@ import { DraftReminders, ReminderInput } from './draft-reminders';
 import { recoveryScope } from './unfinished';
 
 import * as push from 'web-push';
-import { DraftDelivery } from './draft-delivery';
+import { DraftDelivery, pushFailure } from './draft-delivery';
 
 vi.mock('web-push', async original => ({ ...(await original<{ default: typeof push }>()).default, sendNotification: vi.fn() }));
 
@@ -151,6 +151,8 @@ it('deduplicates across workers and restarts, honours consent and removes dead e
     expect(notify).toHaveBeenCalledTimes(4);
     const { testId } = JSON.parse(String(notify.mock.calls[3][1]));
     expect(testId).toBeTruthy();
+    expect(notify.mock.calls[3][2]?.topic).toMatch(/^[a-f0-9]{32}$/);
+    expect(notify.mock.calls[3][2]?.urgency).toBe('high');
     await worker.displayed(randomUUID());
     expect(await worker.guest(token)).toMatchObject({ test: { accepted: true, displayed: false } });
     await worker.displayed(testId);
@@ -171,3 +173,12 @@ it('deduplicates across workers and restarts, honours consent and removes dead e
     vi.unstubAllEnvs();
   }
 }, 60000);
+
+it('records only known provider status and error names without raw push payloads', () => {
+  expect(pushFailure({ statusCode: 403, body: '{"reason":"BadJwtToken","detail":"secret"}' }))
+    .toEqual({ status: 403, reason: 'BadJwtToken' });
+  expect(pushFailure({ statusCode: 429, body: '{"reason":"secret"}' }))
+    .toEqual({ status: 429, reason: 'ProviderError' });
+  expect(pushFailure({ code: 'ENOTFOUND', body: 'secret' })).toEqual({ status: 0, reason: 'ENOTFOUND' });
+  expect(pushFailure(new Error('secret'))).toEqual({ status: 0, reason: 'Unconfirmed' });
+});
