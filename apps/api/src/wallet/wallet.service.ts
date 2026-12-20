@@ -1156,21 +1156,35 @@ export class WalletService {
       .limit(100);
   }
 
-  async approveWithdrawal(transactionId: string, adminId: string, ip: string): Promise<void> {
-    const rows = await this.db
-      .select()
-      .from(transactions)
+  // Both outcomes must lock the same request before inspecting its status.
+  // The wallet also holds survey budgets, which cannot fund a withdrawal.
+  private async lockPendingWithdrawal(tx: DbExecutor, transactionId: string) {
+    const [txn] = await tx.select({ userId: transactions.userId, amount: transactions.amount,
+      status: transactions.status }).from(transactions)
       .where(and(eq(transactions.id, transactionId), eq(transactions.type, 'withdraw_request')))
-      .limit(1);
-
-    const txn = rows[0];
+      .for('update');
     if (!txn) throw new NotFoundException('找不到提領申請');
-    if (txn.status !== 'pending') throw new BadRequestException('此提領申請狀態不可核准');
+    if (txn.status !== 'pending') throw new BadRequestException('此提領申請已處理');
 
+    const [wallet] = await tx.select({ locked: wallets.lockedCash }).from(wallets)
+      .where(eq(wallets.userId, txn.userId)).for('update');
+    // Read reserves after acquiring the wallet lock to see concurrent decisions.
+    const [reserves] = (await tx.execute<{ required: string }>(sql`
+      SELECT (SELECT COALESCE(sum(amount), 0) FROM transactions
+                WHERE user_id=${txn.userId} AND type='withdraw_request' AND status='pending')
+           + (SELECT GREATEST(0, COALESCE(sum(j.credit_amount - j.debit_amount), 0))
+                FROM journal_entries j JOIN transactions t ON t.id = j.transaction_id
+                WHERE t.user_id=${txn.userId} AND j.account_name='survey_escrow') AS required`)).rows;
+    if (!wallet || wallet.locked < Number(reserves.required)) {
+      throw new BadRequestException('鎖定餘額不足，請先核對帳務');
+    }
+    return txn;
+  }
+
+  async approveWithdrawal(transactionId: string, adminId: string, ip: string): Promise<void> {
     const now = new Date();
-
     await this.db.transaction(async (tx) => {
-      // Atomic: deduct lockedCash first (guarded), then create records
+      const txn = await this.lockPendingWithdrawal(tx, transactionId);
       const updated = await tx
         .update(wallets)
         .set({
@@ -1211,25 +1225,14 @@ export class WalletService {
         .where(eq(transactions.id, transactionId));
     });
 
-    this.logger.log(`Withdrawal approved: txn=${transactionId} user=${txn.userId} amount=${txn.amount} admin=${adminId} ip=${ip}`);
+    this.logger.log(`Withdrawal approved: txn=${transactionId} admin=${adminId}`);
   }
 
   async rejectWithdrawal(transactionId: string, reason: string, adminId: string, ip: string): Promise<void> {
-    const rows = await this.db
-      .select()
-      .from(transactions)
-      .where(and(eq(transactions.id, transactionId), eq(transactions.type, 'withdraw_request')))
-      .limit(1);
-
-    const txn = rows[0];
-    if (!txn) throw new NotFoundException('找不到提領申請');
-    if (txn.status !== 'pending') throw new BadRequestException('此提領申請狀態不可拒絕');
-
     const now = new Date();
-
-    // 退回 lockedCash → cashBalance (atomic: wallet update first, status update inside tx)
     await this.db.transaction(async (tx) => {
-      await tx
+      const txn = await this.lockPendingWithdrawal(tx, transactionId);
+      const [refunded] = await tx
         .update(wallets)
         .set({
           cashBalance: sql`cash_balance + ${txn.amount}`,
@@ -1237,7 +1240,9 @@ export class WalletService {
           version: sql`version + 1`,
           updatedAt: now,
         })
-        .where(and(eq(wallets.userId, txn.userId), sql`locked_cash >= ${txn.amount}`));
+        .where(and(eq(wallets.userId, txn.userId), sql`locked_cash >= ${txn.amount}`))
+        .returning({ id: wallets.id });
+      if (!refunded) throw new BadRequestException('鎖定餘額不足，請先核對帳務');
 
       await tx
         .update(transactions)
@@ -1245,7 +1250,7 @@ export class WalletService {
         .where(eq(transactions.id, transactionId));
     });
 
-    this.logger.log(`Withdrawal rejected: txn=${transactionId} reason=${reason} admin=${adminId} ip=${ip}`);
+    this.logger.log(`Withdrawal rejected: txn=${transactionId} admin=${adminId}`);
   }
 }
 

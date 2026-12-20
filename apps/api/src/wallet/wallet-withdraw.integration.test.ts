@@ -339,6 +339,62 @@ describe('WalletService withdrawal flow (integration)', () => {
     );
   });
 
+  it('同一申請同時核准與退回時只執行一次，保留其他鎖定額度', async () => {
+    await db.update(schema.wallets).set({ cashBalance: 600, lockedCash: 600 })
+      .where(eq(schema.wallets.userId, USER_ID));
+    const { transactionId } = await service.requestWithdrawal(USER_ID, 300, {
+      bankCode: '700', bankAccount: '700-00123', accountName: '測試帳戶',
+    });
+    const results = await Promise.allSettled([
+      service.approveWithdrawal(transactionId, ADMIN_ID, ADMIN_IP),
+      service.rejectWithdrawal(transactionId, '測試', ADMIN_ID, ADMIN_IP),
+      service.approveWithdrawal(transactionId, ADMIN_ID, ADMIN_IP),
+    ]);
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const [request] = await db.select().from(schema.transactions).where(eq(schema.transactions.id, transactionId));
+    expect(['success', 'cancelled']).toContain(request.status);
+    const approved = request.status === 'success';
+    expect(await walletState()).toEqual({ cash: approved ? 300 : 600, locked: 600 });
+    const complete = await db.select().from(schema.transactions).where(eq(schema.transactions.type, 'withdraw_complete'));
+    expect(complete.filter(t => (t.metadata as { originalTxnId?: string })?.originalTxnId === transactionId))
+      .toHaveLength(approved ? 1 : 0);
+  });
+
+  it('鎖定不足時不得誤報退回成功，保留待審狀態', async () => {
+    await db.update(schema.wallets).set({ cashBalance: 300, lockedCash: 0 })
+      .where(eq(schema.wallets.userId, USER_ID));
+    const { transactionId } = await service.requestWithdrawal(USER_ID, 300, {
+      bankCode: '700', bankAccount: '700-00124', accountName: '測試帳戶',
+    });
+    await db.update(schema.wallets).set({ lockedCash: 0 }).where(eq(schema.wallets.userId, USER_ID));
+    await expect(service.rejectWithdrawal(transactionId, '測試', ADMIN_ID, ADMIN_IP))
+      .rejects.toThrow(BadRequestException);
+    const [request] = await db.select().from(schema.transactions).where(eq(schema.transactions.id, transactionId));
+    expect(request.status).toBe('pending');
+    expect(await walletState()).toEqual({ cash: 0, locked: 0 });
+  });
+
+  it('審核不能挪用其他問卷的鎖定預算', async () => {
+    const { rows: [person] } = await client.query<{ id: string }>(`
+      INSERT INTO users (email, role, display_name)
+      VALUES ('test-reserve@qw.local', 'respondent', '預算測試') RETURNING id`);
+    await db.insert(schema.wallets).values({ userId: person.id, cashBalance: 300 });
+    const { transactionId } = await service.requestWithdrawal(person.id, 300, {
+      bankCode: '700', bankAccount: '700-00125', accountName: '測試帳戶',
+    });
+    const [reserved] = await db.insert(schema.transactions).values({
+      userId: person.id, type: 'reward_out', amount: 300, status: 'pending',
+    }).returning();
+    await db.insert(schema.journalEntries).values([
+      { transactionId: reserved.id, accountName: 'survey_escrow', creditAmount: 300 },
+      { transactionId: reserved.id, accountName: 'wallet_' + person.id, debitAmount: 300 },
+    ]);
+    await expect(service.approveWithdrawal(transactionId, ADMIN_ID, ADMIN_IP)).rejects.toThrow('鎖定餘額不足');
+    await expect(service.rejectWithdrawal(transactionId, '測試', ADMIN_ID, ADMIN_IP)).rejects.toThrow('鎖定餘額不足');
+    const [w] = await db.select().from(schema.wallets).where(eq(schema.wallets.userId, person.id));
+    expect(w).toMatchObject({ cashBalance: 0, lockedCash: 300 });
+  });
+
   // ── Issue #35 regression tests ─────────────────────────────────────────────
 
   it('7. 並發防護：餘額僅夠一筆時兩筆同時提現只建立一筆 withdrawal', async () => {
