@@ -404,7 +404,7 @@ describe('AdminService lottery guarantee (integration)', () => {
       .where(eq(schema.surveyLotteryResults.id, 'cccccccc-cccc-cccc-cccc-cccccccccccc'));
     await db
       .update(schema.surveys)
-      .set({ status: 'closed', completedCount: 1, lotteryDrawnAt: null })
+      .set({ status: 'closed', targetCount: 1, completedCount: 1, lotteryDrawnAt: null })
       .where(eq(schema.surveys.id, 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'));
 
     await service.rejectResponse('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');

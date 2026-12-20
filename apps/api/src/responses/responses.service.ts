@@ -1,3 +1,4 @@
+import { canReceive, releaseQuota } from './quota';
 import { matrixStats } from './matrix-stats';
 import { reportQuestionLabel } from './export.service';
 import { scaleBounds } from '../surveys/scale';
@@ -10,6 +11,7 @@ import {
   Inject,
   NotFoundException,
   ConflictException,
+  ServiceUnavailableException,
   BadRequestException,
   ForbiddenException,
   Logger,
@@ -25,6 +27,7 @@ import {
   questionOptions,
   surveyResponses,
   responseAnswers,
+  transactions,
   respondentProfiles,
   respondentTags,
   users,
@@ -505,29 +508,9 @@ export class ResponsesService {
         : 'submitted';
 
     // ── 5+6. 建立 response 記錄 + 寫入答案（atomic: 避免 orphaned response）──────
-    let responseId = '' as string;
-    try {
-    await this.db.transaction(async (tx) => {
-      if (finalStatus === 'submitted') {
-        const [quota] = await tx
-          .update(surveys)
-          .set({ completedCount: sql`${surveys.completedCount} + 1` })
-          .where(and(
-            eq(surveys.id, surveyId),
-            eq(surveys.status, 'published'),
-            sql`${surveys.completedCount} < ${surveys.targetCount}`,
-          ))
-          .returning({ completedCount: surveys.completedCount, targetCount: surveys.targetCount });
-        if (!quota) throw new BadRequestException('此問卷已達配額或不再開放填答');
-        if (quota.completedCount >= quota.targetCount) {
-          await tx
-            .update(surveys)
-            .set({ status: 'closed' })
-            .where(eq(surveys.id, surveyId));
-        }
-      }
-
-      const inserted = await tx
+    const responseId = await this.db.transaction(async (tx) => {
+      // Claim the respondent first, so a duplicate racing for the last slot also gets 409.
+      const [inserted] = await tx
         .insert(surveyResponses)
         .values({
           surveyId,
@@ -542,9 +525,33 @@ export class ResponsesService {
           suspiciousFlags: antiCheatResult.flags.length > 0 ? antiCheatResult.flags : null,
           behaviorLog: dto.behaviorLog ?? null,
         })
+        .onConflictDoNothing({ target: [surveyResponses.surveyId, surveyResponses.respondentId] })
         .returning({ id: surveyResponses.id });
+      if (!inserted) throw new ConflictException('您已填寫過此問卷');
 
-      responseId = inserted[0].id;
+      if (finalStatus === 'submitted') {
+        const [quota] = await tx
+          .update(surveys)
+          .set({ completedCount: sql`${surveys.completedCount} + 1` })
+          .where(and(
+            eq(surveys.id, surveyId),
+            canReceive,
+          ))
+          .returning({ completedCount: surveys.completedCount, targetCount: surveys.targetCount });
+        if (!quota) throw new BadRequestException('此問卷已達配額或不再開放填答');
+        if (quota.completedCount >= quota.targetCount) {
+          await tx
+            .update(surveys)
+            .set({ status: 'closed' })
+            .where(eq(surveys.id, surveyId));
+        }
+      }
+
+      if (finalStatus !== 'submitted') {
+        const [open] = await tx.select({ id: surveys.id }).from(surveys)
+          .where(and(eq(surveys.id, surveyId), canReceive)).for('share');
+        if (!open) throw new BadRequestException('此問卷已達配額或不再開放填答');
+      }
 
       if (dto.answers.length > 0) {
         // 個資加密題：config.encrypted=true 的題目，答案文字在落庫前以 AES-256-GCM 加密。
@@ -558,7 +565,7 @@ export class ResponsesService {
         );
         await tx.insert(responseAnswers).values(
           dto.answers.map((a) => ({
-            responseId: responseId!,
+            responseId: inserted.id,
             surveyId, // 反正規化（§3-B1）
             questionId: a.questionId,
             textAnswer:
@@ -570,16 +577,8 @@ export class ResponsesService {
           })),
         );
       }
+      return inserted.id;
     });
-    } catch (err: unknown) {
-      // Concurrent submission race: unique constraint (23505) means another
-      // request already inserted this (surveyId, respondentId) pair.
-      // Return 409 instead of leaking a 500.
-      if ((err as { code?: string })?.code === '23505') {
-        throw new ConflictException('您已填寫過此問卷');
-      }
-      throw err;
-    }
 
     // ── 6.5 Quality Audit Pipeline（fire-and-forget，不卡住 submit 回應）────────
     // 配額先原子保留，但發獎與通知統一等品質審核通過後執行。
@@ -593,7 +592,7 @@ export class ResponsesService {
             Object.entries(dto.behaviorLog.perQuestionTimeMs).map(([k, v]) => [k, v / 1000]),
           )
         : undefined,
-    });
+    }).catch(() => this.logger.warn(`Audit queued for manual retry: ${responseId}`));
 
     if (finalStatus === 'pending_review') {
       const review = timeFlag ? '正在進行人工複核' : '正在進行品質審核';
@@ -673,8 +672,12 @@ export class ResponsesService {
         displayName: `guest-${digest.slice(0, 8)}`,
         emailVerified: false,
       })
+      .onConflictDoNothing({ target: users.email })
       .returning({ id: users.id });
-    return created[0].id;
+    // Another tab may have created this guest after the initial lookup.
+    const id = created[0]?.id ?? await this.resolveAnonymousRespondentReadOnly(token);
+    if (!id) throw new BadRequestException('無法確認訪客身分，請重新送出');
+    return id;
   }
 
   // ─── Quality Audit Pipeline 觸發（fire-and-forget）─────────────────────
@@ -688,7 +691,8 @@ export class ResponsesService {
       totalKeystrokes?: number;
       perQuestionTimes?: Record<string, number>;
     },
-  ): Promise<void> {
+    force = false,
+  ): Promise<boolean> {
     try {
       const [previous] = await this.db
         .select({
@@ -716,58 +720,108 @@ export class ResponsesService {
         .innerJoin(surveys, eq(surveyResponses.surveyId, surveys.id))
         .where(eq(surveyResponses.id, responseId))
         .limit(1);
-      const breakdown = await this.qualityAudit.audit(responseId, behavior);
-      // 寫回 DB
-      let newStatus: 'rejected' | 'pending_review' | 'submitted' = breakdown.status === 'rejected'
-        ? 'rejected'
-        : breakdown.status === 'suspicious'
-          ? 'pending_review'
-          : 'submitted';
-      // A good automated score cannot clear a time-based manual review.
-      if (previous?.status === 'pending_review' && Array.isArray(previous.suspiciousFlags)
-        && previous.suspiciousFlags.some(flag => typeof flag === 'string' && flag.startsWith(TIME_REVIEW))
-        && newStatus === 'submitted') {
-        newStatus = 'pending_review';
-      }
-      let promotedAcceptedCount: number | null = null;
-      if (
-        previous
-        && !['submitted', 'rewarded'].includes(previous.status)
-        && ['submitted', 'rewarded'].includes(newStatus)
-      ) {
-        const [quota] = await this.db
-          .update(surveys)
-          .set({ completedCount: sql`${surveys.completedCount} + 1` })
-          .where(and(
-            eq(surveys.id, previous.surveyId),
-            eq(surveys.status, 'published'),
-            sql`${surveys.completedCount} < ${surveys.targetCount}`,
-          ))
-          .returning({ completedCount: surveys.completedCount, targetCount: surveys.targetCount });
-        if (!quota) {
+      if (!previous) throw new NotFoundException('填答不存在');
+      if (force && previous.status === 'rejected') throw new ConflictException('已拒絕的填答請走申訴流程');
+      const breakdown = await this.qualityAudit.audit(responseId, behavior, { force });
+      // Do not hold a database lock during scoring. A concurrent audit or a manual
+      // decision may have changed this response while we waited for the result.
+      const applied = await this.db.transaction(async tx => {
+        const [current] = await tx.select({
+          status: surveyResponses.status, qualityScore: surveyResponses.qualityScore,
+          manuallyApproved: sql<boolean>`${surveyResponses.qualityBreakdown} @> '{"manuallyApproved":true}'::jsonb`,
+        }).from(surveyResponses).where(eq(surveyResponses.id, responseId)).for('update');
+        if (!current || current.status !== previous.status || current.qualityScore !== previous.qualityScore) return null;
+
+        // A retry can fill in a missing score, but cannot replay or reverse a manual decision.
+        const [paid] = previous.rewardMode === 'fixed' && previous.rewardPoints > 0
+          ? await tx.select({ id: transactions.id }).from(transactions).where(and(
+            eq(transactions.relatedResponseId, responseId), eq(transactions.type, 'reward_in'),
+            eq(transactions.status, 'success'),
+          )).limit(1) : [];
+        const [locked] = previous.rewardMode === 'lottery'
+          ? await tx.select({ drawn: surveys.lotteryDrawnAt }).from(surveys)
+            .where(eq(surveys.id, previous.surveyId)).for('update') : [];
+        if (current.manuallyApproved || paid || current.status === 'rewarded' || locked?.drawn) {
+          await tx.update(surveyResponses).set({
+            qualityScore: breakdown.finalScore,
+            qualityBreakdown: current.manuallyApproved ? { ...breakdown, manuallyApproved: true } : breakdown,
+          }).where(eq(surveyResponses.id, responseId));
+          return { newStatus: current.status, promotedAcceptedCount: null, scoreOnly: true };
+        }
+
+        let newStatus: 'rejected' | 'pending_review' | 'submitted' = breakdown.status === 'rejected'
+          ? 'rejected'
+          : breakdown.status === 'suspicious'
+            ? 'pending_review'
+            : 'submitted';
+        // An immediate anti-cheat rejection cannot be promoted by background scoring.
+        if (previous.status === 'rejected') newStatus = 'rejected';
+        // A good automated score cannot clear a time-based manual review.
+        if (previous.status === 'pending_review' && Array.isArray(previous.suspiciousFlags)
+          && previous.suspiciousFlags.some(flag => typeof flag === 'string' && flag.startsWith(TIME_REVIEW))
+          && newStatus === 'submitted') {
           newStatus = 'pending_review';
-        } else {
-          promotedAcceptedCount = quota.completedCount;
-          if (quota.completedCount >= quota.targetCount) {
-            await this.db
-              .update(surveys)
-              .set({ status: 'closed' })
-              .where(eq(surveys.id, previous.surveyId));
+        }
+        let promotedAcceptedCount: number | null = null;
+        if (
+          !['submitted', 'rewarded'].includes(previous.status)
+          && newStatus === 'submitted'
+        ) {
+          const [quota] = await tx
+            .update(surveys)
+            .set({ completedCount: sql`${surveys.completedCount} + 1` })
+            .where(and(
+              eq(surveys.id, previous.surveyId),
+              canReceive,
+            ))
+            .returning({ completedCount: surveys.completedCount, targetCount: surveys.targetCount });
+          if (!quota) {
+            newStatus = 'pending_review';
+          } else {
+            promotedAcceptedCount = quota.completedCount;
+            if (quota.completedCount >= quota.targetCount) {
+              await tx
+                .update(surveys)
+                .set({ status: 'closed' })
+                .where(eq(surveys.id, previous.surveyId));
+            }
           }
         }
+        await tx
+          .update(surveyResponses)
+          .set({
+            qualityScore: breakdown.finalScore,
+            qualityBreakdown: breakdown,
+            status: newStatus,
+          })
+          .where(eq(surveyResponses.id, responseId));
+
+        let closedCount: number | undefined;
+        if (
+          ['submitted', 'rewarded'].includes(previous.status)
+          && newStatus !== 'submitted'
+          && (previous.rewardMode !== 'lottery' || !previous.lotteryDrawnAt)
+        ) {
+          const [updated] = await tx
+            .update(surveys)
+            .set(releaseQuota)
+            .where(and(
+              eq(surveys.id, previous.surveyId),
+              previous.rewardMode === 'lottery' ? isNull(surveys.lotteryDrawnAt) : undefined,
+            )).returning({ status: surveys.status, completed: surveys.completedCount });
+          if (updated?.status === 'closed' && previous.rewardMode === 'fixed') closedCount = updated.completed;
+        }
+
+        return { newStatus, promotedAcceptedCount, scoreOnly: false, closedCount };
+      });
+      if (!applied) return false;
+      const { newStatus, promotedAcceptedCount } = applied;
+      if (applied.closedCount !== undefined && previous.rewardPoints > 0) {
+        await this.walletService.unlockSurveyBudget(previous.surveyorId, previous.surveyId, applied.closedCount);
       }
-      await this.db
-        .update(surveyResponses)
-        .set({
-          qualityScore: breakdown.finalScore,
-          qualityBreakdown: breakdown,
-          status: newStatus,
-        })
-        .where(eq(surveyResponses.id, responseId));
 
       if (
-        previous
-        && ['submitted', 'rewarded'].includes(newStatus)
+        !applied.scoreOnly && ['submitted', 'rewarded'].includes(newStatus)
         && (
           promotedAcceptedCount !== null
           || (['submitted', 'rewarded'].includes(previous.status) && previous.qualityScore === null)
@@ -785,9 +839,9 @@ export class ResponsesService {
       // 明明認真填完卻拿不到轉盤，與指南「每完成一份問卷 +1 次轉盤」不符。
       // previous.qualityScore === null 守衛確保只在「首次審核」發放（re-audit 不重複給）。
       if (
-        previous
-        && previous.qualityScore === null
+        previous.qualityScore === null
         && newStatus !== 'rejected'
+        && breakdown.status !== 'rejected'
       ) {
         this.spin
           .grantChance(previous.respondentId, 1, '完成填答')
@@ -796,26 +850,8 @@ export class ResponsesService {
           );
       }
 
-      if (
-        previous
-        && ['submitted', 'rewarded'].includes(previous.status)
-        && !['submitted', 'rewarded'].includes(newStatus)
-        && (previous.rewardMode !== 'lottery' || !previous.lotteryDrawnAt)
-      ) {
-        await this.db
-          .update(surveys)
-          .set({
-            completedCount: sql`GREATEST(${surveys.completedCount} - 1, 0)`,
-            status: sql`CASE WHEN ${surveys.status} = 'closed' THEN 'published'::survey_status ELSE ${surveys.status} END`,
-          })
-          .where(and(
-            eq(surveys.id, previous.surveyId),
-            previous.rewardMode === 'lottery' ? isNull(surveys.lotteryDrawnAt) : undefined,
-          ));
-      }
-
       // 被 reject 時把預算退回給問券方（如果之前有預扣）+ 通知受試者 + 扣信譽分
-      if (breakdown.status === 'rejected') {
+      if (!applied.scoreOnly && breakdown.status === 'rejected' && (previous.status !== 'rejected' || previous.qualityScore === null)) {
         const respRows = await this.db
           .select({ respondentId: surveyResponses.respondentId, surveyId: surveyResponses.surveyId })
           .from(surveyResponses)
@@ -835,8 +871,11 @@ export class ResponsesService {
         }
       }
       this.logger.log(`Quality audit ${responseId}: ${breakdown.finalScore} (${breakdown.status})`);
+      return true;
     } catch (err) {
-      this.logger.error(`Quality audit failed for ${responseId}`, err);
+      if (err instanceof ConflictException || err instanceof NotFoundException) throw err;
+      this.logger.error(`Quality audit failed for ${responseId}`);
+      throw new ServiceUnavailableException('品質審核未完成，請稍後重試');
     }
   }
 
@@ -887,8 +926,9 @@ export class ResponsesService {
         );
     }
     if (survey.rewardMode === 'fixed' && survey.rewardPoints > 0) {
-      this.walletService
+      await this.walletService
         .issueReward({
+          verifyResponse: true,
           surveyId: survey.surveyId,
           responseId,
           respondentId: survey.respondentId,
@@ -963,7 +1003,7 @@ export class ResponsesService {
     if (!response) throw new NotFoundException('填答不存在');
 
     const behaviorLog = response.behaviorLog as BehaviorLogDto | null;
-    await this.runQualityAuditAsync(responseId, {
+    const applied = await this.runQualityAuditAsync(responseId, {
       fillDurationSeconds: response.fillDurationSeconds,
       windowSwitchCount: behaviorLog?.windowSwitchCount,
       pasteEventCount: behaviorLog?.pasteEventCount,
@@ -973,8 +1013,8 @@ export class ResponsesService {
             Object.entries(behaviorLog.perQuestionTimeMs).map(([key, value]) => [key, value / 1000]),
           )
         : undefined,
-    });
-    return { message: '重新審核完成', responseId };
+    }, true);
+    return { message: applied ? '重新審核完成' : '此填答已由其他審核處理，已保留最新結果', responseId };
   }
 
   async approvePendingResponse(responseId: string): Promise<{ message: string; responseId: string }> {
@@ -1012,7 +1052,11 @@ export class ResponsesService {
     const acceptedCount = await this.db.transaction(async (tx) => {
       const claimed = await tx
         .update(surveyResponses)
-        .set({ status: 'submitted' })
+        .set({
+          status: 'submitted',
+          // Record the decision atomically, without inventing a score for an unfinished audit.
+          qualityBreakdown: sql`coalesce(${surveyResponses.qualityBreakdown}, '{}'::jsonb) || '{"manuallyApproved":true}'::jsonb`,
+        })
         .where(and(eq(surveyResponses.id, responseId), eq(surveyResponses.status, 'pending_review')))
         .returning({ id: surveyResponses.id });
       if (claimed.length === 0) throw new ConflictException('此填答已被其他管理員處理');
@@ -1023,8 +1067,8 @@ export class ResponsesService {
         .where(and(
           eq(surveys.id, pending.surveyId),
           pending.rewardMode === 'lottery'
-            ? inArray(surveys.status, ['published', 'closed'])
-            : eq(surveys.status, 'published'),
+            ? and(inArray(surveys.status, ['published', 'closed']), isNull(surveys.lotteryDrawnAt))
+            : canReceive,
           sql`${surveys.completedCount} < ${surveys.targetCount}`,
         ))
         .returning({ completedCount: surveys.completedCount, targetCount: surveys.targetCount });
@@ -1046,23 +1090,12 @@ export class ResponsesService {
   // ─── 受試者信譽分更新 ─────────────────────────────────────────────────────
 
   private async updateRespondentStats(respondentId: string) {
-    const profileRows = await this.db
-      .select({
-        id: respondentProfiles.id,
-        totalCompleted: respondentProfiles.totalCompleted,
-      })
-      .from(respondentProfiles)
+    const [profile] = await this.db.update(respondentProfiles)
+      .set({ totalCompleted: sql`${respondentProfiles.totalCompleted} + 1`, updatedAt: new Date() })
       .where(eq(respondentProfiles.userId, respondentId))
-      .limit(1);
-
-    if (profileRows.length === 0) return;
-    const profile = profileRows[0];
-    const newTotal = profile.totalCompleted + 1;
-
-    await this.db
-      .update(respondentProfiles)
-      .set({ totalCompleted: newTotal, updatedAt: new Date() })
-      .where(eq(respondentProfiles.id, profile.id));
+      .returning({ total: respondentProfiles.totalCompleted });
+    if (!profile) return;
+    const newTotal = profile.total;
 
     // 每完成 10 份 +1 分（透過 ReputationService 記入歷史）
     if (newTotal % 10 === 0) {
@@ -1247,6 +1280,8 @@ export class ResponsesService {
         responseId: surveyResponses.id,
         surveyId: surveyResponses.surveyId,
         status: surveyResponses.status,
+        payment: transactions.status,
+        approved: sql<boolean>`${surveyResponses.qualityBreakdown} @> '{"manuallyApproved":true}'::jsonb`,
         submittedAt: surveyResponses.submittedAt,
         surveyTitle: surveys.title,
         rewardPoints: surveys.rewardPoints,
@@ -1257,16 +1292,25 @@ export class ResponsesService {
         lotteryDrawAt: surveys.lotteryDrawAt,
         lotteryDrawnAt: surveys.lotteryDrawnAt,
         qualityScore: surveyResponses.qualityScore,
-        qualityBreakdown: surveyResponses.qualityBreakdown,
+        // Keep internal review metadata out of the respondent's score report.
+        qualityBreakdown: sql`case when ${surveyResponses.qualityBreakdown} ? 'manuallyApproved'
+          then nullif(${surveyResponses.qualityBreakdown} - 'manuallyApproved', '{}'::jsonb)
+          else ${surveyResponses.qualityBreakdown} end`,
         suspiciousFlags: surveyResponses.suspiciousFlags,
       })
       .from(surveyResponses)
       .innerJoin(surveys, eq(surveyResponses.surveyId, surveys.id))
+      .leftJoin(transactions, and(eq(transactions.relatedResponseId, surveyResponses.id),
+        eq(transactions.type, 'reward_in'), eq(transactions.userId, respondentId)))
       .where(eq(surveyResponses.respondentId, respondentId))
       .orderBy(desc(surveyResponses.submittedAt));
 
-    return rows.map(r => ({
-      ...r, surveyTitle: redactPii(r.surveyTitle),
+    return rows.map(({ payment, approved, ...r }) => ({
+      ...r,
+      rewardStatus: r.rewardMode !== 'fixed' || r.rewardPoints <= 0 || !['submitted', 'rewarded'].includes(r.status)
+        ? null : payment === 'success' ? 'paid' : payment || approved || r.qualityScore !== null || r.status === 'rewarded'
+          ? 'pending' : 'review',
+      surveyTitle: redactPii(r.surveyTitle),
       qualityBreakdown: redactPayload(r.qualityBreakdown), suspiciousFlags: redactPayload(r.suspiciousFlags),
     }));
   }

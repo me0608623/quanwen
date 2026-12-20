@@ -151,6 +151,17 @@ export class AdminController {
 
   // ─── 填答管理 ────────────────────────────────────────────────────────────────
 
+  @Get('responses/reward-backlog')
+  rewardBacklog() {
+    return this.adminService.getRewardBacklog();
+  }
+
+  @Post('responses/:id/retry-reward')
+  @HttpCode(HttpStatus.OK)
+  retryReward(@Param('id') id: string, @Req() req: Request) {
+    return this.adminService.retryReward(id, (req.user as AuthenticatedUser).id);
+  }
+
   /** GET /admin/responses/suspicious?minScore=60 */
   @Get('responses/suspicious')
   getSuspicious(@Query('minScore') minScore?: string) {

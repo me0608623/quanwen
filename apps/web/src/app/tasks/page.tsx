@@ -107,7 +107,7 @@ function TasksContent() {
   const fixedRewardSurveys = surveys.filter((s) => s.rewardMode !== 'lottery');
   const potentialReward = fixedRewardSurveys.reduce((sum, s) => sum + (s.rewardPoints ?? 0), 0);
   const earnedReward = earnings?.totalEarned ?? history
-    .filter((r) => r.status === 'rewarded')
+    .filter((r) => r.rewardStatus === 'paid' || (r.rewardStatus === undefined && r.status === 'rewarded'))
     .reduce((sum, r) => sum + (r.rewardPoints ?? 0), 0);
   const completedCount = history.filter((r) => r.status === 'rewarded' || r.status === 'submitted').length;
 
@@ -700,7 +700,7 @@ function TasksContent() {
                 {breakdownOpen === r.responseId && (
                   <QualityBreakdownDetail breakdown={r.qualityBreakdown} status={r.status} statusLabel={STATUS_LABELS[r.status] ?? r.status} />
                 )}
-                {r.rewardMode === 'lottery' && (
+                {r.rewardMode === 'lottery' && ['submitted', 'rewarded'].includes(r.status) && (
                   <p className="mt-1 text-xs font-semibold text-amber-800">
                     {r.lotteryDrawnAt
                       ? '已開獎，請至「抽獎回饋」查看結果'
@@ -711,12 +711,13 @@ function TasksContent() {
               <div className="text-right shrink-0 ml-3">
                 <span className={[
                   'inline-block rounded-full px-2.5 py-0.5 text-xs font-medium',
-                  r.status === 'rewarded' ? 'bg-green-100 text-green-700' :
+                  r.rewardStatus === 'paid' || (!r.rewardStatus && r.status === 'rewarded') ? 'bg-green-100 text-green-700' :
                   r.status === 'submitted' ? 'bg-blue-100 text-blue-700' :
                   r.status === 'rejected' ? 'bg-red-100 text-red-700' :
                   'bg-muted text-muted-foreground',
                 ].join(' ')}>
-                  {STATUS_LABELS[r.status] ?? r.status}
+                  {r.rewardStatus === 'paid' ? '問幣已入帳' : r.rewardStatus === 'pending' ? '問幣待入帳'
+                    : r.rewardStatus === 'review' ? '審核中' : STATUS_LABELS[r.status] ?? r.status}
                 </span>
                 <p className="text-sm font-bold mt-1.5 text-[#126b8a]">{rewardLabel(r)}</p>
               </div>

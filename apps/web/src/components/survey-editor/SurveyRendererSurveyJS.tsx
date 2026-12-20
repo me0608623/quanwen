@@ -35,6 +35,7 @@ export function SurveyRendererSurveyJS({
   onModelReady,
 }: SurveyRendererSurveyJSProps) {
   const modelRef = useRef<SurveyModel | null>(null);
+  const submitInFlight = useRef(false);
   const submittingRef = useRef(submitting);
   submittingRef.current = submitting;
   const onSubmitRef = useRef(onSubmit);
@@ -109,12 +110,14 @@ export function SurveyRendererSurveyJS({
       }
       // Block SurveyJS from marking complete until the API accepts the answers.
       options.allowComplete = false;
-      if (submittingRef.current) return;
+      if (submittingRef.current || submitInFlight.current) return;
 
       // SurveyJS may retain previous answers until completion. Skip hidden fields
       // when a respondent changes an earlier answer before submitting.
       const visibleIds = new Set(sender.getAllQuestions(true).map((question) => question.name));
       const answers = extractAnswers(sender.data, questionsRef.current.filter((q) => visibleIds.has(q.id)));
+      // A second tap can arrive before the parent renders its pending state.
+      submitInFlight.current = true;
       void (async () => {
         try {
           await onSubmitRef.current(answers);
@@ -123,6 +126,8 @@ export function SurveyRendererSurveyJS({
         } catch {
           // Parent surfaces the API / anti-cheat message; keep the form editable.
           allowFinishRef.current = false;
+        } finally {
+          submitInFlight.current = false;
         }
       })();
     },

@@ -255,6 +255,30 @@ export function useInterveneLotteryIssue() {
   });
 }
 
+type RewardBacklogRow = {
+  id: string;
+  amount: number;
+  surveyTitle: string;
+  submittedAt: string | null;
+  status: 'pending' | 'failed' | null;
+};
+
+export function useRewardBacklog() {
+  return useQuery<RewardBacklogRow[]>({
+    queryKey: ['admin', 'responses', 'reward-backlog'],
+    queryFn: async () => (await api.get('/admin/responses/reward-backlog')).data,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useRetryReward() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => (await api.post<{message: string}>(`/admin/responses/${id}/retry-reward`)).data,
+    onSettled: () => client.invalidateQueries({ queryKey: ['admin', 'responses'] }),
+  });
+}
+
 export function useSuspiciousResponses() {
   return useQuery<SuspiciousResponse[]>({
     queryKey: ['admin', 'responses', 'suspicious'],
@@ -296,7 +320,7 @@ export function useReAuditResponse() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => {
-      await api.post(`/admin/responses/${id}/re-audit`);
+      return (await api.post<{message: string}>(`/admin/responses/${id}/re-audit`)).data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin', 'responses'] });

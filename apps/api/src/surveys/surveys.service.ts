@@ -9,7 +9,7 @@ import {
   BadRequestException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { eq, desc, inArray } from 'drizzle-orm';
+import { and, eq, desc, inArray } from 'drizzle-orm';
 import { DB } from '../db';
 import type { AppDb } from '../db';
 import { surveys, surveyQuestions, questionOptions, surveyLogicRules, mutualPairs, surveyLotteryResults } from '../db/schema';
@@ -628,8 +628,9 @@ export class SurveysService {
     const closed = await this.db
       .update(surveys)
       .set({ status: 'closed', updatedAt: new Date() })
-      .where(eq(surveys.id, surveyId))
+      .where(and(eq(surveys.id, surveyId), inArray(surveys.status, ['published', 'paused'])))
       .returning({ completedCount: surveys.completedCount });
+    if (!closed.length) return;
 
     this.logger.log(`Closed survey ${surveyId} (${title}): ${reason}`);
 

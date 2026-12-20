@@ -1,3 +1,5 @@
+import { releaseQuota } from '../responses/quota';
+import { rewardEligible } from '../wallet/reward-eligibility';
 import { BadRequestException, Injectable, Inject, NotFoundException, Logger, ConflictException, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { eq, and, desc, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
@@ -464,14 +466,15 @@ export class AdminService {
     const survey = rows[0];
     if (!survey) throw new NotFoundException('問卷不存在');
 
-    await this.db
-      .update(surveys)
+    const [closed] = await this.db.update(surveys)
       .set({ status: 'closed', updatedAt: new Date() })
-      .where(eq(surveys.id, surveyId));
+      .where(and(eq(surveys.id, surveyId), inArray(surveys.status, ['published', 'paused'])))
+      .returning({ completedCount: surveys.completedCount });
+    if (!closed) throw new ConflictException('問卷已結案或尚未發布');
 
     // 退回未用預算（fire-and-forget）
     this.wallet
-      .unlockSurveyBudget(survey.surveyorId, surveyId, survey.completedCount)
+      .unlockSurveyBudget(survey.surveyorId, surveyId, closed.completedCount)
       .catch((err) => this.logger.error(`問卷關閉退款失敗 surveyId=${surveyId}`, err));
 
     return { message: '問卷已強制關閉', surveyId };
@@ -495,10 +498,39 @@ export class AdminService {
 
   // ─── 可疑填答管理 ────────────────────────────────────────────────────────────
 
+  async getRewardBacklog() {
+    const rows = await this.db.select({
+      id: surveyResponses.id, surveyTitle: surveys.title, amount: surveys.rewardPoints,
+      submittedAt: surveyResponses.submittedAt, status: transactions.status,
+    }).from(surveyResponses)
+      .innerJoin(surveys, eq(surveys.id, surveyResponses.surveyId))
+      .leftJoin(transactions, and(eq(transactions.relatedResponseId, surveyResponses.id), eq(transactions.type, 'reward_in')))
+      .where(and(rewardEligible, or(isNull(transactions.id), inArray(transactions.status, ['pending', 'failed']))))
+      .orderBy(surveyResponses.submittedAt).limit(100);
+    return rows.map(row => ({ ...row, surveyTitle: maskIdentifiers(row.surveyTitle) }));
+  }
+
+  async retryReward(responseId: string, adminId: string) {
+    const [reward] = await this.db.select({
+      surveyId: surveys.id, surveyorId: surveys.surveyorId, respondentId: surveyResponses.respondentId,
+      rewardAmount: surveys.rewardPoints,
+    }).from(surveyResponses).innerJoin(surveys, eq(surveys.id, surveyResponses.surveyId))
+      .where(and(eq(surveyResponses.id, responseId), rewardEligible));
+    if (!reward) throw new ConflictException('找不到符合補發條件的填答');
+    const result = await this.wallet.issueReward({ ...reward, responseId, retryBy: adminId, verifyResponse: true });
+    if (result.status === 'pending') throw new ConflictException('問幣尚未入帳，請核對發卷方可用餘額後重試');
+    return { message: result.status === 'duplicate' ? '問幣已入帳，未重複發放' : '問幣已補發' };
+  }
+
   async getSuspiciousResponses(minScore = 60) {
+    const stalled = sql<boolean>`(${surveyResponses.status} = 'submitted'
+      AND ${surveyResponses.qualityScore} IS NULL
+      AND NOT COALESCE(${surveyResponses.qualityBreakdown} @> '{"manuallyApproved":true}'::jsonb, false)
+      AND ${surveyResponses.submittedAt} < NOW() - interval '2 minutes')`;
     const rows = await this.db
       .select({
         id: surveyResponses.id,
+        stalled,
         surveyId: surveyResponses.surveyId,
         surveyTitle: surveys.title,
         status: surveyResponses.status,
@@ -510,6 +542,7 @@ export class AdminService {
       .from(surveyResponses)
       .innerJoin(surveys, eq(surveyResponses.surveyId, surveys.id))
       .where(or(
+        stalled,
         gte(surveyResponses.antiCheatScore, minScore),
         eq(surveyResponses.status, 'pending_review'),
       ))
@@ -524,60 +557,30 @@ export class AdminService {
   }
 
   async rejectResponse(responseId: string) {
-    const [response] = await this.db
-      .select({
-        status: surveyResponses.status,
-        surveyId: surveyResponses.surveyId,
-        rewardMode: surveys.rewardMode,
-        lotteryDrawnAt: surveys.lotteryDrawnAt,
-      })
-      .from(surveyResponses)
-      .innerJoin(surveys, eq(surveyResponses.surveyId, surveys.id))
-      .where(eq(surveyResponses.id, responseId))
-      .limit(1);
-    if (!response) throw new NotFoundException('填答不存在');
-    if (response.status === 'rejected') {
-      return { message: '填答已標記為拒絕', responseId };
-    }
-
-    const wasAccepted = ['submitted', 'rewarded'].includes(response.status);
-    if (wasAccepted && response.rewardMode === 'lottery' && response.lotteryDrawnAt) {
-      throw new ConflictException('抽獎已完成，無法改寫參與名單；請改走平台履約介入流程');
-    }
-    if (wasAccepted) {
-      const paidRewards = await this.db
-        .select({ id: transactions.id })
-        .from(transactions)
-        .where(and(
-          eq(transactions.relatedResponseId, responseId),
-          eq(transactions.type, 'reward_in'),
-          eq(transactions.status, 'success'),
-        ))
-        .limit(1);
-      if (paidRewards.length > 0) {
-        throw new ConflictException('獎勵已入帳，需先處理款項追回後才能拒絕填答');
+    const closed = await this.db.transaction(async tx => {
+      const [response] = await tx.select({
+        status: surveyResponses.status, surveyId: surveyResponses.surveyId,
+      }).from(surveyResponses).where(eq(surveyResponses.id, responseId)).for('update');
+      if (!response) throw new NotFoundException('填答不存在');
+      if (response.status === 'rejected') return;
+      if (['submitted', 'rewarded'].includes(response.status)) {
+        const [paid] = await tx.select({ id: transactions.id }).from(transactions)
+          .where(and(eq(transactions.relatedResponseId, responseId), eq(transactions.type, 'reward_in'),
+            eq(transactions.status, 'success'))).limit(1);
+        if (paid) throw new ConflictException('獎勵已入帳，需先處理款項追回後才能拒絕填答');
       }
-    }
-
-    await this.db.transaction(async (tx) => {
-      const rejected = await tx
-        .update(surveyResponses)
-        .set({ status: 'rejected' })
-        .where(eq(surveyResponses.id, responseId))
-        .returning({ id: surveyResponses.id });
-      if (rejected.length === 0 || !wasAccepted) return;
-
-      await tx
-        .update(surveys)
-        .set({
-          completedCount: sql`GREATEST(${surveys.completedCount} - 1, 0)`,
-          status: sql`CASE WHEN ${surveys.status} = 'closed' THEN 'published'::survey_status ELSE ${surveys.status} END`,
-        })
-        .where(and(
-          eq(surveys.id, response.surveyId),
-          response.rewardMode === 'lottery' ? isNull(surveys.lotteryDrawnAt) : undefined,
-        ));
+      await tx.update(surveyResponses).set({ status: 'rejected' }).where(eq(surveyResponses.id, responseId));
+      if (!['submitted', 'rewarded'].includes(response.status)) return;
+      const [updated] = await tx.update(surveys).set(releaseQuota)
+        .where(and(eq(surveys.id, response.surveyId), isNull(surveys.lotteryDrawnAt)))
+        .returning({ id: surveys.id, status: surveys.status, count: surveys.completedCount,
+          owner: surveys.surveyorId, mode: surveys.rewardMode });
+      if (!updated) throw new ConflictException('抽獎已完成，無法改寫參與名單；請改走平台履約介入流程');
+      return updated;
     });
+    if (closed?.status === 'closed' && closed.mode === 'fixed') {
+      await this.wallet.unlockSurveyBudget(closed.owner, closed.id, closed.count);
+    }
 
     return { message: '填答已標記為拒絕', responseId };
   }

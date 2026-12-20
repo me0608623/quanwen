@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import {
   useApproveResponse,
+  useRewardBacklog,
+  useRetryReward,
   useReAuditResponse,
   useRejectResponse,
   useResponseAiAnalysis,
@@ -38,6 +40,7 @@ type SuspiciousRow = {
   fillDurationSeconds: number | null;
   submittedAt: string;
   status: string;
+  stalled?: boolean;
 };
 
 function ScoreBadge({ score }: { score: number }) {
@@ -52,6 +55,8 @@ function formatDuration(seconds: number | null): string {
 
 export default function AdminResponsesPage() {
   const { data: responses = [], isLoading } = useSuspiciousResponses();
+  const backlog = useRewardBacklog();
+  const retryReward = useRetryReward();
   const rejectResponse = useRejectResponse();
   const approveResponse = useApproveResponse();
   const reAuditResponse = useReAuditResponse();
@@ -77,8 +82,8 @@ export default function AdminResponsesPage() {
 
   const handleReAudit = async (id: string) => {
     try {
-      await reAuditResponse.mutateAsync(id);
-      showToast('重新審核完成', 'success');
+      const outcome = await reAuditResponse.mutateAsync(id);
+      showToast(outcome.message, 'success');
     } catch (err) {
       showToast(extractApiError(err, '重新審核失敗'), 'error');
     }
@@ -92,6 +97,32 @@ export default function AdminResponsesPage() {
         subtitle="待人工審核或反作弊分數 ≥ 60 的填答紀錄，可請 AI 解讀"
         right={<CountBadge n={responses.length} label="筆紀錄" />}
       />
+
+      {backlog.isError && <p role="alert">無法取得待補發清單，請重新整理。</p>}
+      {!!backlog.data?.length && (
+        <section className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-slate-900">
+          <h2 className="text-base font-semibold">問幣待補發</h2>
+          <p className="mt-1 text-sm">僅列出審核已通過、尚未入帳的固定獎勵。每次顯示最早的 100 筆。</p>
+          {backlog.data.map(item => (
+            <div key={item.id} className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-amber-200 pt-3">
+              <div className="min-w-0 flex-1">
+                <p className="font-medium [overflow-wrap:anywhere]">{item.surveyTitle}</p>
+                <p className="text-xs leading-5 text-slate-600">
+                  {item.status === 'pending' ? '待入帳' : item.status === 'failed' ? '發放失敗' : '尚無入帳紀錄'}
+                  {' · '}{item.submittedAt && new Date(item.submittedAt).toLocaleString('zh-TW')} · {item.id.slice(0, 8)}
+                </p>
+              </div>
+              <PrimaryButton disabled={retryReward.isPending} onClick={async () => {
+                if (!window.confirm(`確認為這份填答補發 ${item.amount} 問幣？`)) return;
+                try {
+                  const result = await retryReward.mutateAsync(item.id);
+                  showToast(result.message, 'success');
+                } catch (error) { showToast(extractApiError(error, '補發失敗'), 'error'); }
+              }}>補發 {item.amount} 問幣</PrimaryButton>
+            </div>
+          ))}
+        </section>
+      )}
 
       {isLoading && <RowsSkeleton rows={4} />}
 
@@ -137,7 +168,7 @@ function ResponseRow({
         <div className="min-w-0 md:flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <p className="w-full text-sm font-medium [overflow-wrap:anywhere] md:w-auto">{r.surveyTitle}</p>
-            <ScoreBadge score={r.antiCheatScore} />
+            {r.stalled ? <Pill tone="amber">審核逾時</Pill> : <ScoreBadge score={r.antiCheatScore} />}
             {r.status === 'rejected' && <Pill tone="neutral">已拒絕</Pill>}
             {r.status === 'pending_review' && <Pill tone="amber">待人工審核</Pill>}
           </div>

@@ -1,7 +1,9 @@
+import { rewardEligible, surveyEscrow } from './reward-eligibility';
 import {
   Injectable,
   Inject,
   BadRequestException,
+  ConflictException,
   NotFoundException,
   Logger,
   forwardRef,
@@ -14,6 +16,7 @@ import {
   transactions,
   journalEntries,
   surveys,
+  surveyResponses,
 } from '../db/schema';
 import { NotificationsService } from '../notifications/notifications.service';
 import { EcpayService } from './ecpay.service';
@@ -56,11 +59,11 @@ export class WalletService {
 
     if (rows[0]) return rows[0];
 
-    const [created] = await exec
-      .insert(wallets)
-      .values({ userId })
-      .returning();
-    return created;
+    const [created] = await exec.insert(wallets).values({ userId })
+      .onConflictDoNothing({ target: wallets.userId }).returning();
+    if (created) return created;
+    const [existing] = await exec.select().from(wallets).where(eq(wallets.userId, userId)).limit(1);
+    return existing;
   }
 
   async getWallet(userId: string) {
@@ -263,13 +266,15 @@ export class WalletService {
     respondentId: string;
     surveyorId: string;
     rewardAmount: number; // 受試者獲得金額
+    verifyResponse?: boolean;
+    retryBy?: string;
   }): Promise<{ status: 'success' | 'pending' | 'duplicate' | 'skipped' }> {
     const { surveyId, responseId, respondentId, surveyorId, rewardAmount } = params;
 
     if (rewardAmount <= 0) return { status: 'skipped' };
 
-    const platformFee = this.feeFor(rewardAmount);
-    const totalDeduct = rewardAmount + platformFee;
+    let platformFee = this.feeFor(rewardAmount);
+    if (!Number.isSafeInteger(platformFee) || platformFee < 0) throw new BadRequestException('手續費設定錯誤');
 
     await this.ensureWallet(surveyorId);
     await this.ensureWallet(respondentId);
@@ -283,26 +288,51 @@ export class WalletService {
     const txResult = { status: 'pending' as 'success' | 'pending', duplicate: false }; // hoisted so logger/notification can read outside tx
     try {
     await this.db.transaction(async (tx) => {
-      const existingReward = await tx
-        .select({ id: transactions.id })
-        .from(transactions)
-        .where(and(
-          eq(transactions.relatedResponseId, responseId),
-          eq(transactions.type, 'reward_in'),
-        ))
-        .limit(1);
-      if (existingReward.length > 0) {
+      if (params.verifyResponse || params.retryBy) {
+        const [accepted] = await tx.select({ id: surveyResponses.id })
+          .from(surveyResponses).innerJoin(surveys, eq(surveys.id, surveyResponses.surveyId))
+          .where(and(eq(surveyResponses.id, responseId), eq(surveyResponses.respondentId, respondentId),
+            eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId),
+            eq(surveys.rewardPoints, rewardAmount), rewardEligible))
+          .for('update', { of: surveyResponses });
+        if (!accepted) throw new ConflictException('填答尚未通過審核或獎勵資格已變更');
+      }
+
+      const existing = await tx.select({
+        id: transactions.id, status: transactions.status, type: transactions.type, amount: transactions.amount,
+        userId: transactions.userId, surveyId: transactions.relatedSurveyId,
+      }).from(transactions).where(and(
+        eq(transactions.relatedResponseId, responseId),
+        inArray(transactions.type, ['reward_in', 'reward_out', 'platform_fee']),
+      )).limit(4);
+      const incoming = existing.find(row => row.type === 'reward_in');
+      const outgoing = existing.find(row => row.type === 'reward_out');
+      const fee = existing.find(row => row.type === 'platform_fee');
+      if (incoming?.status === 'success') {
         txResult.duplicate = true;
-        this.logger.log(`Reward skipped: response=${responseId} already has reward transaction`);
         return;
       }
+      if (existing.length) {
+        if (!incoming || !outgoing || existing.length !== (fee ? 3 : 2) ||
+            !existing.every(row => row.surveyId === surveyId && ['pending', 'failed'].includes(row.status)) ||
+            incoming.amount !== rewardAmount || incoming.userId !== respondentId ||
+            outgoing.userId !== surveyorId || (fee && (fee.userId !== surveyorId || fee.amount < 0)) ||
+            outgoing.amount !== rewardAmount + (fee?.amount ?? 0)) {
+          throw new ConflictException('獎勵紀錄不一致，請先核對帳務');
+        }
+        const [posted] = await tx.select({ id: journalEntries.id }).from(journalEntries)
+          .where(inArray(journalEntries.transactionId, existing.map(row => row.id))).limit(1);
+        if (posted) throw new ConflictException('獎勵已有帳務分錄，請先核對帳務');
+        platformFee = fee?.amount ?? 0;
+      }
+      const totalDeduct = rewardAmount + platformFee;
 
       // ── 原子扣款：優先動用問卷鎖定預算(lockedCash/survey_escrow)，不足再動 cashBalance ──
       // 發布問卷時已把 (獎金+手續費)×目標數 鎖進 lockedCash，發獎理應從這筆托管款支付；
       // 若改從 cashBalance 另扣，鎖定款會永遠退不回 → 等同對問券方雙重收費（已修）。
       // 隔離情境未先鎖定(lockedCash=0)時，fallback 全由 cashBalance 支付，維持既有行為。
       const [pre] = await tx
-        .select({ locked: wallets.lockedCash, cash: wallets.cashBalance, version: wallets.version })
+        .select({ locked: sql<number>`GREATEST(0, LEAST(${wallets.lockedCash}, ${surveyEscrow(surveyId)}))`, cash: wallets.cashBalance, version: wallets.version })
         .from(wallets)
         .where(eq(wallets.userId, surveyorId))
         .limit(1);
@@ -334,47 +364,29 @@ export class WalletService {
       txResult.status = deducted.length > 0 ? 'success' : 'pending';
 
       // ── 建立三筆 transaction（狀態由實際扣款結果決定）──────────────────────
-      const [rewardOutTxn] = await tx
-        .insert(transactions)
-        .values({
-          userId: surveyorId,
-          type: 'reward_out',
-          amount: totalDeduct,
-          status: txResult.status,
-          relatedSurveyId: surveyId,
-          relatedResponseId: responseId,
-          note: `發卷方支付獎勵 ${rewardAmount} 問幣 + 手續費 ${platformFee} 問幣`,
-          completedAt: txResult.status === 'success' ? now : null,
-        })
-        .returning();
-
-      const [rewardInTxn] = await tx
-        .insert(transactions)
-        .values({
-          userId: respondentId,
-          type: 'reward_in',
-          amount: rewardAmount,
-          status: txResult.status,
-          relatedSurveyId: surveyId,
-          relatedResponseId: responseId,
-          note: `完成問卷獲得獎勵 ${rewardAmount} 問幣`,
-          completedAt: txResult.status === 'success' ? now : null,
-        })
-        .returning();
-
-      const [feeTxn] = await tx
-        .insert(transactions)
-        .values({
-          userId: surveyorId,
-          type: 'platform_fee',
-          amount: platformFee,
-          status: txResult.status,
-          relatedSurveyId: surveyId,
-          relatedResponseId: responseId,
-          note: `平台手續費 ${Math.round(this.systemConfig.getPlatformFeeRate() * 100)}%`,
-          completedAt: txResult.status === 'success' ? now : null,
-        })
-        .returning();
+      // Keep the same transaction IDs for a retry, preserving the original fee.
+      const writeEntry = async (type: 'reward_out' | 'reward_in' | 'platform_fee', amount: number, note: string) => {
+        const prior = existing.find(row => row.type === type);
+        const state = {
+          status: txResult.status, completedAt: txResult.status === 'success' ? now : null,
+          ...(params.retryBy && { approvedBy: params.retryBy, actionAt: now }),
+        };
+        if (prior) {
+          const [updated] = await tx.update(transactions).set(state)
+            .where(and(eq(transactions.id, prior.id), inArray(transactions.status, ['pending', 'failed'])))
+            .returning({ id: transactions.id });
+          if (!updated) throw new ConflictException('獎勵已由其他操作處理');
+          return updated;
+        }
+        const [created] = await tx.insert(transactions).values({
+          userId: type === 'reward_in' ? respondentId : surveyorId,
+          type, amount, ...state, relatedSurveyId: surveyId, relatedResponseId: responseId, note,
+        }).returning({ id: transactions.id });
+        return created;
+      };
+      const rewardOutTxn = await writeEntry('reward_out', totalDeduct, `發卷方支付獎勵 ${rewardAmount} 問幣 + 手續費 ${platformFee} 問幣`);
+      const rewardInTxn = await writeEntry('reward_in', rewardAmount, `完成問卷獲得獎勵 ${rewardAmount} 問幣`);
+      const feeTxn = platformFee > 0 ? await writeEntry('platform_fee', platformFee, `平台手續費 ${platformFee} 問幣`) : null;
 
       // ── 複式記帳分錄：僅在實際扣款成功時寫入 ───────────────────────────────
       // pending（問券方資金不足）時不寫分錄；否則總帳會記入從未發生的資金流動，
@@ -395,8 +407,10 @@ export class WalletService {
           { transactionId: rewardOutTxn.id, accountName: 'reward_payable', debitAmount: 0, creditAmount: totalDeduct },
           { transactionId: rewardInTxn.id, accountName: 'reward_payable', debitAmount: rewardAmount, creditAmount: 0 },
           { transactionId: rewardInTxn.id, accountName: `wallet_${respondentId}`, debitAmount: 0, creditAmount: rewardAmount },
-          { transactionId: feeTxn.id, accountName: 'reward_payable', debitAmount: platformFee, creditAmount: 0 },
-          { transactionId: feeTxn.id, accountName: 'platform_revenue', debitAmount: 0, creditAmount: platformFee },
+          ...(feeTxn ? [
+            { transactionId: feeTxn.id, accountName: 'reward_payable', debitAmount: platformFee, creditAmount: 0 },
+            { transactionId: feeTxn.id, accountName: 'platform_revenue', debitAmount: 0, creditAmount: platformFee },
+          ] : []),
         ]);
 
         // 受試者入帳
@@ -960,28 +974,22 @@ export class WalletService {
     const survey = surveyRows[0];
     if (!survey || survey.rewardPoints === 0) return;
 
-    // 鎖定與實付都以單份成本（獎金 + 手續費）計算，與 lockSurveyBudget/issueReward 一致。
     const unitCost = this.unitCostFor(survey.rewardPoints);
-    const totalLocked = survey.targetCount * unitCost;
-    const actualPaid = completedCount * unitCost;
-    const refundAmount = Math.max(0, totalLocked - actualPaid);
-
-    if (refundAmount <= 0) return;
-
-    const walletRows = await this.db
-      .select({ lockedCash: wallets.lockedCash })
-      .from(wallets)
-      .where(eq(wallets.userId, surveyorId))
-      .limit(1);
-
-    const actualLocked = walletRows[0]?.lockedCash ?? 0;
-    const toUnlock = Math.min(refundAmount, actualLocked);
-
-    if (toUnlock <= 0) return;
-
-    // Same atomicity pattern as lockSurveyBudget: update wallet first inside
-    // a transaction, insert journal entries only if the update succeeds.
     await this.db.transaction(async (tx) => {
+      const [wallet] = await tx.select({ locked: wallets.lockedCash }).from(wallets)
+        .where(eq(wallets.userId, surveyorId)).for('update');
+      if (!wallet?.locked) return;
+
+      // Query after locking the wallet, so a second refund observes the first.
+      const [balance] = await tx.select({
+        escrow: surveyEscrow(surveyId),
+        paid: sql<number>`count(*)::int`,
+      }).from(transactions).where(and(eq(transactions.relatedSurveyId, surveyId),
+        eq(transactions.type, 'reward_in'), eq(transactions.status, 'success')));
+      const reserved = Math.max(0, completedCount - balance.paid) * unitCost;
+      const toUnlock = Math.min(wallet.locked, balance.escrow - reserved);
+      if (toUnlock <= 0) return;
+
       const updateResult = await tx
         .update(wallets)
         .set({
@@ -1017,7 +1025,7 @@ export class WalletService {
       ]);
     });
 
-    this.logger.log(`Budget unlocked: survey=${surveyId} refund=${toUnlock}`);
+
   }
 
   // ─── 管理員：手動調整現金餘額 ─────────────────────────────────────────────

@@ -1,3 +1,5 @@
+import { SurveysService } from '../surveys/surveys.service';
+import { PREVIEW_WALLET_DDL } from '../db/preview-wallet';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -30,7 +32,7 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
 
   beforeAll(async () => {
     client = new PGlite();
-    await client.exec(FULL_SCHEMA_DDL);
+    await client.exec(FULL_SCHEMA_DDL + PREVIEW_WALLET_DDL);
 
     await client.exec(`
       INSERT INTO users (id, email, role, display_name)
@@ -51,7 +53,7 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     const antiCheat = {
       evaluate: () => ({ score: 10, flags: [] }),
     } as unknown as AntiCheatService;
-    const wallet = { issueReward } as unknown as WalletService;
+    const wallet = { issueReward, unlockSurveyBudget: vi.fn(async () => undefined) } as unknown as WalletService;
     const notifications = {
       create: createNotification,
       sendRespondentThankYou,
@@ -368,6 +370,39 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     }
   });
 
+  it.each([
+    { identity: 'signed-in user', targetCount: 10 },
+    { identity: 'signed-in user', targetCount: 1 },
+    { identity: 'first-time guest', targetCount: 10 },
+  ])('returns one success and one 409 for concurrent submissions by a $identity with $targetCount slots', async ({ identity, targetCount }) => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: 'Concurrent submissions', surveyorId: SURVEYOR_ID, status: 'published', targetCount, rewardPoints: 0,
+    }).returning();
+    const [question] = await db.insert(schema.surveyQuestions).values({
+      surveyId: survey.id, type: 'text', title: '飲品', sortOrder: 0,
+    }).returning();
+    const dto = { answers: [{ questionId: question.id, textAnswer: '紅茶' }] };
+    const submit = () => identity === 'signed-in user'
+      ? service.submitResponse(survey.id, RESPONDENT_ID, dto)
+      : service.submitPublicResponse(survey.id, dto, 'concurrent-guest');
+
+    const results = await Promise.allSettled([submit(), submit()]);
+    // The mock audit moves the only accepted submission into review and releases its slot.
+    await vi.waitFor(async () => {
+      const rows = await db.select({
+        status: schema.surveyResponses.status, count: schema.surveys.completedCount,
+      }).from(schema.surveyResponses)
+        .innerJoin(schema.surveys, eq(schema.surveyResponses.surveyId, schema.surveys.id))
+        .where(eq(schema.surveyResponses.surveyId, survey.id));
+      expect(rows).toEqual([{ status: 'pending_review', count: 0 }]);
+    });
+    const answers = await db.select().from(schema.responseAnswers).where(eq(schema.responseAnswers.surveyId, survey.id));
+    expect(answers).toHaveLength(1);
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const failure = results.find(r => r.status === 'rejected');
+    expect(failure?.reason.getStatus?.()).toBe(409);
+  });
+
   it('binds a public timer to the anonymous session and permits a normal duration', async () => {
     const [survey] = await db.insert(schema.surveys).values({
       title: 'Anonymous timing', surveyorId: SURVEYOR_ID, status: 'published',
@@ -541,6 +576,91 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     const [response] = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.id, pending.id));
     expect(survey.completedCount).toBe(1);
     expect(response.status).toBe('pending_review');
+  });
+
+  it.each([
+    { scenario: 'overlapping audits of a pending response', status: 'pending_review', manual: false },
+    { scenario: 'overlapping audits of a submitted response', status: 'submitted', manual: false },
+    { scenario: 'manual approval during a delayed audit', status: 'pending_review', manual: true },
+  ] as const)('counts and rewards a response only once for $scenario', async ({ status, manual }) => {
+    const [survey] = await db.insert(schema.surveys).values({
+      surveyorId: SURVEYOR_ID, title: 'Audit race', status: 'published', targetCount: 5,
+      completedCount: status === 'submitted' ? 1 : 0, rewardPoints: 20,
+    }).returning();
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId: survey.id, respondentId: RESPONDENT_ID, status, submittedAt: new Date(),
+    }).returning();
+    const audit = (service as unknown as { qualityAudit: QualityAuditService }).qualityAudit;
+    const sample = await audit.audit('mock', { fillDurationSeconds: 60 });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const spy = vi.spyOn(audit, 'audit').mockImplementation(async () => {
+      await gate;
+      return manual ? sample : { ...sample, finalScore: 95, status: 'passed' };
+    });
+    issueReward.mockClear();
+    const pending = [service.retryQualityAudit(response.id)];
+    if (!manual) pending.push(service.retryQualityAudit(response.id));
+    try {
+      await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(pending.length));
+      if (manual) await service.approvePendingResponse(response.id);
+    } finally {
+      release();
+      await Promise.all(pending);
+      spy.mockRestore();
+    }
+    const [saved] = await db.select({
+      status: schema.surveyResponses.status, completedCount: schema.surveys.completedCount,
+    }).from(schema.surveyResponses)
+      .innerJoin(schema.surveys, eq(schema.surveyResponses.surveyId, schema.surveys.id))
+      .where(eq(schema.surveyResponses.id, response.id));
+    expect(saved).toEqual({ status: 'submitted', completedCount: 1 });
+    expect(issueReward).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { status: 'passed', score: 95, cached: false },
+    { status: 'suspicious', score: 60, cached: true },
+    { status: 'rejected', score: 30, cached: false },
+  ] as const)('keeps one acceptance after manual approval and a $status audit retry', async ({ status, score, cached }) => {
+    const [survey] = await db.insert(schema.surveys).values({
+      surveyorId: SURVEYOR_ID, title: 'Manual decision', status: 'published', targetCount: 1, rewardPoints: 20,
+    }).returning();
+    const audit = (service as unknown as { qualityAudit: QualityAuditService }).qualityAudit;
+    const breakdown = { ...await audit.audit('mock', { fillDurationSeconds: 60 }), status, finalScore: score };
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId: survey.id, respondentId: RESPONDENT_ID, status: 'pending_review',
+      qualityScore: cached ? score : null, qualityBreakdown: cached ? breakdown : null,
+    }).returning();
+    const completed = async () => {
+      const [profile] = await db.select().from(schema.respondentProfiles).where(eq(schema.respondentProfiles.userId, RESPONDENT_ID));
+      return profile.totalCompleted;
+    };
+    const before = await completed();
+    issueReward.mockClear();
+    sendRespondentThankYou.mockClear();
+    await service.approvePendingResponse(response.id);
+    const history = async () => (await service.getMyResponses(RESPONDENT_ID)).find(row => row.responseId === response.id);
+    expect((await history())?.qualityBreakdown).toEqual(cached ? breakdown : null);
+
+    const spin = vi.spyOn((service as unknown as { spin: SpinService }).spin, 'grantChance');
+    const spy = vi.spyOn(audit, 'audit').mockResolvedValue(breakdown);
+    try {
+      await service.retryQualityAudit(response.id);
+      await service.retryQualityAudit(response.id);
+      expect(spin).toHaveBeenCalledTimes(!cached && status !== 'rejected' ? 1 : 0);
+    } finally {
+      spin.mockRestore();
+      spy.mockRestore();
+    }
+    const [saved] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, survey.id));
+    expect(saved).toMatchObject({ status: 'closed', completedCount: 1 });
+    const report = await history();
+    expect(report).toMatchObject({ status: 'submitted', qualityScore: score });
+    expect(report?.qualityBreakdown).toEqual(breakdown);
+    expect(issueReward).toHaveBeenCalledTimes(1);
+    expect(sendRespondentThankYou).toHaveBeenCalledTimes(1);
+    expect(await completed()).toBe(before + 1);
   });
 
   it('retries a stuck quality audit without repeating accepted-response side effects', async () => {
@@ -887,7 +1007,17 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     const rows = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.surveyId, survey.id));
     expect(rows).toHaveLength(0);
     const result = await submit(JSON.stringify({ 服務: '好' }));
-    expect(result.responseId).toBeTruthy();
+    // The mock audit moves this response to pending review, then releases its quota slot.
+    // Wait for both writes before the isolated test closes PGlite.
+    await vi.waitFor(async () => {
+      const [row] = await db.select({
+        status: schema.surveyResponses.status,
+        completedCount: schema.surveys.completedCount,
+      }).from(schema.surveyResponses)
+        .innerJoin(schema.surveys, eq(schema.surveyResponses.surveyId, schema.surveys.id))
+        .where(eq(schema.surveyResponses.id, result.responseId));
+      expect(row).toEqual({ status: 'pending_review', completedCount: 0 });
+    });
   });
 
   it('does not send matrix JSON to manual review as long free text', async () => {
@@ -1156,6 +1286,70 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     expect(output.includes(ciphertext)).toBe(false);
     expect(output).toContain(ENCRYPTED_ANSWER_PLACEHOLDER);
   });
+
+  it('retains manual closure after a late audit downgrades a submitted response', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      surveyorId: SURVEYOR_ID, title: 'Late audit', status: 'published', targetCount: 5,
+      completedCount: 1, rewardPoints: 20,
+    }).returning();
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId: survey.id, respondentId: RESPONDENT_ID, status: 'submitted', submittedAt: new Date(Date.now() - 2 * 3600_000),
+    }).returning();
+    const unlockSurveyBudget = vi.fn(async () => undefined);
+    const sv = new SurveysService(db as unknown as AppDb, {} as never, {} as never,
+      {unlockSurveyBudget} as unknown as WalletService, {sendSurveyAutoCloseNotification: async () => undefined} as unknown as NotificationsService);
+    const audit = (service as unknown as { qualityAudit: QualityAuditService }).qualityAudit;
+    const score = await audit.audit('sample', { fillDurationSeconds: 60 });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const spy = vi.spyOn(audit, 'audit').mockImplementation(async () => { await gate; return score; });
+    const pending = service.retryQualityAudit(response.id);
+    await vi.waitFor(()=>expect(spy).toHaveBeenCalled());
+    await sv.closeSurvey(survey.id, SURVEYOR_ID);
+    const [before] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, survey.id));
+    release();
+    await pending;
+    spy.mockRestore();
+    const [after] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, survey.id));
+    expect(unlockSurveyBudget).toHaveBeenCalledTimes(1);
+    expect(after.completedCount).toBe(0);
+    expect(before.status).toBe('closed');
+    expect(after.status).toBe('closed');
+  });
+  it('reports audit failure to the admin', async () => {
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId: (await db.insert(schema.surveys).values({ surveyorId: SURVEYOR_ID, title: 'Failure' }).returning())[0].id, respondentId: RESPONDENT_ID, status: 'pending_review', submittedAt: new Date(),
+    }).returning();
+    const audit = (service as unknown as { qualityAudit: QualityAuditService }).qualityAudit;
+    const spy = vi.spyOn(audit, 'audit').mockRejectedValueOnce(new Error('simulated audit error'));
+    try {
+      await expect(service.retryQualityAudit(response.id)).rejects.toThrow('品質審核未完成');
+      expect(spy).toHaveBeenCalledWith(response.id, expect.anything(), { force: true });
+    } finally { spy.mockRestore(); }
+  });
+
+  it.each(['expiresAt', 'autoCloseAt', 'autoCloseAfterN'] as const)(
+    'does not reopen a full survey after %s and rejects late submissions even before the scheduler runs', async cutoff => {
+      const [survey] = await db.insert(schema.surveys).values({
+        surveyorId: SURVEYOR_ID, title: '截止保護', status: 'closed', completedCount: 1, targetCount: 1,
+        [cutoff]: cutoff === 'autoCloseAfterN' ? 1 : new Date(Date.now() - 60000),
+      }).returning();
+      const [response] = await db.insert(schema.surveyResponses).values({
+        surveyId: survey.id, respondentId: RESPONDENT_ID, status: 'submitted', submittedAt: new Date(Date.now() - 2 * 3600_000),
+      }).returning();
+      await service.retryQualityAudit(response.id);
+      const [released] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, survey.id));
+      expect(released).toMatchObject({ status: 'closed', completedCount: 0 });
+      const [question] = await db.insert(schema.surveyQuestions).values({
+        surveyId: survey.id, type: 'text', title: '截止保護', sortOrder: 0,
+      }).returning();
+      await db.update(schema.surveys).set({ status: 'published', targetCount: 3, completedCount: 1 })
+        .where(eq(schema.surveys.id, survey.id));
+      await expect(service.submitResponse(survey.id, SURVEYOR_ID, {
+        answers: [{ questionId: question.id, textAnswer: 'ok' }],
+      })).rejects.toThrow('不再開放填答');
+    },
+  );
 });
 
 describe('ResponsesService.submitResponse 防刷頻率限制 + 機器人封禁', () => {

@@ -236,6 +236,7 @@ export class AppealsService {
     if (survey.rewardMode === 'fixed' && survey.rewardPoints > 0) {
       try {
         const outcome = await this.wallet.issueReward({
+          verifyResponse: true,
           surveyId: survey.id,
           responseId: resp.id,
           respondentId: resp.respondentId,

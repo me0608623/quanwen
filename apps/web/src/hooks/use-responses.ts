@@ -93,6 +93,7 @@ export interface AnswerInput {
 }
 
 export interface MyResponseRecord {
+  rewardStatus?: 'paid' | 'pending' | 'review' | null;
   responseId: string;
   surveyId: string;
   status: string;

@@ -52,12 +52,13 @@ describe('WalletService', () => {
       orderBy: vi.fn().mockReturnThis(),
       returning: vi.fn().mockResolvedValue([]),
       values: vi.fn().mockReturnThis(),
+      onConflictDoNothing: vi.fn().mockReturnThis(),
       set: vi.fn().mockReturnThis(),
       ...overrides,
     });
 
     mockDb.select.mockReturnValue(makeBuilder());
-    mockDb.insert.mockReturnValue(makeBuilder());
+    mockDb.insert.mockReturnValue(makeBuilder({ returning: vi.fn().mockResolvedValue([{ id: 'created' }]) }));
     mockDb.update.mockReturnValue(makeBuilder());
 
     service = new WalletService(
@@ -94,6 +95,7 @@ describe('WalletService', () => {
       const newWallet = { userId: 'u1', cashBalance: 0, lockedCash: 0, pointsBalance: 0, version: 1, createdAt: new Date(), updatedAt: new Date() };
       const mockInsert = {
         values: vi.fn().mockReturnThis(),
+        onConflictDoNothing: vi.fn().mockReturnThis(),
         returning: vi.fn().mockReturnThis(),
         mockResolvedValueOnce: vi.fn().mockResolvedValue([newWallet]),
       };
@@ -141,6 +143,7 @@ describe('WalletService', () => {
       // ensureWallet creates wallet
       const mockInsert = {
         values: vi.fn().mockReturnThis(),
+        onConflictDoNothing: vi.fn().mockReturnThis(),
         returning: vi.fn().mockResolvedValue([{ userId: 'u1', cashBalance: 0, lockedCash: 0, pointsBalance: 0, version: 1, createdAt: new Date(), updatedAt: new Date() }]),
       };
       mockDb.insert.mockReturnValueOnce(mockInsert);
@@ -317,6 +320,7 @@ describe('WalletService', () => {
 
       const mockTxInsert = {
         values: vi.fn().mockReturnThis(),
+        onConflictDoNothing: vi.fn().mockReturnThis(),
         returning: vi.fn().mockReturnThis(),
       };
       mockTxInsert.returning.mockReturnValue([{ id: 't1' }]);
@@ -462,6 +466,7 @@ describe('WalletService', () => {
       // Mock transaction insertion
       const mockTxInsert = {
         values: vi.fn().mockReturnThis(),
+        onConflictDoNothing: vi.fn().mockReturnThis(),
         returning: vi.fn().mockResolvedValue([{ id: 't1' }]),
       };
       mockDb.insert.mockReturnValueOnce(mockTxInsert).mockReturnValueOnce(mockTxInsert).mockReturnValueOnce(mockTxInsert);
