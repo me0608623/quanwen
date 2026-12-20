@@ -43,7 +43,8 @@ export function qualityQuestionIds(
 
 // Standard and mutual forms share the same answer rules. The standard form can
 // additionally apply its legacy survey_logic_rules before checking visibility.
-export async function validateSubmission(db: AppDb, surveyQRows: Question[], answers: AnswerDto[]) {
+export async function validateSubmission(db: AppDb, surveyQRows: Question[], answers: AnswerDto[],
+  loadedOptions?: Array<Pick<typeof questionOptions.$inferSelect, 'id' | 'questionId' | 'label'>>) {
   // Validate that every submitted questionId belongs to this survey.
   // Without this check, a user could submit questionIds from other surveys,
   // corrupting analytics without a DB-level error.
@@ -76,7 +77,7 @@ export async function validateSubmission(db: AppDb, surveyQRows: Question[], ans
   const choiceIds = answers.filter(a => a.selectedOptionIds?.length).map(a => a.questionId);
   const optionOrder = new Map<string, string[]>();
   if (choiceIds.length) {
-    const optionRows = await db
+    const optionRows = loadedOptions ?? await db
       .select({ id: questionOptions.id, questionId: questionOptions.questionId })
       .from(questionOptions)
       .where(inArray(questionOptions.questionId, choiceIds)).orderBy(questionOptions.sortOrder, questionOptions.id);
@@ -128,7 +129,7 @@ export async function validateSubmission(db: AppDb, surveyQRows: Question[], ans
   const visibleIds = new Set(validQuestionIds);
   async function visibleAnswers() {
     const labelSources = surveyQRows.filter(needsOptionLabels).map(q => q.id);
-    const options = labelSources.length ? await db
+    const options = labelSources.length ? loadedOptions ?? await db
       .select({ id: questionOptions.id, questionId: questionOptions.questionId, label: questionOptions.label })
       .from(questionOptions)
       .where(inArray(questionOptions.questionId, labelSources)) : [];

@@ -388,15 +388,12 @@ export class ResponsesService {
 
   // ─── 受試者：提交填答 ────────────────────────────────────────────────────
 
-  async submitResponse(surveyId: string, respondentId: string, dto: SubmitResponseDto, timerSubject = respondentId, position?: Position) {
-    // ── 0. Phase 5.5: 停權檢查 ───────────────────────────────────────────────
-    await this.assertNotSuspended(respondentId);
+  // Only share outstanding reads. Never cache a completed form or a respondent's access decision.
+  private readonly formsLoading = new Map<string, ReturnType<ResponsesService['readSubmissionForm']>>();
+  private readonly submitting = new Map<string, Promise<boolean>>();
 
-    // ── 0.5: 防刷頻率限制（每小時 / 每日填答上限）─────────────────────────────
-    await this.assertSubmissionRateLimit(respondentId);
-
-    // ── 1. 確認問卷上架 ──────────────────────────────────────────────────────
-    const surveyRows = await this.db
+  private async readSubmissionForm(surveyId: string) {
+    const [survey] = await this.db
       .select({
         id: surveys.id,
         status: surveys.status,
@@ -419,29 +416,53 @@ export class ResponsesService {
       .where(eq(surveys.id, surveyId))
       .limit(1);
 
-    const survey = surveyRows[0];
     if (!survey) throw new NotFoundException('問卷不存在');
-    // ── 2. 防止重複提交 ──────────────────────────────────────────────────────
-    const existing = await this.db
-      .select({ id: surveyResponses.id })
-      .from(surveyResponses)
-      .where(
-        and(
-          eq(surveyResponses.surveyId, surveyId),
-          eq(surveyResponses.respondentId, respondentId),
-        ),
-      )
-      .limit(1);
+    const [surveyQRows, logicRuleRows] = await Promise.all([
+      this.db.select().from(surveyQuestions)
+        .where(eq(surveyQuestions.surveyId, surveyId)).orderBy(surveyQuestions.sortOrder),
+      this.db.select().from(surveyLogicRules)
+        .where(eq(surveyLogicRules.surveyId, surveyId)).orderBy(surveyLogicRules.sortOrder),
+    ]);
+    const ids = surveyQRows.map(q => q.id);
+    const options = ids.length ? await this.db.select().from(questionOptions)
+      .where(inArray(questionOptions.questionId, ids))
+      .orderBy(questionOptions.sortOrder, questionOptions.id) : [];
+    return { survey, surveyQRows, logicRuleRows, options };
+  }
 
-    if (existing.length > 0) throw new ConflictException('您已填寫過此問卷');
+  private submissionForm(surveyId: string) {
+    const current = this.formsLoading.get(surveyId);
+    if (current) return current;
+    const read = this.readSubmissionForm(surveyId).finally(() => this.formsLoading.delete(surveyId));
+    this.formsLoading.set(surveyId, read);
+    return read;
+  }
+
+  async submitResponse(surveyId: string, respondentId: string, dto: SubmitResponseDto, timerSubject = respondentId, position?: Position) {
+    const key = surveyId + ':' + respondentId;
+    const pending = this.submitting.get(key);
+    // Only a committed response can turn a racing retry into a conflict.
+    if (pending && await pending) throw new ConflictException('您已填寫過此問卷');
+    const save = this.saveResponse(surveyId, respondentId, dto, timerSubject, position);
+    const committed = save.then(() => true, () => false);
+    this.submitting.set(key, committed);
+    try {
+      return await save;
+    } finally {
+      if (this.submitting.get(key) === committed) this.submitting.delete(key);
+    }
+  }
+
+  private async saveResponse(surveyId: string, respondentId: string, dto: SubmitResponseDto, timerSubject: string, position?: Position) {
+    const [{ survey, surveyQRows, logicRuleRows, options }] = await Promise.all([
+      this.submissionForm(surveyId),
+      this.assertCanSubmit(surveyId, respondentId),
+    ]);
     if (survey.expiresAt && survey.expiresAt <= new Date()) throw new BadRequestException('問卷已截止，不再開放填答');
     await this.assertAudience(survey.audienceCriteria, timerSubject.startsWith('public:') ? undefined : respondentId, position, survey.externalUrl ? 0 : survey.rewardPoints);
-    if (this.drafts?.enabled && dto.draft) {
-      const form = timerSubject.startsWith('public:')
-        ? await this.getPublicSurvey(surveyId, undefined, timerSubject.slice(7))
-        : await this.getPublicSurvey(surveyId, respondentId, undefined, position);
-      if (form.alreadySubmitted) throw new ConflictException('您已填寫過此問卷');
-      if (form.recoveryId !== dto.draft.scope) throw new PreconditionFailedException('問卷已變更，請重新整理。');
+    if (this.drafts?.enabled && dto.draft &&
+        recoveryScope(survey, timerSubject, surveyQRows, options) !== dto.draft.scope) {
+      throw new PreconditionFailedException('問卷已變更，請重新整理。');
     }
 
     if (survey.status !== 'published') throw new BadRequestException('此問卷目前不開放填答');
@@ -467,19 +488,8 @@ export class ResponsesService {
     }
 
     // ── 4. 反作弊評估 + 驗證答案歸屬 ────────────────────────────────────────
-    const surveyQRows = await this.db
-      .select({
-        id: surveyQuestions.id,
-        sortOrder: surveyQuestions.sortOrder,
-        type: surveyQuestions.type,
-        config: surveyQuestions.config,
-        isRequired: surveyQuestions.isRequired,
-      })
-      .from(surveyQuestions)
-      .where(eq(surveyQuestions.surveyId, surveyId));
-
     const { questionsById, visibleIds, visibleAnswers, optionOrder } =
-      await validateSubmission(this.db, surveyQRows, dto.answers);
+      await validateSubmission(this.db, surveyQRows, dto.answers, options);
 
     // ── 4.5 QUA-204: Accept randomizationSeed from client for reproducibility ─
     const randomizationSeed = dto.randomizationSeed ?? generateSeed();
@@ -487,12 +497,6 @@ export class ResponsesService {
     // ── 4.5 QUA-196: Evaluate skip logic / conditional branching ──────────────
     // If the survey has logic rules, validate that the respondent only answered
     // visible questions and didn't skip required visible ones.
-    const logicRuleRows = await this.db
-      .select()
-      .from(surveyLogicRules)
-      .where(eq(surveyLogicRules.surveyId, surveyId))
-      .orderBy(surveyLogicRules.sortOrder);
-
     if (logicRuleRows.length > 0) {
       // Build answers map for condition evaluation
       const answersMap: Record<string, { textAnswer?: string; selectedOptionIds?: string[]; ratingValue?: number }> = {};
@@ -581,20 +585,11 @@ export class ResponsesService {
     // ── 5+6. 建立 response 記錄 + 寫入答案（atomic: 避免 orphaned response）──────
     const responseId = await this.db.transaction(async (tx) => {
       // Serialize the final quota check across different surveys submitted by this account.
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('response-rate'), hashtext(${respondentId}))`);
-      await this.assertSubmissionRateLimit(respondentId, tx);
-      if (reviewId) {
-        // Serialize only claims using the same survey and review ID. A shared
-        // device calls for human review, never an automatic rejection or ban.
-        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${surveyId}), hashtext(${reviewId}))`);
-        const [other] = await tx.select({ id: surveyResponses.id }).from(surveyResponses)
-          .where(and(eq(surveyResponses.surveyId, surveyId), eq(surveyResponses.fingerprintId, reviewId),
-            sql`${surveyResponses.respondentId} <> ${respondentId}`)).limit(1);
-        if (other && finalStatus !== 'rejected') {
-          sharedBrowser = true;
-          antiCheatResult.flags.push(SHARED_BROWSER_REVIEW);
-          finalStatus = 'pending_review';
-        }
+      const shared = await this.checkSubmissionLimits(tx, respondentId, surveyId, reviewId);
+      if (shared && finalStatus !== 'rejected') {
+        sharedBrowser = true;
+        antiCheatResult.flags.push(SHARED_BROWSER_REVIEW);
+        finalStatus = 'pending_review';
       }
       // Claim the respondent first, so a duplicate racing for the last slot also gets 409.
       const [inserted] = await tx
@@ -617,30 +612,6 @@ export class ResponsesService {
       if (!inserted) throw new ConflictException('您已填寫過此問卷');
       if (finalStatus === 'rejected') await ReputationService.recordRejection(tx, respondentId, inserted.id);
       await this.drafts?.finish(tx, surveyId, timerSubject, dto.draft);
-
-      if (finalStatus === 'submitted') {
-        const [quota] = await tx
-          .update(surveys)
-          .set({ completedCount: sql`${surveys.completedCount} + 1` })
-          .where(and(
-            eq(surveys.id, surveyId),
-            canReceive,
-          ))
-          .returning({ completedCount: surveys.completedCount, targetCount: surveys.targetCount });
-        if (!quota) throw new BadRequestException('此問卷已達配額或不再開放填答');
-        if (quota.completedCount >= quota.targetCount) {
-          await tx
-            .update(surveys)
-            .set({ status: 'closed' })
-            .where(eq(surveys.id, surveyId));
-        }
-      }
-
-      if (finalStatus !== 'submitted') {
-        const [open] = await tx.select({ id: surveys.id }).from(surveys)
-          .where(and(eq(surveys.id, surveyId), canReceive)).for('share');
-        if (!open) throw new BadRequestException('此問卷已達配額或不再開放填答');
-      }
 
       if (dto.answers.length > 0) {
         // 個資加密題：config.encrypted=true 的題目，答案文字在落庫前以 AES-256-GCM 加密。
@@ -667,6 +638,23 @@ export class ResponsesService {
         );
       }
       await this.jobs?.enqueue(tx, 'audit', inserted.id);
+
+      // Take the hot row lock last. A lost quota race rolls back answers, draft and job too.
+      if (finalStatus === 'submitted') {
+        const [quota] = await tx.update(surveys)
+          .set({
+            completedCount: sql`${surveys.completedCount} + 1`,
+            status: sql`CASE WHEN ${surveys.completedCount} + 1 >= ${surveys.targetCount}
+              THEN 'closed'::survey_status ELSE ${surveys.status} END`,
+          })
+          .where(and(eq(surveys.id, surveyId), canReceive))
+          .returning({ id: surveys.id });
+        if (!quota) throw new BadRequestException('此問卷已達配額或不再開放填答');
+      } else {
+        const [open] = await tx.select({ id: surveys.id }).from(surveys)
+          .where(and(eq(surveys.id, surveyId), canReceive)).for('share');
+        if (!open) throw new BadRequestException('此問卷已達配額或不再開放填答');
+      }
       return inserted.id;
     });
 
@@ -1123,7 +1111,7 @@ export class ResponsesService {
     try {
       for (let i = 0; i < 10; i++) {
         const job = await this.jobs.claim('audit');
-        if (!job) break;
+        if (!job) return;
         try {
           const result = await this.retryQualityAudit(job.ref, job);
           const [row] = await this.db.select({
@@ -1142,6 +1130,9 @@ export class ResponsesService {
           }
         }
       }
+      // Yield to incoming requests between full batches without waiting up
+      // to another ten seconds. The database lease still serializes AI calls.
+      setImmediate(() => void this.drainAudits()).unref();
     } catch {
       this.logger.error('審核排程暫停，將重新接手逾時工作');
     } finally {
@@ -1334,33 +1325,34 @@ export class ResponsesService {
   private static readonly MAX_SUBMISSIONS_PER_HOUR = 12;
   private static readonly MAX_SUBMISSIONS_PER_DAY = 40;
 
-  private async assertSubmissionRateLimit(respondentId: string, db: DbExecutor = this.db) {
-    const [hourRow] = await db
-      .select({ c: sql<number>`count(*)::int` })
-      .from(surveyResponses)
-      .where(
-        and(
-          eq(surveyResponses.respondentId, respondentId),
-          inArray(surveyResponses.status, ['submitted', 'pending_review', 'rewarded', 'rejected']),
-          sql`${surveyResponses.submittedAt} >= NOW() - interval '1 hour'`,
-        ),
-      );
-    if ((hourRow?.c ?? 0) >= ResponsesService.MAX_SUBMISSIONS_PER_HOUR) {
+  private async checkSubmissionLimits(tx: DbExecutor, user: string, survey: string, device?: string) {
+    // Acquire locks in a fixed order, then use a new statement snapshot so
+    // that a concurrent commit made while we waited is visible to both checks.
+    const account = sql`SELECT pg_advisory_xact_lock(hashtext('response-rate'), hashtext(${user}))`;
+    await tx.execute(device ? sql`WITH account AS MATERIALIZED (${account})
+      SELECT pg_advisory_xact_lock(hashtext(${survey}), hashtext(${device})) FROM account` : account);
+    const shared = device ? sql`EXISTS(SELECT FROM survey_responses
+      WHERE survey_id=${survey} AND fingerprint_id=${device} AND respondent_id<>${user})` : sql`false`;
+    const { rows: [counts] } = await tx.execute<{ hour: number; day: number; shared: boolean }>(
+      sql`SELECT limits.*, ${shared} AS shared FROM (${this.submissionCounts(user)}) limits`);
+    this.assertRate(counts);
+    return counts.shared;
+  }
+
+  private submissionCounts(user: string) {
+    return sql`SELECT count(*) FILTER (WHERE submitted_at >= now()-interval '1 hour')::int AS hour,
+        count(*)::int AS day FROM survey_responses
+      WHERE respondent_id=${user} AND submitted_at>=now()-interval '1 day'
+        AND status IN ('submitted','pending_review','rewarded','rejected')`;
+  }
+
+  private assertRate(counts: { hour: number; day: number }) {
+    if (counts.hour >= ResponsesService.MAX_SUBMISSIONS_PER_HOUR) {
       throw new BadRequestException(
         `本小時填答已達上限（${ResponsesService.MAX_SUBMISSIONS_PER_HOUR} 份），請稍後再試。這是維持問卷品質的防濫用機制。`,
       );
     }
-    const [dayRow] = await db
-      .select({ c: sql<number>`count(*)::int` })
-      .from(surveyResponses)
-      .where(
-        and(
-          eq(surveyResponses.respondentId, respondentId),
-          inArray(surveyResponses.status, ['submitted', 'pending_review', 'rewarded', 'rejected']),
-          sql`${surveyResponses.submittedAt} >= NOW() - interval '1 day'`,
-        ),
-      );
-    if ((dayRow?.c ?? 0) >= ResponsesService.MAX_SUBMISSIONS_PER_DAY) {
+    if (counts.day >= ResponsesService.MAX_SUBMISSIONS_PER_DAY) {
       throw new BadRequestException(
         `近 24 小時填答已達上限（${ResponsesService.MAX_SUBMISSIONS_PER_DAY} 份），請稍後再試。`,
       );
@@ -1423,34 +1415,33 @@ export class ResponsesService {
   }
 
   // ─── Phase 5.5：停權檢查（過期會自動清除）─────────────────────────────────
-  private async assertNotSuspended(respondentId: string) {
-    const rows = await this.db
-      .select({
-        id: respondentProfiles.id,
-        suspendedUntil: respondentProfiles.suspendedUntil,
-        suspendedReason: respondentProfiles.suspendedReason,
-      })
-      .from(respondentProfiles)
-      .where(eq(respondentProfiles.userId, respondentId))
-      .limit(1);
-
-    const profile = rows[0];
-    if (!profile?.suspendedUntil) return;
-
+  private async assertCanSubmit(surveyId: string, respondentId: string) {
+    // One preflight round trip. Repeat the aggregate under the account lock at commit.
+    const { rows: [profile] } = await this.db.execute<{
+      id: string | null; until: Date | string | null; reason: string | null;
+      receipt: boolean; hour: number; day: number;
+    }>(sql`SELECT p.id,p.suspended_until AS until,p.suspended_reason AS reason,limits.*,
+      EXISTS(SELECT FROM survey_responses WHERE respondent_id=${respondentId} AND survey_id=${surveyId}) AS receipt
+      FROM (${this.submissionCounts(respondentId)}) limits
+      LEFT JOIN respondent_profiles p ON p.user_id=${respondentId}`);
+    if (profile.receipt) throw new ConflictException('您已填寫過此問卷');
+    if (!profile.id || !profile.until) return this.assertRate(profile);
     const now = new Date();
-    if (profile.suspendedUntil > now) {
+    const until = new Date(profile.until);
+    if (until > now) {
       const days = Math.ceil(
-        (profile.suspendedUntil.getTime() - now.getTime()) / (24 * 60 * 60 * 1000),
+        (until.getTime() - now.getTime()) / (24 * 60 * 60 * 1000),
       );
       throw new ForbiddenException(
-        `${profile.suspendedReason ?? '帳號暫停接案'}（剩 ${days} 天）`,
+        `${profile.reason ?? '帳號暫停接案'}（剩 ${days} 天）`,
       );
     }
     // 已過期 → 自動解除
     await this.db
       .update(respondentProfiles)
       .set({ suspendedUntil: null, suspendedReason: null, updatedAt: now })
-      .where(eq(respondentProfiles.id, profile.id));
+      .where(and(eq(respondentProfiles.id, profile.id), sql`${respondentProfiles.suspendedUntil} <= now()`));
+    this.assertRate(profile);
   }
 
   async getMyResponses(respondentId: string) {

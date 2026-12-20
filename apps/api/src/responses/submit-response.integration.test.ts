@@ -318,6 +318,9 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     expect(survey.completedCount).toBe(1);
     expect(survey.status).toBe('closed');
     expect(responses).toHaveLength(1);
+    const answers = await db.select().from(schema.responseAnswers)
+      .where(eq(schema.responseAnswers.surveyId, quotaSurveyId));
+    expect(answers.map(a => a.responseId)).toEqual([responses[0].id]);
   });
 
   it('releases a lottery quota slot when quality audit downgrades the response', async () => {

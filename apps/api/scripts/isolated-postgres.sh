@@ -41,7 +41,7 @@ for ((i=0;i<100;i++));do
 done
 local_pg_tool psql -X -Atqc "select current_user='qw_local' AND inet_server_addr() IS NULL" | grep -qx t
 case "$1" in
- stress) node_modules/.bin/tsx scripts/concurrency.cjs "${2:-50}" ;;
+ stress) node_modules/.bin/tsx scripts/concurrency.cjs "${2:-50}" "${3:-duplicate}" ;;
  verify)
    # Custom archives only, supplied on standard input. No owner or grants
    # from the hosted database are required for an isolated recovery drill.

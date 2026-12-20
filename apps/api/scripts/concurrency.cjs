@@ -25,6 +25,8 @@ assert.match(host, /^\/tmp\/qw-local\.[a-zA-Z0-9]{8}$/);
 assert.equal(process.env.NODE_ENV, 'test');
 const count = Number(process.argv[2] ?? 50);
 assert(Number.isInteger(count) && count >= 10 && count <= 500);
+const mode = process.argv[3] ?? 'duplicate';
+assert(['duplicate', 'unique', 'replicas'].includes(mode));
 const pool = new Pool({
   host,
   user: 'qw_local',
@@ -72,7 +74,7 @@ async function run() {
   const notices = { create: async () => {}, sendRespondentThankYou: async () => {} };
   const wallet = new WalletService(db, notices, {}, {}, {}, { getPlatformFeeRate: () => 0.1 });
   const jobs = new WorkQueue(db);
-  const service = new ResponsesService(
+  const makeService = () => new ResponsesService(
     db,
     new AntiCheatService(),
     wallet,
@@ -94,6 +96,8 @@ async function run() {
     undefined,
     jobs,
   );
+  const service = makeService();
+  const other = mode === 'replicas' ? makeService() : service;
   const [owner, ...people] = await db
     .insert(schema.users)
     .values(
@@ -144,16 +148,19 @@ async function run() {
     .values({ surveyId: form.id, type: 'rating', title: 'rate', sortOrder: 0, isRequired: true })
     .returning();
   await wallet.mockDeposit(owner.id, 11 * count);
-  const submit = people.map((u, i) => {
+  const requests = people.map((u, i) => {
     const fingerprintId = randomBytes(14).toString('hex');
-    return () =>
-      service.submitResponse(form.id, u.id, {
+    return (instance) =>
+      instance.submitResponse(form.id, u.id, {
         fingerprintId,
         answers: [{ questionId: q.id, ratingValue: (i % 5) + 1 }],
       });
   });
   const start = performance.now();
-  assert.equal(await metric('submit', [...submit, ...submit], true), count);
+  const first = requests.map(send => () => send(service));
+  const retries = mode === 'unique' ? [] : requests.map(send => () => send(other));
+  assert.equal(await metric('submit', [...first, ...retries], true), retries.length);
+  assert.equal(+(await rows('SELECT count(*) n FROM response_answers'))[0].n, count);
   const until = Date.now() + Math.max(90000, count * 400);
   while (Date.now() < until) {
     await service.drainAudits();

@@ -45,16 +45,38 @@ it('recovers claimed submissions, retries outages, queues only unresolved rows a
       { evaluate: () => ({ score: 0, flags: [] }) } as never,
       { issueReward, unlockSurveyBudget: noop } as never, {} as never,
       { create: noop, sendRespondentThankYou: noop } as never, { audit } as never, { adjust: noop } as never,
-      { grantChance } as never, new CryptoService(), undefined, queue);
+      { grantChance } as never, new CryptoService(), undefined, queue, { enabled: true, finish: noop } as never);
     const writer = service();
     vi.spyOn(writer, 'drainAudits').mockResolvedValue(undefined);
-    const submit = (id: string) => writer.submitResponse(survey.id, id, {
+    const scope = (await writer.getPublicSurvey(survey.id, member.id)).recoveryId!;
+    const submit = (id: string, draftScope?: string) => writer.submitResponse(survey.id, id, {
+      draft: draftScope ? { scope: draftScope, revision: null } : undefined,
       answers: [{ questionId: question.id, textAnswer: '建議' }],
     });
-    const { responseId } = await submit(member.id);
+    await expect(submit(other.id, scope)).rejects.toMatchObject({ status: 412 });
+    // A corrected concurrent request must not inherit the validation failure.
+    const [invalid, valid, retry] = await Promise.allSettled([
+      writer.submitResponse(survey.id, member.id, { answers: [] }),
+      submit(member.id, scope),
+      submit(member.id, scope),
+    ]);
+    expect(invalid).toMatchObject({ status: 'rejected', reason: { status: 400 } });
+    const saved = [valid, retry].filter(r => r.status === 'fulfilled');
+    expect(saved).toHaveLength(1);
+    expect([valid, retry]).toContainEqual(expect.objectContaining({
+      status: 'rejected', reason: expect.objectContaining({ status: 409 }),
+    }));
+    const { responseId } = saved[0].value;
+    await expect(service().submitResponse(survey.id, member.id, {answers: []})).rejects.toMatchObject({status:409});
+    expect((await db.execute(sql`SELECT * FROM recovery_jobs WHERE kind='audit'`)).rows).toHaveLength(1);
+    expect((await db.select().from(schema.responseAnswers))).toHaveLength(1);
     const abandoned = (await queue.claim('audit'))!;
     expect(abandoned.ref).toBe(responseId);
-    const second = (await submit(other.id)).responseId;
+    const beforeEdit = (await writer.getPublicSurvey(survey.id, other.id)).recoveryId!;
+    await db.update(schema.surveyQuestions).set({ title: '新的回饋題' }).where(eq(schema.surveyQuestions.id, question.id));
+    await expect(submit(other.id, beforeEdit)).rejects.toMatchObject({ status: 412 });
+    const afterEdit = (await writer.getPublicSurvey(survey.id, other.id)).recoveryId!;
+    const second = (await submit(other.id, afterEdit)).responseId;
     expect(await queue.claim('audit')).toBeUndefined();
     const expire = (id: string) => db.execute(sql`UPDATE recovery_jobs SET due_at=now()-interval '1 second'
       WHERE kind='audit' AND ref=${id}`);
