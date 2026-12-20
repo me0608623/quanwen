@@ -14,7 +14,9 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 
 interface AiDraftPanelProps {
-  onApply: (draft: AiDraftResult) => void;
+  onApply: (draft: AiDraftResult) => boolean | void;
+  preset?: {topic: string; purpose: string; targetAudience: string; questionCount: number};
+  onClose?: () => void;
 }
 
 // 顯示於預覽的 DB 題型標籤
@@ -45,16 +47,16 @@ const TYPE_OPTIONS: { value: GenType; label: string; hint?: string }[] = [
 ];
 const DEFAULT_TYPE_COUNT = 3;
 
-export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
+export function AiDraftPanel({ onApply, preset, onClose }: AiDraftPanelProps) {
   const [model, setModel] = useState<SurveyModel>(DEFAULT_SURVEY_MODEL);
   const [questionModels, setQuestionModels] = useState<Record<number, { model: SurveyModel; requestedModel?: SurveyModel }>>({});
-  const [topic, setTopic] = useState('');
-  const [purpose, setPurpose] = useState('');
-  const [questionCount, setQuestionCount] = useState(8);
-  const [targetAudience, setTargetAudience] = useState('');
+  const [topic, setTopic] = useState(preset?.topic ?? '');
+  const [purpose, setPurpose] = useState(preset?.purpose ?? '');
+  const [questionCount, setQuestionCount] = useState(preset?.questionCount ?? 8);
+  const [targetAudience, setTargetAudience] = useState(preset?.targetAudience ?? '');
   // Phase II.15: 逐題型題數。key 存在 = 該型被勾選;value = 題數。
   const [typeCounts, setTypeCounts] = useState<Partial<Record<GenType, number>>>({});
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!preset);
   // Phase II.14: 生成後先進 preview，使用者可逐題重生 / 換角度，再套用
   const [draft, setDraft] = useState<AiDraftResult | null>(null);
   const [regenIdx, setRegenIdx] = useState<number | null>(null);
@@ -133,7 +135,7 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
 
   const handleApply = () => {
     if (!draft) return;
-    onApply(draft);
+    if (onApply(draft) === false) return;
     reset();
   };
 
@@ -142,16 +144,18 @@ export function AiDraftPanel({ onApply }: AiDraftPanelProps) {
     regenQ.reset();
     setDraft(null);
     setOpen(false);
+    onClose?.();
   };
 
   return (
     <div>
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        disabled={!!preset && busy}
+        onClick={() => preset ? reset() : setOpen((v) => !v)}
         className="flex items-center gap-1.5 rounded-md border border-primary/50 bg-primary/10 px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-primary/20"
       >
-        <FilePenLine aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> AI 草稿生成
+        <FilePenLine aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> {preset ? '關閉 AI 客製化' : 'AI 草稿生成'}
       </button>
 
       {open && (

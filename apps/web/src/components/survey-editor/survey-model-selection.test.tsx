@@ -1,3 +1,5 @@
+import { IndustryTemplates } from './industry-templates';
+import { INDUSTRIES } from '@/lib/survey-templates';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
@@ -164,4 +166,38 @@ it('shows automatic fallback while keeping the selected review model', async () 
   expect(change).not.toHaveBeenCalled();
   expect((screen.getByRole('combobox', { name: '審核模型' }) as HTMLSelectElement).value).toBe(m47);
   client.clear();
+});
+
+it.each(INDUSTRIES)('applies five independent questions from $name and protects cancelled replacements', industry => {
+  const apply = vi.fn().mockReturnValueOnce(false);
+  render(<IndustryTemplates onApply={apply}/>);
+  click(/企業問卷範本庫/);
+  click(industry.name);
+  fireEvent.change(screen.getByPlaceholderText(/晨光咖啡/), { target: { value: '  山海  ' } });
+  click('套用 5 題');
+  click('套用 5 題');
+  const [first, second] = apply.mock.calls.map(call => call[0]);
+  expect(first.title).toBe('山海｜' + industry.title);
+  expect(first.questions.map((q: { title: string }) => q.title)).toEqual(industry.rows.map(r => r[0]));
+  expect(first.questions[4].isRequired).toBe(false);
+  expect(first.questions[0].options[0].id).not.toBe(second.questions[0].options[0].id);
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+it('prepares an editable five-question industry brief and waits for explicit generation', async () => {
+  const apply = vi.fn();
+  vi.mocked(api.get).mockResolvedValue({data:null});
+  vi.mocked(api.post).mockResolvedValue({data:{model:m45,title:'健身回饋',questions:[{type:'text',title:'教練的說明清楚嗎？'}]}});
+  render(<QueryClientProvider client={new QueryClient()}><IndustryTemplates onApply={apply}/></QueryClientProvider>);
+  click(/企業問卷範本庫/);
+  click('健身');
+  click('用 AI 客製化');
+  choose('草稿模型',m45);
+  expect(api.post).not.toHaveBeenCalled();
+  click('產生草稿');
+  await screen.findByText('草稿由 GLM-4.5-Flash 生成');
+  expect(api.post).toHaveBeenCalledWith('/ai/generate-questions',expect.objectContaining({
+    model:m45,questionCount:5,targetAudience:'剛完成團體課程的學員',purpose:expect.stringContaining('課程的強度')
+  }),expect.anything());
+  expect(apply).not.toHaveBeenCalled();
 });

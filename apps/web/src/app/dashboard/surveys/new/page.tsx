@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils';
 import { QuestionEditor } from '@/components/survey-editor/question-editor';
 import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
 import { DEFAULT_SURVEY_MODEL, type SurveyModel } from '@/lib/survey-models';
+import { IndustryTemplates } from '@/components/survey-editor/industry-templates';
 import { AiDraftPanel } from '@/components/survey-editor/ai-draft-panel';
 import { SURVEY_TEMPLATES, type SurveyTemplate } from '@/lib/survey-templates';
 import { PricingAdviceCard } from '@/components/survey-editor/pricing-advice-card';
@@ -160,7 +161,11 @@ export default function NewSurveyPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [questionsSig, type, description, adviseMutate]);
 
-  const applyAiDraft = (draft: AiDraftResult) => {
+  const canReplace = () => !hasContent || window.confirm('將替換目前的標題、說明和題目，其他設定會保留。確定要套用嗎？');
+  const applyAiDraft = (draft: Pick<AiDraftResult, 'title' | 'description' | 'questions'>) => {
+    if (!canReplace()) return false;
+    setCurrent(0);
+    setView('edit');
     setTitle(draft.title);
     setDescription(draft.description ?? '');
     setQuestions(
@@ -169,6 +174,9 @@ export default function NewSurveyPage() {
   };
 
   const applyTemplate = (t: SurveyTemplate) => {
+    if (hasContent && !window.confirm('將替換目前的題目，確定要套用嗎？')) return;
+    setCurrent(0);
+    setView('edit');
     if (!title) setTitle(t.title);
     if (!description) setDescription(t.description);
     setQuestions(t.build());
@@ -374,6 +382,11 @@ export default function NewSurveyPage() {
         </button>
       </div>
 
+      <IndustryTemplates onApply={draft => {
+        if (applyAiDraft(draft) === false) return false;
+        if (!category) setCategory('consumer');
+        showToast('已套用企業範本，可繼續編輯題目。', 'success');
+      }} />
       {/* 範本快速開始 */}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-semibold text-muted-foreground">或從範本開始：</span>
