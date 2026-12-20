@@ -1,3 +1,4 @@
+import { AdminService } from '../admin/admin.service';
 import { it, expect, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -31,8 +32,16 @@ it('requires full funding, closes by tier deadline and settles each confirmed aw
     await expect(surveys.publish(id, owner.id)).rejects.toThrow('問幣不足');
     const read = async () => (await db.select().from(schema.surveys).where(eq(schema.surveys.id, id)))[0];
     expect((await read()).status).toBe('draft');
+    const admin = new AdminService(db, messages, wallet, {} as never, {} as never);
+    await expect(admin.approveSurvey(id)).rejects.toThrow('待審');
+    await db.update(schema.surveys).set({status:'pending_review'}).where(eq(schema.surveys.id,id));
+    await expect(admin.approveSurvey(id)).rejects.toThrow('問幣不足');
+    expect((await read()).status).toBe('pending_review');
+    await admin.rejectSurvey(id,'修改後重送');
+    expect((await read()).status).toBe('rejected');
     await wallet.mockDeposit(owner.id, 1);
     await surveys.publish(id, owner.id);
+    await expect(admin.rejectSurvey(id,'重複審核')).rejects.toThrow('待審');
     const live = await read();
     expect(live.expiresAt!.getTime() - live.publishedAt!.getTime()).toBe(86400000);
     expect(await wallet.getWallet(owner.id)).toMatchObject({ cashBalance: 0, lockedCash: 154 });

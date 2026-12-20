@@ -1,3 +1,4 @@
+import { publishContract } from '../surveys/publish-contract';
 import { legacyEvidence } from '../db/preview-rewards';
 import { WorkQueue } from '../db/work-queue';
 import { reviewContext } from '../responses/review-context';
@@ -404,20 +405,13 @@ export class AdminService {
   }
 
   async approveSurvey(surveyId: string) {
-    const rows = await this.db
-      .select({ id: surveys.id, title: surveys.title, surveyorId: surveys.surveyorId, status: surveys.status })
-      .from(surveys)
-      .where(eq(surveys.id, surveyId))
-      .limit(1);
-
-    const survey = rows[0];
-    if (!survey) throw new NotFoundException('問卷不存在');
-
-    const now = new Date();
-    await this.db
-      .update(surveys)
-      .set({ status: 'published', publishedAt: now, updatedAt: now, aiRejectReason: null })
-      .where(eq(surveys.id, surveyId));
+    const survey = await this.db.transaction(async tx => {
+      const [current] = await tx.select().from(surveys).where(eq(surveys.id, surveyId)).for('update');
+      if (!current) throw new NotFoundException('問卷不存在');
+      if (current.status !== 'pending_review') throw new ConflictException('只有待審問卷可核准上架');
+      await publishContract(tx, current, this.wallet);
+      return current;
+    });
 
     await this.notifications.create({
       userId: survey.surveyorId,
@@ -440,10 +434,10 @@ export class AdminService {
     const survey = rows[0];
     if (!survey) throw new NotFoundException('問卷不存在');
 
-    await this.db
-      .update(surveys)
+    const [changed] = await this.db.update(surveys)
       .set({ status: 'rejected', aiRejectReason: reason, updatedAt: new Date() })
-      .where(eq(surveys.id, surveyId));
+      .where(and(eq(surveys.id, surveyId), eq(surveys.status, 'pending_review'))).returning({id:surveys.id});
+    if (!changed) throw new ConflictException('只有待審問卷可退回');
 
     await this.notifications.create({
       userId: survey.surveyorId,

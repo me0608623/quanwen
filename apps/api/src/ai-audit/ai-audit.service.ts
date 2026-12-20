@@ -1,7 +1,7 @@
 import { withModelFallback } from '../ai/model-fallback';
 import { redactPayload } from '../common/pii';
 import { Injectable, Logger, Inject, ServiceUnavailableException } from '@nestjs/common';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { DB } from '../db';
 import type { AppDb } from '../db';
 import { surveys, surveyQuestions, questionOptions } from '../db/schema';
@@ -165,10 +165,16 @@ export class AiAuditService {
     }
 
     // ── 以下為 pending_review 舊資料相容路徑（自動 published / rejected）──
+    const pending = and(eq(surveys.id,surveyId), eq(surveys.status,'pending_review'));
+    // Legacy paid and coupon submissions need the same funding checks on admin approval.
+    if (result.passed && (survey.isBrandSurvey || survey.rewardPoints > 0)) {
+      await this.db.update(surveys).set({ aiScore: result.score, updatedAt: now }).where(pending);
+      return;
+    }
     const newStatus = result.passed ? 'published' : 'rejected';
     const rejectReason = result.passed ? null : (result.issues.join('；') || '不符合品質標準');
 
-    await this.db
+    const [changed] = await this.db
       .update(surveys)
       .set({
         status: newStatus,
@@ -177,7 +183,8 @@ export class AiAuditService {
         publishedAt: result.passed ? now : null,
         updatedAt: now,
       })
-      .where(eq(surveys.id, surveyId));
+      .where(pending).returning({id:surveys.id});
+    if (!changed) return;
 
     // 通知問券方
     await this.notifications.create({

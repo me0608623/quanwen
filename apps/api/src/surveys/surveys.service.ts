@@ -49,24 +49,8 @@ function handleModelBusy(error: unknown): never {
 // Phase II.12: 原 inline prompt 已移到 prompts.ts 的 SURVEY_DRAFT (v2.0.0)
 
 // ─── QUA-34: Rush delivery tier constants ─────────────────────────────────────
-export type DeadlineTier = 'standard' | 'express' | 'urgent' | 'critical';
-
-export const RUSH_TIERS: Record<DeadlineTier, { days: number; multiplier: number }> = {
-  standard: { days: 14,  multiplier: 1.00 },
-  express:  { days: 7,   multiplier: 1.20 },
-  urgent:   { days: 3,   multiplier: 1.50 },
-  critical: { days: 1,   multiplier: 1.75 },
-};
-
-export function applyRushMultiplier(basePoints: number, tier: DeadlineTier): number {
-  return Math.round(basePoints * RUSH_TIERS[tier].multiplier);
-}
-
-export function tierExpiresAt(tier: DeadlineTier, from = new Date()): Date {
-  const d = new Date(from);
-  d.setDate(d.getDate() + RUSH_TIERS[tier].days);
-  return d;
-}
+import { applyRushMultiplier, publishContract, tierExpiresAt, type DeadlineTier } from './publish-contract';
+export { RUSH_TIERS, applyRushMultiplier, tierExpiresAt, type DeadlineTier } from './publish-contract';
 
 @Injectable()
 export class SurveysService {
@@ -476,7 +460,7 @@ export class SurveysService {
     await this.db.transaction(async (tx) => {
       if (dto.editorVersion) await commitEditorVersion(tx, surveyorId, surveyId, dto.editorVersion, dto.editorRevision);
       const [changed] = await tx.update(surveys).set(updateData)
-        .where(and(eq(surveys.id, surveyId), eq(surveys.status, 'draft'))).returning({ id: surveys.id });
+        .where(and(eq(surveys.id, surveyId), eq(surveys.status, survey.status))).returning({ id: surveys.id });
       if (!changed) throw new ConflictException('問卷已發布，請重新整理');
       if (questions !== undefined) {
         await this.replaceQuestionsInTx(tx, surveyId, questions);
@@ -492,30 +476,7 @@ export class SurveysService {
   }
 
   async publishFunded(tx: DbExecutor, survey: typeof surveys.$inferSelect) {
-    const now = new Date();
-    const funded = survey.rewardMode === 'fixed' && survey.rewardPoints > 0 && !survey.externalUrl;
-    const expiresAt = funded ? tierExpiresAt(survey.deadlineTier as DeadlineTier, now) : survey.expiresAt;
-    if (funded && survey.deadlineTier === 'critical' &&
-        ((survey.autoCloseAt && survey.autoCloseAt < expiresAt!) ||
-         (survey.autoCloseAfterN && survey.autoCloseAfterN < survey.targetCount))) {
-      throw new BadRequestException('超急方案需完整開放 24 小時或收滿目標份數，請移除提早截止條件');
-    }
-    let couponBrand: string | null = null;
-    if (survey.isBrandSurvey) {
-      if (survey.type !== 'standard' || survey.externalUrl || survey.rewardMode !== 'fixed')
-        throw new BadRequestException('只有站內一般問卷的固定獎勵可加發優惠券');
-      if (!survey.couponTitle || !survey.couponExpiresAt || survey.couponExpiresAt <= (expiresAt ?? now))
-        throw new BadRequestException('請填寫優惠內容，券的到期時間須晚於問卷截止時間');
-      const { rows: [company] } = await tx.execute(sql`SELECT id,name FROM promotion_enterprises
-        WHERE owner_id=${survey.surveyorId} AND status='approved' FOR SHARE`);
-      if (!company) throw new BadRequestException('請先在企業推廣完成企業認證');
-      couponBrand = String(company.name);
-      await tx.execute(sql`INSERT INTO merchant_campaigns(survey_id,enterprise_id)
-        VALUES (${survey.id},${company.id})`);
-    }
-    await tx.update(surveys).set({ status: 'published', publishedAt: now, updatedAt: now, expiresAt, couponBrand, couponCode: null })
-      .where(eq(surveys.id, survey.id));
-    if (!survey.externalUrl) await this.wallet.lockSurveyBudget(survey.surveyorId, survey.id, tx);
+    await publishContract(tx, survey, this.wallet);
   }
 
   async publish(surveyId: string, surveyorId: string) {
@@ -584,7 +545,7 @@ export class SurveysService {
 
     await this.db.transaction(async tx => {
       const [current] = await tx.select().from(surveys)
-        .where(and(eq(surveys.id, surveyId), eq(surveys.status, 'draft'))).for('update');
+        .where(and(eq(surveys.id, surveyId), eq(surveys.status, survey.status))).for('update');
       if (!current || current.updatedAt.getTime() !== survey.updatedAt.getTime()) {
         throw new ConflictException('草稿狀態已改變，請重新整理後再發布');
       }

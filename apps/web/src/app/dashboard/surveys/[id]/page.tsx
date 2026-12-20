@@ -1094,7 +1094,7 @@ export default function SurveyDetailPage() {
             onClick={() => setShowPublishConfirm(false)}
           >
             <div
-              className="w-full max-w-sm rounded-xl bg-white p-6 shadow-xl"
+              className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-xl bg-white p-5 shadow-xl"
               onClick={(e) => e.stopPropagation()}
             >
               <h2 className="text-base font-semibold text-foreground">確認發布問卷</h2>
@@ -1111,14 +1111,18 @@ export default function SurveyDetailPage() {
               {/* 固定獎金摘要 */}
               {survey?.type !== 'mutual' && rewardMode === 'fixed' && rewardPoints > 0 && (
                 <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
-                  <p className="font-bold"><Gift aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 固定獎金問卷</p>
+                  <p className="font-bold"><Gift aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 固定問幣獎勵</p>
                   <ul className="mt-1.5 space-y-1">
-                    <li>• 每份獎勵：<b>{wenCoins(rewardPoints)}</b></li>
+                    <li>• 每份獎勵：<b>{wenCoins(effectivePerShare)}</b></li>
                     <li>• 目標份數：<b>{targetCount.toLocaleString()} 份</b></li>
+                    <li>自發布起開放 {DEADLINE_TIER_OPTIONS.find(o=>o.value===deadlineTier)?.days} 天。無效回覆不計費，結案退還未用預算。</li>
+                    {deadlineTier==='critical' && <li>完整開放 24 小時未達標，複核後全額退還含手續費的問幣。自行暫停或提早結案僅退未用預算。</li>}
                   </ul>
                 </div>
               )}
 
+              {brand.enabled && rewardMode==='fixed' && !survey?.externalUrl && survey?.type==='standard' &&
+                <p className="mt-3 break-all rounded-lg bg-teal-50 p-3 text-xs text-teal-900">通過審核後每人加發一張「{brand.title}」，限店員核銷一次。用券至 {brand.until.replace('T',' ')}</p>}
               {rewardMode === 'lottery' && (
                 <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
                   <p className="font-bold"><Gift aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 此問卷為抽獎問卷</p>
