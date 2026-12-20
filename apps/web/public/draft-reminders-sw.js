@@ -1,11 +1,21 @@
 // Notifications only. Never cache or intercept survey requests.
 self.addEventListener('push', event => {
   if (!event.data) return;
-  const { body, tag, expires } = event.data.json();
+  const { body, tag, expires, testId } = event.data.json();
   if (typeof body !== 'string' || typeof tag !== 'string' || !(expires > Date.now())) return;
-  event.waitUntil(self.registration.showNotification('券問｜未完成問卷提醒', {
-    body, tag, icon: '/icon.svg', lang: 'zh-TW', renotify: false,
-  }));
+  event.waitUntil((async () => {
+    const test = tag === 'qw-draft-test' && typeof testId === 'string' && /^[a-f0-9-]{36}$/.test(testId);
+    await self.registration.showNotification(test ? '券問｜測試推播' : '券問｜未完成問卷提醒', {
+      body, tag, icon: '/icon.svg', lang: 'zh-TW', renotify: false,
+    });
+    // Acknowledge only successful test displays, never ordinary reminders.
+    if (test) {
+      await fetch('/api/v1/public/tasks/drafts/push-received', {
+        method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: testId }),
+      }).catch(() => undefined);
+    }
+  })());
 });
 
 self.addEventListener('notificationclick', event => {

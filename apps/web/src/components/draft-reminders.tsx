@@ -130,6 +130,33 @@ function Editor({ initial, reminders, guest, close }: {
   );
 }
 
+function PushCheck({ reminders, now }: Pick<State, 'reminders' | 'now'>) {
+  const [error, setError] = useState('');
+  const test = reminders.settings?.test;
+  const age = test ? Math.max(0, now - test.requestedAt) : Infinity;
+  const waiting = age < 300000;
+  const message = !test || !waiting ? '確認這部裝置能收到通知。每 5 分鐘可測試一次。'
+    : test.displayed ? '裝置已回報顯示測試通知。'
+    : test.accepted === false ? '推播未確認送達，請檢查通知權限或重新綁定裝置。'
+    : age >= 120000 ? '尚未收到裝置回報，請檢查網路與通知設定。'
+    : test.accepted ? '推播服務已受理，等候裝置回報。' : '正在等候推播服務回覆。';
+  return <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-slate-200 px-4 py-3 sm:px-5">
+    <div className="min-w-0 flex-1 basis-48">
+      <p role="status" className="text-sm leading-6 text-slate-700">{message}</p>
+      {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
+    </div>
+    <button type="button" disabled={waiting || reminders.testing || reminders.saving}
+      className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-medium text-[#116681] disabled:text-slate-500"
+      onClick={async () => {
+        setError('');
+        try { await reminders.testPush(); }
+        catch (err) { setError(err instanceof PushSetupError ? err.message : '無法確認測試結果，請稍後重新整理。'); }
+      }}>
+      {reminders.testing ? '正在傳送…' : waiting ? Math.ceil((300000 - age) / 60000) + ' 分鐘後可重試' : '傳送測試推播'}
+    </button>
+  </div>;
+}
+
 export function DraftReminders({ state }: { state: State }) {
   const { reminders, guest, notice } = state;
   const { settings, error, refetch } = reminders;
@@ -165,6 +192,8 @@ export function DraftReminders({ state }: { state: State }) {
           {open && settings && <Editor initial={settings} guest={guest} reminders={reminders}
             close={success => { setSaved(success); setOpen(false); }} />}
         </div>
+        {!open && settings?.enabled && settings.channels?.push && settings.device &&
+          <PushCheck key={settings.device} reminders={reminders} now={state.now} />}
         {saved && <p role="status" className="px-4 pb-3 text-sm text-teal-800 sm:px-5">已儲存提醒設定</p>}
       </div>
       {notice.count > 0 && <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-950">

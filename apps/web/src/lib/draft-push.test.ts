@@ -91,3 +91,26 @@ it('lets the editor recover from a stalled browser prompt without a late registr
   expect(register).not.toHaveBeenCalled();
   expect(api.get).not.toHaveBeenCalled();
 });
+
+it('acknowledges only a displayed test push and ignores its supplied URL', async () => {
+  const fetch = vi.fn().mockResolvedValue({});
+  const showNotification = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined);
+  const listeners = new Map<string, (event: unknown) => void>();
+  runInNewContext(readFileSync('public/draft-reminders-sw.js', 'utf8'), { fetch, self: {
+    registration: { showNotification }, addEventListener: listeners.set.bind(listeners),
+  } });
+  const testId = '11111111-1111-4111-8111-111111111111';
+  const fire = (tag: string) => {
+    let result!: Promise<unknown>;
+    listeners.get('push')!({ data: { json: () => ({ expires: Date.now() + 60000, tag, testId,
+      body: '測試', url: 'https://other.example' }) }, waitUntil: (p: Promise<unknown>) => { result = p; } });
+    return result;
+  };
+  await expect(fire('qw-draft-test')).rejects.toThrow('denied');
+  await fire('ordinary');
+  expect(fetch).not.toHaveBeenCalled();
+  await fire('qw-draft-test');
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledWith('/api/v1/public/tasks/drafts/push-received',
+    expect.objectContaining({ body: JSON.stringify({ id: testId }), method: 'POST', redirect: 'error' }));
+});

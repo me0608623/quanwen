@@ -140,6 +140,28 @@ it('deduplicates across workers and restarts, honours consent and removes dead e
     await worker.tick();
     expect(notify).toHaveBeenCalledTimes(3);
     expect(mail).toHaveBeenCalledTimes(3);
+    const device = (await worker.guest(token, guest)).device!;
+    await expect(worker.testPush(user.id, device)).rejects.toThrow();
+    await expect(worker.testPush(subject, '0'.repeat(64))).rejects.toThrow();
+    const checks = await Promise.all([worker.testPush(subject, device), restarted.testPush(subject, device)]);
+    expect(checks.filter(x => x.sent)).toHaveLength(1);
+    expect(notify).toHaveBeenCalledTimes(4);
+    const { testId } = JSON.parse(String(notify.mock.calls[3][1]));
+    expect(testId).toBeTruthy();
+    await worker.displayed(randomUUID());
+    expect(await worker.guest(token)).toMatchObject({ test: { accepted: true, displayed: false } });
+    await worker.displayed(testId);
+    await restarted.displayed(testId);
+    expect(await worker.guest(token)).toMatchObject({ test: { accepted: true, displayed: true } });
+    expect(JSON.stringify(await worker.guest(token))).not.toContain(testId);
+    await worker.guest(token, { ...guest, enabled: false });
+    await expect(worker.testPush(subject, device)).rejects.toThrow();
+    await worker.guest(token, guest);
+    expect((await worker.testPush(subject, device)).sent).toBe(false);
+    await pg.exec("UPDATE draft_push_tests SET requested_at=now()-interval '6 minutes'");
+    notify.mockRejectedValueOnce({ statusCode: 410 });
+    expect((await worker.testPush(subject, device)).test?.accepted).toBe(false);
+    expect(await worker.guest(token)).toEqual({ device: null });
   } finally {
     await pg.close();
     vi.unstubAllGlobals();

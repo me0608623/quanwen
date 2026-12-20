@@ -44,6 +44,14 @@ export const FILL_DRAFTS_DDL = `
     enabled boolean NOT NULL,
     updated_at timestamptz NOT NULL DEFAULT now()
   );
+  CREATE TABLE IF NOT EXISTS draft_push_tests (
+    endpoint_hash text PRIMARY KEY,
+    owner_hash text NOT NULL,
+    id uuid UNIQUE NOT NULL DEFAULT gen_random_uuid(),
+    requested_at timestamptz NOT NULL DEFAULT now(),
+    accepted boolean,
+    displayed_at timestamptz
+  );
   CREATE TABLE IF NOT EXISTS draft_delivery_receipts (
     owner_hash text NOT NULL,
     survey_id uuid NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,

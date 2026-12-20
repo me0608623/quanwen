@@ -59,3 +59,17 @@ export async function enableDraftPush(): Promise<DraftSubscription> {
     return { endpoint: sub.endpoint, keys: { auth: keys.auth, p256dh: keys.p256dh } };
   })(), '推播啟動逾時。請稍後重試，或取消勾選手機推播。');
 }
+
+// Never initiate a permission prompt or replace another device during a test.
+export async function currentPushDevice() {
+  const reason = pushUnavailable();
+  if (reason) throw new PushSetupError(reason);
+  if (Notification.permission !== 'granted') return null;
+  const existing = await withDeadline((async () => {
+    const reg = await navigator.serviceWorker.getRegistration();
+    return reg?.pushManager.getSubscription();
+  })(), '讀取推播訂閱逾時，請稍後再試。');
+  if (!existing) return null;
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(existing.endpoint));
+  return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
+}

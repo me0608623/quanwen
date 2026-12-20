@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, Headers, Inject, Injectable, Logger, NotFoundException, Put } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Headers, Inject, Injectable, Logger, NotFoundException, Post, Put } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { createHash, ECDH } from 'node:crypto';
 import { sql } from 'drizzle-orm';
@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { CryptoService } from '../common/crypto.service';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import { DB, type AppDb, type DbExecutor } from '../db';
+import { canSendReminder, sendReminderMail } from './reminder-mail';
 import { listUnfinished } from './unfinished';
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -41,6 +42,8 @@ export const ReminderInput = z.object({
 }).strict().refine(p => p.repeatMinutes < p.leadMinutes && (!p.subscription || p.channels?.push) &&
   (!p.enabled || !p.channels || Object.values(p.channels).some(Boolean)));
 export type Settings = z.infer<typeof ReminderInput>;
+export const TestDevice = z.object({ device: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+const TestReceipt = z.object({ id: z.string().uuid() }).strict();
 type Channel = 'email' | 'push';
 type Method = { channel: Channel; target: string };
 type Owner = { user_id: string | null; owner_hash: string };
@@ -62,7 +65,7 @@ function emailStatus(user?: Profile) {
       (process.env.QUANWEN_PREVIEW === '1' && /^user\d*@quanwen\.com$/i.test(user.email)) ||
       user.email.endsWith('.placeholder') || user.email.endsWith('@guest.quanwen.local')) return 'unverified';
   if (user.email_opt_out) return 'optedOut';
-  if (!process.env.QW_REMINDER_RESEND_KEY || !z.string().email().safeParse(process.env.QW_REMINDER_FROM).success) return 'unconfigured';
+  if (!canSendReminder(user.email)) return 'unconfigured';
   return 'ready';
 }
 async function profile(db: DbExecutor, user: string) {
@@ -104,7 +107,8 @@ export class DraftDelivery {
       LEFT JOIN draft_reminder_settings p USING(owner_hash) LEFT JOIN draft_push_devices d USING(owner_hash)`);
     const account = subject.startsWith('public:') ? undefined : await profile(db, subject);
     const status = emailStatus(account);
-    return { channels: { inApp: row.in_app ?? true, email: status === 'ready' && !!account &&
+    const test = row.endpoint_hash && await this.testStatus(db, owner, row.endpoint_hash);
+    return { ...(test && { test }), channels: { inApp: row.in_app ?? true, email: status === 'ready' && !!account &&
       row.email === true && row.email_target === hash(account.email), push: !!row.endpoint_hash },
       device: row.endpoint_hash, emailStatus: status };
   }
@@ -151,8 +155,66 @@ export class DraftDelivery {
     if (!z.string().uuid().safeParse(token).success) throw new ForbiddenException();
     const subject = 'public:' + token;
     if (input) await this.db.transaction(tx => this.update(tx, subject, input));
-    const { device } = await this.channels(this.db, subject);
-    return { device };
+    const { device, test } = await this.channels(this.db, subject);
+    return { device, ...(test && { test }) };
+  }
+
+  private async push(device: webpush.PushSubscription, tag: string, body: string, expires: number, testId?: string) {
+    const keys = await this.keys();
+    const ttl = Math.min(3600, Math.floor((expires - Date.now()) / 1000));
+    if (ttl <= 0) return 0;
+    const result = await webpush.sendNotification(device, JSON.stringify({ body, tag, expires, testId }), {
+      topic: tag, TTL: ttl, timeout: 10000, vapidDetails: {
+        subject: 'https://quanwen-api-survey-preview.onrender.com',
+        publicKey: keys.public_key, privateKey: this.crypto.decrypt(keys.sealed_private),
+      },
+    });
+    return result.statusCode;
+  }
+
+  private async testStatus(db: DbExecutor, owner: string, target: string) {
+    const { rows: [row] } = await db.execute<{ accepted: boolean | null; displayed: boolean; requested_at: Date | string }>(
+      sql`SELECT accepted,displayed_at IS NOT NULL AS displayed,requested_at FROM draft_push_tests
+        WHERE owner_hash=${owner} AND endpoint_hash=${target} AND requested_at>now()-interval '5 minutes'`);
+    if (row) return { accepted: row.accepted, displayed: row.displayed, requestedAt: new Date(row.requested_at).getTime() };
+  }
+
+  // The current device must already be enrolled. A saved endpoint, not an
+  // arbitrary URL or client-provided payload, is the only possible target.
+  async testPush(subject: string, target: string) {
+    if (!isPreview()) throw new NotFoundException();
+    const owner = hash(subject);
+    const job = await this.db.transaction(async tx => {
+      const { rows: [d] } = await tx.execute<Device>(sql`SELECT * FROM draft_push_devices d
+        WHERE owner_hash=${owner} AND endpoint_hash=${target} AND enabled AND (user_id IS NULL OR EXISTS (
+          SELECT 1 FROM draft_reminder_settings p JOIN users u ON u.id=p.user_id
+          WHERE p.owner_hash=d.owner_hash AND p.enabled AND u.status='active' AND u.deleted_at IS NULL)) FOR UPDATE`);
+      if (!d) throw new ForbiddenException();
+      const { rows: [test] } = await tx.execute<{ id: string }>(sql`INSERT INTO draft_push_tests AS t(endpoint_hash,owner_hash)
+        VALUES (${target},${owner}) ON CONFLICT(endpoint_hash) DO UPDATE SET owner_hash=excluded.owner_hash,
+          requested_at=now(),accepted=NULL,displayed_at=NULL,id=gen_random_uuid()
+        WHERE t.requested_at<=now()-interval '5 minutes' RETURNING id`);
+      if (!test) return;
+      const { subscription }: Sealed = JSON.parse(this.crypto.decrypt(d.sealed));
+      return { id: test.id, subscription };
+    });
+    if (job) {
+      const status = await this.push(job.subscription, 'qw-draft-test', '已收到券問的測試推播。', Date.now() + 120000, job.id)
+        .catch(err => Number(err?.statusCode ?? 0));
+      await this.db.execute(sql`UPDATE draft_push_tests SET accepted=${status >= 200 && status < 300} WHERE id=${job.id}`);
+      if (status === 404 || status === 410) {
+        await this.db.execute(sql`DELETE FROM draft_push_devices WHERE owner_hash=${owner} AND endpoint_hash=${target}`);
+      }
+    }
+    return { sent: !!job, test: await this.testStatus(this.db, owner, target) };
+  }
+
+  // Only the encrypted push contains this random receipt. It is never
+  // returned by the settings API and cannot create a notification.
+  async displayed(id: string) {
+    if (!isPreview()) throw new NotFoundException();
+    await this.db.execute(sql`UPDATE draft_push_tests SET displayed_at=now()
+      WHERE id=${id} AND displayed_at IS NULL AND requested_at>now()-interval '5 minutes'`);
   }
 
   // Issue one durable attempt per owner, form, effective deadline and channel.
@@ -177,27 +239,10 @@ export class DraftDelivery {
     let status = 0;
     try {
       if (attempt.channel === 'email') {
-        const response = await fetch('https://api.resend.com/emails', {
-          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + process.env.QW_REMINDER_RESEND_KEY,
-            'Idempotency-Key': 'draft-' + attempt.id },
-          body: JSON.stringify({ from: process.env.QW_REMINDER_FROM, to: [attempt.mail],
-            subject: '券問｜未完成問卷提醒', text: body + '\n查看草稿或調整提醒設定\n' + attempt.origin + '/unfinished' }),
-        });
-        status = response.status;
-        await response.body?.cancel();
+        status = await sendReminderMail(attempt.mail!, attempt.id, '券問｜未完成問卷提醒',
+          body + '\n查看草稿或調整提醒設定\n' + attempt.origin + '/unfinished');
       } else {
-        const keys = await this.keys();
-        const topic = hash(owner + ':' + item.id).slice(0, 32);
-        const ttl = Math.min(3600, Math.floor((item.expiresAt - Date.now()) / 1000));
-        if (ttl <= 0) throw new Error('expired');
-        const result = await webpush.sendNotification(attempt.device!, JSON.stringify({ body, tag: topic, expires: item.expiresAt }), {
-          topic, TTL: ttl, timeout: 10000, vapidDetails: {
-            subject: 'https://quanwen-api-survey-preview.onrender.com',
-            publicKey: keys.public_key, privateKey: this.crypto.decrypt(keys.sealed_private),
-          },
-        });
-        status = result.statusCode;
+        status = await this.push(attempt.device!, hash(owner + ':' + item.id).slice(0, 32), body, item.expiresAt);
       }
     } catch (error) {
       status = Number((error as { statusCode?: number })?.statusCode ?? 0);
@@ -261,6 +306,7 @@ export class DraftDelivery {
   @Cron('30 * * * * *', { waitForCompletion: true })
   async tick() {
     if (!isPreview()) return;
+    await this.db.execute(sql`DELETE FROM draft_push_tests WHERE requested_at<=now()-interval '5 minutes'`);
     await this.db.execute(sql`DELETE FROM draft_push_devices d WHERE d.user_id IS NULL
       AND d.updated_at < now()-interval '90 days'
       AND NOT EXISTS(SELECT 1 FROM fill_drafts f WHERE f.owner_hash=d.owner_hash AND f.expires_at>now())`);
@@ -286,6 +332,17 @@ export class GuestDeliveryController {
   constructor(private readonly delivery: DraftDelivery) {}
   @Get('push-key')
   key() { return this.delivery.publicKey(); }
+
+  @Post('reminders/test-push')
+  test(@Headers('x-anon-token') token: string, @Body(new ZodValidationPipe(TestDevice)) body: { device: string }) {
+    if (!z.string().uuid().safeParse(token).success) throw new ForbiddenException();
+    return this.delivery.testPush('public:' + token, body.device);
+  }
+
+  @Post('push-received')
+  received(@Body(new ZodValidationPipe(TestReceipt)) body: { id: string }) {
+    return this.delivery.displayed(body.id);
+  }
 
   @Get('reminders')
   read(@Headers('x-anon-token') token: string) { return this.delivery.guest(token); }

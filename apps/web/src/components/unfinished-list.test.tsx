@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { enableDraftPush, pushUnavailable } from '@/lib/draft-push';
+import { currentPushDevice, enableDraftPush, pushUnavailable } from '@/lib/draft-push';
 import { api } from '@/lib/api';
 import { ANON_KEY, consumeResume, guestKey, OUTBOX_PREFIX } from '@/lib/draft-storage';
 import { fetchUnfinished, useUnfinished } from '@/hooks/use-unfinished';
@@ -9,7 +9,7 @@ import { defaultReminder, guestSettings, nearExpiry } from '@/hooks/use-draft-re
 import { timeLeft, UnfinishedList } from './unfinished-list';
 
 vi.mock('@/lib/draft-push', async original => ({
-  ...await original<typeof import('@/lib/draft-push')>(), enableDraftPush: vi.fn(), pushUnavailable: vi.fn(),
+  ...await original<typeof import('@/lib/draft-push')>(), currentPushDevice: vi.fn(), enableDraftPush: vi.fn(), pushUnavailable: vi.fn(),
 }));
 vi.mock('@/lib/api', () => ({ api: { post: vi.fn(), get: vi.fn(), put: vi.fn() } }));
 vi.mock('next/link', () => ({ default: ({ href, children, onClick }: {
@@ -29,7 +29,7 @@ const item = { id, title: '滿意度', answered: 1, total: 2, updatedAt: now - 6
   expiresAt: now + 3600000, closesFirst: false, unsynced: false };
 const state = { guest: true, now, items: [item], failed: false, loading: false, fetching: false,
   refetch: vi.fn(), urgent: 1, notice: { count: 0, dismiss: vi.fn() },
-  reminders: { settings: defaultReminder, save: vi.fn(), refetch: vi.fn(), error: false, saving: false } } as ReturnType<typeof useUnfinished>;
+  reminders: { testPush: vi.fn(), testing: false, settings: defaultReminder, save: vi.fn(), refetch: vi.fn(), error: false, saving: false } } as ReturnType<typeof useUnfinished>;
 
 it('shows Taipei time, an expiry alert and a scoped one-use quick resume', () => {
   render(<UnfinishedList state={state} />);
@@ -221,5 +221,30 @@ it('saves guest push consent without keeping credentials in preferences and unre
   await screen.findByText('已儲存提醒設定');
   expect(vi.mocked(api.put).mock.calls[1][1]).toEqual({ ...defaultReminder, channels: { email: false, inApp: true, push: false } });
   expect(enableDraftPush).toHaveBeenCalledOnce();
+  cleanup();
+});
+
+it('tests only the enrolled browser, distinguishes acceptance from display and disables another send', async () => {
+  const device = 'a'.repeat(64);
+  const prefs = { ...defaultReminder, channels: { inApp: true, email: false, push: true } };
+  localStorage.setItem(ANON_KEY, id);
+  localStorage.setItem('qw_draft_reminder_v1', JSON.stringify(prefs));
+  vi.mocked(api.get).mockResolvedValue({ data: { device } });
+  vi.mocked(api.post).mockResolvedValue({ data: [] });
+  vi.mocked(currentPushDevice).mockResolvedValueOnce(null).mockResolvedValue(device);
+  const cleanup = renderList(true);
+  fireEvent.click(await screen.findByText('傳送測試推播'));
+  expect(await screen.findByText(/尚未綁定/)).toBeTruthy();
+  expect(vi.mocked(api.post).mock.calls.filter(c => c[0].endsWith('/test-push'))).toHaveLength(0);
+  const test = { requestedAt: Date.now(), accepted: true, displayed: false };
+  vi.mocked(api.post).mockResolvedValueOnce({ data: { sent: true, test } });
+  fireEvent.click(screen.getByText('傳送測試推播'));
+  expect(await screen.findByText(/推播服務已受理/)).toBeTruthy();
+  expect(api.post).toHaveBeenCalledWith('/public/tasks/drafts/reminders/test-push', { device },
+    expect.objectContaining({ headers: { 'x-anon-token': id } }));
+  expect((screen.getByText('5 分鐘後可重試') as HTMLButtonElement).disabled).toBe(true);
+  vi.mocked(api.get).mockResolvedValue({ data: { device, test: { ...test, displayed: true } } });
+  window.dispatchEvent(new StorageEvent('storage', { key: 'qw_draft_reminder_v1' }));
+  expect(await screen.findByText(/裝置已回報顯示/)).toBeTruthy();
   cleanup();
 });

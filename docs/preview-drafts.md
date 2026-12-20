@@ -46,4 +46,20 @@
 - **手機推播**使用 HTTPS Web Push。首次訂閱自動建立 VAPID 金鑰，私鑰及訂閱資料以測試環境的加密金鑰保護。在 [iOS 或 iPadOS 16.4 以上](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)，先將網站加入主畫面，再從圖示開啟、勾選手機推播並允許通知。會員可在新裝置重新綁定，每個帳號保留一部裝置，每個訂閱只屬於最後綁定的身分。訪客推播只涵蓋在此瀏覽器開始的草稿。切換預覽網址需重新綁定。
 - **關閉與清理**可關閉提醒暫停發送，取消勾選推播並儲存會刪除伺服器訂閱。推播服務回覆 404 或 410 時清除訂閱。訪客若超過 90 天未更新設定且無有效草稿，會清除推播資料。
 - **去重**依填答者、問卷、管道與有效期限記錄，過期後清理。郵件逾時會沿用同一個 [Resend 請求識別碼](https://resend.com/docs/dashboard/emails/idempotency-keys)，最多共嘗試三次。推播結果不明時略過當次重送。服務接受請求只代表受理，裝置或收件匣仍可能未收到。
-- **排程**預覽 API 運行時每分鐘檢查一次。[Render 免費服務](https://render.com/docs/free)閒置休眠期間排程會暫停，喚醒時僅處理仍在提醒時段內的草稿。若需準時送達，需使用常駐服務。
+- **測試推播**儲存後，在清單按「傳送測試推播」。只會發到這個瀏覽器已綁定的裝置。五分鐘內即使重按、開新分頁或重新綁定相同訂閱，也只會傳送一則。裝置回報表示瀏覽器完成顯示通知的請求，無法確認使用者是否看到。若兩分鐘後仍未回報，請檢查網路、網站通知權限及手機的專注模式。
+
+### 預覽環境寄件設定
+
+僅在 Render 的 `quanwen-api-survey-preview` 使用專用 [Resend 寄件金鑰](https://resend.com/api-keys)，權限選擇 Sending access。請勿在前端、版本庫或聊天中貼出密鑰。
+
+1. 將金鑰設為 `QW_REMINDER_RESEND_KEY`。尚無已驗證網域時，將 `QW_REMINDER_FROM` 設為 `onboarding@resend.dev`，並將 `QW_REMINDER_TEST_TO` 設為[同一個 Resend 帳號的信箱](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain)。設定後重新部署預覽後端。指定測試信箱後，即使改用已驗證網域仍然只會寄到這個地址。
+2. 確認收件人同意後，可在下方獨立測試庫使用管理角色建立單次寄件測試。在同一交易以參數傳入小寫收件地址的 SHA-256 十六進位摘要，執行 `INSERT INTO qw_clock.mail_checks(target_hash) VALUES ($1) ON CONFLICT DO NOTHING`，接著執行 `SELECT qw_clock.dispatch()` 並提交。申請四分鐘內有效，每個信箱只會領取一次。測試信不含問卷資料。
+3. 以 `provider_status` 核對 Resend 受理狀態，0 表示未能確認。搜尋主旨「券問｜提醒寄件測試」和紀錄 ID 前八碼確認收件，避免因郵件延遲而重寄。
+
+### 預覽環境排程
+
+[Render 免費服務](https://render.com/docs/free)休眠時不會執行應用程式內的排程。只在獨立 Supabase 測試專案以 postgres 執行 [預覽排程 SQL](../apps/api/src/deployment/preview-reminder-clock.sql)。腳本會先核對專案身分，再啟用 [Cron](https://supabase.com/docs/guides/cron/quickstart) 和 [pg_net](https://supabase.com/docs/guides/database/extensions/pg_net)。重跑會更新同名排程。
+
+每分鐘檢查一次，只在即將需要投遞時最多提前兩分鐘喚醒預覽後端。請求帶有四分鐘內有效的一次性憑證。後端重新確認期限、問卷狀態、同意設定和既有發送紀錄，仍會等到指定時間才寄送。冷啟動、網路及供應商仍可能造成延遲。後端醒著時會繼續每分鐘檢查。
+
+以 `cron.job_run_details` 確認排程是否執行，並用 `qw_clock.wakes.net_id` 核對 `net._http_response.id`、回應狀態碼 204 及 `finished_at`。沒有待發提醒時不應持續產生請求。若要暫停這個測試排程，在該測試庫執行 `SELECT cron.unschedule('quanwen-preview-draft-reminders')`。

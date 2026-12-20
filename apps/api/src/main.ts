@@ -164,6 +164,15 @@ async function bootstrap() {
   const expressApp = app.getHttpAdapter().getInstance() as { use: (...args: unknown[]) => void };
   if (process.env.QUANWEN_PREVIEW === "1") {
     const { previewAccess } = await import("./deployment/preview-access");
+    if (process.env.QW_TEST_PROJECT_REF === 'ocjpoevqxedjglxarteh' &&
+        process.env.RENDER_SERVICE_ID === 'srv-dcigej4ipgvc7391fb30' &&
+        process.env.RENDER_GIT_BRANCH === 'codex/repair-local-surveys') {
+      const { previewWake } = await import('./deployment/preview-wake');
+      const { DB } = await import('./db');
+      const { DraftReminders } = await import('./responses/draft-reminders');
+      const { DraftDelivery } = await import('./responses/draft-delivery');
+      expressApp.use(previewWake(app.get(DB), app.get(DraftReminders), app.get(DraftDelivery)));
+    }
     expressApp.use(previewAccess);
   }
    

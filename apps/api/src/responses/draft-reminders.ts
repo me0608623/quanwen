@@ -1,9 +1,9 @@
-import { Body, Controller, Get, Inject, Injectable, Logger, NotFoundException, Put, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Injectable, Logger, NotFoundException, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { Request } from 'express';
-import { DraftDelivery, ReminderInput, type Settings } from './draft-delivery';
+import { DraftDelivery, ReminderInput, TestDevice, type Settings } from './draft-delivery';
 export { ReminderInput } from './draft-delivery';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
@@ -123,7 +123,12 @@ export class DraftReminders {
 @Controller('tasks/drafts/reminders')
 @UseGuards(JwtAuthGuard)
 export class DraftReminderController {
-  constructor(private readonly reminders: DraftReminders) {}
+  constructor(private readonly reminders: DraftReminders, private readonly delivery: DraftDelivery) {}
+
+  @Post('test-push')
+  test(@Req() req: Request, @Body(new ZodValidationPipe(TestDevice)) body: { device: string }) {
+    return this.delivery.testPush((req.user as AuthenticatedUser).id, body.device);
+  }
 
   @Get()
   read(@Req() req: Request) {
