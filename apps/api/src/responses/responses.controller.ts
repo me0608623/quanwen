@@ -1,3 +1,5 @@
+import { districts } from '../profile/districts';
+import { readPosition } from '../profile/area';
 import {
   Controller,
   Get,
@@ -56,10 +58,13 @@ export class TasksController {
   @Get()
   getAvailable(@Req() req: Request, @Query('category') category?: string) {
     const user = req.user as AuthenticatedUser;
-    return this.responsesService.getAvailableSurveys(user.id, category);
+    return this.responsesService.getAvailableSurveys(user.id, category, readPosition(req.get('x-qw-position')));
   }
 
   /** GET /tasks/lottery-winnings — 自己的中獎與履約案件 */
+  @Get('districts')
+  districts() { return districts; }
+
   @Get('lottery-winnings')
   getMyLotteryWinnings(@Req() req: Request) {
     const user = req.user as AuthenticatedUser;
@@ -97,7 +102,7 @@ export class TasksController {
   @Get('category-counts')
   getCategoryCounts(@Req() req: Request) {
     const user = req.user as AuthenticatedUser;
-    return this.responsesService.getCategoryCounts(user.id);
+    return this.responsesService.getCategoryCounts(user.id, readPosition(req.get('x-qw-position')));
   }
 
   /** GET /tasks/history — 自己的填答紀錄 */
@@ -150,14 +155,14 @@ export class TasksController {
   @Get(':id')
   getPublic(@Param('id') id: string, @Req() req: Request) {
     const user = req.user as AuthenticatedUser | undefined;
-    return this.responsesService.getPublicSurvey(id, user?.id);
+    return this.responsesService.getPublicSurvey(id, user?.id, undefined, readPosition(req.get('x-qw-position')));
   }
 
   @Post(':id/draft')
   @HttpCode(HttpStatus.OK)
   draft(@Param('id') id: string, @Req() req: Request,
     @Body(new ZodValidationPipe(FillCommand)) command: FillCommand) {
-    return this.responsesService.fillDraft(id, command, (req.user as AuthenticatedUser).id);
+    return this.responsesService.fillDraft(id, command, (req.user as AuthenticatedUser).id, undefined, readPosition(req.get('x-qw-position')));
   }
 
   /** POST /tasks/:id/submit — 提交填答 */
@@ -169,7 +174,7 @@ export class TasksController {
     @Body(new ZodValidationPipe(SubmitResponseSchema)) dto: SubmitResponseDto,
   ) {
     const user = req.user as AuthenticatedUser;
-    return this.responsesService.submitResponse(id, user.id, dto);
+    return this.responsesService.submitResponse(id, user.id, dto, user.id, readPosition(req.get('x-qw-position')));
   }
 
 }

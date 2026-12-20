@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, date, index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, date, jsonb, index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { users } from './users';
 import { surveys } from './surveys';
 
@@ -28,6 +28,7 @@ export const promotions = pgTable('promotions', {
   brand: text('brand').notNull(),
   budget: integer('budget').notNull(),
   unitPrice: integer('unit_price').notNull(),
+  targeting: jsonb('targeting'),
   spent: integer('spent').notNull().default(0),
   headline: text('headline').notNull(),
   copy: text('copy').notNull(),

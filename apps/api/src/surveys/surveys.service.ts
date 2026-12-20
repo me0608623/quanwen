@@ -7,12 +7,13 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  ConflictException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { and, eq, desc, inArray } from 'drizzle-orm';
+import { and, eq, desc, inArray, sql } from 'drizzle-orm';
 import { attachNewHistory, commitEditorVersion } from './editor-drafts';
 import { DB } from '../db';
-import type { AppDb } from '../db';
+import type { AppDb, DbExecutor } from '../db';
 import { surveys, surveyQuestions, questionOptions, surveyLogicRules, mutualPairs, surveyLotteryResults } from '../db/schema';
 import { MAX_SURVEY_QUESTIONS, QUESTION_LIMIT_MESSAGE, type CreateSurveyDto, type SurveyQuestionDto } from './dto/create-survey.dto';
 import type { UpdateSurveyDto } from './dto/update-survey.dto';
@@ -133,9 +134,9 @@ export class SurveysService {
           theme: dto.theme,
           // 企業品牌問卷 + 優惠券設定
           isBrandSurvey: dto.isBrandSurvey ?? false,
-          couponBrand: dto.couponBrand,
+          couponBrand: null,
           couponTitle: dto.couponTitle,
-          couponCode: dto.couponCode,
+          couponCode: null,
           couponExpiresAt: dto.couponExpiresAt ? new Date(dto.couponExpiresAt) : null,
           // QUA-201: 排程發布 / 自動關閉（建立時可一併設定）
           scheduledPublishAt: dto.scheduledPublishAt ? new Date(dto.scheduledPublishAt) : null,
@@ -406,6 +407,13 @@ export class SurveysService {
       }
     }
 
+    if (surveyFields.isBrandSurvey !== undefined) {
+      updateData.isBrandSurvey = surveyFields.isBrandSurvey;
+      updateData.couponCode = updateData.couponBrand = null;
+      if (!surveyFields.isBrandSurvey) updateData.couponTitle = updateData.couponExpiresAt = null;
+    }
+    if (surveyFields.couponTitle) updateData.couponTitle = surveyFields.couponTitle;
+    if (surveyFields.couponExpiresAt) updateData.couponExpiresAt = new Date(surveyFields.couponExpiresAt);
     if (surveyFields.title !== undefined) updateData.title = surveyFields.title;
     if (surveyFields.description !== undefined) updateData.description = surveyFields.description;
     if (surveyFields.category !== undefined) updateData.category = surveyFields.category;
@@ -416,13 +424,14 @@ export class SurveysService {
     // 加急倍率：editor 送的 rewardPoints 為基準值，依 deadlineTier 套倍率算實際值（與 create 一致）
     if (surveyFields.deadlineTier !== undefined) {
       const tier = surveyFields.deadlineTier as DeadlineTier;
-      const base = surveyFields.rewardPoints ?? 0;
+      const base = surveyFields.rewardPoints ?? (survey.baseRewardPoints || survey.rewardPoints);
       updateData.deadlineTier = tier;
       updateData.baseRewardPoints = base;
       updateData.rewardPoints = applyRushMultiplier(base, tier);
       if (surveyFields.expiresAt === undefined) updateData.expiresAt = tierExpiresAt(tier);
     } else if (surveyFields.rewardPoints !== undefined) {
-      updateData.rewardPoints = surveyFields.rewardPoints;
+      updateData.baseRewardPoints = surveyFields.rewardPoints;
+      updateData.rewardPoints = applyRushMultiplier(surveyFields.rewardPoints, survey.deadlineTier as DeadlineTier);
     }
     if (surveyFields.rewardMode !== undefined) updateData.rewardMode = surveyFields.rewardMode;
     if (surveyFields.lotteryPrize !== undefined) updateData.lotteryPrize = surveyFields.lotteryPrize;
@@ -466,7 +475,9 @@ export class SurveysService {
     // update rolls back too — prevents inconsistent state.
     await this.db.transaction(async (tx) => {
       if (dto.editorVersion) await commitEditorVersion(tx, surveyorId, surveyId, dto.editorVersion, dto.editorRevision);
-      await tx.update(surveys).set(updateData).where(eq(surveys.id, surveyId));
+      const [changed] = await tx.update(surveys).set(updateData)
+        .where(and(eq(surveys.id, surveyId), eq(surveys.status, 'draft'))).returning({ id: surveys.id });
+      if (!changed) throw new ConflictException('問卷已發布，請重新整理');
       if (questions !== undefined) {
         await this.replaceQuestionsInTx(tx, surveyId, questions);
       }
@@ -478,6 +489,33 @@ export class SurveysService {
     }
 
     return this.findOneDetailed(surveyId, surveyorId);
+  }
+
+  async publishFunded(tx: DbExecutor, survey: typeof surveys.$inferSelect) {
+    const now = new Date();
+    const funded = survey.rewardMode === 'fixed' && survey.rewardPoints > 0 && !survey.externalUrl;
+    const expiresAt = funded ? tierExpiresAt(survey.deadlineTier as DeadlineTier, now) : survey.expiresAt;
+    if (funded && survey.deadlineTier === 'critical' &&
+        ((survey.autoCloseAt && survey.autoCloseAt < expiresAt!) ||
+         (survey.autoCloseAfterN && survey.autoCloseAfterN < survey.targetCount))) {
+      throw new BadRequestException('超急方案需完整開放 24 小時或收滿目標份數，請移除提早截止條件');
+    }
+    let couponBrand: string | null = null;
+    if (survey.isBrandSurvey) {
+      if (survey.type !== 'standard' || survey.externalUrl || survey.rewardMode !== 'fixed')
+        throw new BadRequestException('只有站內一般問卷的固定獎勵可加發優惠券');
+      if (!survey.couponTitle || !survey.couponExpiresAt || survey.couponExpiresAt <= (expiresAt ?? now))
+        throw new BadRequestException('請填寫優惠內容，券的到期時間須晚於問卷截止時間');
+      const { rows: [company] } = await tx.execute(sql`SELECT id,name FROM promotion_enterprises
+        WHERE owner_id=${survey.surveyorId} AND status='approved' FOR SHARE`);
+      if (!company) throw new BadRequestException('請先在企業推廣完成企業認證');
+      couponBrand = String(company.name);
+      await tx.execute(sql`INSERT INTO merchant_campaigns(survey_id,enterprise_id)
+        VALUES (${survey.id},${company.id})`);
+    }
+    await tx.update(surveys).set({ status: 'published', publishedAt: now, updatedAt: now, expiresAt, couponBrand, couponCode: null })
+      .where(eq(surveys.id, survey.id));
+    if (!survey.externalUrl) await this.wallet.lockSurveyBudget(survey.surveyorId, survey.id, tx);
   }
 
   async publish(surveyId: string, surveyorId: string) {
@@ -498,6 +536,8 @@ export class SurveysService {
     }
 
     const survey = await this.assertOwnerAndDraft(surveyId, surveyorId);
+    if (survey.isBrandSurvey && (survey.externalUrl || survey.type !== 'standard'))
+      throw new BadRequestException('只有站內一般問卷可加發優惠券');
     if (survey.rewardMode === 'lottery' && !survey.lotteryTermsAcceptedAt) {
       throw new BadRequestException('抽獎問卷發布前必須接受獎品履約條款');
     }
@@ -542,33 +582,15 @@ export class SurveysService {
       return { message: '互惠問卷已上架，等待配對中', surveyId };
     }
 
-    // Phase C-2: 發問卷方關掉 AI 審核 → 直接上架, 不送 AI 評分
-    if (survey.aiReviewEnabled === false) {
-      // 原子操作：status 更新與預算鎖定包在同一 transaction，任一失敗即全部 rollback，
-      // 避免 survey 卡在 published 狀態但 lockedCash 未同步（issue #39）。
-      await this.db.transaction(async (tx) => {
-        await tx
-          .update(surveys)
-          .set({ status: 'published', publishedAt: new Date(), updatedAt: new Date() })
-          .where(eq(surveys.id, surveyId));
-        await this.wallet.lockSurveyBudget(survey.surveyorId, surveyId, tx);
-      });
-
-      return { message: '問卷已直接上架（未開啟 AI 審核）', surveyId };
-    }
-
-    // 2026-06-06 改版：發布即上架，不再卡 pending_review 等 AI 過審。
-    // AI 審核降級為「發布後品質掃描」（advisory）：低分只通知建立者改善，不擋發布、不自動下架。
-    //
-    // 原子操作：status 更新與預算鎖定包在同一 transaction（issue #39）。
-    // AI 品質掃描是 advisory，與金流無關，仍 fire-and-forget 於 transaction 之外。
-    await this.db.transaction(async (tx) => {
-      await tx
-        .update(surveys)
-        .set({ status: 'published', publishedAt: new Date(), updatedAt: new Date() })
-        .where(eq(surveys.id, surveyId));
-      await this.wallet.lockSurveyBudget(survey.surveyorId, surveyId, tx);
+    await this.db.transaction(async tx => {
+      const [current] = await tx.select().from(surveys)
+        .where(and(eq(surveys.id, surveyId), eq(surveys.status, 'draft'))).for('update');
+      if (!current || current.updatedAt.getTime() !== survey.updatedAt.getTime()) {
+        throw new ConflictException('草稿狀態已改變，請重新整理後再發布');
+      }
+      await this.publishFunded(tx, current);
     });
+    if (!survey.aiReviewEnabled) return { message: '問卷已直接上架（未開啟 AI 審核）', surveyId };
 
     // Fire-and-forget 發布後 AI 品質掃描（不阻塞回應、不影響上架狀態）
     this.aiAudit.auditSurveyAsync(surveyId).catch((err) =>
@@ -592,10 +614,11 @@ export class SurveysService {
     if (survey.status !== 'published') {
       throw new BadRequestException('只有已發布的問卷才能下架/暫停');
     }
-    await this.db
-      .update(surveys)
-      .set({ status: 'paused', updatedAt: new Date() })
-      .where(eq(surveys.id, surveyId));
+    await this.db.transaction(async tx => {
+      const [row] = await tx.update(surveys).set({ status: 'paused', updatedAt: new Date() })
+        .where(and(eq(surveys.id, surveyId), eq(surveys.status, 'published'))).returning();
+      if (row?.deadlineTier === 'critical' && row.rewardPoints > 0) await this.cancelCoverage(tx, row.id);
+    });
     return { message: '問卷已暫停，填答者暫時無法作答', surveyId };
   }
 
@@ -623,17 +646,28 @@ export class SurveysService {
    * 被 closeSurvey（手動）與 SurveySchedulerService（自動截止）共用，
    * 確保退款路徑唯一，避免 lockedCash 發散。
    */
+  private async cancelCoverage(tx: DbExecutor, id: string) {
+    await tx.execute(sql`UPDATE transactions SET metadata=metadata || '{"policy":"unused-v1"}'::jsonb
+      WHERE related_survey_id=${id} AND metadata->>'policy'='full-v1'`);
+  }
+
   async executeCloseSurvey(
     surveyId: string,
     surveyorId: string,
     title: string,
     reason: string,
   ): Promise<void> {
-    const closed = await this.db
-      .update(surveys)
-      .set({ status: 'closed', updatedAt: new Date() })
-      .where(and(eq(surveys.id, surveyId), inArray(surveys.status, ['published', 'paused'])))
-      .returning({ completedCount: surveys.completedCount });
+    const closed = await this.db.transaction(async tx => {
+      const rows = await tx.update(surveys)
+        .set({ status: 'closed', updatedAt: new Date() })
+        .where(and(eq(surveys.id, surveyId), inArray(surveys.status, ['published', 'paused'])))
+        .returning();
+      const row = rows[0];
+      if (row?.deadlineTier === 'critical' && row.rewardPoints > 0 && row.expiresAt && row.expiresAt > new Date()) {
+        await this.cancelCoverage(tx, surveyId);
+      }
+      return rows;
+    });
     if (!closed.length) return;
 
     this.logger.log(`Closed survey ${surveyId} (${title}): ${reason}`);
@@ -999,21 +1033,7 @@ export class SurveysService {
 
   private async assertOwnerAndDraft(surveyId: string, surveyorId: string) {
     const rows = await this.db
-      .select({
-        id: surveys.id,
-        surveyorId: surveys.surveyorId,
-        status: surveys.status,
-        type: surveys.type,
-        externalUrl: surveys.externalUrl,
-        aiReviewEnabled: surveys.aiReviewEnabled,
-        rewardMode: surveys.rewardMode,
-        lotteryDrawnAt: surveys.lotteryDrawnAt,
-        lotteryTermsAcceptedAt: surveys.lotteryTermsAcceptedAt,
-        lotteryPrize: surveys.lotteryPrize,
-        lotteryWinnerCount: surveys.lotteryWinnerCount,
-        lotteryDrawMode: surveys.lotteryDrawMode,
-        lotteryDrawAt: surveys.lotteryDrawAt,
-      })
+      .select()
       .from(surveys)
       .where(eq(surveys.id, surveyId))
       .limit(1);

@@ -35,7 +35,8 @@ import { DEFAULT_ACCENT, DEFAULT_BACKGROUND, darkenHex, fontFamilyClass } from '
 import { resolveAssetUrl } from '@/lib/resolve-asset-url';
 import type { AnswerInput } from '@/hooks/use-responses';
 import { lotteryDisclosure } from '@/lib/lottery-display';
-import { extractSubmitError } from '@/lib/extract-error';
+import { Nearby } from '@/components/forms/geo';
+import { extractApiError, extractSubmitError } from '@/lib/extract-error';
 import { estimateFillMinutes } from '@/lib/fill-time';
 import { SidebarNav } from '@/components/survey-glass/sidebar-nav';
 
@@ -198,7 +199,13 @@ function GlassIconCircle({ children, tone = 'blue' }: { children: ReactNode; ton
 
 export default function SurveyFillPage() {
   const { id } = useParams<{ id: string }>();
-  const { data: survey, isLoading } = usePublicSurvey(id);
+  const { data: survey, isLoading, error } = usePublicSurvey(id);
+  const reason = error ? extractApiError(error,'') : '';
+  if (!survey && /受眾條件|地區限制/.test(reason)) return <main className="mx-auto max-w-lg space-y-4 p-6">
+    <h1 className="text-xl font-semibold">確認填答資格</h1><p>{reason}</p>
+    {reason.includes('地區') && <Nearby/>}
+    <div className="flex gap-6"><a href="/profile/edit" className="underline">確認個人資料</a><a href="/tasks">回到問卷列表</a></div>
+  </main>;
   return <SurveySession key={survey?.recoveryId ?? id} id={id} survey={survey} isLoading={isLoading} />;
 }
 
@@ -586,6 +593,7 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
               </p>
             )}
 
+            {submitResponse.error && extractApiError(submitResponse.error).includes('地區限制') && <Nearby/>}
             {/* SurveyJS Renderer (light glass themed) */}
             <SurveyRendererSurveyJS
               survey={survey}

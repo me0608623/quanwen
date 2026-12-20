@@ -11,6 +11,7 @@ import { PromotionSlot } from '@/components/promotions/promotion-card';
 import { Clock3, Lightbulb, Link2, ListChecks, SearchX, Store, Target, Ticket, UsersRound, X, Zap } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import Link from 'next/link';
+import { Nearby } from '@/components/forms/geo';
 import { useAvailableSurveys, useConfirmLotteryReceipt, useCreateAppeal, useLotteryResults, useMyAppeals, useMyResponses, useReportLotteryIssue, useRespondentAssistant, useTaskCategoryCounts, type LotteryResult, type LotteryWinning, type MyResponseRecord } from '@/hooks/use-responses';
 import { SURVEY_CATEGORY_LABELS, type SurveyCategory } from '@/hooks/use-surveys';
 import { useSearchParams } from 'next/navigation';
@@ -194,6 +195,7 @@ function TasksContent() {
       <div className="mb-6">
         <h1 className="text-2xl font-bold">填問卷賺獎勵</h1>
         <p className="text-sm text-muted-foreground mt-1">挑選符合你條件的問卷，認真填答可獲得問幣、優惠券或抽獎資格</p>
+        <Nearby />
       </div>
 
       {tab !== 'drafts' && drafts.items.length > 0 && (

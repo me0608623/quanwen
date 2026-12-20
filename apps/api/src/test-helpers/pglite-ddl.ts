@@ -254,6 +254,7 @@ export const PROFILES_DDL = `
     user_id            UUID        NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
     age_range          age_range,
     gender             gender,
+    district VARCHAR(20),
     region             VARCHAR(20),
     occupation         occupation,
     industry           industry,

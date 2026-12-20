@@ -16,7 +16,7 @@ async function forward(request: Request) {
   const target = pathname === '/api/v1/preview-status' ? '/preview-status' : pathname;
   const headers = new Headers({ 'x-quanwen-preview': identity, 'x-quanwen-origin':
     pathname === '/api/v1/tasks/drafts/reminders' ? previewOrigin : webOrigin });
-  for (const name of ['authorization', 'content-type', 'accept', 'x-anon-token', 'accept-language']) {
+  for (const name of ['authorization', 'content-type', 'accept', 'x-anon-token', 'x-qw-position', 'accept-language']) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }

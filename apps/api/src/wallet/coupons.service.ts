@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { ConflictException, Inject, Injectable, Logger } from '@nestjs/common';
 import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import { DB } from '../db';
@@ -22,7 +23,7 @@ export class CouponsService {
     responseId: string;
     brandName: string | null;
     title: string;
-    code: string | null;
+    code?: string | null;
     expiresAt: Date | null;
   }, db: Pick<AppDb, 'insert'> = this.db): Promise<void> {
     if (input.expiresAt && input.expiresAt.getTime() <= Date.now()) return;
@@ -34,10 +35,11 @@ export class CouponsService {
         responseId: input.responseId,
         brandName: input.brandName,
         title: input.title,
-        code: input.code,
+        // Ignore shared legacy survey codes, including on appeal/retry.
+        code: 'QW-' + randomBytes(10).toString('hex').toUpperCase(),
         expiresAt: input.expiresAt,
       })
-      .onConflictDoNothing({ target: userCoupons.responseId });
+      .onConflictDoNothing();
     this.logger.log(
       `優惠券發放 user=${input.userId.slice(0, 8)} survey=${input.surveyId.slice(0, 8)} title=${input.title}`,
     );
@@ -72,6 +74,7 @@ export class CouponsService {
       .set({ status: 'used' })
       .where(and(
         eq(userCoupons.id, id), eq(userCoupons.userId, userId), eq(userCoupons.status, 'active'),
+        or(isNull(userCoupons.code), sql`${userCoupons.code} !~ '^QW-[A-F0-9]{20}$'`),
         or(isNull(userCoupons.expiresAt), gt(userCoupons.expiresAt, sql`now()`)),
       )).returning({ id: userCoupons.id });
     if (!changed) throw new ConflictException('找不到可使用的優惠券，請重新整理。');

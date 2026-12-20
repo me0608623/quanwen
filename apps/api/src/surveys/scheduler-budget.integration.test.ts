@@ -9,6 +9,7 @@ import { eq } from 'drizzle-orm';
 import * as schema from '../db/schema';
 import type { AppDb } from '../db';
 import { FULL_SCHEMA_DDL } from '../test-helpers/pglite-ddl';
+import { SurveysService } from './surveys.service';
 import { SurveySchedulerService } from './survey-scheduler.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { WalletService } from '../wallet/wallet.service';
@@ -32,7 +33,7 @@ describe('SurveySchedulerService.publishScheduledSurveys — 預算鎖定 (integ
     lockSpy = vi.fn().mockResolvedValue(undefined);
     notifySpy = vi.fn().mockResolvedValue(undefined);
     const wallet = { lockSurveyBudget: lockSpy } as unknown as WalletService;
-    service = new SurveySchedulerService(db, { create: notifySpy } as unknown as NotificationsService, wallet, {} as never);
+    service = new SurveySchedulerService(db, { create: notifySpy } as unknown as NotificationsService, wallet, new SurveysService(db, {} as never, {} as never, wallet, {} as never));
     await client.exec(`
       INSERT INTO users (id, email, role, display_name) VALUES
         ('${SURVEYOR}', 'c@e.com', 'surveyor', 'C');
@@ -49,9 +50,9 @@ describe('SurveySchedulerService.publishScheduledSurveys — 預算鎖定 (integ
 
     const std = (await db.select().from(schema.surveys).where(eq(schema.surveys.id, STD)))[0];
     expect(std.status).toBe('published');
-    expect(lockSpy).toHaveBeenCalledWith(SURVEYOR, STD);
+    expect(lockSpy).toHaveBeenCalledWith(SURVEYOR, STD, expect.anything());
     // mutual 不應鎖預算
-    expect(lockSpy).not.toHaveBeenCalledWith(SURVEYOR, MUT);
+    expect(lockSpy).toHaveBeenCalledTimes(1);
   });
 
   it('缺少履約條款同意時間的抽獎草稿不會自動發布', async () => {

@@ -33,6 +33,7 @@ import { AudienceTargeting } from '@/components/survey-editor/audience-targeting
 import { SurveyPreviewPlayer } from '@/components/survey-editor/survey-preview-player';
 import { ImageUploader } from '@/components/survey-editor/image-uploader';
 import { WelcomeImagesEditor } from '@/components/survey-editor/welcome-images-editor';
+import { BrandReward, emptyBrand, brandFields } from '@/components/survey-editor/brand-reward';
 import { useEditorRecovery } from '@/hooks/use-editor-recovery';
 import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 import { extractApiError } from '@/lib/extract-error';
@@ -77,6 +78,7 @@ export default function NewSurveyPage() {
   const [description, setDescription] = useState('');
   const [coverImageUrl, setCoverImageUrl] = useState<string | undefined>(undefined);
   const [welcomeImages, setWelcomeImages] = useState<string[]>([]);
+  const [brand, setBrand] = useState(emptyBrand);
   const [rewardMode, setRewardMode] = useState<'fixed' | 'lottery'>('fixed');
   const [rewardPoints, setRewardPoints] = useState(0);
   const [lotteryPrize, setLotteryPrize] = useState('');
@@ -97,7 +99,7 @@ export default function NewSurveyPage() {
     value: {
       type, category, reviewModel, aiReviewEnabled, externalUrl,
       isExternal, estimatedMinutes, title, description, coverImageUrl,
-      welcomeImages, rewardMode, rewardPoints, lotteryPrize, lotteryWinnerCount,
+      welcomeImages, brand, rewardMode, rewardPoints, lotteryPrize, lotteryWinnerCount,
       lotteryDrawMode, lotteryDrawAt, deadlineTier, targetCount, audience,
       minutes, questions,
     },
@@ -113,6 +115,7 @@ export default function NewSurveyPage() {
       setDescription(draft.description);
       setCoverImageUrl(draft.coverImageUrl);
       setWelcomeImages(draft.welcomeImages);
+      setBrand(draft.brand ?? emptyBrand);
       setRewardMode(draft.rewardMode);
       setRewardPoints(draft.rewardPoints);
       setLotteryPrize(draft.lotteryPrize);
@@ -236,6 +239,7 @@ export default function NewSurveyPage() {
             : undefined,
         estimatedMinutes: isExternal ? estimatedMinutes : minutes ? Number(minutes) : undefined,
         rewardPoints: type === 'mutual' ? 0 : rewardPoints,
+        ...brandFields(brand, type === 'standard' && !isExternal && rewardMode === 'fixed'),
         rewardMode: type === 'mutual' ? 'fixed' : rewardMode,
         lotteryPrize: type === 'standard' && rewardMode === 'lottery' ? lotteryPrize.trim() : undefined,
         lotteryWinnerCount: type === 'standard' && rewardMode === 'lottery' ? lotteryWinnerCount : undefined,
@@ -606,6 +610,7 @@ export default function NewSurveyPage() {
               </label>
             </div>
           )}
+          {type === 'standard' && !isExternal && rewardMode === 'fixed' && <BrandReward value={brand} onChange={setBrand} />}
           {rewardMode === 'fixed' && (
           <PricingAdviceCard
             advice={pricingAdvice.data}
@@ -618,6 +623,10 @@ export default function NewSurveyPage() {
           {/* QUA-34: Rush delivery tier selector */}
           {rewardMode === 'fixed' && <div>
             <label className="mb-1 block text-sm font-medium">交付速度</label>
+            <p className="mb-3 text-xs leading-5 text-slate-600">
+              付費問卷自發布起算，先鎖定全額問幣。只計通過審核的填答，結案退未用預算。
+              超急完整開放 24 小時仍未收滿，完成複核後連同手續費全退。自行暫停或提前結案只退餘額。
+            </p>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {DEADLINE_TIER_OPTIONS.map((opt) => {
                 const effectiveReward = Math.round(rewardPoints * opt.multiplier);

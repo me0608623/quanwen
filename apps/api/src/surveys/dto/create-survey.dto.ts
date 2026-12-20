@@ -1,3 +1,4 @@
+import { areaShape } from '../../profile/area';
 import { z } from 'zod';
 import { SurveyModelSchema } from '../../ai/survey-models';
 import { LogicRuleSchema } from './logic-rule.dto';
@@ -114,7 +115,7 @@ export const SURVEY_CATEGORIES = [
 export const AudienceCriteriaSchema = z.object({
   ageRange: z.array(z.string().max(20)).max(10).optional(),
   gender: z.array(z.string().max(20)).max(10).optional(),
-  region: z.array(z.string().max(20)).max(30).optional(),
+  ...areaShape,
   occupation: z.array(z.string().max(30)).max(10).optional(),
   industry: z.array(z.string().max(40)).max(25).optional(),
   education: z.array(z.string().max(20)).max(10).optional(),

@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const UpdateRespondentProfileSchema = z.object({
   ageRange: z.enum(['under_18', '18_24', '25_34', '35_44', '45_54', '55_plus']).optional(),
   gender: z.enum(['male', 'female', 'non_binary', 'prefer_not_to_say']).optional(),
+  district: z.string().trim().min(1).max(20).nullable().optional(),
   region: z.string().trim().min(1).max(20).optional(),
   occupation: z.enum([
     'student', 'employed_full_time', 'employed_part_time',

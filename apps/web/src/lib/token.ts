@@ -1,3 +1,4 @@
+import { rememberPosition } from './nearby';
 import { clearEditorDrafts } from './draft-storage';
 
 export const TOKEN_KEY = 'qw_token';
@@ -13,6 +14,7 @@ export function setToken(token: string, owner?: string): void {
 }
 
 export function removeToken(): void {
+  rememberPosition();
   if (typeof window === 'undefined') return;
   clearEditorDrafts();
   localStorage.removeItem(TOKEN_KEY);

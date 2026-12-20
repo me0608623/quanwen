@@ -1,6 +1,6 @@
-import { Injectable, Inject, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Inject, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { eq, and, lte, isNotNull, sql } from 'drizzle-orm';
+import { eq, and, lte, isNotNull, sql, or, inArray } from 'drizzle-orm';
 import { DB } from '../db';
 import type { AppDb } from '../db';
 import { surveys } from '../db/schema';
@@ -74,24 +74,30 @@ export class SurveySchedulerService {
         }
         continue;
       }
-      await this.db
-        .update(surveys)
-        .set({
-          status: 'published',
-          publishedAt: now,
-          updatedAt: now,
-        })
-        .where(eq(surveys.id, s.id));
-
-      // 與手動 publish() 一致：標準（付費取樣）問卷需鎖定預算；mutual 不鎖。
-      // 先前排程自動發布漏鎖，導致排程上架的問卷獎勵無資金保留。
-      if (s.type !== 'mutual') {
-        this.wallet.lockSurveyBudget(s.surveyorId, s.id).catch((err) =>
-          this.logger.error(`排程發布預算鎖定失敗 surveyId=${s.id}`, err),
-        );
+      try {
+        await this.db.transaction(async tx => {
+          const [current] = await tx.select().from(surveys)
+            .where(and(eq(surveys.id, s.id), eq(surveys.status, 'draft'), lte(surveys.scheduledPublishAt, now)))
+            .for('update');
+          if (!current) return;
+          if (current.rewardMode === 'lottery' && !current.lotteryTermsAcceptedAt) return;
+          if (current.type === 'mutual' && current.isBrandSurvey) throw new BadRequestException('互惠問卷不能發券');
+          if (current.type === 'mutual') {
+            await tx.update(surveys).set({ status: 'published', publishedAt: now, updatedAt: now })
+              .where(eq(surveys.id, current.id));
+          } else {
+            await this.surveysService.publishFunded(tx, current);
+          }
+        });
+      } catch (err) {
+        this.logger.warn('排程上架未完成，問卷仍為草稿');
+        if (err instanceof BadRequestException) {
+          const [changed] = await this.db.update(surveys).set({ scheduledPublishAt: null, updatedAt: now })
+            .where(and(eq(surveys.id, s.id), eq(surveys.status, 'draft'), lte(surveys.scheduledPublishAt, now))).returning();
+          if (changed) await this.notifications.create({ userId: s.surveyorId, type: 'system',
+            title: '排程未發布，請重新設定', body: err.message, metadata: { surveyId: s.id } });
+        }
       }
-
-      this.logger.log(`Auto-published survey ${s.id} (${s.title})`);
     }
   }
 
@@ -110,9 +116,8 @@ export class SurveySchedulerService {
       .from(surveys)
       .where(
         and(
-          eq(surveys.status, 'published'),
-          isNotNull(surveys.autoCloseAt),
-          lte(surveys.autoCloseAt, now),
+          inArray(surveys.status, ['published', 'paused']),
+          or(lte(surveys.autoCloseAt, now), lte(surveys.expiresAt, now)),
         ),
       );
 

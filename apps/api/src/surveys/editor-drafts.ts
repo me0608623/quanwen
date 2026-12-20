@@ -12,6 +12,7 @@ const text = z.string();
 const number = z.number().finite();
 const record = z.record(z.string(), z.unknown());
 const common = {
+  brand: z.object({ enabled: z.boolean(), title: text.max(200), until: text.max(32) }).strict().optional(),
   title: text, description: text, minutes: text, reviewModel: text,
   rewardPoints: number, rewardMode: text, lotteryPrize: text, lotteryWinnerCount: number,
   lotteryDrawMode: text, lotteryDrawAt: text, targetCount: number, deadlineTier: text,

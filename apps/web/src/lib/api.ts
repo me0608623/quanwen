@@ -1,3 +1,4 @@
+import { nearbyPosition } from './nearby';
 import axios from 'axios';
 import { getToken, removeToken } from './token';
 
@@ -11,6 +12,10 @@ api.interceptors.request.use((config) => {
   const token = getToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
+  }
+  const location = nearbyPosition();
+  if (location && (config.url === '/promotions/serve' || /^\/tasks(?:$|\/(?:category-counts|[a-f\d-]{36}(?:\/(?:draft|submit))?)$)/i.test(config.url ?? ''))) {
+    config.headers['x-qw-position'] = JSON.stringify(location);
   }
   return config;
 });

@@ -1,3 +1,4 @@
+import { COMMERCE_DDL } from '../db/preview-commerce';
 import { PREVIEW_REWARDS_DDL } from '../db/preview-rewards';
 import { WORK_QUEUE_DDL } from '../db/work-queue';
 import { Pool, type ClientBase } from 'pg';
@@ -65,6 +66,7 @@ export async function initializePreview(pool: Pool, ref: string, password: strin
     await client.query(WORK_QUEUE_DDL);
     await client.query(FILL_DRAFTS_DDL);
     await client.query(PREVIEW_REWARDS_DDL);
+    await client.query(COMMERCE_DDL);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');

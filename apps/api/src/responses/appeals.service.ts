@@ -227,7 +227,7 @@ export class AppealsService {
         await this.coupons.issueForResponse({
           userId: resp.respondentId, responseId: resp.id, surveyId: survey.id,
           brandName: survey.couponBrand, title: survey.couponTitle,
-          code: survey.couponCode, expiresAt: survey.couponExpiresAt,
+          expiresAt: survey.couponExpiresAt,
         }, tx);
       }
       if (survey.rewardMode === 'fixed' && survey.rewardPoints > 0) {

@@ -50,7 +50,7 @@ describe('CouponsService (integration)', () => {
     expect(coupons).toHaveLength(1);
     expect(coupons[0].title).toBe('買一送一券');
     expect(coupons[0].brandName).toBe('星巴克');
-    expect(coupons[0].code).toBe('SBX2026');
+    expect(coupons[0].code).toMatch(/^QW-[A-F0-9]{20}$/);
     expect(coupons[0].status).toBe('active');
   });
 
@@ -69,6 +69,9 @@ describe('CouponsService (integration)', () => {
 
   it('僅持有人可標記使用，重複請求只成功一次，完成後不再提供券碼', async () => {
     await issue();
+    const [issued] = await service.listForUser(RESPONDENT);
+    await expect(service.markUsed(RESPONDENT, issued.id)).rejects.toThrow('找不到');
+    await client.exec("UPDATE user_coupons SET code='legacy'");
     const [coupon] = await service.listForUser(RESPONDENT);
     await expect(service.markUsed(SURVEYOR, coupon.id)).rejects.toThrow('找不到');
     const results = await Promise.allSettled([service.markUsed(RESPONDENT, coupon.id), service.markUsed(RESPONDENT, coupon.id)]);

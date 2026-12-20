@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMyProfile, useUpdateRespondentProfile, useTags } from '@/hooks/use-profile';
+import { Town } from '@/components/forms/geo';
 import { TagSelector } from '@/components/forms/tag-selector';
 import type { RespondentProfile, AgeRange, Gender, Occupation, Industry, Education } from '@/hooks/use-profile';
 import { extractApiError } from '@/lib/extract-error';
@@ -26,6 +27,7 @@ export default function ProfileEditPage() {
     ageRange: AgeRange | '';
     gender: Gender | '';
     region: string;
+    district: string;
     occupation: Occupation | '';
     industry: Industry | '';
     industryOther: string;
@@ -35,6 +37,7 @@ export default function ProfileEditPage() {
     ageRange: '',
     gender: '',
     region: '',
+    district: '',
     occupation: '',
     industry: '',
     industryOther: '',
@@ -55,6 +58,7 @@ export default function ProfileEditPage() {
         ageRange: (rp.ageRange as AgeRange) ?? '',
         gender: (rp.gender as Gender) ?? '',
         region: rp.region ?? '',
+        district: rp.district ?? '',
         occupation: (rp.occupation as Occupation) ?? '',
         industry: (rp.industry as Industry) ?? '',
         industryOther: rp.industryOther ?? '',
@@ -100,7 +104,7 @@ export default function ProfileEditPage() {
       Object.entries(form).filter(([, v]) => (Array.isArray(v) ? v.length > 0 : v !== '')),
     ) as Parameters<typeof updateProfile.mutateAsync>[0];
     try {
-      await updateProfile.mutateAsync(dto);
+      await updateProfile.mutateAsync({...dto,district:form.district || null});
       savedRef.current = true;
       router.push('/profile');
     } catch {
@@ -147,7 +151,7 @@ export default function ProfileEditPage() {
           <label className="mb-1 block text-sm font-medium">居住縣市</label>
           <select
             value={form.region}
-            onChange={set('region')}
+            onChange={e=>setForm(prev=>({...prev,region:e.target.value,district:''}))}
             aria-label="居住縣市"
             className="w-full min-h-[44px] rounded-md border border-input bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
           >
@@ -158,6 +162,7 @@ export default function ProfileEditPage() {
           </select>
         </div>
 
+        <Town city={form.region} value={form.district} change={district=>setForm(prev=>({...prev,district}))} />
         <SelectField label="就業狀態" value={form.occupation} onChange={set('occupation')} options={EMPLOYMENT_OPTIONS} />
 
         <div>

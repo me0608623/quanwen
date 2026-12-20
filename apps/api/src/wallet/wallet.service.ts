@@ -922,13 +922,15 @@ export class WalletService {
         id: surveys.id,
         rewardPoints: surveys.rewardPoints,
         targetCount: surveys.targetCount,
+        tier: surveys.deadlineTier,
       })
       .from(surveys)
       .where(and(eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId)))
       .limit(1);
 
     const survey = surveyRows[0];
-    if (!survey || survey.rewardPoints === 0) return;
+    if (!survey) throw new NotFoundException('問卷不存在');
+    if (survey.rewardPoints === 0) return;
 
     // 鎖定 (獎金 + 10% 手續費) × 目標數，確保發獎時托管款足以支付本金與手續費。
     const totalBudget = this.unitCostFor(survey.rewardPoints) * survey.targetCount;
@@ -937,14 +939,15 @@ export class WalletService {
     const performLock = async (tx: DbExecutor) => {
       const [wallet] = await tx.select({ cash: wallets.cashBalance }).from(wallets)
         .where(eq(wallets.userId, surveyorId)).for('update');
-      if (!wallet?.cash) return;
+      if (!wallet) throw new BadRequestException('找不到發卷錢包');
       // A repeated publish or top-up may only fund the remaining deficit.
       const [balance] = await tx.select({
         escrow: surveyEscrow(surveyId), paid: sql<number>`count(*)::int`,
       }).from(transactions).where(and(eq(transactions.relatedSurveyId, surveyId),
         eq(transactions.type, 'reward_in'), eq(transactions.status, 'success')));
       const deficit = totalBudget - balance.paid * this.unitCostFor(survey.rewardPoints) - balance.escrow;
-      const lockAmount = Math.min(wallet.cash, deficit);
+      if (wallet.cash < deficit) throw new BadRequestException('問幣不足，無法全額鎖定預算，問卷尚未發布');
+      const lockAmount = deficit;
       if (lockAmount <= 0) return;
       const updateResult = await tx
         .update(wallets)
@@ -958,9 +961,7 @@ export class WalletService {
         .returning({ id: wallets.id });
 
       if (updateResult.length === 0) {
-        // Insufficient balance after concurrent depletion — skip lock silently
-        // (the survey was published with aiReviewEnabled=false or insufficient budget warning was shown)
-        return;
+        throw new ConflictException('錢包餘額已變動，請重新確認預算');
       }
 
       const [txn] = await tx
@@ -972,7 +973,8 @@ export class WalletService {
           status: 'pending',
           relatedSurveyId: surveyId,
           note: `問卷預算鎖定 ${lockAmount} 問幣（總需 ${totalBudget} 問幣）`,
-          metadata: { event: 'survey_budget_lock', totalRequired: totalBudget },
+          metadata: { event: 'survey_budget_lock', totalRequired: totalBudget,
+            policy: survey.tier === 'critical' ? 'full-v1' : 'unused-v1' },
         })
         .returning();
 
@@ -992,6 +994,64 @@ export class WalletService {
 
   }
 
+  // Only new, funded contracts participate. Catch up after a cold start or a
+  // failed close transaction. Never infer a charge from a response alone.
+  async reconcileClosedBudgets() {
+    const { rows } = await this.db.execute<{ id: string; owner: string; completed: number }>(sql`
+      SELECT s.id,s.surveyor_id AS owner,s.completed_count AS completed
+      FROM surveys s JOIN transactions t ON t.related_survey_id=s.id
+      WHERE s.status='closed' AND t.metadata->>'policy' IN ('unused-v1','full-v1')
+        AND t.metadata->>'event'='survey_budget_lock'
+        AND (t.metadata->>'settled') IS NULL
+      ORDER BY t.created_at`);
+    for (const row of rows) {
+      try {
+        await this.unlockSurveyBudget(row.owner, row.id, row.completed);
+      } catch { this.logger.warn('問卷預算將在下次排程重新結算'); }
+    }
+  }
+
+  // A full refund includes what has actually been charged, including fees.
+  // Keep the respondent's credit intact and book this cost to the platform.
+  private async settleGuarantee(tx: DbExecutor, owner: string, id: string) {
+    const { rows: [contract] } = await tx.execute<{ policy: string; due: boolean; target: number }>(sql`
+      SELECT t.metadata->>'policy' AS policy,s.expires_at<=now() AS due,s.target_count AS target
+      FROM transactions t JOIN surveys s ON s.id=t.related_survey_id
+      WHERE s.id=${id} AND s.status='closed' AND t.user_id=${owner}
+        AND t.metadata->>'event'='survey_budget_lock' AND t.metadata->>'policy' IN ('unused-v1','full-v1')
+        AND (t.metadata->>'settled') IS NULL LIMIT 1`);
+    if (!contract) return;
+    const [counts] = await tx.select({
+      valid: sql<number>`count(*) FILTER (WHERE ${acceptedResponse})::int`,
+      pending: sql<number>`count(*) FILTER (WHERE status='pending_review' OR
+        (status='submitted' AND NOT coalesce(${acceptedResponse},false)))::int`,
+    }).from(surveyResponses).where(eq(surveyResponses.surveyId, id));
+    if (counts.pending || (await tx.execute(sql`SELECT 1 WHERE ${surveyEscrow(id)} > 0`)).rows.length) return;
+    if (contract.policy === 'full-v1' && counts.valid < contract.target) {
+      if (!contract.due) return;
+      const { rows: [paid] } = await tx.execute<{ cost: number }>(sql`SELECT coalesce(sum(amount),0)::int AS cost
+        FROM transactions WHERE related_survey_id=${id} AND user_id=${owner}
+          AND type='reward_out' AND status='success' AND related_response_id IS NOT NULL`);
+      if (paid.cost > 0) {
+        const [credit] = await tx.insert(transactions).values({
+          type: 'refund', userId: owner, relatedSurveyId: id, amount: paid.cost, status: 'success',
+          externalProvider: 'rush_guarantee', externalRef: id, completedAt: new Date(),
+          note: '超急未達標，平台補退已支付的獎勵與手續費', metadata: { valid: counts.valid, target: contract.target },
+        }).onConflictDoNothing().returning();
+        if (credit) {
+          await tx.update(wallets).set({ cashBalance: sql`cash_balance + ${paid.cost}`,
+            version: sql`version + 1`, updatedAt: new Date() }).where(eq(wallets.userId, owner));
+          await tx.insert(journalEntries).values([
+            { transactionId: credit.id, accountName: 'platform_adjustment', debitAmount: paid.cost, creditAmount: 0 },
+            { transactionId: credit.id, accountName: 'wallet_' + owner, debitAmount: 0, creditAmount: paid.cost },
+          ]);
+        }
+      }
+    }
+    await tx.execute(sql`UPDATE transactions SET metadata=metadata || '{"settled":true}'::jsonb
+      WHERE related_survey_id=${id} AND metadata->>'event'='survey_budget_lock' AND metadata ? 'policy'`);
+  }
+
   // ─── 退回未用預算（問卷關閉時呼叫）──────────────────────────────────────────
 
   async unlockSurveyBudget(surveyorId: string, surveyId: string, completedCount?: number): Promise<void> {
@@ -1009,7 +1069,8 @@ export class WalletService {
     await this.db.transaction(async (tx) => {
       const [wallet] = await tx.select({ locked: wallets.lockedCash }).from(wallets)
         .where(eq(wallets.userId, surveyorId)).for('update');
-      if (!wallet?.locked) return;
+      if (!wallet) return;
+      if (!wallet.locked) return this.settleGuarantee(tx, surveyorId, surveyId);
 
       // Query after locking the wallet, so a second refund observes the first.
       const [balance] = await tx.select({
@@ -1025,10 +1086,13 @@ export class WalletService {
           sql`NOT EXISTS (SELECT 1 FROM transactions paid
             WHERE paid.related_response_id = ${surveyResponses.id}
               AND paid.type = 'reward_in' AND paid.status = 'success')`));
-      const slots = completedCount ?? (survey.status === 'closed' ? survey.completedCount : survey.targetCount);
+      const [pending] = await tx.select({ count: sql<number>`count(*)::int` }).from(surveyResponses)
+        .where(and(eq(surveyResponses.surveyId, surveyId), eq(surveyResponses.status, 'pending_review')));
+      const slots = Math.min(survey.targetCount, (completedCount ?? (survey.status === 'closed'
+        ? survey.completedCount : survey.targetCount)) + pending.count);
       const reserved = Math.max(0, slots - balance.paid - guests.count) * unitCost;
       const toUnlock = Math.min(wallet.locked, balance.escrow - reserved);
-      if (toUnlock <= 0) return;
+      if (toUnlock <= 0) return this.settleGuarantee(tx, surveyorId, surveyId);
 
       const updateResult = await tx
         .update(wallets)
@@ -1065,6 +1129,7 @@ export class WalletService {
         { transactionId: txn.id, accountName: 'survey_escrow', debitAmount: toUnlock, creditAmount: 0 },
         { transactionId: txn.id, accountName: `wallet_${surveyorId}`, debitAmount: 0, creditAmount: toUnlock },
       ]);
+      await this.settleGuarantee(tx, surveyorId, surveyId);
     });
 
 

@@ -48,6 +48,7 @@ export const respondentProfiles = pgTable(
     userId: uuid('user_id').notNull().unique().references(() => users.id, { onDelete: 'cascade' }),
     ageRange: ageRangeEnum('age_range'),
     gender: genderEnum('gender'),
+    district: varchar('district', { length: 20 }),
     region: varchar('region', { length: 20 }),          // 縣市
     occupation: occupationEnum('occupation'),
     industry: industryEnum('industry'),

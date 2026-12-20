@@ -1,12 +1,12 @@
 'use client';
 
+import { GeoFields } from '@/components/forms/geo';
 import { useState } from 'react';
 import type { AudienceCriteria } from '@/hooks/use-surveys';
 import {
   INDUSTRY_OPTIONS,
   AGE_RANGE_OPTIONS,
   GENDER_OPTIONS,
-  REGION_OPTIONS,
   EMPLOYMENT_OPTIONS,
   EDUCATION_OPTIONS,
   type Option,
@@ -21,7 +21,6 @@ const FIELDS: { field: ArrayField; label: string; options: Option[] }[] = [
   { field: 'ageRange', label: '年齡層', options: AGE_RANGE_OPTIONS },
   { field: 'gender', label: '性別', options: GENDER_OPTIONS },
   { field: 'education', label: '學歷', options: EDUCATION_OPTIONS },
-  { field: 'region', label: '居住縣市', options: REGION_OPTIONS },
 ];
 
 interface Props {
@@ -56,7 +55,7 @@ export function AudienceTargeting({ value, onChange, showReputation = true, disa
     onChange(draft);
   };
 
-  const totalSelected = FIELDS.reduce((sum, f) => sum + (value[f.field]?.length ?? 0), 0);
+  const totalSelected = (value.region?.length ?? 0) + Number(!!value.near) + FIELDS.reduce((sum, f) => sum + (value[f.field]?.length ?? 0), 0);
 
   return (
     <section className="space-y-4 rounded-lg border border-border p-4">
@@ -127,6 +126,11 @@ export function AudienceTargeting({ value, onChange, showReputation = true, disa
         );
       })}
 
+      <GeoFields value={value} disabled={disabled} onChange={geo=>{
+        const next = {...value};
+        delete next.region; delete next.districts; delete next.near;
+        onChange({...next,...geo});
+      }} />
       {showReputation && (
         <div>
           <div className="mb-1 flex items-center gap-1.5">

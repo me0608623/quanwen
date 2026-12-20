@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import { Check, Copy, Eye, EyeOff, Ticket } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { formatDateTime } from '@/lib/datetime';
@@ -37,11 +38,23 @@ export function useTicketClock(tickets: Pick<TicketRecord, 'expiresAt' | 'status
   return now;
 }
 
+function CouponQR({ code }: { code: string }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    let live = true;
+    void import('qrcode').then(q => q.toDataURL(code, { width: 224, margin: 4 }))
+      .then(data => { if (live) setUrl(data); }).catch(() => {});
+    return () => { live = false; };
+  }, [code]);
+  return url ? <Image unoptimized className="mx-auto max-w-full" src={url} alt="出示此 QR Code 供店員核銷" width={224} height={224}/> : null;
+}
+
 function TicketCard({ ticket, now, markUsed }: {
   ticket: TicketRecord;
   now: number;
   markUsed: (id: string) => Promise<unknown>;
 }) {
+  const merchant = /^QW-[A-F0-9]{20}$/.test(ticket.code ?? '');
   const [shown, setShown] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
@@ -101,7 +114,11 @@ function TicketCard({ ticket, now, markUsed }: {
         )}
         {active && !ticket.code && <p className="text-xs text-slate-600">未提供券碼，請依活動說明使用或聯絡客服。</p>}
         {active && message && <p role="status" className="text-sm text-teal-800">{message}</p>}
-        {active && (confirming ? (
+        {active && merchant && <div className="text-center text-xs text-slate-600">
+          {shown && ticket.code && <CouponQR key={ticket.code} code={ticket.code} />}
+          請於結帳時出示券碼，限店員核銷一次。請勿分享截圖。
+        </div>}
+        {active && !merchant && (confirming ? (
           <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
             <p>請先確認已在商家使用。標記後無法復原或再次查看券碼。</p>
             <div className="mt-2 flex justify-end gap-2">

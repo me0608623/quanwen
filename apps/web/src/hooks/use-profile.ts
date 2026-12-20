@@ -9,6 +9,7 @@ export interface RespondentProfile {
   ageRange: string | null;
   gender: string | null;
   region: string | null;
+  district?: string | null;
   occupation: string | null;
   industry: string | null;
   industryOther: string | null;
@@ -77,6 +78,7 @@ export interface UpdateRespondentProfileDto {
   ageRange?: AgeRange;
   gender?: Gender;
   region?: string;
+  district?: string | null;
   occupation?: Occupation;
   industry?: Industry;
   industryOther?: string;
@@ -94,6 +96,7 @@ export function useUpdateRespondentProfile() {
     },
     onSuccess: (data) => {
       queryClient.setQueryData(['profile', 'me'], data);
+      void queryClient.invalidateQueries({queryKey:['tasks']});
     },
   });
 }

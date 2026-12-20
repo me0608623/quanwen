@@ -52,6 +52,8 @@ export interface UserCoupon {
 export function useMyCoupons() {
   return useQuery<UserCoupon[]>({
     queryKey: ['wallet', 'coupons'],
+    refetchOnWindowFocus: 'always',
+    refetchInterval: 30000,
     refetchOnMount: 'always',
     queryFn: async () => {
       const { data } = await api.get('/wallet/coupons');

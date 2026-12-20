@@ -52,6 +52,7 @@ describe('Tasks category filter (integration)', () => {
         user_id         UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
         age_range       age_range,
         gender          gender,
+        district VARCHAR(20),
         region          VARCHAR(20),
         occupation      occupation,
         industry        industry,
@@ -189,7 +190,7 @@ describe('Tasks category filter (integration)', () => {
   });
 
   beforeEach(async () => {
-    await client.exec(`DELETE FROM survey_responses; DELETE FROM surveys WHERE title LIKE 'TEST%';`);
+    await client.exec(`DELETE FROM survey_responses; DELETE FROM surveys;`);
   });
 
   async function pub(title: string, category: string | null = null, type: 'standard' | 'mutual' = 'standard') {
@@ -297,5 +298,23 @@ describe('Tasks category filter (integration)', () => {
     const list = await service.getAvailableSurveys(U1);
     expect(counts.consumer).toBeUndefined();
     expect(list.some((survey) => survey.id === surveyId)).toBe(false);
+  });
+  it('matches city, district, proximity and reputation together without a profile bypass', async () => {
+    const id = await pub('TEST 區域回收', 'academic');
+    const criteria = {region:['台北市'],districts:['台北市/信義區'],minReputationScore:65,
+      near:{lat:25.034,lng:121.56,radiusKm:1,address:'店面'}};
+    const here = {lat:25.034,lng:121.561,accuracy:30,at:Date.now()};
+    await client.query('UPDATE surveys SET audience_criteria=$1 WHERE id=$2',[JSON.stringify(criteria),id]);
+    expect(await service.getAvailableSurveys(U1,undefined,here)).toHaveLength(0);
+    await client.query("INSERT INTO respondent_profiles(user_id,region,district,reputation_score) VALUES($1,'台北市','信義區',60)",[U1]);
+    expect(await service.getAvailableSurveys(U1,undefined,here)).toHaveLength(0);
+    await client.query("UPDATE respondent_profiles SET reputation_score=65,district='中山區' WHERE user_id=$1",[U1]);
+    expect(await service.getAvailableSurveys(U1,undefined,here)).toHaveLength(0);
+    await client.query("UPDATE respondent_profiles SET district='信義區' WHERE user_id=$1",[U1]);
+    expect(await service.getAvailableSurveys(U1)).toHaveLength(0);
+    expect(await service.getAvailableSurveys(U1,undefined,{...here,lat:25.05})).toHaveLength(0);
+    expect(await service.getAvailableSurveys(U1,undefined,{...here,at:here.at-1000000})).toHaveLength(0);
+    expect(await service.getCategoryCounts(U1,here)).toEqual({academic:1});
+    expect(await service.getAvailableSurveys(U1,'academic',here)).toHaveLength(1);
   });
 });

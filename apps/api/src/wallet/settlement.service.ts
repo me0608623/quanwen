@@ -44,6 +44,7 @@ export class SettlementService implements OnApplicationBootstrap {
         if (!job) break;
         await this.pay(job);
       }
+      await this.wallet.reconcileClosedBudgets();
       const daily = await this.jobs.claim('reconcile');
       if (daily) {
         try {

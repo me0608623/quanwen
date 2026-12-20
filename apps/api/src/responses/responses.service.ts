@@ -1,3 +1,4 @@
+import { withinRadius, type Area, type Position } from '../profile/area';
 import { recoveryScope, type ListInput } from './unfinished';
 import { FillDraftStore, type FillCommand } from './fill-draft.store';
 import { legacyEvidence } from '../db/preview-rewards';
@@ -27,7 +28,8 @@ import {
 import { eq, and, desc, sql, inArray, isNull } from 'drizzle-orm';
 import { createHash } from 'crypto';
 import { DB } from '../db';
-import type { AppDb } from '../db';
+import { straightLine, STRAIGHT_LINE } from './straight-line';
+import type { AppDb, DbExecutor } from '../db';
 import {
   surveys,
   surveyQuestions,
@@ -104,40 +106,17 @@ export class ResponsesService {
 
   // ─── 受試者：分類別計數（給 task list 的 filter UI 用） ────────────────────
 
-  async getCategoryCounts(respondentId: string): Promise<Record<string, number>> {
-    // 單一 SQL 下推：排除已有填答紀錄、過期、已達配額後，依分類計數。
-    // 取代原本「兩次全表查 + JS 迴圈過濾」(published 達數百份時會全撈)。見設計文件 §3-A4。
-    const rows = await this.db
-      .select({
-        category: surveys.category,
-        cnt: sql<number>`count(*)::int`,
-      })
-      .from(surveys)
-      .where(
-        and(
-          eq(surveys.status, 'published'),
-          eq(surveys.type, 'standard'),
-          sql`(${surveys.expiresAt} IS NULL OR ${surveys.expiresAt} > now())`,
-          sql`${surveys.completedCount} < ${surveys.targetCount}`,
-          sql`NOT EXISTS (
-            SELECT 1 FROM ${surveyResponses}
-            WHERE ${surveyResponses.surveyId} = ${surveys.id}
-              AND ${surveyResponses.respondentId} = ${respondentId}
-          )`,
-        ),
-      )
-      .groupBy(surveys.category);
-
-    const counts: Record<string, number> = {};
-    for (const r of rows) {
-      counts[r.category ?? 'uncategorized'] = Number(r.cnt);
+  async getCategoryCounts(respondentId: string, position?: Position): Promise<Record<string, number>> {
+    // Use the exact same eligibility rules as the task list.
+    const counts: Record<string,number> = {};
+    for (const s of await this.getAvailableSurveys(respondentId, undefined, position)) {
+      const category = s.category ?? 'uncategorized';
+      counts[category] = (counts[category] ?? 0) + 1;
     }
     return counts;
   }
 
-  // ─── 受試者：取得可填的問卷列表（媒合篩選）──────────────────────────────────
-
-  async getAvailableSurveys(respondentId: string, category?: string) {
+  async audienceFilter(respondentId: string, position?: Position) {
     // 取出受試者 profile（用於媒合篩選）
     const profileRows = await this.db
       .select()
@@ -155,6 +134,22 @@ export class ResponsesService {
       : [];
     const profileTagIds = new Set(tagRows.map((r) => r.tagId));
 
+    return (criteria: unknown) => !criteria || matchAudience(criteria as AudienceCriteria,
+      profile ?? { reputationScore: 0 }, profileTagIds, position);
+  }
+
+  private async assertAudience(criteria: unknown, member?: string, position?: Position) {
+    if (!criteria || !Object.values(criteria).some(v => Array.isArray(v) ? !!v.length : typeof v !== 'string' && !!v)) return;
+    if (!member) throw new ForbiddenException('此問卷限定符合條件的會員，請登入後開啟。');
+    if (!(await this.audienceFilter(member, position))(criteria)) {
+      throw new ForbiddenException((criteria as Area).near
+        ? '這份問卷有地區限制，請確認會員資料並在店家附近更新定位。'
+        : '尚未符合問卷受眾條件，請確認個人資料與信譽分數。');
+    }
+  }
+
+  async getAvailableSurveys(respondentId: string, category?: string, position?: Position) {
+    const eligible = await this.audienceFilter(respondentId, position);
     // 抓所有 published 且未過期的問卷
     // Phase 7.6: 高獎勵優先（高信譽分受試者更傾向找好任務）
     // Phase B: mutual 問卷不該出現在標準任務市場(走 /mutual 配對機制)
@@ -236,10 +231,7 @@ export class ResponsesService {
       // 已達配額 → 不顯示
       if (s.completedCount >= s.targetCount) return false;
       // 受眾篩選
-      if (s.audienceCriteria && profile) {
-        return matchAudience(s.audienceCriteria as AudienceCriteria, profile, profileTagIds);
-      }
-      return true;
+      return eligible(s.audienceCriteria);
     }).map(s => s.couponExpiresAt && s.couponExpiresAt <= now
       ? { ...s, couponTitle: null, couponBrand: null, isBrandSurvey: false }
       : s);
@@ -251,16 +243,16 @@ export class ResponsesService {
     return this.drafts?.list(input, member, visitor) ?? [];
   }
 
-  async fillDraft(surveyId: string, input: FillCommand, respondentId?: string, header?: string) {
+  async fillDraft(surveyId: string, input: FillCommand, respondentId?: string, header?: string, position?: Position) {
     if (!this.drafts?.enabled) throw new NotFoundException();
     const token = this.drafts.guest(surveyId, header ?? '');
     if (!respondentId && !this.drafts.validGuest(token)) throw new ForbiddenException();
-    const form = await this.getPublicSurvey(surveyId, respondentId, token);
+    const form = await this.getPublicSurvey(surveyId, respondentId, token, position);
     if (!form.alreadySubmitted && !form.fillSync) throw new ForbiddenException();
     return this.drafts.run(form, respondentId ?? 'public:' + token, input);
   }
 
-  async getPublicSurvey(surveyId: string, respondentId?: string, anonToken?: string) {
+  async getPublicSurvey(surveyId: string, respondentId?: string, anonToken?: string, position?: Position) {
     if (anonToken && this.drafts?.enabled) anonToken = this.drafts.guest(surveyId, anonToken);
     const rows = await this.db
       .select()
@@ -292,7 +284,8 @@ export class ResponsesService {
 
     // A lost acknowledgement on the last slot must be recoverable without
     // reopening the form or exposing closed questions to other visitors.
-    if (survey.status === 'closed') {
+    if (!alreadySubmitted) await this.assertAudience(survey.audienceCriteria, respondentId, position);
+    if (survey.status === 'closed' || (survey.expiresAt && survey.expiresAt <= new Date())) {
       if (!alreadySubmitted) throw new NotFoundException('問卷不存在或尚未上架');
       return { id: survey.id, title: survey.title, alreadySubmitted: true, questions: [],
         rewardPoints: 0, isAnonymous: survey.isAnonymous };
@@ -381,7 +374,7 @@ export class ResponsesService {
 
   // ─── 受試者：提交填答 ────────────────────────────────────────────────────
 
-  async submitResponse(surveyId: string, respondentId: string, dto: SubmitResponseDto, timerSubject = respondentId) {
+  async submitResponse(surveyId: string, respondentId: string, dto: SubmitResponseDto, timerSubject = respondentId, position?: Position) {
     // ── 0. Phase 5.5: 停權檢查 ───────────────────────────────────────────────
     await this.assertNotSuspended(respondentId);
 
@@ -393,6 +386,8 @@ export class ResponsesService {
       .select({
         id: surveys.id,
         status: surveys.status,
+        expiresAt: surveys.expiresAt,
+        audienceCriteria: surveys.audienceCriteria,
         estimatedMinutes: surveys.estimatedMinutes,
         externalUrl: surveys.externalUrl,
         title: surveys.title,
@@ -424,10 +419,12 @@ export class ResponsesService {
       .limit(1);
 
     if (existing.length > 0) throw new ConflictException('您已填寫過此問卷');
+    if (survey.expiresAt && survey.expiresAt <= new Date()) throw new BadRequestException('問卷已截止，不再開放填答');
+    await this.assertAudience(survey.audienceCriteria, timerSubject.startsWith('public:') ? undefined : respondentId, position);
     if (this.drafts?.enabled && dto.draft) {
       const form = timerSubject.startsWith('public:')
         ? await this.getPublicSurvey(surveyId, undefined, timerSubject.slice(7))
-        : await this.getPublicSurvey(surveyId, respondentId);
+        : await this.getPublicSurvey(surveyId, respondentId, undefined, position);
       if (form.alreadySubmitted) throw new ConflictException('您已填寫過此問卷');
       if (form.recoveryId !== dto.draft.scope) throw new PreconditionFailedException('問卷已變更，請重新整理。');
     }
@@ -466,7 +463,7 @@ export class ResponsesService {
       .from(surveyQuestions)
       .where(eq(surveyQuestions.surveyId, surveyId));
 
-    const { questionsById, visibleIds, visibleAnswers } =
+    const { questionsById, visibleIds, visibleAnswers, optionOrder } =
       await validateSubmission(this.db, surveyQRows, dto.answers);
 
     // ── 4.5 QUA-204: Accept randomizationSeed from client for reproducibility ─
@@ -557,15 +554,20 @@ export class ResponsesService {
     );
     const timeFlag = baseline ? timingFlag(baseline, fillDurationSeconds, scored.size, surveyQRows.length) : null;
     if (timeFlag) antiCheatResult.flags.push(timeFlag);
+    const patterned = straightLine(questionsById, dto.answers.filter(a => scored.has(a.questionId)), optionOrder);
+    if (patterned) antiCheatResult.flags.push(STRAIGHT_LINE);
     let sharedBrowser = false;
     let finalStatus: 'submitted' | 'pending_review' | 'rejected' = antiCheatResult.score >= 80
       ? 'rejected'
-      : timeFlag || hasOpenTextOverThreshold
+      : timeFlag || patterned || hasOpenTextOverThreshold
         ? 'pending_review'
         : 'submitted';
 
     // ── 5+6. 建立 response 記錄 + 寫入答案（atomic: 避免 orphaned response）──────
     const responseId = await this.db.transaction(async (tx) => {
+      // Serialize the final quota check across different surveys submitted by this account.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('response-rate'), hashtext(${respondentId}))`);
+      await this.assertSubmissionRateLimit(respondentId, tx);
       if (reviewId) {
         // Serialize only claims using the same survey and review ID. A shared
         // device calls for human review, never an automatic rejection or ban.
@@ -669,7 +671,7 @@ export class ResponsesService {
 
     const guest = timerSubject.startsWith('public:');
     if (finalStatus === 'pending_review') {
-      const review = timeFlag || sharedBrowser ? '正在進行人工複核' : '正在進行品質審核';
+      const review = timeFlag || patterned || sharedBrowser ? '正在進行人工複核' : '正在進行品質審核';
       const reward = survey.rewardMode === 'lottery'
         ? '，通過後會取得抽獎資格'
         : survey.rewardPoints > 0 ? (guest ? '，訪客填答不發放獎勵' : '，通過後會發放獎勵') : '';
@@ -848,7 +850,7 @@ export class ResponsesService {
         if (previous.status === 'rejected') newStatus = 'rejected';
         // Automated scoring cannot clear a manual review for timing or shared devices.
         if (previous.status === 'pending_review' && Array.isArray(previous.suspiciousFlags)
-          && previous.suspiciousFlags.some(flag => typeof flag === 'string' && (flag.startsWith(TIME_REVIEW) || flag === SHARED_BROWSER_REVIEW))
+          && previous.suspiciousFlags.some(flag => typeof flag === 'string' && (flag.startsWith(TIME_REVIEW) || flag === STRAIGHT_LINE || flag === SHARED_BROWSER_REVIEW))
           && newStatus === 'submitted') {
           newStatus = 'pending_review';
         }
@@ -1007,19 +1009,14 @@ export class ResponsesService {
     // 此處不再發放，避免 pending_review → 人工核准 路徑重複 +1。
     // 企業品牌問卷:審核通過發優惠券到優惠券夾(同一 response 冪等)
     if (!survey.guest && survey.isBrandSurvey && survey.couponTitle) {
-      this.coupons
-        .issueForResponse({
+      await this.coupons.issueForResponse({
           userId: survey.respondentId,
           surveyId: survey.surveyId,
           responseId,
           brandName: survey.couponBrand ?? null,
           title: survey.couponTitle,
-          code: survey.couponCode ?? null,
           expiresAt: survey.couponExpiresAt ?? null,
-        })
-        .catch(() =>
-          this.logger.error(`優惠券發放失敗 responseId=${responseId}`),
-        );
+        });
     }
     if (survey.guest && survey.rewardPoints > 0) {
       await this.walletService.unlockSurveyBudget(survey.surveyorId, survey.surveyId);
@@ -1311,8 +1308,8 @@ export class ResponsesService {
   private static readonly MAX_SUBMISSIONS_PER_HOUR = 12;
   private static readonly MAX_SUBMISSIONS_PER_DAY = 40;
 
-  private async assertSubmissionRateLimit(respondentId: string) {
-    const [hourRow] = await this.db
+  private async assertSubmissionRateLimit(respondentId: string, db: DbExecutor = this.db) {
+    const [hourRow] = await db
       .select({ c: sql<number>`count(*)::int` })
       .from(surveyResponses)
       .where(
@@ -1327,7 +1324,7 @@ export class ResponsesService {
         `本小時填答已達上限（${ResponsesService.MAX_SUBMISSIONS_PER_HOUR} 份），請稍後再試。這是維持問卷品質的防濫用機制。`,
       );
     }
-    const [dayRow] = await this.db
+    const [dayRow] = await db
       .select({ c: sql<number>`count(*)::int` })
       .from(surveyResponses)
       .where(
@@ -1339,7 +1336,7 @@ export class ResponsesService {
       );
     if ((dayRow?.c ?? 0) >= ResponsesService.MAX_SUBMISSIONS_PER_DAY) {
       throw new BadRequestException(
-        `今日填答已達上限（${ResponsesService.MAX_SUBMISSIONS_PER_DAY} 份），請明天再來。`,
+        `近 24 小時填答已達上限（${ResponsesService.MAX_SUBMISSIONS_PER_DAY} 份），請稍後再試。`,
       );
     }
   }
@@ -2153,7 +2150,7 @@ export class ResponsesService {
 
 // ─── 受眾媒合 helper ──────────────────────────────────────────────────────────
 
-interface AudienceCriteria {
+interface AudienceCriteria extends Area {
   ageRange?: string[];
   gender?: string[];
   region?: string[];
@@ -2172,6 +2169,7 @@ type RespondentProfilePartial = {
   ageRange?: string | null;
   gender?: string | null;
   region?: string | null;
+  district?: string | null;
   occupation?: string | null;
   industry?: string | null;
   education?: string | null;
@@ -2182,7 +2180,10 @@ function matchAudience(
   criteria: AudienceCriteria,
   profile: RespondentProfilePartial,
   profileTagIds?: Set<string>,
+  position?: Position,
 ): boolean {
+  if (criteria.districts?.length && !criteria.districts.includes(profile.region + '/' + profile.district)) return false;
+  if (criteria.near && !withinRadius(criteria.near,position)) return false;
   const checks: [keyof AudienceCriteria, string | null | undefined][] = [
     ['ageRange', profile.ageRange],
     ['gender', profile.gender],

@@ -270,6 +270,10 @@ export function RewardsPanel({
           開啟後縮短交付期限、自動提高每份獎勵，讓問卷更快推送給受試者、增加曝光。
         </p>
 
+        <p className="mb-3 text-xs leading-5 text-slate-600">
+              付費問卷自發布起算，先鎖定全額問幣。只計通過審核的填答，結案退未用預算。
+              超急完整開放 24 小時仍未收滿，完成複核後連同手續費全退。自行暫停或提前結案只退餘額。
+            </p>
         {!rushing ? (
           <div className="mt-2 rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
             標準交付（14 天）· 基準費率，不加價

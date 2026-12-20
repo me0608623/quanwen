@@ -41,6 +41,7 @@ import { SurveyEditorShell } from '@/components/survey-editor/survey-editor-shel
 import { SurveyPreviewModal } from '@/components/survey-editor/survey-preview-modal';
 import { SurveyPreviewPlayer } from '@/components/survey-editor/survey-preview-player';
 import { SurveyStylePanel } from '@/components/survey-editor/survey-style-panel';
+import { BrandReward, emptyBrand, brandFields } from '@/components/survey-editor/brand-reward';
 import { useEditorRecovery } from '@/hooks/use-editor-recovery';
 import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 import { usePricingAdvice } from '@/hooks/use-pricing';
@@ -103,6 +104,7 @@ export default function SurveyDetailPage() {
   const [questions, setQuestions] = useState<SurveyQuestion[]>([]);
   const [minReputation, setMinReputation] = useState(0);
   const [rewardPoints, setRewardPoints] = useState(0);
+  const [brand, setBrand] = useState(emptyBrand);
   const [rewardMode, setRewardMode] = useState<'fixed' | 'lottery'>('fixed');
   const [lotteryPrize, setLotteryPrize] = useState('');
   const [lotteryWinnerCount, setLotteryWinnerCount] = useState(1);
@@ -151,6 +153,7 @@ export default function SurveyDetailPage() {
     setMinutes(survey.estimatedMinutes?.toString() ?? '');
     setMinReputation(Number(survey.audienceCriteria?.minReputationScore ?? 0));
     setRewardPoints(survey.baseRewardPoints ?? survey.rewardPoints ?? 0);
+    setBrand({ enabled: !!survey.isBrandSurvey, title: survey.couponTitle ?? '', until: isoToLocalInput(survey.couponExpiresAt) });
     setRewardMode(survey.rewardMode ?? 'fixed');
     setLotteryPrize(survey.lotteryPrize ?? '');
     setLotteryWinnerCount(survey.lotteryWinnerCount ?? 1);
@@ -213,7 +216,7 @@ export default function SurveyDetailPage() {
     dirty,
     value: {
       title, description, minutes, questions, minReputation,
-      rewardPoints, rewardMode, lotteryPrize, lotteryWinnerCount, lotteryDrawMode,
+      brand, rewardPoints, rewardMode, lotteryPrize, lotteryWinnerCount, lotteryDrawMode,
       lotteryDrawAt, targetCount, deadlineTier, scheduledPublishAt, autoCloseAt,
       autoCloseAfterN, audience, reviewModel, theme, coverImageUrl,
       welcomeImages, thankYouMessage, thankYouImages, thankYouRedirectUrl,
@@ -225,6 +228,7 @@ export default function SurveyDetailPage() {
       setQuestions(draft.questions);
       setMinReputation(draft.minReputation);
       setRewardPoints(draft.rewardPoints);
+      setBrand(draft.brand ?? emptyBrand);
       setRewardMode(draft.rewardMode);
       setLotteryPrize(draft.lotteryPrize);
       setLotteryWinnerCount(draft.lotteryWinnerCount);
@@ -267,6 +271,7 @@ export default function SurveyDetailPage() {
         : {
             rewardPoints,
             rewardMode,
+            ...brandFields(brand, !survey?.externalUrl && rewardMode === 'fixed'),
             targetCount,
             deadlineTier,
             ...(rewardMode === 'lottery'
@@ -604,6 +609,7 @@ export default function SurveyDetailPage() {
 
   // ─── Sidebar: Rewards tab content ──────────────────────────────
   const rewardsSidebar = (
+    <div>
     <RewardsPanel
       isMutual={survey.type === 'mutual'}
       rewardPoints={rewardPoints}
@@ -661,6 +667,9 @@ export default function SurveyDetailPage() {
       pricingLoading={pricingAdvice.isPending}
       disabled={!canEdit}
     />
+    {survey.type === 'standard' && !survey.externalUrl && rewardMode === 'fixed' &&
+      <BrandReward value={brand} disabled={!canEdit} onChange={v => { setBrand(v); markDirty(); }} />}
+    </div>
   );
 
   // ─── Sidebar: Settings tab content ─────────────────────────────

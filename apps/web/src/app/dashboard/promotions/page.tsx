@@ -8,6 +8,8 @@ import { PromotionCard, type Promotion } from '@/components/promotions/promotion
 import { useMySurveys } from '@/hooks/use-surveys';
 import { useMe } from '@/hooks/use-auth';
 import { api } from '@/lib/api';
+import { GeoFields, type Geo } from '@/components/forms/geo';
+import { Merchant } from '@/components/promotions/merchant';
 import { action, field, EnterprisePanel, type Account } from '@/components/promotions/enterprise';
 import { CampaignReport, ChargeHistory, Overview, labels, type Campaign, type Charge, type Placement } from '@/components/promotions/performance';
 import { extractApiError } from '@/lib/extract-error';
@@ -23,6 +25,7 @@ export default function PromotionsPage() {
   const account = useQuery({ queryKey: [...key, 'account'], enabled: canManage, queryFn: async () => (await api.get<Account>('/promotions/enterprise')).data });
   const charges = useQuery({ queryKey: [...key, 'charges'], enabled: canManage, queryFn: async () => (await api.get<Charge[]>('/promotions/charges')).data });
   const list = useQuery({ queryKey: [...key, 'list'], enabled: canManage, queryFn: async () => (await api.get<Campaign[]>('/promotions')).data });
+  const [targeting,setTargeting] = useState<Geo>({});
   const [kind, setKind] = useState<'survey' | 'brand'>('survey');
   const company = account.data?.enterprise;
   const [budget, setBudget] = useState('100');
@@ -38,7 +41,7 @@ export default function PromotionsPage() {
     mutationFn: async (existing?: Campaign) => existing
       ? (await api.patch<Campaign>('/promotions/' + existing.id, { active: !existing.active })).data
       : (await api.post<Campaign>('/promotions', {
-        kind, budget: Number(budget), headline, copy, placement, dailyLimit, ...(kind === 'survey' ? { surveyId } : { url }),
+        kind, budget: Number(budget), headline, copy, placement, dailyLimit, ...(kind === 'survey' ? { surveyId } : { url, targeting:Object.keys(targeting).length ? targeting : undefined }),
       })).data,
     onSuccess: (result, existing) => {
       if (!existing) { setHeadline(''); setCopy(''); setUrl(''); setSurveyId(''); }
@@ -64,6 +67,7 @@ export default function PromotionsPage() {
       {account.isPending && <p>正在載入企業資料…</p>}
       {account.isError && <p role="alert">無法載入企業資料，請稍後重新整理。</p>}
       {account.data && <EnterprisePanel account={account.data} />}
+      {company?.status === 'approved' && <Merchant key={company.id} id={company.id} />}
       {company?.status === 'approved' && <div className="grid min-w-0 gap-5 md:grid-cols-[1.18fr_1fr]">
         <form onSubmit={submit} className="min-w-0 space-y-4 rounded-xl border bg-white p-4 text-sm font-medium sm:p-6">
           <div className="grid grid-cols-2 gap-2">
@@ -82,6 +86,8 @@ export default function PromotionsPage() {
             </select></label>
             <Link href="/dashboard/surveys/new" className="inline-block text-xs font-semibold text-[#126b8a]">建立新問卷 →</Link>
           </> : <label className="block">活動網址<input aria-label="活動網址" className={field} type="url" required pattern="https://.+" placeholder="https://example.com" maxLength={500} value={url} onChange={e => setUrl(e.target.value)} /><span className="mt-1 block text-xs text-slate-600">請使用與認證官網相同的網域。</span></label>}
+          {kind==='brand' ? <GeoFields value={targeting} onChange={setTargeting} /> :
+            <p className="text-xs text-slate-600">問卷推廣沿用該問卷的地區與受眾條件。</p>}
           <label className="block">廣告標題<input aria-label="廣告標題" className={field} required maxLength={60} value={headline} onChange={e => setHeadline(e.target.value)} /></label>
           <label className="block">廣告說明（選填）<textarea aria-label="廣告說明（選填）" className={field} rows={2} maxLength={160} value={copy} onChange={e => setCopy(e.target.value)} /></label>
           <div className="grid gap-3 sm:grid-cols-2">

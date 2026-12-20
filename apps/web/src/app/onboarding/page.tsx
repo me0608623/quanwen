@@ -6,6 +6,7 @@ import { useUpdateRespondentProfile, useTags, useMyProfile } from '@/hooks/use-p
 import type { RespondentProfile, AgeRange, Gender, Occupation, Industry, Education } from '@/hooks/use-profile';
 import { useMe } from '@/hooks/use-auth';
 import { extractApiError } from '@/lib/extract-error';
+import { Town } from '@/components/forms/geo';
 import { TagSelector } from '@/components/forms/tag-selector';
 import {
   AGE_RANGE_OPTIONS,
@@ -35,6 +36,7 @@ export default function OnboardingPage() {
     ageRange: AgeRange | '';
     gender: Gender | '';
     region: string;
+    district: string;
     occupation: Occupation | '';
     industry: Industry | '';
     industryOther: string;
@@ -44,6 +46,7 @@ export default function OnboardingPage() {
     ageRange: '',
     gender: '',
     region: '',
+    district: '',
     occupation: '',
     industry: '',
     industryOther: '',
@@ -84,7 +87,7 @@ export default function OnboardingPage() {
       Object.entries(form).filter(([, v]) => (Array.isArray(v) ? v.length > 0 : v !== '')),
     ) as Parameters<typeof updateProfile.mutateAsync>[0];
     try {
-      await updateProfile.mutateAsync(dto);
+      await updateProfile.mutateAsync({...dto,district:form.district || null});
       savedRef.current = true;
       router.push('/tasks');
     } catch {
@@ -107,7 +110,7 @@ export default function OnboardingPage() {
           <label className="mb-1 block text-sm font-medium">居住縣市</label>
           <select
             value={form.region}
-            onChange={set('region')}
+            onChange={e=>setForm(prev=>({...prev,region:e.target.value,district:''}))}
             aria-label="居住縣市"
             className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
           >
@@ -118,6 +121,7 @@ export default function OnboardingPage() {
           </select>
         </div>
 
+        <Town city={form.region} value={form.district} change={district=>setForm(prev=>({...prev,district}))} />
         <SelectField label="就業狀態" value={form.occupation} onChange={set('occupation')} options={EMPLOYMENT_OPTIONS} />
 
         <div>

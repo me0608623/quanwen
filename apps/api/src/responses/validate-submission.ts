@@ -74,11 +74,17 @@ export async function validateSubmission(db: AppDb, surveyQRows: Question[], ans
     }
   }
   const choiceIds = answers.filter(a => a.selectedOptionIds?.length).map(a => a.questionId);
+  const optionOrder = new Map<string, string[]>();
   if (choiceIds.length) {
     const optionRows = await db
       .select({ id: questionOptions.id, questionId: questionOptions.questionId })
       .from(questionOptions)
-      .where(inArray(questionOptions.questionId, choiceIds));
+      .where(inArray(questionOptions.questionId, choiceIds)).orderBy(questionOptions.sortOrder, questionOptions.id);
+    for (const option of optionRows) {
+      const list = optionOrder.get(option.questionId) ?? [];
+      list.push(option.id);
+      optionOrder.set(option.questionId, list);
+    }
     const optionQuestionIds = new Map(optionRows.map((option) => [option.id, option.questionId]));
     for (const answer of answers) {
       if (!answer.selectedOptionIds?.length) continue;
@@ -146,5 +152,5 @@ export async function validateSubmission(db: AppDb, surveyQRows: Question[], ans
     }
     return answered;
   }
-  return { questionsById, visibleIds, visibleAnswers };
+  return { questionsById, visibleIds, visibleAnswers, optionOrder };
 }

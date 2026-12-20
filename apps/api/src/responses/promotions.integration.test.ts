@@ -45,6 +45,20 @@ describe('enterprise placements', () => {
     await expect(service.create({ id: viewer, role: 'respondent' }, promotionInput.parse(input))).rejects.toThrow();
   });
 
+  it('filters a standalone ad by shop radius before charging a frequency slot', async () => {
+    const { ResponsesService } = await import('./responses.service');
+    const matcher = { db: drizzle(db), audienceFilter: ResponsesService.prototype.audienceFilter };
+    const ads = new PromotionsService(drizzle(db) as never, matcher as never);
+    const targeting = { near: { lat:25.03, lng:121.52, radiusKm:3, address:'台北' } };
+    const ad = await ads.create(owner,promotionInput.parse({...input,targeting}));
+    await ads.setActive(owner,ad.id,true);
+    const here = {lat:25.04,lng:121.52,accuracy:50,at:Date.now()};
+    expect((await ads.serve(viewer,'list')).ad).toBeNull();
+    expect((await ads.serve(viewer,'list',{...here,lat:25.08})).ad).toBeNull();
+    expect((await ads.serve(viewer,'list',here)).ad?.id).toBe(ad.id);
+    expect((await ads.list(owner))[0].deliveries).toBe(1);
+  });
+
   it('starts paused and atomically caps across concurrent requests, with owner-only management', async () => {
     const ad = await service.create(owner, promotionInput.parse(input));
     expect((await service.serve(viewer, 'list')).ad).toBeNull();

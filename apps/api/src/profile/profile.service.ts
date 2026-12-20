@@ -1,3 +1,4 @@
+import { validDistrict } from './districts';
 import { Injectable, Inject, BadRequestException } from '@nestjs/common';
 import { eq, inArray } from 'drizzle-orm';
 import { DB } from '../db';
@@ -46,12 +47,15 @@ export class ProfileService {
 
   async upsertRespondentProfile(userId: string, dto: UpdateRespondentProfileDto) {
     const existing = await this.db
-      .select({ id: respondentProfiles.id })
+      .select({ id: respondentProfiles.id, region: respondentProfiles.region })
       .from(respondentProfiles)
       .where(eq(respondentProfiles.userId, userId))
       .limit(1);
 
     const { tagIds, ...rest } = dto;
+    if (rest.district && !validDistrict(rest.region ?? existing[0]?.region, rest.district))
+      throw new BadRequestException('行政區與縣市不符');
+    if (rest.region && rest.region !== existing[0]?.region && !rest.district) rest.district = null;
     // 行業選非「其他」時清掉自由填寫，避免殘留舊值
     const profileFields =
       rest.industry && rest.industry !== 'other'

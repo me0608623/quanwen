@@ -129,6 +129,8 @@ export interface AudienceCriteria {
   ageRange?: string[];
   gender?: string[];
   region?: string[];
+  districts?: string[];
+  near?: {address:string;lat:number;lng:number;radiusKm:1|3|5};
   occupation?: string[];
   industry?: string[];
   education?: string[];
@@ -190,7 +192,7 @@ export const DEADLINE_TIER_OPTIONS: Array<{
   { value: 'standard', label: '標準 (14天)',  days: 14, multiplier: 1.00, hint: '基準費率' },
   { value: 'express',  label: '快速 (7天)',   days: 7,  multiplier: 1.20, hint: '+20% 獎勵' },
   { value: 'urgent',   label: '緊急 (3天)',   days: 3,  multiplier: 1.50, hint: '+50% 獎勵' },
-  { value: 'critical', label: '超急 (24小時)', days: 1,  multiplier: 1.75, hint: '+75% 獎勵，未達標全額退款' },
+  { value: 'critical', label: '超急 (24小時)', days: 1,  multiplier: 1.75, hint: '+75% 獎勵，完整開放 24 小時未達標全退' },
 ];
 
 export interface SurveyTheme {
@@ -212,6 +214,9 @@ export interface Survey {
   externalUrl?: string | null;
   estimatedMinutes?: number | null;
   rewardPoints: number;
+  isBrandSurvey?: boolean;
+  couponTitle?: string | null;
+  couponExpiresAt?: string | null;
   rewardMode?: 'fixed' | 'lottery';
   lotteryPrize?: string | null;
   lotteryWinnerCount?: number | null;

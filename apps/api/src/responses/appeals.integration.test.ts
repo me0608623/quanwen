@@ -86,6 +86,7 @@ describe('AppealsService + ReputationService (integration)', () => {
         user_id            UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
         age_range          age_range,
         gender             gender,
+        district VARCHAR(20),
         region             VARCHAR(20),
         occupation         occupation,
         industry           industry,
@@ -332,7 +333,7 @@ describe('AppealsService + ReputationService (integration)', () => {
 
     const coupons = await db.select().from(schema.userCoupons);
     expect(coupons).toHaveLength(1);
-    expect(coupons[0]).toMatchObject({ userId: RESPONDENT_ID, responseId: RESPONSE_ID, code: 'TEST' });
+    expect(coupons[0]).toMatchObject({ userId: RESPONDENT_ID, responseId: RESPONSE_ID, code: expect.stringMatching(/^QW-[A-F0-9]{20}$/) });
 
     // response → rewarded
     const [resp] = await db

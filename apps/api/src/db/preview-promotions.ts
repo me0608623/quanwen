@@ -17,6 +17,7 @@ export const PROMOTIONS_DDL = `
     owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     enterprise_id uuid NOT NULL REFERENCES promotion_enterprises(id),
     budget integer NOT NULL CHECK (budget > 0), unit_price integer NOT NULL CHECK (unit_price > 0),
+    targeting jsonb,
     spent integer NOT NULL DEFAULT 0 CHECK (spent BETWEEN 0 AND budget),
     brand text NOT NULL, headline text NOT NULL, copy text NOT NULL,
     survey_id uuid REFERENCES surveys(id) ON DELETE CASCADE,

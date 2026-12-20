@@ -1,4 +1,5 @@
-﻿import { Global, Module } from '@nestjs/common';
+import { COMMERCE_DDL } from './preview-commerce';
+import { Global, Module } from '@nestjs/common';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema';
@@ -50,6 +51,7 @@ export { DB_TOKEN as DB };
           await client.exec(WORK_QUEUE_DDL);
           await client.exec(FILL_DRAFTS_DDL);
           await client.exec(PREVIEW_REWARDS_DDL);
+          await client.exec(COMMERCE_DDL);
           return drizzlePg(client, { schema }) as unknown as AppDb;
         }
 
@@ -127,6 +129,7 @@ export async function seedPreview(client: PreviewExecutor, password: string) {
               user_id            UUID        NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
               age_range          age_range,
               gender             gender,
+              district VARCHAR(20),
               region             VARCHAR(20),
               occupation         occupation,
               education          education,

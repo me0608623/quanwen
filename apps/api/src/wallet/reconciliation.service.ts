@@ -268,7 +268,7 @@ export class ReconciliationService {
       SELECT coalesce(sum(j.debit_amount) FILTER (WHERE j.account_name IN ('escrow_ecpay','escrow_mock','platform_adjustment')),0)::float8 AS issued,
         coalesce(sum(j.credit_amount) FILTER (WHERE t.type='reward_in' AND t.status='success' AND left(j.account_name,7)='wallet_'),0)::float8 AS paid,
         coalesce(sum(j.credit_amount) FILTER (WHERE t.type='coin_spend' AND t.status='success' AND j.account_name='voucher_payable'),0)::float8 AS redeemed,
-        coalesce(sum(j.debit_amount) FILTER (WHERE t.type='refund' AND t.status='success' AND j.account_name='survey_escrow'),0)::float8 AS refunded
+        coalesce(sum(j.debit_amount) FILTER (WHERE t.type='refund' AND t.status='success' AND j.account_name IN ('survey_escrow','platform_adjustment')),0)::float8 AS refunded
       FROM journal_entries j JOIN transactions t ON j.transaction_id=t.id`)).rows;
     const outstanding = sql`SELECT ${surveyResponses.surveyId} AS survey_id, sum(${surveys.rewardPoints})::float8 AS pending,
       count(*)::int AS cases FROM ${surveyResponses} JOIN ${surveys} ON ${surveyResponses.surveyId}=${surveys.id}
@@ -286,7 +286,7 @@ export class ReconciliationService {
         SELECT t.related_survey_id AS survey_id,
           coalesce(sum(j.credit_amount) FILTER (WHERE t.type='reward_in' AND t.status='success' AND left(j.account_name,7)='wallet_'),0)::float8 AS paid,
           coalesce(sum(j.credit_amount - j.debit_amount) FILTER (WHERE j.account_name='survey_escrow'),0)::float8 AS locked,
-          coalesce(sum(j.debit_amount) FILTER (WHERE t.type='refund' AND j.account_name='survey_escrow'),0)::float8 AS refunded
+          coalesce(sum(j.debit_amount) FILTER (WHERE t.type='refund' AND j.account_name IN ('survey_escrow','platform_adjustment')),0)::float8 AS refunded
         FROM transactions t JOIN journal_entries j ON t.id=j.transaction_id
         WHERE t.related_survey_id IS NOT NULL GROUP BY t.related_survey_id
       )

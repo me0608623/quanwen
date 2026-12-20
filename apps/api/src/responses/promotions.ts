@@ -1,3 +1,4 @@
+import { areaSchema, readPosition, type Position } from '../profile/area';
 import {
   BadRequestException, Body, Controller, ForbiddenException, Get, Inject, Injectable,
   NotFoundException, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards,
@@ -22,7 +23,7 @@ const base = {
 
 export const promotionInput = z.discriminatedUnion('kind', [
   z.object({ ...base, kind: z.literal('survey'), surveyId: z.string().uuid() }).strict(),
-  z.object({ ...base, kind: z.literal('brand'), url: landingPage }).strict(),
+  z.object({ ...base, kind: z.literal('brand'), url: landingPage, targeting: areaSchema.optional() }).strict(),
 ]);
 const placement = z.object({ placement: z.enum(['list', 'complete']) }).strict();
 const status = z.object({ active: z.boolean() }).strict();
@@ -102,7 +103,7 @@ export class PromotionsService {
     });
   }
 
-  async serve(viewerId: string, slot: 'list' | 'complete') {
+  async serve(viewerId: string, slot: 'list' | 'complete', position?: Position) {
     const choices = await this.db.select({ campaign: promotions }).from(promotions)
       .innerJoin(users, eq(users.id, promotions.ownerId))
       .innerJoin(wallets, eq(wallets.userId, promotions.ownerId))
@@ -112,8 +113,10 @@ export class PromotionsService {
         eq(users.status, 'active'), isNull(users.deletedAt), inArray(promotions.placement, [slot, 'both']),
       )).orderBy(asc(promotions.deliveries), asc(promotions.createdAt));
     if (!choices.length) return { ad: null };
+    const matches = choices.some(c => c.campaign.targeting)
+      ? await this.responses.audienceFilter(viewerId,position) : undefined;
     const eligible = new Set(choices.some(c => c.campaign.surveyId)
-      ? (await this.responses.getAvailableSurveys(viewerId)).map(s => s.id) : []);
+      ? (await this.responses.getAvailableSurveys(viewerId,undefined,position)).map(s => s.id) : []);
     return this.db.transaction(async tx => {
       await tx.select({ id: users.id }).from(users).where(eq(users.id, viewerId)).for('update');
       const day = taipeiDay(new Date());
@@ -123,6 +126,7 @@ export class PromotionsService {
       for (const { campaign } of choices) {
         const { id, brand, headline, copy, url, surveyId, dailyLimit } = campaign;
         if (surveyId && !eligible.has(surveyId)) continue;
+        if (campaign.targeting && !matches?.(campaign.targeting)) continue;
         const seen = counts.find(c => c.campaignId === id)?.count ?? 0;
         if (seen >= dailyLimit) continue;
         const [sent] = await tx.update(promotions).set({ deliveries: sql`${promotions.deliveries} + 1` })
@@ -224,8 +228,8 @@ export class PromotionsController {
   }
 
   @Post('serve')
-  serve(@Req() req: { user: Publisher }, @Body(new ZodValidationPipe(placement)) dto: z.infer<typeof placement>) {
-    return this.service.serve(req.user.id, dto.placement);
+  serve(@Req() req: { user: Publisher; get(name:string): string | undefined }, @Body(new ZodValidationPipe(placement)) dto: z.infer<typeof placement>) {
+    return this.service.serve(req.user.id, dto.placement, readPosition(req.get('x-qw-position')));
   }
 
   @Post('deliveries/:id')
