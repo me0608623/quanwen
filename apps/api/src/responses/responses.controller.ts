@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response as ExpressResponse } from 'express';
+import { ListInput } from './unfinished';
 import { FillCommand } from './fill-draft.store';
 import { ResponsesService } from './responses.service';
 import { RespondentAssistantService } from './respondent-assistant.service';
@@ -139,6 +140,12 @@ export class TasksController {
     return this.respondentAssistant.recommend(user.id);
   }
 
+  @Post('drafts')
+  @HttpCode(HttpStatus.OK)
+  unfinished(@Req() req: Request, @Body(new ZodValidationPipe(ListInput)) input: ListInput) {
+    return this.responsesService.unfinished(input, (req.user as AuthenticatedUser).id);
+  }
+
   /** GET /tasks/:id — 公開問卷詳情（含題目） */
   @Get(':id')
   getPublic(@Param('id') id: string, @Req() req: Request) {
@@ -172,6 +179,13 @@ const ANON_TOKEN_MAX_LENGTH = 256;
 @Controller('public/tasks')
 export class PublicTasksController {
   constructor(private readonly responsesService: ResponsesService) {}
+
+  @Post('drafts')
+  @HttpCode(HttpStatus.OK)
+  unfinished(@Headers('x-anon-token') token: string | undefined,
+    @Body(new ZodValidationPipe(ListInput)) input: ListInput) {
+    return this.responsesService.unfinished(input, undefined, token);
+  }
 
   @Get(':id')
   getPublic(

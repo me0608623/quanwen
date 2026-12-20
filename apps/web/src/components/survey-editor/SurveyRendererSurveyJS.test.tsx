@@ -1,3 +1,4 @@
+import { requestResume } from '@/lib/draft-storage';
 import { api } from '@/lib/api';
 import { removeToken } from '@/lib/token';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -168,4 +169,22 @@ it('restores a cloud draft and confirms its final edit before submitting with th
     startToken: 'old', draft: { scope: 'scope', revision: save.revision },
   });
   expect(request.mock.calls[0][0]).toBe('/tasks/resume/draft');
+});
+
+it('opens a selected list entry at the saved page without skipping normal prompts on later visits', async () => {
+  setup();
+  const snapshot = { answers: { q1: '第一題' }, startedAt: new Date().toISOString(), page: 'section-q2' };
+  vi.spyOn(api, 'post').mockResolvedValue({ data: { revision: 'saved', snapshot } });
+  const survey = { ...form, fillSync: true, questions: [...form.questions, {
+    ...form.questions[0], id: 'q2', title: '續答位置', sortOrder: 1, config: { sectionBreak: { name: '第二頁' } },
+  }] };
+  const submit = vi.fn();
+  requestResume(form.id, false);
+  const first = render(<SurveyRendererSurveyJS survey={survey} onSubmit={submit} />);
+  expect(await screen.findByRole('textbox', { name: /續答位置/ })).toBeTruthy();
+  expect(screen.queryByText('繼續填答')).toBeNull();
+  expect(submit).not.toHaveBeenCalled();
+  first.unmount();
+  render(<SurveyRendererSurveyJS survey={survey} onSubmit={submit} />);
+  expect(await screen.findByRole('button', { name: '繼續填答' })).toBeTruthy();
 });

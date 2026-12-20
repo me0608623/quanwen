@@ -1,3 +1,4 @@
+import { recoveryScope, type ListInput } from './unfinished';
 import { FillDraftStore, type FillCommand } from './fill-draft.store';
 import { legacyEvidence } from '../db/preview-rewards';
 import { Cron } from '@nestjs/schedule';
@@ -246,6 +247,10 @@ export class ResponsesService {
 
   // ─── 受試者：取得公開問卷詳情（含題目）────────────────────────────────────
 
+  async unfinished(input: ListInput, member?: string, visitor?: string) {
+    return this.drafts?.list(input, member, visitor) ?? [];
+  }
+
   async fillDraft(surveyId: string, input: FillCommand, respondentId?: string, header?: string) {
     if (!this.drafts?.enabled) throw new NotFoundException();
     const token = this.drafts.guest(surveyId, header ?? '');
@@ -318,11 +323,7 @@ export class ResponsesService {
     // Bind local recovery to the respondent and the exact form. Random display
     // order, participant counts and timer rotation do not invalidate answers.
     const recoveryId = !survey.externalUrl && (respondentId || anonToken)
-      ? createHash('sha256').update(JSON.stringify([
-        surveyId, respondentId ?? 'public:' + anonToken, survey.title, survey.estimatedMinutes,
-        questions.map(q => ({ ...q, config: respondentConfig(q.config) })),
-        [...options].sort((a, b) => a.id.localeCompare(b.id)),
-      ])).digest('hex') : undefined;
+      ? recoveryScope(survey, respondentId ?? 'public:' + anonToken, questions, options) : undefined;
 
     return {
       id: survey.id,

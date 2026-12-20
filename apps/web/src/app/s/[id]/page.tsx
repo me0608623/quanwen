@@ -27,12 +27,10 @@ import { lotteryDisclosure } from '@/lib/lottery-display';
 import { estimateFillMinutes } from '@/lib/fill-time';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { resolveAssetUrl } from '@/lib/resolve-asset-url';
-import { guestKey } from '@/lib/draft-storage';
+import { ANON_KEY, guestKey } from '@/lib/draft-storage';
 import { getToken } from '@/lib/token';
 import { extractSubmitError } from '@/lib/extract-error';
 import { SidebarNav } from '@/components/survey-glass/sidebar-nav';
-
-const ANON_KEY = 'quanwen_anon_token_v1';
 
 function PublicSurveyShell({
   children,
@@ -294,6 +292,7 @@ function GuestSession({ id, anonToken, survey, isLoading }: {
         <p className="mx-auto mt-3 max-w-md text-sm leading-7 text-slate-500">
           {subtitle}
         </p>
+        <Link href="/unfinished" className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-teal-800 hover:underline">查看未完成問卷</Link>
         {/* 建立者自訂的感謝頁內容（結束設定） */}
         {done && !isDuplicate && survey.thankYouMessage && (
           <p className="mx-auto mt-4 max-w-md whitespace-pre-wrap text-sm leading-7 text-slate-700">
@@ -387,7 +386,10 @@ function GuestSession({ id, anonToken, survey, isLoading }: {
               />
             )}
             <div className="p-5 sm:p-7">
-              <p className="mb-3 text-xs font-semibold uppercase tracking-[0.28em]" style={{ color: 'var(--qw-accent)' }}>QuanWen survey</p>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-[0.24em]" style={{ color: 'var(--qw-accent)' }}>QuanWen survey</p>
+                <Link href="/unfinished" className="inline-flex min-h-10 items-center text-sm font-semibold text-teal-800 hover:underline">未完成問卷</Link>
+              </div>
               <h1 className="text-3xl font-semibold tracking-[-0.035em] text-slate-950 sm:text-4xl">{survey.title}</h1>
               {survey.description && (
                 <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-slate-500">{survey.description}</p>

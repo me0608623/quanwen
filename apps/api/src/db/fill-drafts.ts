@@ -13,6 +13,10 @@ export const FILL_DRAFTS_DDL = `
     code_until timestamptz,
     PRIMARY KEY(survey_id, owner_hash)
   );
+  ALTER TABLE fill_drafts ADD COLUMN IF NOT EXISTS answered_count integer,
+    ADD COLUMN IF NOT EXISTS visible_count integer;
+  CREATE INDEX IF NOT EXISTS fill_drafts_owner ON fill_drafts(owner_hash,updated_at DESC)
+    WHERE payload IS NOT NULL;
   CREATE INDEX IF NOT EXISTS fill_drafts_expiry ON fill_drafts(expires_at);
   CREATE UNIQUE INDEX IF NOT EXISTS fill_drafts_code ON fill_drafts(survey_id, code_hash)
     WHERE code_hash IS NOT NULL;

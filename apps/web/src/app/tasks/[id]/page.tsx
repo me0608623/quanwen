@@ -452,15 +452,15 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
     <GlassShell {...themeProps}>
       <div className={fontFamilyClass(survey.theme?.fontFamily)}>
         {/* Header bar */}
-        <header className="mb-6 flex items-center gap-4">
+        <header className="mb-6 flex items-center gap-2 sm:gap-4">
           <div className="flex items-center gap-2">
             <div
               className="flex h-8 w-8 items-center justify-center rounded-lg"
               style={{ background: 'color-mix(in srgb, var(--qw-accent) 10%, transparent)' }}
             >
-              <span className="text-sm font-bold" style={{ color: 'var(--qw-accent)' }}>卷</span>
+              <span className="text-sm font-bold" style={{ color: 'var(--qw-accent)' }}>券</span>
             </div>
-            <span className="text-base font-semibold text-[#0f172a]">卷問</span>
+            <span className="text-base font-semibold text-[#0f172a]">券問</span>
           </div>
           {/* Top progress bar */}
           <div className="flex flex-1 items-center gap-3">
@@ -477,6 +477,7 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
             </div>
             <span className="shrink-0 text-xs font-medium" style={{ color: 'var(--qw-accent)' }}>{progressPct}%</span>
           </div>
+          <Link className="inline-flex min-h-11 shrink-0 items-center text-sm font-semibold text-[#126b8a]" href="/tasks?tab=drafts">未完成問卷</Link>
           <button
             onClick={() => router.back()}
             className="shrink-0 rounded-lg border border-[rgba(0,0,0,0.12)] bg-white px-3 py-1.5 text-xs font-medium text-[#475569] transition hover:bg-[#f1f5f9] hover:text-[#0f172a]"

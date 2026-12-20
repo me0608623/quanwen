@@ -1,6 +1,8 @@
 'use client';
 
 import { wenCoins } from '@/lib/rewards';
+import { UnfinishedList } from '@/components/unfinished-list';
+import { useUnfinished } from '@/hooks/use-unfinished';
 import { AppealStatus } from './appeal-status';
 import { extractApiError } from '@/lib/extract-error';
 import { QualityBreakdownDetail } from './quality-breakdown-detail';
@@ -25,9 +27,9 @@ import { estimateFillMinutes } from '@/lib/fill-time';
 import { toCsv } from '@/lib/to-csv';
 import { lotteryWinnerActions } from '@/lib/lottery-result-actions';
 
-const TAB = { available: '可填問卷', history: '填答紀錄', lottery: '抽獎回饋', brand: '企業品牌問卷' } as const;
+const TAB = { available: '可填問卷', drafts: '未完成問卷', history: '填答紀錄', lottery: '抽獎回饋', brand: '企業品牌問卷' } as const;
 type TabKey = keyof typeof TAB;
-const TAB_KEYS = ['available', 'history', 'lottery', 'brand'] as const satisfies readonly TabKey[];
+const TAB_KEYS = ['available', 'drafts', 'history', 'lottery', 'brand'] as const satisfies readonly TabKey[];
 
 const PAGE_SIZE = 20;
 
@@ -56,8 +58,15 @@ export default function TasksPage() {
 
 function TasksContent() {
   const params = useSearchParams();
+  const drafts = useUnfinished(false);
   const { data: earnings } = useEarningsSummary();
-  const [tab, setTab] = useState<TabKey>(TAB_KEYS.find(key => key === params.get('tab')) ?? 'available');
+  const tab = TAB_KEYS.find(key => key === params.get('tab')) ?? 'available';
+  function setTab(key: TabKey) {
+    const url = new URL(window.location.href);
+    if (key === 'available') url.searchParams.delete('tab');
+    else url.searchParams.set('tab', key);
+    window.history.replaceState(null, '', url);
+  }
   const { handleKeyDown: handleTabKeyDown, registerRef: registerTabRef } = useTabsKeyboard(TAB_KEYS, tab, setTab);
   const [category, setCategory] = useState<SurveyCategory | ''>('');
   const [sortBy, setSortBy] = useState<'recommended' | 'reward' | 'newest'>('recommended');
@@ -187,6 +196,17 @@ function TasksContent() {
         <p className="text-sm text-muted-foreground mt-1">挑選符合你條件的問卷，認真填答可獲得問幣、優惠券或抽獎資格</p>
       </div>
 
+      {tab !== 'drafts' && drafts.items.length > 0 && (
+        <button type="button" className="mb-5 flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-left text-sm font-medium text-[#10647e]"
+          onClick={() => setTab('drafts')}>
+          <span>有 {drafts.items.length} 份未完成問卷
+            {drafts.urgent > 0 && <span className="ml-2 font-semibold text-amber-800">{drafts.urgent} 份即將到期</span>}
+          </span>
+          <span>查看草稿 →</span>
+        </button>
+      )}
+
+      {tab !== 'drafts' && <>
       {/* AI 助手 */}
       <AssistantPanel />
 
@@ -207,6 +227,8 @@ function TasksContent() {
           extra={availableLotteryCount > 0 ? `${availableLotteryCount} 份可參與抽獎` : undefined}
         />
       </div>
+
+      </>}
 
       {/* Tabs — horizontally scrollable on mobile to prevent overflow */}
       <div
@@ -239,6 +261,9 @@ function TasksContent() {
           >
             {key === 'brand' && <span className="mr-1"><InlineIcon icon={Store} size={15} /></span>}
             {label}
+            {key === 'drafts' && drafts.items.length > 0 && (
+              <span className="ml-1.5 rounded-full bg-sky-100 px-2 py-1 text-xs font-semibold text-[#126b8a]">{drafts.items.length}</span>
+            )}
             {key === 'available' && availableCount > 0 && (
               <span className="ml-1.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#126b8a]/10 px-1.5 text-[10px] font-semibold text-[#126b8a]">
                 {availableCount}
@@ -257,6 +282,12 @@ function TasksContent() {
           </button>
         ))}
       </div>
+
+      {tab === 'drafts' && (
+        <div role="tabpanel" id="tasks-panel-drafts" aria-labelledby="tasks-tab-drafts">
+          <UnfinishedList state={drafts} />
+        </div>
+      )}
 
       {/* 個資完整度提示（available tab、未完善、未關閉時） */}
       {tab === 'available' && respondentProfile && !nudgeDismissed && profileCompleteness(respondentProfile).percent < 100 && (
@@ -476,7 +507,7 @@ function TasksContent() {
                   {s.deadlineTier && s.deadlineTier !== 'standard' && (
                     <span className="rounded bg-orange-100 px-1.5 py-0.5 font-medium text-orange-700"><InlineIcon icon={Zap} /> 加急</span>
                   )}
-                  {s.publishedAt && Date.now() - new Date(s.publishedAt).getTime() < 86400000 && (
+                  {s.publishedAt && drafts.now - new Date(s.publishedAt).getTime() < 86400000 && (
                     <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-medium text-emerald-700">新</span>
                   )}
                   {s.targetCount > 0 && s.completedCount / s.targetCount >= 0.8 && (

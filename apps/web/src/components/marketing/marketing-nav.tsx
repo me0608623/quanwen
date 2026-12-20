@@ -11,6 +11,7 @@ const links = [
   { href: "/solutions", label: "解決方案" },
   { href: "/integrations", label: "整合" },
   { href: "/pricing", label: "價格" },
+  { href: "/unfinished", label: "未完成問卷" },
 ];
 
 export function MarketingNav() {
@@ -29,7 +30,7 @@ export function MarketingNav() {
           <span className="font-serif text-lg font-medium">券問 QuanWen</span>
         </Link>
 
-        <nav className="hidden items-center gap-6 md:flex">
+        <nav className="hidden items-center gap-4 lg:gap-6 md:flex">
           {links.map((item) => {
             const active = pathname === item.href;
             return (

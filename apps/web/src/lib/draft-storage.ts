@@ -1,6 +1,27 @@
 export const FILL_PREFIX = 'qw_fill_v1:';
 export const OUTBOX_PREFIX = 'qw_fill_pending:';
-export const guestKey = (id: string) => 'qw_fill_guest:' + id;
+export const ANON_KEY = 'quanwen_anon_token_v1';
+export const GUEST_PREFIX = 'qw_fill_guest:';
+export const guestKey = (id: string) => GUEST_PREFIX + id;
+const QUICK_RESUME = 'qw_resume_once';
+
+export function requestResume(id: string, guest: boolean) {
+  try {
+    sessionStorage.setItem(QUICK_RESUME, JSON.stringify({ id, guest, time: Date.now() }));
+  } catch { /* The form still offers the normal resume prompt. */ }
+}
+
+export function consumeResume(id: string, guest: boolean) {
+  try {
+    const raw = sessionStorage.getItem(QUICK_RESUME);
+    if (!raw) return false;
+    sessionStorage.removeItem(QUICK_RESUME);
+    const item = JSON.parse(raw);
+    const age = Date.now() - item.time;
+    return item.id === id && item.guest === guest && age >= 0 && age < 60000;
+  } catch { return false; }
+}
+
 const PREFIX = 'qw_editor_v1:';
 
 // A late receipt can arrive after another respondent or form revision has
@@ -23,6 +44,7 @@ export function clearEditorDrafts() {
     }
   } catch { /* Sign-out must still work in private browsing. */ }
   try {
+    sessionStorage.removeItem(QUICK_RESUME);
     for (const key of Object.keys(window.sessionStorage)) {
       if (key.startsWith(PREFIX) || key.startsWith(FILL_PREFIX)) sessionStorage.removeItem(key);
     }

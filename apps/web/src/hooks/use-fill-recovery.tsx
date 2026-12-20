@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { QuestionnaireModel } from '@/lib/question-progress';
+import { formatDateTime } from '@/lib/datetime';
+import { isQuestionAnswered, type QuestionnaireModel } from '@/lib/question-progress';
 import type { PublicSurvey } from './use-responses';
 import { FillSync, type DraftVersion, type FillSnapshot } from '@/lib/fill-sync';
-import { clearFillDraft, FILL_PREFIX, guestKey } from '@/lib/draft-storage';
+import { clearFillDraft, consumeResume, FILL_PREFIX, guestKey } from '@/lib/draft-storage';
 
 export type FillTimer = { startedAt: string; startToken?: string; draft?: DraftVersion };
 type Form = Pick<PublicSurvey, 'questions'> & Partial<Pick<PublicSurvey, 'id' | 'recoveryId' | 'startToken' | 'fillSync'>>;
@@ -77,8 +78,10 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
       try {
         const answers = safeFields(model, form, model.data, true);
         if (cloud) {
+          const fields = model.getAllQuestions(true).filter(q => q.getType() !== 'html');
+          const answered = fields.filter(q => Object.prototype.hasOwnProperty.call(answers, q.name) && isQuestionAnswered(q)).length;
           cloud.change(Object.keys(answers).length
-            ? { ...timer.current, page: model.currentPage?.name, answers } : null);
+            ? { ...timer.current, page: model.currentPage?.name, answers, progress: { answered, total: fields.length } } : null);
           return;
         }
         if (!Object.keys(answers).length) {
@@ -118,7 +121,7 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
       const { startedAt, startToken, answers, page } = stored;
       timer.current = { startedAt, startToken };
       model.restoreAnswers(safeFields(model, form, answers, false), protectedFields ? undefined : page);
-      setStatus('resumed');
+      if (!cloud) setStatus('resumed');
     }
     else if (cloud) {
       timer.current = { startedAt: new Date().toISOString(), startToken: form.startToken };
@@ -169,6 +172,12 @@ function CloudNotice({ sync, view, guest, id, offline, restore }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const { phase, status, hasAnswers } = view;
+  // Only a same-tab quick link skips the prompt. Conflicts always need a choice.
+  useEffect(() => {
+    if (phase === 'checking') return;
+    if (consumeResume(id, guest) && phase === 'choose') restore(sync.choose('local'));
+  }, [phase, id, guest, restore, sync]);
+
   const canIssue = guest && hasAnswers && status === 'saved';
   const canRedeem = guest && !hasAnswers && status === 'ready' && phase === 'editing';
   async function transfer(redeem: boolean) {
@@ -196,7 +205,7 @@ function CloudNotice({ sync, view, guest, id, offline, restore }: {
   const messages = {
     ready: '作答後自動儲存，草稿保留 24 小時。',
     saving: '正在同步草稿…',
-    saved: '草稿已同步至雲端，24 小時內可續答。',
+    saved: '草稿已同步至雲端，自最後儲存起保留 24 小時。',
     local: '草稿已保留在此裝置，尚未同步至雲端。',
     failed: '草稿尚未儲存，請保留此分頁並重試。',
     readingFailed: '暫時無法讀取雲端草稿，請檢查網路連線。',
@@ -228,6 +237,9 @@ function CloudNotice({ sync, view, guest, id, offline, restore }: {
           {entry ? '取消' : '輸入續答碼'}
         </button>}
       </div>}
+      {status === 'saved' && view.updatedAt && view.expiresAt && (
+        <p className="text-xs leading-5 text-teal-800">最後儲存 {formatDateTime(view.updatedAt)} · 草稿到期 {formatDateTime(view.expiresAt)}</p>
+      )}
       {canIssue && view.code && <div>
         <output className="block break-all font-mono text-base font-semibold tracking-wide">{view.code.match(/.{5}/g)?.join('-')}</output>
         <p>在另一台裝置開啟同一份問卷，選「輸入續答碼」。限用一次，10 分鐘內有效。修改答案後請重新取得，請勿分享給他人。</p>

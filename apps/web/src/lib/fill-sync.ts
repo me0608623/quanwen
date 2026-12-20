@@ -3,6 +3,7 @@ import { FILL_PREFIX, OUTBOX_PREFIX, clearFillDraft } from './draft-storage';
 import { getToken } from './token';
 
 export type FillSnapshot = {
+  progress?: { answered: number; total: number };
   startedAt: string;
   startToken?: string;
   page?: string;
@@ -10,18 +11,20 @@ export type FillSnapshot = {
 };
 export type DraftVersion = { scope: string; revision: string | null };
 type Pending = DraftVersion & {
+  id: string;
   revision: string;
   base: string | null;
   previous?: string;
   time: number;
   snapshot: FillSnapshot | null;
 };
-type Remote = {
+type SaveTimes = { updatedAt?: string; expiresAt?: string };
+type Remote = SaveTimes & {
   revision: string | null;
   snapshot: FillSnapshot | null;
   submitted?: boolean;
 };
-type View = {
+type View = SaveTimes & {
   phase: 'checking' | 'choose' | 'conflict' | 'editing' | 'submitted' | 'changed';
   status: 'ready' | 'saving' | 'saved' | 'local' | 'failed' | 'readingFailed';
   hasAnswers: boolean;
@@ -98,6 +101,7 @@ export class FillSync {
     window.addEventListener('pagehide', this.leave);
     document.addEventListener('visibilitychange', this.hide);
     return () => {
+      if (this.pending && !this.sending) this.leave();
       this.active = false;
       ++this.epoch;
       clearTimeout(this.delay);
@@ -114,6 +118,7 @@ export class FillSync {
       if (!this.active || epoch !== this.epoch) return;
       if (remote.submitted) return this.finish();
       this.remote = remote;
+      this.update({ updatedAt: remote.updatedAt, expiresAt: remote.expiresAt });
       const local = this.pending;
       if (local?.revision === remote.revision) this.ack(local);
       else if (local && local.base !== remote.revision) {
@@ -139,7 +144,7 @@ export class FillSync {
   }
 
   private edit(snapshot: FillSnapshot | null): Pending {
-    return { scope: this.scope, snapshot, revision: crypto.randomUUID(), time: Date.now(),
+    return { id: this.id, scope: this.scope, snapshot, revision: crypto.randomUUID(), time: Date.now(),
       base: this.remote.revision, previous: this.sending ? this.pending?.previous ?? this.pending?.revision : undefined };
   }
 
@@ -195,6 +200,7 @@ export class FillSync {
       if (!this.active || this.state.phase === 'submitted') return;
       if (result.submitted) return this.finish();
       if (result.revision !== item.revision) throw new Error('Missing draft receipt');
+      this.update({ updatedAt: result.updatedAt, expiresAt: result.expiresAt });
       this.ack(item);
     } catch (err) {
       if (!this.active || this.state.phase === 'submitted') return;

@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { CryptoService } from '../common/crypto.service';
+import { FillProgress, listUnfinished, type ListInput } from './unfinished';
 import { DB, type AppDb, type DbExecutor } from '../db';
 import type { SubmitResponseDto } from './dto/submit-response.dto';
 
@@ -15,6 +16,7 @@ export const FillCommand = z.discriminatedUnion('op', [
     op: z.literal('save'), scope, base: revision.nullable(), revision,
     snapshot: z.object({
       startedAt: z.string().datetime(), startToken: z.string().max(100).optional(),
+      progress: FillProgress.optional(),
       page: z.string().max(256).optional(), answers: z.record(z.string().max(64), z.unknown()),
     }).nullable(),
   }),
@@ -67,6 +69,22 @@ export class FillDraftStore {
     return typeof token === 'string' && z.string().uuid().safeParse(token).success;
   }
 
+  async list(input: ListInput, member?: string, visitor?: string) {
+    if (!this.enabled) return [];
+    const subject = member ?? (this.validGuest(visitor) ? 'public:' + visitor : null);
+    const transfers = new Map<string, string>();
+    if (!member) {
+      for (const { id, token } of input.transfers) {
+        try {
+          // A transfer must never grant access to another survey.
+          transfers.set(id, 'public:' + this.guest(id, token));
+        } catch { /* A bad transfer must not hide unrelated drafts. */ }
+      }
+    }
+    if (!subject && !transfers.size) return [];
+    return listUnfinished(this.db, this.crypto, subject, transfers, input.pending);
+  }
+
   private async lock(tx: DbExecutor, id: string, owner: string) {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('fill:' || ${id}::text), hashtext(${owner}))`);
   }
@@ -100,20 +118,25 @@ export class FillDraftStore {
       const { rows: [receipt] } = await tx.execute(sql`SELECT 1 FROM survey_responses
         WHERE survey_id=${id} AND respondent_id=${respondent} LIMIT 1`);
       if (receipt) return { submitted: true };
-      const { rows: [row] } = await tx.execute(sql`SELECT revision,payload,updated_at FROM fill_drafts
+      const { rows: [row] } = await tx.execute(sql`SELECT revision,payload,updated_at,expires_at FROM fill_drafts
         WHERE survey_id=${id} AND owner_hash=${owner} AND scope=${input.scope} AND expires_at > now() FOR UPDATE`);
       const current = (row?.revision as string | undefined) ?? null;
+      const previous = { revision: current, updatedAt: row?.updated_at, expiresAt: row?.expires_at };
       if (input.op === 'read') {
         const snapshot = row?.payload ? JSON.parse(this.crypto.decrypt(String(row.payload))) : null;
-        return { revision: current, snapshot, updatedAt: row?.updated_at };
+        return { ...previous, snapshot };
       }
       if (input.op === 'save') {
-        if (input.revision === current) return { revision: current }; // lost ACK
+        if (input.revision === current) return previous; // lost ACK
         if (input.base !== current) stale();
         const snap = input.snapshot;
         if (snap) {
           const allowed = new Set(form.questions.filter(q => !(q.config as { encrypted?: boolean })?.encrypted)
             .flatMap(q => [q.id, q.id + '-Comment']));
+          if (snap.progress && (snap.progress.total > form.questions.length ||
+            snap.progress.answered > form.questions.filter(q => Object.prototype.hasOwnProperty.call(snap.answers, q.id)).length)) {
+            throw new BadRequestException('草稿進度與題目不符');
+          }
           if (Object.keys(snap.answers).some(k => !allowed.has(k)) || Buffer.byteLength(JSON.stringify(snap)) > 64000) {
             throw new BadRequestException('草稿包含無法暫存的題目或已超過大小限制');
           }
@@ -121,12 +144,15 @@ export class FillDraftStore {
         // Retain a revision without content after explicit discard, so a stale
         // tab cannot silently recreate the erased answers.
         const payload = snap ? this.crypto.encrypt(JSON.stringify(snap)) : null;
-        await tx.execute(sql`INSERT INTO fill_drafts (survey_id,owner_hash,scope,revision,payload,expires_at)
-          VALUES (${id},${owner},${input.scope},${input.revision},${payload}, now()+interval '24 hours')
+        const { rows: [saved] } = await tx.execute(sql`INSERT INTO fill_drafts
+          (survey_id,owner_hash,scope,revision,payload,answered_count,visible_count,expires_at)
+          VALUES (${id},${owner},${input.scope},${input.revision},${payload},
+            ${snap?.progress?.answered ?? null},${snap?.progress?.total ?? null}, now()+interval '24 hours')
           ON CONFLICT (survey_id,owner_hash) DO UPDATE SET scope=excluded.scope, revision=excluded.revision,
             payload=excluded.payload, updated_at=now(), expires_at=excluded.expires_at,
-            code_hash=NULL, transfer=NULL, code_until=NULL`);
-        return { revision: input.revision };
+            answered_count=excluded.answered_count, visible_count=excluded.visible_count,
+            code_hash=NULL, transfer=NULL, code_until=NULL RETURNING updated_at,expires_at`);
+        return { revision: input.revision, updatedAt: saved.updated_at, expiresAt: saved.expires_at };
       }
       if (!guest) throw new ForbiddenException();
       if (input.op === 'issue') {
