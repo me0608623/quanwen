@@ -40,7 +40,21 @@ it('requires full funding, closes by tier deadline and settles each confirmed aw
     await admin.rejectSurvey(id,'修改後重送');
     expect((await read()).status).toBe('rejected');
     await wallet.mockDeposit(owner.id, 1);
+    expect((await wallet.checkSurveyBudget(owner.id,id)).guarantee).toMatchObject({allowed:false,maxTarget:0});
+    await expect(surveys.publish(id,owner.id)).rejects.toThrow('受眾不足');
+    expect((await read()).status).toBe('rejected');
+    const candidates = await db.insert(schema.users).values([1,2,3,4].map(i=>({
+      role:'respondent' as const,email:'valid'+i+'@demo.invalid',displayName:'candidate',emailVerified:true,
+    }))).returning();
+    await db.insert(schema.respondentProfiles).values(candidates.map(u=>({userId:u.id,region:'台北市'})));
+    await db.update(schema.surveys).set({audienceCriteria:{region:['台中市']}}).where(eq(schema.surveys.id,id));
+    await expect(surveys.publish(id,owner.id)).rejects.toThrow('受眾不足');
+    await db.update(schema.surveys).set({targetCount:100,audienceCriteria:{region:['台北市']}}).where(eq(schema.surveys.id,id));
+    expect((await wallet.checkSurveyBudget(owner.id,id)).guarantee?.reason).toContain('5,000');
+    await db.update(schema.surveys).set({targetCount:2}).where(eq(schema.surveys.id,id));
+    expect((await wallet.checkSurveyBudget(owner.id,id)).guarantee).toMatchObject({allowed:true,maxTarget:2});
     await surveys.publish(id, owner.id);
+    await expect(surveys.update(id,owner.id,{audienceCriteria:{region:['台中市']}} as never)).rejects.toThrow('鎖定受眾');
     await expect(admin.rejectSurvey(id,'重複審核')).rejects.toThrow('待審');
     const live = await read();
     expect(live.expiresAt!.getTime() - live.publishedAt!.getTime()).toBe(86400000);
@@ -59,5 +73,32 @@ it('requires full funding, closes by tier deadline and settles each confirmed aw
     const report = await new ReconciliationService(db, messages).runDaily(false);
     expect(report.circulation.refunded).toBe(154);
     expect(report.invariants.filter(x => !x.pass)).toEqual([]);
+
+    // Three simultaneous applications would exceed the rolling allowance. Only two can commit.
+    await wallet.mockDeposit(owner.id,15000);
+    const group = await db.insert(schema.users).values(Array.from({length:10},(_,i)=>({
+      role:'respondent' as const,email:'high'+i+'@demo.invalid',displayName:'top',emailVerified:true,
+    }))).returning();
+    await db.insert(schema.respondentProfiles).values(group.map(u=>({userId:u.id,reputationScore:95})));
+    const requests = await db.insert(schema.surveys).values([1,2,3].map(i=>({
+      surveyorId:owner.id,title:'額度'+i,aiReviewEnabled:false,rewardPoints:750,targetCount:5,
+      deadlineTier:'critical' as const,
+    }))).returning();
+    await db.insert(schema.surveyQuestions).values(requests.map(r=>({
+      surveyId:r.id,title:'題目',type:'rating' as const,sortOrder:0,
+    })));
+    const attempts=await Promise.allSettled(requests.map(r=>surveys.publish(r.id,owner.id)));
+    expect(attempts.filter(a=>a.status==='fulfilled')).toHaveLength(2);
+    expect(String(attempts.find(a=>a.status==='rejected')?.reason)).toContain('10,000');
+    expect(await wallet.getWallet(owner.id)).toMatchObject({lockedCash:8250,cashBalance:6904});
+    await db.insert(schema.transactions).values({
+      userId:member.id,type:'reward_out',status:'pending',amount:41750,
+      metadata:{event:'survey_budget_lock',policy:'full-v1'},
+    });
+    const [small]=await db.insert(schema.surveys).values({
+      surveyorId:owner.id,title:'平台額度',rewardPoints:12,targetCount:1,deadlineTier:'critical',
+    }).returning();
+    expect((await wallet.checkSurveyBudget(owner.id,small.id)).guarantee?.reason).toContain('平台超急');
+    expect((await wallet.getWallet(member.id))?.cashBalance).toBe(70);
   } finally { await pg.close(); }
 }, 90000);

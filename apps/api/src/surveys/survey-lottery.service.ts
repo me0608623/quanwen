@@ -1,3 +1,5 @@
+import { lotteryTicket, poolRecord, publishedPool, payPool } from '../wallet/lottery-pool';
+import { acceptedResponse } from '../wallet/reward-eligibility';
 import {
   BadRequestException,
   ForbiddenException,
@@ -57,6 +59,19 @@ export class SurveyLotteryService {
     @Optional() private readonly lock?: RedisLockService,
   ) {}
 
+  async proof(surveyId: string) {
+    const pool = await poolRecord(this.db, surveyId);
+    const info = publishedPool(surveyId,pool);
+    if (!pool.settled_at) return { ...info, entries: [], eligibleDigest: null };
+    const [survey] = await this.db.select({ digest: surveys.lotteryEligibleDigest }).from(surveys)
+      .where(eq(surveys.id,surveyId));
+    const rows = await this.db.select({ id:surveyLotteryResults.responseId, winner:surveyLotteryResults.isWinner })
+      .from(surveyLotteryResults).where(eq(surveyLotteryResults.surveyId,surveyId));
+    const entries = rows.map(r => ({ ticket:lotteryTicket(surveyId,r.id), winner:r.winner }))
+      .sort((a,b)=>a.ticket.localeCompare(b.ticket));
+    return {...info,entries,eligibleDigest:survey.digest};
+  }
+
   async getSummary(surveyId: string, surveyorId: string) {
     const survey = await this.getLotterySurvey(surveyId);
     if (survey.surveyorId !== surveyorId) throw new ForbiddenException('無權存取此問卷抽獎');
@@ -90,6 +105,7 @@ export class SurveyLotteryService {
     return {
       surveyId,
       rewardMode: survey.rewardMode,
+      pool: survey.lotteryCoinAmount && survey.publishedAt ? publishedPool(surveyId,await poolRecord(this.db,surveyId)) : null,
       prize: survey.lotteryPrize,
       winnerCount: survey.lotteryWinnerCount,
       drawMode: survey.lotteryDrawMode,
@@ -99,14 +115,15 @@ export class SurveyLotteryService {
       eligibleDigest: survey.lotteryEligibleDigest,
       creatorObligationNotifiedAt: survey.lotteryObligationNotifiedAt,
       drawAuditVerified: survey.lotteryDrawSeed && survey.lotteryEligibleDigest
-        ? verifyLotteryAuditProof(results, survey.lotteryDrawSeed, survey.lotteryEligibleDigest, survey.lotteryWinnerCount ?? 1)
+        ? verifyLotteryAuditProof(survey.lotteryCoinAmount
+            ? results.map(r=>({responseId:lotteryTicket(surveyId,r.responseId),isWinner:r.isWinner})) : results, survey.lotteryDrawSeed, survey.lotteryEligibleDigest, survey.lotteryWinnerCount ?? 1)
         : null,
       completedCount: survey.completedCount,
       targetCount: survey.targetCount,
       participantCount: results.length,
       notifiedParticipantCount: results.filter((r) => r.drawNotifiedAt).length,
       actualWinnerCount: results.filter((r) => r.isWinner).length,
-      fulfillmentDueAt: lotteryFulfillmentDueAt(survey.lotteryDrawnAt),
+      fulfillmentDueAt: survey.lotteryCoinAmount ? null : lotteryFulfillmentDueAt(survey.lotteryDrawnAt),
       winners: results
         .filter((r) => r.isWinner)
         .map(({ respondentId: _respondentId, responseId: _responseId, isWinner: _isWinner, ...result }) => result),
@@ -119,6 +136,7 @@ export class SurveyLotteryService {
         id: surveyLotteryResults.id,
         surveyId: surveyLotteryResults.surveyId,
         surveyTitle: surveys.title,
+        lotteryCoinAmount:surveys.lotteryCoinAmount,
         prize: surveyLotteryResults.prize,
         drawnAt: surveys.lotteryDrawnAt,
         fulfillmentStatus: surveyLotteryResults.fulfillmentStatus,
@@ -138,7 +156,7 @@ export class SurveyLotteryService {
       .where(and(eq(surveyLotteryResults.respondentId, respondentId), eq(surveyLotteryResults.isWinner, true)));
     return winnings.map((winning) => ({
       ...winning,
-      fulfillmentDueAt: lotteryFulfillmentDueAt(winning.drawnAt),
+      fulfillmentDueAt: winning.lotteryCoinAmount ? null : lotteryFulfillmentDueAt(winning.drawnAt),
     }));
   }
 
@@ -148,6 +166,8 @@ export class SurveyLotteryService {
         id: surveyLotteryResults.id,
         surveyId: surveyLotteryResults.surveyId,
         surveyTitle: surveys.title,
+        responseId: surveyLotteryResults.responseId,
+        lotteryCoinAmount: surveys.lotteryCoinAmount,
         prize: surveyLotteryResults.prize,
         isWinner: surveyLotteryResults.isWinner,
         drawnAt: surveys.lotteryDrawnAt,
@@ -188,14 +208,16 @@ export class SurveyLotteryService {
       entriesBySurvey.set(entry.surveyId, entries);
     }
 
-    return results.map(({ drawSeed, eligibleDigest, winnerCount, ...result }) => {
+    return results.map(({ drawSeed, eligibleDigest, winnerCount, responseId, ...result }) => {
       const entries = entriesBySurvey.get(result.surveyId) ?? [];
       return {
         ...result,
+        ticket: result.lotteryCoinAmount ? lotteryTicket(result.surveyId,responseId) : null,
         participantCount: entries.length,
-        fulfillmentDueAt: lotteryFulfillmentDueAt(result.drawnAt),
+        fulfillmentDueAt: result.lotteryCoinAmount ? null : lotteryFulfillmentDueAt(result.drawnAt),
         drawAuditVerified: drawSeed && eligibleDigest
-          ? verifyLotteryAuditProof(entries, drawSeed, eligibleDigest, winnerCount ?? 1)
+          ? verifyLotteryAuditProof(result.lotteryCoinAmount
+            ? entries.map(r=>({responseId:lotteryTicket(result.surveyId,r.responseId),isWinner:r.isWinner})) : entries, drawSeed, eligibleDigest, winnerCount ?? 1)
           : null,
       };
     });
@@ -277,6 +299,7 @@ export class SurveyLotteryService {
   async fulfill(surveyId: string, surveyorId: string, note: string) {
     const survey = await this.getLotterySurvey(surveyId);
     if (survey.surveyorId !== surveyorId) throw new ForbiddenException('無權處理此問卷抽獎');
+    if (survey.lotteryCoinAmount) throw new BadRequestException('問幣獎池由平台自動入帳');
     if (!survey.lotteryDrawnAt) throw new BadRequestException('尚未開獎，無法送出兌獎通知');
 
     const trimmedNote = note.trim();
@@ -310,6 +333,7 @@ export class SurveyLotteryService {
   async fulfillWinner(surveyId: string, resultId: string, surveyorId: string, note: string) {
     const survey = await this.getLotterySurvey(surveyId);
     if (survey.surveyorId !== surveyorId) throw new ForbiddenException('無權處理此問卷抽獎');
+    if (survey.lotteryCoinAmount) throw new BadRequestException('問幣獎池由平台自動入帳');
     if (!survey.lotteryDrawnAt) throw new BadRequestException('尚未開獎，無法送出兌獎通知');
 
     const trimmedNote = note.trim();
@@ -379,7 +403,9 @@ export class SurveyLotteryService {
           status: 'closed',
           updatedAt: drawnAt,
         })
-        .where(and(eq(surveys.id, surveyId), isNull(surveys.lotteryDrawnAt)))
+        .where(and(eq(surveys.id, surveyId), isNull(surveys.lotteryDrawnAt),
+          inArray(surveys.status,['published','closed']),
+          survey.lotteryDrawMode==='scheduled' || canDrawPartialClosed ? undefined : sql`${surveys.completedCount}>=${surveys.targetCount}`))
         .returning({ id: surveys.id });
 
       if (rows.length === 0) return false;
@@ -393,7 +419,7 @@ export class SurveyLotteryService {
             eq(surveyResponses.status, 'pending_review'),
             and(
               inArray(surveyResponses.status, ['submitted', 'rewarded']),
-              isNull(surveyResponses.qualityScore),
+              survey.lotteryCoinAmount ? sql`NOT coalesce(${acceptedResponse},false)` : isNull(surveyResponses.qualityScore),
             ),
           ),
         ))
@@ -402,6 +428,13 @@ export class SurveyLotteryService {
         throw new BadRequestException('仍有填答正在品質審核，請稍後再開獎');
       }
 
+      const pool = survey.lotteryCoinAmount ? await poolRecord(tx,surveyId) : null;
+      if (pool) {
+        const pending = await tx.execute(sql`SELECT 1 FROM response_appeals a
+          JOIN survey_responses r ON r.id=a.response_id
+          WHERE r.survey_id=${surveyId} AND a.status='pending' LIMIT 1`);
+        if (pending.rows.length) throw new BadRequestException('仍有填答申訴待審，將於複核完成後開獎');
+      }
       const eligible = await tx
         .select({
           responseId: surveyResponses.id,
@@ -413,12 +446,13 @@ export class SurveyLotteryService {
           and(
             eq(surveyResponses.surveyId, surveyId),
             inArray(surveyResponses.status, ['submitted', 'rewarded']),
-            isNotNull(surveyResponses.qualityScore),
+            pool ? undefined : isNotNull(surveyResponses.qualityScore),
             notLike(users.email, 'anon+%@guest.quanwen.local'),
+            pool ? and(acceptedResponse,sql`${surveyResponses.respondentId} <> ${survey.surveyorId}`) : undefined,
           ),
       );
 
-      if (eligible.length === 0) throw new BadRequestException('目前沒有可參加抽獎的有效填答');
+      if (!pool && eligible.length === 0) throw new BadRequestException('目前沒有可參加抽獎的有效填答');
       if (
         (survey.lotteryDrawMode === 'manual' || survey.lotteryDrawMode === 'when_full')
         && eligible.length < survey.targetCount
@@ -428,18 +462,24 @@ export class SurveyLotteryService {
       }
 
       const winnerCount = Math.min(survey.lotteryWinnerCount ?? 1, eligible.length);
-      const drawSeed = randomBytes(32).toString('hex');
-      const eligibleDigest = lotteryEligibleDigest(eligible.map((entry) => entry.responseId));
-      const ranked = rankLotteryEntries(eligible, drawSeed);
-      const winnerIds = new Set(ranked.slice(0, winnerCount).map((r) => r.respondentId));
+      const drawSeed = pool?.seed ?? randomBytes(32).toString('hex');
+      const tickets = eligible.map(e=>({
+        responseId:pool ? lotteryTicket(surveyId,e.responseId) : e.responseId, entry:e,
+      }));
+      const eligibleDigest = lotteryEligibleDigest(tickets.map(t=>t.responseId));
+      const winners = rankLotteryEntries(tickets,drawSeed).slice(0,winnerCount).map(t=>t.entry);
+      const winnerIds = new Set(winners.map(w=>w.respondentId));
+      if (pool) await payPool(tx,survey,pool,winners,drawnAt);
 
       await tx
         .update(surveys)
-        .set({ lotteryDrawnAt: drawnAt, lotteryDrawSeed: drawSeed, lotteryEligibleDigest: eligibleDigest })
+        .set({ lotteryDrawnAt: drawnAt, lotteryDrawSeed: drawSeed, lotteryEligibleDigest: eligibleDigest,
+          lotteryObligationNotifiedAt: pool ? drawnAt : undefined })
         .where(eq(surveys.id, surveyId));
 
-      await tx.insert(surveyLotteryResults).values(
-        eligible.map((entry) => ({
+      // Keep each statement under the PostgreSQL bind parameter limit.
+      for(let i=0;i<eligible.length;i+=500) await tx.insert(surveyLotteryResults).values(
+        eligible.slice(i,i+500).map((entry) => ({
           surveyId,
           responseId: entry.responseId,
           respondentId: entry.respondentId,
@@ -447,6 +487,11 @@ export class SurveyLotteryService {
           prize: survey.lotteryPrize!,
           fulfillmentStatus: winnerIds.has(entry.respondentId) ? 'pending' : 'not_applicable',
           recipientStatus: winnerIds.has(entry.respondentId) ? 'awaiting_delivery' : 'not_applicable',
+          ...(pool && winnerIds.has(entry.respondentId) ? {
+            fulfillmentStatus:'notified', fulfilledAt:drawnAt, fulfillmentNotifiedAt:drawnAt,
+            fulfillmentNote:'中獎問幣已自動存入錢包',platformVerifiedAt:drawnAt,
+            recipientStatus:'received',recipientConfirmedAt:drawnAt,recipientConfirmedNotifiedAt:drawnAt,
+          } : {}),
         })),
       );
       return { participantCount: eligible.length, winnerCount };
@@ -488,7 +533,7 @@ export class SurveyLotteryService {
             ),
             and(
               eq(surveys.status, 'closed'),
-              sql`${surveys.completedCount} > 0`,
+              or(sql`${surveys.completedCount} > 0`,isNotNull(surveys.lotteryCoinAmount)),
             ),
           ),
         ),
@@ -517,6 +562,7 @@ export class SurveyLotteryService {
         isWinner: surveyLotteryResults.isWinner,
         prize: surveyLotteryResults.prize,
         title: surveys.title,
+        coins: surveys.lotteryCoinAmount,
       })
       .from(surveyLotteryResults)
       .innerJoin(surveys, eq(surveyLotteryResults.surveyId, surveys.id))
@@ -541,7 +587,7 @@ export class SurveyLotteryService {
           type: 'system',
           title: row.isWinner ? '恭喜！您抽中問卷獎品' : '問卷抽獎結果通知',
           body: row.isWinner
-            ? `您參加的問卷「${row.title}」已開獎，恭喜抽中「${row.prize}」。請留意後續兌獎通知。`
+            ? `您參加的問卷「${row.title}」已開獎，恭喜抽中「${row.prize}」。${row.coins ? '問幣已存入錢包。' : '請留意後續兌獎通知。'}`
             : `您參加的問卷「${row.title}」已開獎，本次未抽中「${row.prize}」。感謝您的參與。`,
           metadata: { surveyId: row.surveyId, lottery: true, isWinner: row.isWinner, prize: row.prize },
         });

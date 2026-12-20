@@ -86,6 +86,7 @@ export const surveys = pgTable(
     rewardPoints: integer('reward_points').notNull().default(0),
     // fixed → 每份固定獎勵；lottery → 有效填答者參加抽獎
     rewardMode: varchar('reward_mode', { length: 16 }).notNull().default('fixed'),
+    lotteryCoinAmount: integer('lottery_coin_amount'),
     lotteryPrize: text('lottery_prize'),
     lotteryWinnerCount: integer('lottery_winner_count'),
     // when_full → 收滿自動開獎；scheduled → 指定日期；manual → 收滿後建立者手動開獎

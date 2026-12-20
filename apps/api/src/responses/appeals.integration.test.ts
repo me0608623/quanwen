@@ -124,7 +124,7 @@ describe('AppealsService + ReputationService (integration)', () => {
         is_brand_survey BOOLEAN NOT NULL DEFAULT false,
         coupon_title VARCHAR(200), coupon_brand VARCHAR(100), coupon_code VARCHAR(100),
         coupon_expires_at TIMESTAMPTZ,
-        lottery_drawn_at TIMESTAMPTZ, lottery_prize TEXT,
+        lottery_drawn_at TIMESTAMPTZ, lottery_coin_amount INTEGER, lottery_prize TEXT,
         deadline_tier       VARCHAR(16) NOT NULL DEFAULT 'standard',
         base_reward_points  INTEGER     NOT NULL DEFAULT 0,
         reward_type  reward_type NOT NULL DEFAULT 'cash',
@@ -585,7 +585,9 @@ describe('AppealsService + ReputationService (integration)', () => {
   it.each([REJECTION_SUSPENSION, '其他防弊限制'])('申訴只解除此次誤判造成的連續退件限制 %s', async reason => {
     const { responseId } = await newCase(0);
     await client.exec(`UPDATE survey_responses SET status = 'pending_review', submitted_at = NOW() WHERE id = '${responseId}'`);
+    await db.update(schema.respondentProfiles).set({reputationScore:3}).where(eq(schema.respondentProfiles.userId,RESPONDENT_ID));
     await admin.rejectResponse(responseId, '檢核未通過 aa@example.test');
+    expect(await reputationOf(RESPONDENT_ID)).toBe(0);
     await expect(admin.rejectResponse(responseId, '不可二次退件')).rejects.toThrow('已由其他管理員退件');
     await db.update(schema.respondentProfiles).set({ suspendedUntil: new Date(Date.now() + 50000), suspendedReason: reason })
       .where(eq(schema.respondentProfiles.userId, RESPONDENT_ID));
@@ -596,5 +598,6 @@ describe('AppealsService + ReputationService (integration)', () => {
     const [profile] = await db.select({ reason: schema.respondentProfiles.suspendedReason })
       .from(schema.respondentProfiles).where(eq(schema.respondentProfiles.userId, RESPONDENT_ID));
     expect(profile.reason).toBe(reason === REJECTION_SUSPENSION ? null : reason);
+    expect(await reputationOf(RESPONDENT_ID)).toBe(3);
   });
 });

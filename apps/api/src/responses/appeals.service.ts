@@ -66,11 +66,17 @@ export class AppealsService {
       throw new BadRequestException('僅退件的填答可申訴');
     }
 
-    // 由唯一索引裁決同時送出的申訴。
-    const [appeal] = await this.db.insert(responseAppeals)
-      .values({ responseId, respondentId, reason: reason.trim().slice(0, 2000) })
-      .onConflictDoNothing({ target: responseAppeals.responseId })
-      .returning();
+    // Serialize filing with the draw. Once filed, a pending appeal holds the pool.
+    const [appeal] = await this.db.transaction(async tx => {
+      const [pool] = await tx.select({drawn:surveys.lotteryDrawnAt}).from(surveys)
+        .where(and(sql`${surveys.id}=(SELECT survey_id FROM survey_responses WHERE id=${responseId})`,
+          sql`${surveys.lotteryCoinAmount} IS NOT NULL`)).for('update');
+      if (pool?.drawn) throw new ConflictException('問幣獎池已開獎，如有爭議請聯絡平台複核');
+      return tx.insert(responseAppeals)
+        .values({ responseId, respondentId, reason: reason.trim().slice(0, 2000) })
+        .onConflictDoNothing({ target: responseAppeals.responseId })
+        .returning();
+    });
     if (!appeal) throw new ConflictException('此填答已提交過申訴');
 
     this.logger.log(`受試者 ${respondentId} 申訴 response=${responseId}`);
@@ -137,7 +143,7 @@ export class AppealsService {
     }));
   }
 
-  /** Admin：通過申訴 — 補回配額、恢復有效填答、補發固定獎勵、reputation +5 */
+  /** Admin：通過申訴 — 補回配額、恢復有效填答、補發固定獎勵、恢復實際扣分 */
   async approveAppeal(appealId: string, adminId: string, adminNote?: string) {
     const appeal = await this.loadAppealForResolve(appealId);
 
@@ -188,7 +194,7 @@ export class AppealsService {
         .set({ status: 'rewarded' })
         .where(and(eq(surveyResponses.id, resp.id), eq(surveyResponses.status, 'rejected'),
           eq(surveyResponses.respondentId, appeal.respondentId)))
-        .returning({ id: surveyResponses.id });
+        .returning({ id:surveyResponses.id, breakdown:surveyResponses.qualityBreakdown });
       if (!claimed) throw new ConflictException('無法重複恢復填答資格');
 
       const quota = await tx
@@ -233,7 +239,10 @@ export class AppealsService {
       if (survey.rewardMode === 'fixed' && survey.rewardPoints > 0) {
         await this.jobs?.enqueue(tx, 'reward', resp.id, 60);
       }
-      await this.reputation.adjust(resp.respondentId, 5, '申訴通過補償', tx);
+      const debit = (claimed.breakdown as {reputationDebit?:number}|null)?.reputationDebit;
+      // Legacy decisions predate the debit record and used the original five-point policy.
+      const restore = debit === undefined ? 5 : Math.max(0,Math.min(5,debit));
+      if (restore) await this.reputation.adjust(resp.respondentId, restore, '申訴通過補償', tx);
       // Only lift an automatic three-rejection hold if this response was part of it.
       const recent = tx.select({ id: surveyResponses.id }).from(surveyResponses)
         .where(and(eq(surveyResponses.respondentId, resp.respondentId),

@@ -16,6 +16,7 @@ export interface AvailableSurvey {
   category?: string | null;
   rewardPoints: number;
   rewardMode?: 'fixed' | 'lottery';
+  lotteryCoinAmount?:number|null;
   lotteryPrize?: string | null;
   lotteryWinnerCount?: number | null;
   lotteryDrawMode?: 'when_full' | 'scheduled' | 'manual' | null;
@@ -68,6 +69,7 @@ export interface PublicSurvey {
   description?: string;
   rewardPoints: number;
   rewardMode?: 'fixed' | 'lottery';
+  lotteryCoinAmount?:number|null;
   lotteryPrize?: string | null;
   lotteryWinnerCount?: number | null;
   lotteryDrawMode?: 'when_full' | 'scheduled' | 'manual' | null;
@@ -106,11 +108,13 @@ export interface MyResponseRecord {
   surveyTitle: string;
   rewardPoints: number;
   rewardMode?: 'fixed' | 'lottery';
+  lotteryCoinAmount?:number|null;
   lotteryPrize?: string | null;
   lotteryWinnerCount?: number | null;
   lotteryDrawMode?: 'when_full' | 'scheduled' | 'manual' | null;
   lotteryDrawAt?: string | null;
   lotteryDrawnAt?: string | null;
+  ticket?:string|null;
   qualityScore?: number | null;
   qualityBreakdown?: {
     finalScore: number;
@@ -160,6 +164,8 @@ export interface LotteryPlatformIntervention {
 }
 
 export interface LotteryResult extends LotteryWinning {
+  ticket?:string|null;
+  lotteryCoinAmount?:number|null;
   isWinner: boolean;
   participantCount: number;
   drawAuditVerified: boolean | null;

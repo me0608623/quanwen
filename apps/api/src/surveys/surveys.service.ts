@@ -94,7 +94,8 @@ export class SurveysService {
           rewardPoints: effectivePoints,
           baseRewardPoints: basePoints,
           rewardMode,
-          lotteryPrize: rewardMode === 'lottery' ? dto.lotteryPrize : null,
+          lotteryCoinAmount: rewardMode === 'lottery' ? dto.lotteryCoinAmount : null,
+          lotteryPrize: rewardMode === 'lottery' ? (dto.lotteryCoinAmount ? dto.lotteryCoinAmount + ' 問幣' : dto.lotteryPrize) : null,
           lotteryWinnerCount: rewardMode === 'lottery' ? dto.lotteryWinnerCount : null,
           lotteryDrawMode: rewardMode === 'lottery' ? dto.lotteryDrawMode : null,
           lotteryDrawAt: rewardMode === 'lottery' && dto.lotteryDrawAt ? new Date(dto.lotteryDrawAt) : null,
@@ -199,6 +200,7 @@ export class SurveysService {
       // 用 base（create 會依 deadlineTier 重新套加急倍率）
       rewardPoints: src.baseRewardPoints ?? src.rewardPoints,
       rewardMode: src.rewardMode ?? 'fixed',
+      lotteryCoinAmount: src.lotteryCoinAmount,
       lotteryPrize: src.lotteryPrize ?? undefined,
       lotteryWinnerCount: src.lotteryWinnerCount ?? undefined,
       lotteryDrawMode: src.lotteryDrawMode ?? undefined,
@@ -287,6 +289,7 @@ export class SurveysService {
     rewardPoints: '獎勵金額',
     baseRewardPoints: '基礎獎勵',
     rewardMode: '獎勵方式',
+    lotteryCoinAmount: '每名問幣',
     lotteryPrize: '抽獎獎品',
     lotteryWinnerCount: '抽獎名額',
     lotteryDrawMode: '開獎方式',
@@ -340,7 +343,14 @@ export class SurveysService {
       const v = (dto as Record<string, unknown>)[key];
       if (v !== undefined) updateData[key] = v;
     }
-    await this.db.update(surveys).set(updateData).where(eq(surveys.id, surveyId));
+    const [changed] = await this.db.update(surveys).set(updateData).where(and(
+      eq(surveys.id,surveyId),eq(surveys.status,'published'),
+      dto.audienceCriteria === undefined ? undefined : sql`(
+        ((deadline_tier <> 'critical' OR reward_points=0 OR external_url IS NOT NULL) AND lottery_coin_amount IS NULL)
+        OR coalesce(audience_criteria,'{}'::jsonb) = ${JSON.stringify(dto.audienceCriteria ?? {})}::jsonb
+      )`,
+    )).returning({id:surveys.id});
+    if (!changed) throw new BadRequestException('問卷狀態已變更，或超急方案與託管獎池已鎖定受眾條件');
   }
 
   async update(surveyId: string, surveyorId: string, dto: UpdateSurveyDto) {
@@ -364,13 +374,16 @@ export class SurveysService {
     const effectiveRewardMode = surveyFields.rewardMode ?? survey.rewardMode;
     if (effectiveRewardMode === 'lottery') {
       if (survey.type === 'mutual') throw new BadRequestException('互惠問卷不可設定抽獎回饋');
-      const lotteryPrize = surveyFields.lotteryPrize ?? survey.lotteryPrize;
+      const coins = surveyFields.lotteryCoinAmount === undefined ? survey.lotteryCoinAmount : surveyFields.lotteryCoinAmount;
+      const lotteryPrize = coins ? coins + ' 問幣' : surveyFields.lotteryPrize ?? (survey.lotteryCoinAmount ? null : survey.lotteryPrize);
+      updateData.lotteryCoinAmount = coins;
+      updateData.lotteryPrize = lotteryPrize;
       const lotteryWinnerCount = surveyFields.lotteryWinnerCount ?? survey.lotteryWinnerCount;
       const lotteryDrawMode = surveyFields.lotteryDrawMode ?? survey.lotteryDrawMode;
       const lotteryDrawAt = surveyFields.lotteryDrawAt ? new Date(surveyFields.lotteryDrawAt) : survey.lotteryDrawAt;
       const lotteryConfigChanged =
         survey.rewardMode !== 'lottery'
-        || (surveyFields.lotteryPrize !== undefined && surveyFields.lotteryPrize !== survey.lotteryPrize)
+        || coins !== survey.lotteryCoinAmount || lotteryPrize !== survey.lotteryPrize
         || (surveyFields.lotteryWinnerCount !== undefined && surveyFields.lotteryWinnerCount !== survey.lotteryWinnerCount)
         || (surveyFields.lotteryDrawMode !== undefined && surveyFields.lotteryDrawMode !== survey.lotteryDrawMode)
         || (surveyFields.lotteryDrawAt !== undefined && lotteryDrawAt?.getTime() !== survey.lotteryDrawAt?.getTime());
@@ -418,7 +431,11 @@ export class SurveysService {
       updateData.rewardPoints = applyRushMultiplier(surveyFields.rewardPoints, survey.deadlineTier as DeadlineTier);
     }
     if (surveyFields.rewardMode !== undefined) updateData.rewardMode = surveyFields.rewardMode;
-    if (surveyFields.lotteryPrize !== undefined) updateData.lotteryPrize = surveyFields.lotteryPrize;
+    if (effectiveRewardMode !== 'lottery') {
+      updateData.lotteryCoinAmount = null;
+      updateData.lotteryPrize = null;
+      updateData.lotteryTermsAcceptedAt = null;
+    }
     if (surveyFields.lotteryWinnerCount !== undefined) updateData.lotteryWinnerCount = surveyFields.lotteryWinnerCount;
     if (surveyFields.lotteryDrawMode !== undefined) updateData.lotteryDrawMode = surveyFields.lotteryDrawMode;
     if (surveyFields.lotteryDrawAt !== undefined) updateData.lotteryDrawAt = new Date(surveyFields.lotteryDrawAt);
@@ -578,6 +595,7 @@ export class SurveysService {
     await this.db.transaction(async tx => {
       const [row] = await tx.update(surveys).set({ status: 'paused', updatedAt: new Date() })
         .where(and(eq(surveys.id, surveyId), eq(surveys.status, 'published'))).returning();
+      if (row?.lotteryCoinAmount) throw new BadRequestException('託管獎池會自動截止，無法中途暫停');
       if (row?.deadlineTier === 'critical' && row.rewardPoints > 0) await this.cancelCoverage(tx, row.id);
     });
     return { message: '問卷已暫停，填答者暫時無法作答', surveyId };
@@ -624,6 +642,8 @@ export class SurveysService {
         .where(and(eq(surveys.id, surveyId), inArray(surveys.status, ['published', 'paused'])))
         .returning();
       const row = rows[0];
+      if (row?.lotteryCoinAmount && row.completedCount < row.targetCount && row.expiresAt && row.expiresAt > new Date())
+        throw new BadRequestException('託管獎池尚未收滿，無法提前結案');
       if (row?.deadlineTier === 'critical' && row.rewardPoints > 0 && row.expiresAt && row.expiresAt > new Date()) {
         await this.cancelCoverage(tx, surveyId);
       }

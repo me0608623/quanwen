@@ -570,7 +570,8 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
                 style={{ boxShadow: '0 4px 16px rgba(0,0,0,0.04)' }}
               >
                 <p className="font-semibold">抽獎規則：{lotteryDisclosure(survey)}</p>
-                <p className="mt-1">平台追蹤：建立者已接受開獎後七日內交付獎品條款。平台會留存通知、中獎者確認與未收到回報，必要時介入處理並核驗履約紀錄。</p>
+                {survey.lotteryCoinAmount ? <Link target="_blank" rel="noopener" className="mt-2 inline-block underline" href={'/lottery/'+id}>查看獎池與開獎承諾</Link> :
+                <p className="mt-1">平台追蹤：建立者已接受開獎後七日內交付獎品條款。平台會留存通知、中獎者確認與未收到回報，必要時介入處理並核驗履約紀錄。</p>}
               </div>
             )}
 

@@ -17,7 +17,7 @@ export const UpdateSurveySchema = CreateSurveyBaseSchema
   .partial()
   .superRefine((dto, ctx) => {
     if (dto.rewardMode !== 'lottery') return;
-    if (!dto.lotteryPrize) {
+    if (!dto.lotteryCoinAmount && !dto.lotteryPrize) {
       ctx.addIssue({ code: 'custom', path: ['lotteryPrize'], message: '抽獎回饋必須填寫獎品名稱' });
     }
     if (!dto.lotteryWinnerCount) {

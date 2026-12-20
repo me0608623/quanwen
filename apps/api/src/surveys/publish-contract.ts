@@ -1,3 +1,4 @@
+import { reservePool } from '../wallet/lottery-pool';
 import { BadRequestException } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../db';
@@ -27,7 +28,9 @@ export async function publishContract(tx: DbExecutor, survey: typeof surveys.$in
   if (survey.rewardMode === 'lottery' && !survey.lotteryTermsAcceptedAt)
     throw new BadRequestException('抽獎問卷發布前必須接受獎品履約條款');
   const funded = survey.rewardMode === 'fixed' && survey.rewardPoints > 0 && !survey.externalUrl;
-  const expiresAt = funded ? tierExpiresAt(survey.deadlineTier as DeadlineTier, now) : survey.expiresAt;
+  const expiresAt = survey.lotteryCoinAmount
+    ? (survey.lotteryDrawMode === 'scheduled' ? survey.lotteryDrawAt : tierExpiresAt('standard', now))
+    : funded ? tierExpiresAt(survey.deadlineTier as DeadlineTier, now) : survey.expiresAt;
   if (funded && survey.deadlineTier === 'critical' &&
       ((survey.autoCloseAt && survey.autoCloseAt < expiresAt!) ||
        (survey.autoCloseAfterN && survey.autoCloseAfterN < survey.targetCount))) {
@@ -48,5 +51,6 @@ export async function publishContract(tx: DbExecutor, survey: typeof surveys.$in
   }
   await tx.update(surveys).set({ status: 'published', publishedAt: now, updatedAt: now, aiRejectReason: null, expiresAt, couponBrand, couponCode: null })
     .where(eq(surveys.id, survey.id));
-  if (!survey.externalUrl) await wallet.lockSurveyBudget(survey.surveyorId, survey.id, tx);
+  if (survey.lotteryCoinAmount) await reservePool(tx,survey);
+  else if (!survey.externalUrl) await wallet.lockSurveyBudget(survey.surveyorId, survey.id, tx);
 }

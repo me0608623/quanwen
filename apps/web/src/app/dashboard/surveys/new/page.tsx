@@ -1,5 +1,6 @@
 'use client';
 
+import { RewardsPanel } from '@/components/survey-editor/rewards-panel';
 import { wenCoins } from '@/lib/rewards';
 import {
   Check,
@@ -81,6 +82,7 @@ export default function NewSurveyPage() {
   const [brand, setBrand] = useState(emptyBrand);
   const [rewardMode, setRewardMode] = useState<'fixed' | 'lottery'>('fixed');
   const [rewardPoints, setRewardPoints] = useState(0);
+  const [poolCoins,setPoolCoins]=useState(0);
   const [lotteryPrize, setLotteryPrize] = useState('');
   const [lotteryWinnerCount, setLotteryWinnerCount] = useState(1);
   const [lotteryDrawMode, setLotteryDrawMode] = useState<'when_full' | 'scheduled' | 'manual'>('when_full');
@@ -99,7 +101,7 @@ export default function NewSurveyPage() {
     value: {
       type, category, reviewModel, aiReviewEnabled, externalUrl,
       isExternal, estimatedMinutes, title, description, coverImageUrl,
-      welcomeImages, brand, rewardMode, rewardPoints, lotteryPrize, lotteryWinnerCount,
+      welcomeImages, brand, rewardMode, rewardPoints, lotteryPrize, poolCoins, lotteryWinnerCount,
       lotteryDrawMode, lotteryDrawAt, deadlineTier, targetCount, audience,
       minutes, questions,
     },
@@ -119,6 +121,7 @@ export default function NewSurveyPage() {
       setRewardMode(draft.rewardMode);
       setRewardPoints(draft.rewardPoints);
       setLotteryPrize(draft.lotteryPrize);
+      setPoolCoins(draft.poolCoins ?? 0);
       setLotteryWinnerCount(draft.lotteryWinnerCount);
       setLotteryDrawMode(draft.lotteryDrawMode);
       setLotteryDrawAt(draft.lotteryDrawAt);
@@ -241,7 +244,8 @@ export default function NewSurveyPage() {
         rewardPoints: type === 'mutual' ? 0 : rewardPoints,
         ...brandFields(brand, type === 'standard' && !isExternal && rewardMode === 'fixed'),
         rewardMode: type === 'mutual' ? 'fixed' : rewardMode,
-        lotteryPrize: type === 'standard' && rewardMode === 'lottery' ? lotteryPrize.trim() : undefined,
+        lotteryCoinAmount: type==='standard' && rewardMode==='lottery' && poolCoins ? poolCoins : undefined,
+        lotteryPrize: type === 'standard' && rewardMode === 'lottery' ? (poolCoins ? poolCoins+' 問幣' : lotteryPrize.trim()) : undefined,
         lotteryWinnerCount: type === 'standard' && rewardMode === 'lottery' ? lotteryWinnerCount : undefined,
         lotteryDrawMode: type === 'standard' && rewardMode === 'lottery' ? lotteryDrawMode : undefined,
         lotteryDrawAt: type === 'standard' && rewardMode === 'lottery' && lotteryDrawMode === 'scheduled' && lotteryDrawAt
@@ -503,6 +507,7 @@ export default function NewSurveyPage() {
             </div>
           </div>
 
+          {rewardMode==='fixed' ? (
           <div className="flex gap-4">
             {rewardMode === 'fixed' && <div className="flex-1">
               <label className="mb-1 block text-sm font-medium">每份獎勵（問幣）</label>
@@ -529,86 +534,17 @@ export default function NewSurveyPage() {
               />
             </div>
           </div>
-          {rewardMode === 'lottery' && (
-            <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50/60 p-3">
-              <div>
-                <label className="mb-1 block text-sm font-medium">抽獎獎品 *</label>
-                <input
-                  value={lotteryPrize}
-                  onChange={(e) => setLotteryPrize(e.target.value)}
-                  aria-label="抽獎獎品"
-                  placeholder="例如：饗食天堂平日晚餐券 2 張"
-                  maxLength={300}
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                />
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {LOTTERY_PRIZE_EXAMPLES.map((example) => (
-                    <button
-                      key={example}
-                      type="button"
-                      onClick={() => setLotteryPrize(example)}
-                      className="rounded-full border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-                    >
-                      {example}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium">中獎名額</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={1000}
-                  value={lotteryWinnerCount}
-                  onChange={(e) => setLotteryWinnerCount(Number(e.target.value))}
-                  aria-label="中獎名額"
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium">開獎方式</label>
-                <select
-                  value={lotteryDrawMode}
-                  onChange={(e) => setLotteryDrawMode(e.target.value as typeof lotteryDrawMode)}
-                  aria-label="開獎方式"
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                >
-                  <option value="when_full">問卷收滿後自動開獎並通知</option>
-                  <option value="scheduled">指定日期自動開獎並通知</option>
-                  <option value="manual">問卷收滿後，由我手動開獎並通知</option>
-                </select>
-              </div>
-              {lotteryDrawMode === 'scheduled' && (
-                <div>
-                  <label className="mb-1 block text-sm font-medium">指定開獎時間 *</label>
-                  <input
-                    type="datetime-local"
-                    value={lotteryDrawAt}
-                    min={localDateTimeInputValue(new Date())}
-                    onChange={(e) => setLotteryDrawAt(e.target.value)}
-                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                  />
-                </div>
-              )}
-              <div className="rounded-lg border border-amber-200 bg-white p-3 text-xs text-amber-900">
-                <p className="font-bold">抽獎回報系統會自動處理：</p>
-                <ul className="mt-2 space-y-1">
-                  <li>有效填答者會先收到抽獎資格通知，開獎後會收到「中獎 / 未中獎」系統通知。</li>
-                  <li>若問卷提前截止，會依截止時的有效資格名單開獎；手動開獎時由你在收滿後通知。</li>
-                  <li>建立者有義務於開獎後七日內送出兌獎方式並交付獎品，平台會保留通知與履約核驗紀錄。</li>
-                </ul>
-              </div>
-              <label className="flex items-start gap-2 rounded-lg border border-amber-300 bg-white p-3 text-xs text-amber-900">
-                <input
-                  type="checkbox"
-                  checked={lotteryTermsAccepted}
-                  onChange={(event) => setLotteryTermsAccepted(event.target.checked)}
-                  className="mt-0.5"
-                />
-                <span>我同意於開獎後七日內交付獎品，接受平台留存通知、介入未收到案件並進行履約核驗。</span>
-              </label>
-            </div>
+          ) : (
+            <RewardsPanel hideMode rewardPoints={0} targetCount={targetCount} rewardMode="lottery" deadlineTier={deadlineTier}
+              lotteryPrize={lotteryPrize} lotteryWinnerCount={lotteryWinnerCount} lotteryDrawMode={lotteryDrawMode}
+              lotteryDrawAt={lotteryDrawAt} lotteryTermsAccepted={lotteryTermsAccepted} poolCoins={poolCoins}
+              onPoolCoinsChange={v=>{setPoolCoins(v);setLotteryTermsAccepted(false);}}
+              onLotteryPrizeChange={v=>{setLotteryPrize(v);setLotteryTermsAccepted(false);}}
+              onLotteryWinnerCountChange={v=>{setLotteryWinnerCount(v);setLotteryTermsAccepted(false);}}
+              onLotteryDrawModeChange={v=>{setLotteryDrawMode(v);setLotteryTermsAccepted(false);}}
+              onLotteryDrawAtChange={v=>{setLotteryDrawAt(v);setLotteryTermsAccepted(false);}}
+              onLotteryTermsAcceptedChange={setLotteryTermsAccepted}
+              onTargetChange={setTargetCount} onTierChange={setDeadlineTier} onRewardChange={setRewardPoints}/>
           )}
           {type === 'standard' && !isExternal && rewardMode === 'fixed' && <BrandReward value={brand} onChange={setBrand} />}
           {rewardMode === 'fixed' && (
@@ -625,6 +561,8 @@ export default function NewSurveyPage() {
             <label className="mb-1 block text-sm font-medium">交付速度</label>
             <p className="mb-3 text-xs leading-5 text-slate-600">
               付費問卷自發布起算，先鎖定全額問幣。只計通過審核的填答，結案退未用預算。
+              每份含加急達 50、100、200 問幣，分別需信譽 50、70、90 分。
+              超急每案上限 5,000 問幣，目標每份至少要有兩位符合條件的受眾。
               超急完整開放 24 小時仍未收滿，完成複核後連同手續費全退。自行暫停或提前結案只退餘額。
             </p>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">

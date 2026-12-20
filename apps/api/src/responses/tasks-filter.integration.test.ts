@@ -97,6 +97,7 @@ describe('Tasks category filter (integration)', () => {
         reward_type   reward_type NOT NULL DEFAULT 'cash',
         reward_points INTEGER NOT NULL DEFAULT 0,
         reward_mode       VARCHAR(16) NOT NULL DEFAULT 'fixed',
+        lottery_coin_amount INTEGER,
         lottery_prize        TEXT,
         lottery_winner_count INTEGER,
         lottery_draw_mode    VARCHAR(16),
@@ -316,5 +317,17 @@ describe('Tasks category filter (integration)', () => {
     expect(await service.getAvailableSurveys(U1,undefined,{...here,at:here.at-1000000})).toHaveLength(0);
     expect(await service.getCategoryCounts(U1,here)).toEqual({academic:1});
     expect(await service.getAvailableSurveys(U1,'academic',here)).toHaveLength(1);
+  });
+  it('enforces reputation thresholds on member tasks and category totals', async () => {
+    await client.query('INSERT INTO respondent_profiles(user_id,reputation_score) VALUES ($1,60) ON CONFLICT(user_id) DO UPDATE SET reputation_score=60',[U1]);
+    for (const points of [49,50,100,200]) {
+      const id=await pub('Tier '+points,'academic');
+      await client.query('UPDATE surveys SET reward_points=$1 WHERE id=$2',[points,id]);
+    }
+    for (const [score,n] of [[49,1],[50,2],[69,2],[70,3],[90,4],[85,3]]) {
+      await client.query('UPDATE respondent_profiles SET reputation_score=$1 WHERE user_id=$2',[score,U1]);
+      expect(await service.getAvailableSurveys(U1)).toHaveLength(n);
+      expect(await service.getCategoryCounts(U1)).toEqual({academic:n});
+    }
   });
 });

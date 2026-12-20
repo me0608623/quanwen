@@ -218,6 +218,7 @@ export interface Survey {
   couponTitle?: string | null;
   couponExpiresAt?: string | null;
   rewardMode?: 'fixed' | 'lottery';
+  lotteryCoinAmount?:number|null;
   lotteryPrize?: string | null;
   lotteryWinnerCount?: number | null;
   lotteryDrawMode?: 'when_full' | 'scheduled' | 'manual' | null;
@@ -253,6 +254,7 @@ export interface Survey {
 }
 
 export interface SurveyLotterySummary {
+  pool?:{total:number;paid:number|null;refunded:number|null;commitment:string;settledAt:string|null}|null;
   surveyId: string;
   rewardMode: 'lottery';
   prize: string;
@@ -578,6 +580,7 @@ export function useSurveyTrend(surveyId: string) {
 }
 
 export interface BudgetCheck {
+  guarantee?:{allowed:boolean;reason:string;maxTarget:number|null;perSurvey:number;perOwner:number;candidatesPerSlot:number};
   sufficient: boolean;
   walletBalance: number;
   requiredAmount: number;

@@ -40,7 +40,7 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
         ('${RESPONDENT_ID}', 'respondent@test.local', 'respondent', 'Respondent'),
         ('${SURVEYOR_ID}', 'surveyor@test.local', 'surveyor', 'Surveyor');
 
-      INSERT INTO respondent_profiles (user_id) VALUES ('${RESPONDENT_ID}');
+      INSERT INTO respondent_profiles (user_id,reputation_score) VALUES ('${RESPONDENT_ID}',70);
 
       INSERT INTO surveys (id, surveyor_id, title, status, reward_points, target_count, completed_count, published_at)
       VALUES ('${SURVEY_ID}', '${SURVEYOR_ID}', 'Test Survey', 'published', 100, 10, 0, NOW());
@@ -96,6 +96,16 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     await client?.close();
   });
 
+  it('enforces the high reward floor on direct links and submission', async () => {
+    await client.query('UPDATE respondent_profiles SET reputation_score=69 WHERE user_id=$1',[RESPONDENT_ID]);
+    try {
+      await expect(service.getPublicSurvey(SURVEY_ID,RESPONDENT_ID)).rejects.toThrow('信譽');
+      await expect(service.submitResponse(SURVEY_ID,RESPONDENT_ID,{answers:[]})).rejects.toThrow('信譽');
+    } finally {
+      await client.query('UPDATE respondent_profiles SET reputation_score=70 WHERE user_id=$1',[RESPONDENT_ID]);
+    }
+  });
+
   it('marks response as pending_review when openText length > 10 and does not issue reward', async () => {
     const result = await service.submitResponse(SURVEY_ID, RESPONDENT_ID, {
       answers: [
@@ -124,7 +134,7 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     await client.exec(`
       INSERT INTO users (id, email, role, display_name)
       VALUES ('${secondRespondentId}', 'respondent2@test.local', 'respondent', 'Respondent 2');
-      INSERT INTO respondent_profiles (user_id) VALUES ('${secondRespondentId}');
+      INSERT INTO respondent_profiles (user_id,reputation_score) VALUES ('${secondRespondentId}',70);
       INSERT INTO surveys (id, surveyor_id, title, status, reward_points, target_count, completed_count, published_at)
       VALUES ('${secondSurveyId}', '${SURVEYOR_ID}', 'Fingerprint Survey', 'published', 100, 10, 0, NOW());
       INSERT INTO survey_questions (id, survey_id, type, title, sort_order, is_required)

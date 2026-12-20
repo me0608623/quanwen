@@ -1,4 +1,6 @@
-import { withinRadius, type Area, type Position } from '../profile/area';
+import { lotteryTicket } from '../wallet/lottery-pool';
+import { matchAudience, rewardFloor, type AudienceCriteria } from '../profile/eligibility';
+import type { Area, Position } from '../profile/area';
 import { recoveryScope, type ListInput } from './unfinished';
 import { FillDraftStore, type FillCommand } from './fill-draft.store';
 import { legacyEvidence } from '../db/preview-rewards';
@@ -45,7 +47,7 @@ import {
 import type { BehaviorLogDto, SubmitResponseDto } from './dto/submit-response.dto';
 import { AntiCheatService } from './anti-cheat.service';
 import { isProse, QualityAuditService } from './quality-audit.service';
-import { REJECTION_SUSPENSION, ReputationService } from './reputation.service';
+import { ReputationService } from './reputation.service';
 import { WalletService } from '../wallet/wallet.service';
 import { CouponsService } from '../wallet/coupons.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -134,15 +136,19 @@ export class ResponsesService {
       : [];
     const profileTagIds = new Set(tagRows.map((r) => r.tagId));
 
-    return (criteria: unknown) => !criteria || matchAudience(criteria as AudienceCriteria,
-      profile ?? { reputationScore: 0 }, profileTagIds, position);
+    return (criteria: unknown, reward = 0) =>
+      (!profile?.suspendedUntil || profile.suspendedUntil <= new Date()) &&
+      (profile?.reputationScore ?? 60) >= rewardFloor(reward) &&
+      (!criteria || matchAudience(criteria as AudienceCriteria,
+        profile ?? { reputationScore: 0 }, profileTagIds, position));
   }
 
-  private async assertAudience(criteria: unknown, member?: string, position?: Position) {
-    if (!criteria || !Object.values(criteria).some(v => Array.isArray(v) ? !!v.length : typeof v !== 'string' && !!v)) return;
+  private async assertAudience(criteria: unknown, member?: string, position?: Position, reward = 0) {
+    const restricted = criteria && Object.values(criteria).some(v => Array.isArray(v) ? !!v.length : typeof v !== 'string' && !!v);
+    if (!restricted && rewardFloor(reward) < (member ? 1 : 70)) return;
     if (!member) throw new ForbiddenException('此問卷限定符合條件的會員，請登入後開啟。');
-    if (!(await this.audienceFilter(member, position))(criteria)) {
-      throw new ForbiddenException((criteria as Area).near
+    if (!(await this.audienceFilter(member, position))(criteria,reward)) {
+      throw new ForbiddenException((criteria as Area | null)?.near
         ? '這份問卷有地區限制，請確認會員資料並在店家附近更新定位。'
         : '尚未符合問卷受眾條件，請確認個人資料與信譽分數。');
     }
@@ -181,6 +187,7 @@ export class ResponsesService {
         category: surveys.category,
         rewardPoints: surveys.rewardPoints,
         rewardMode: surveys.rewardMode,
+        lotteryCoinAmount: surveys.lotteryCoinAmount,
         lotteryPrize: surveys.lotteryPrize,
         lotteryWinnerCount: surveys.lotteryWinnerCount,
         lotteryDrawMode: surveys.lotteryDrawMode,
@@ -231,7 +238,7 @@ export class ResponsesService {
       // 已達配額 → 不顯示
       if (s.completedCount >= s.targetCount) return false;
       // 受眾篩選
-      return eligible(s.audienceCriteria);
+      return eligible(s.audienceCriteria, s.externalUrl ? 0 : s.rewardPoints);
     }).map(s => s.couponExpiresAt && s.couponExpiresAt <= now
       ? { ...s, couponTitle: null, couponBrand: null, isBrandSurvey: false }
       : s);
@@ -284,7 +291,7 @@ export class ResponsesService {
 
     // A lost acknowledgement on the last slot must be recoverable without
     // reopening the form or exposing closed questions to other visitors.
-    if (!alreadySubmitted) await this.assertAudience(survey.audienceCriteria, respondentId, position);
+    if (!alreadySubmitted) await this.assertAudience(survey.audienceCriteria, respondentId, position, survey.externalUrl ? 0 : survey.rewardPoints);
     if (survey.status === 'closed' || (survey.expiresAt && survey.expiresAt <= new Date())) {
       if (!alreadySubmitted) throw new NotFoundException('問卷不存在或尚未上架');
       return { id: survey.id, title: survey.title, alreadySubmitted: true, questions: [],
@@ -328,6 +335,7 @@ export class ResponsesService {
       couponBrand: survey.couponBrand,
       couponTitle: survey.couponExpiresAt && survey.couponExpiresAt <= new Date() ? null : survey.couponTitle,
       couponExpiresAt: survey.couponExpiresAt,
+      lotteryCoinAmount: survey.lotteryCoinAmount,
       lotteryPrize: survey.lotteryPrize,
       lotteryWinnerCount: survey.lotteryWinnerCount,
       lotteryDrawMode: survey.lotteryDrawMode,
@@ -397,6 +405,7 @@ export class ResponsesService {
         rewardPoints: surveys.rewardPoints,
         isBrandSurvey: surveys.isBrandSurvey,
         rewardMode: surveys.rewardMode,
+        lotteryCoinAmount: surveys.lotteryCoinAmount,
         lotteryPrize: surveys.lotteryPrize,
         lotteryDrawMode: surveys.lotteryDrawMode,
       })
@@ -420,7 +429,7 @@ export class ResponsesService {
 
     if (existing.length > 0) throw new ConflictException('您已填寫過此問卷');
     if (survey.expiresAt && survey.expiresAt <= new Date()) throw new BadRequestException('問卷已截止，不再開放填答');
-    await this.assertAudience(survey.audienceCriteria, timerSubject.startsWith('public:') ? undefined : respondentId, position);
+    await this.assertAudience(survey.audienceCriteria, timerSubject.startsWith('public:') ? undefined : respondentId, position, survey.externalUrl ? 0 : survey.rewardPoints);
     if (this.drafts?.enabled && dto.draft) {
       const form = timerSubject.startsWith('public:')
         ? await this.getPublicSurvey(surveyId, undefined, timerSubject.slice(7))
@@ -600,6 +609,7 @@ export class ResponsesService {
         .onConflictDoNothing({ target: [surveyResponses.surveyId, surveyResponses.respondentId] })
         .returning({ id: surveyResponses.id });
       if (!inserted) throw new ConflictException('您已填寫過此問卷');
+      if (finalStatus === 'rejected') await ReputationService.recordRejection(tx, respondentId, inserted.id);
       await this.drafts?.finish(tx, surveyId, timerSubject, dto.draft);
 
       if (finalStatus === 'submitted') {
@@ -785,6 +795,7 @@ export class ResponsesService {
           rewardPoints: surveys.rewardPoints,
           rewardMode: surveys.rewardMode,
           lotteryDrawMode: surveys.lotteryDrawMode,
+          lotteryCoinAmount: surveys.lotteryCoinAmount,
           lotteryPrize: surveys.lotteryPrize,
           lotteryDrawnAt: surveys.lotteryDrawnAt,
           isBrandSurvey: surveys.isBrandSurvey,
@@ -883,11 +894,15 @@ export class ResponsesService {
           .update(surveyResponses)
           .set({
             qualityScore: breakdown.finalScore,
-            qualityBreakdown: breakdown,
+            qualityBreakdown: previous.status === 'rejected'
+              ? sql`COALESCE(${surveyResponses.qualityBreakdown}, '{}'::jsonb) || ${JSON.stringify(breakdown)}::jsonb`
+              : breakdown,
             status: newStatus,
           })
           .where(eq(surveyResponses.id, responseId));
 
+        const hold = newStatus === 'rejected' && previous.status !== 'rejected'
+          && await ReputationService.recordRejection(tx,previous.respondentId,responseId);
         if (newStatus === 'submitted' && previous.rewardMode === 'fixed'
           && previous.rewardPoints > 0 && !previous.guest) {
           await this.jobs?.enqueue(tx, 'reward', responseId, 60);
@@ -909,7 +924,7 @@ export class ResponsesService {
           if (updated?.status === 'closed' && previous.rewardMode === 'fixed') closedCount = updated.completed;
         }
 
-        return { newStatus, promotedAcceptedCount, scoreOnly: false, closedCount };
+        return { newStatus, promotedAcceptedCount, scoreOnly: false, closedCount, hold };
       });
       if (!applied) return false;
       const { newStatus, promotedAcceptedCount } = applied;
@@ -963,8 +978,11 @@ export class ResponsesService {
             body: '綜合品質分 ' + breakdown.finalScore + ' / 100。請至填答紀錄查看扣分明細。如有疑問，可申請人工複審。',
             metadata: { responseId, finalScore: breakdown.finalScore },
           });
-          // Phase 5.4 + 5.5: 扣信譽分、檢查連續退件停權
-          await this.applyRejectionPenalty(r.respondentId);
+          if (applied.hold) await this.notifications.create({
+            userId:r.respondentId,type:'system',title:'帳號暫停接案 7 天',
+            body:'您最近 3 次填答品質都未通過。系統暫停您接案 7 天，期間您仍可申訴。',
+            metadata:{suspendedUntil:applied.hold.toISOString()},
+          });
         }
       }
       this.logger.log(`Quality audit ${responseId}: ${breakdown.finalScore} (${breakdown.status})`);
@@ -987,6 +1005,7 @@ export class ResponsesService {
       rewardPoints: number;
       rewardMode: string;
       lotteryDrawMode: string | null;
+      lotteryCoinAmount?: number | null;
       lotteryPrize?: string | null;
       isBrandSurvey?: boolean;
       couponBrand?: string | null;
@@ -1226,6 +1245,7 @@ export class ResponsesService {
         rewardPoints: surveys.rewardPoints,
         rewardMode: surveys.rewardMode,
         lotteryDrawMode: surveys.lotteryDrawMode,
+        lotteryCoinAmount: surveys.lotteryCoinAmount,
         lotteryPrize: surveys.lotteryPrize,
         lotteryDrawnAt: surveys.lotteryDrawnAt,
         isBrandSurvey: surveys.isBrandSurvey,
@@ -1427,53 +1447,6 @@ export class ResponsesService {
       .where(eq(respondentProfiles.id, profile.id));
   }
 
-  // ─── Phase 5.4 + 5.5：rejected 時扣分 / 連續退件停權 ───────────────────────
-  private async applyRejectionPenalty(respondentId: string) {
-    // 5.4：扣 5 分（走 ReputationService，自動寫歷史）
-    await this.reputation.adjust(respondentId, -5, '填答未通過品質審核');
-
-    // 5.5：查最近 3 筆「已審核完」的回答（rejected/rewarded/submitted = audit 完成的狀態）
-    //     排除 in_progress，否則填到一半的草稿會稀釋計算
-    const recent = await this.db
-      .select({ status: surveyResponses.status, submittedAt: surveyResponses.submittedAt })
-      .from(surveyResponses)
-      .where(and(
-        eq(surveyResponses.respondentId, respondentId),
-        inArray(surveyResponses.status, ['rejected', 'rewarded', 'submitted']),
-      ))
-      .orderBy(desc(surveyResponses.submittedAt))
-      .limit(3);
-
-    if (recent.length === 3 && recent.every((r) => r.status === 'rejected')) {
-      const suspendedUntil = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-      const suspendedReason = REJECTION_SUSPENSION;
-
-      const profileRows = await this.db
-        .select({ id: respondentProfiles.id })
-        .from(respondentProfiles)
-        .where(eq(respondentProfiles.userId, respondentId))
-        .limit(1);
-
-      if (profileRows[0]) {
-        await this.db
-          .update(respondentProfiles)
-          .set({ suspendedUntil, suspendedReason, updatedAt: new Date() })
-          .where(eq(respondentProfiles.id, profileRows[0].id));
-      }
-
-      await this.notifications.create({
-        userId: respondentId,
-        type: 'system',
-        title: '帳號暫停接案 7 天',
-        body: '您最近 3 次填答品質都未通過。系統暫停您接案 7 天，期間您仍可申訴。',
-        metadata: { suspendedUntil: suspendedUntil.toISOString() },
-      });
-      this.logger.warn(`受試者 ${respondentId} 連續 3 次 rejected → 停權 7 天`);
-    }
-  }
-
-  // ─── 受試者：查看自己的填答紀錄 ────────────────────────────────────────────
-
   async getMyResponses(respondentId: string) {
     const rows = await this.db
       .select({
@@ -1487,6 +1460,7 @@ export class ResponsesService {
         surveyTitle: surveys.title,
         rewardPoints: surveys.rewardPoints,
         rewardMode: surveys.rewardMode,
+        lotteryCoinAmount: surveys.lotteryCoinAmount,
         lotteryPrize: surveys.lotteryPrize,
         lotteryWinnerCount: surveys.lotteryWinnerCount,
         lotteryDrawMode: surveys.lotteryDrawMode,
@@ -1508,6 +1482,8 @@ export class ResponsesService {
 
     return rows.map(({ payment, approved, evidence, ...r }) => ({
       ...r,
+      ticket: r.lotteryCoinAmount && ['submitted','rewarded'].includes(r.status)
+        ? lotteryTicket(r.surveyId,r.responseId) : null,
       rewardStatus: r.rewardMode !== 'fixed' || r.rewardPoints <= 0 || !['submitted', 'rewarded'].includes(r.status)
         ? null : evidence && evidence !== 'linked' ? 'held' : payment === 'success' ? 'paid' : payment || approved || r.qualityScore !== null || r.status === 'rewarded'
           ? 'pending' : 'review',
@@ -1527,6 +1503,7 @@ export class ResponsesService {
         completedCount: surveys.completedCount,
         targetCount: surveys.targetCount,
         rewardMode: surveys.rewardMode,
+        lotteryCoinAmount: surveys.lotteryCoinAmount,
         lotteryPrize: surveys.lotteryPrize,
         lotteryWinnerCount: surveys.lotteryWinnerCount,
         lotteryDrawMode: surveys.lotteryDrawMode,
@@ -1662,6 +1639,7 @@ export class ResponsesService {
       totalResponses: qualityRows.filter(row => row.status === 'submitted' || row.status === 'rewarded').length,
       targetCount: survey.targetCount,
       rewardMode: survey.rewardMode,
+      lotteryCoinAmount: survey.lotteryCoinAmount,
       lotteryPrize: survey.lotteryPrize,
       lotteryWinnerCount: survey.lotteryWinnerCount,
       lotteryDrawMode: survey.lotteryDrawMode,
@@ -2146,76 +2124,4 @@ export class ResponsesService {
 
     return false;
   }
-}
-
-// ─── 受眾媒合 helper ──────────────────────────────────────────────────────────
-
-interface AudienceCriteria extends Area {
-  ageRange?: string[];
-  gender?: string[];
-  region?: string[];
-  occupation?: string[];
-  industry?: string[];
-  education?: string[];
-  // Phase 7.3: 最低信譽分要求
-  minReputationScore?: number;
-  // Phase G.6: 需符合的興趣標籤（OR — 受試者只要有任一標籤即通過）
-  requiredTagIds?: string[];
-  // 'any'（預設）= 任一即可；'all' = 全部要符合
-  tagMatchMode?: 'any' | 'all';
-}
-
-type RespondentProfilePartial = {
-  ageRange?: string | null;
-  gender?: string | null;
-  region?: string | null;
-  district?: string | null;
-  occupation?: string | null;
-  industry?: string | null;
-  education?: string | null;
-  reputationScore?: number | null;
-};
-
-function matchAudience(
-  criteria: AudienceCriteria,
-  profile: RespondentProfilePartial,
-  profileTagIds?: Set<string>,
-  position?: Position,
-): boolean {
-  if (criteria.districts?.length && !criteria.districts.includes(profile.region + '/' + profile.district)) return false;
-  if (criteria.near && !withinRadius(criteria.near,position)) return false;
-  const checks: [keyof AudienceCriteria, string | null | undefined][] = [
-    ['ageRange', profile.ageRange],
-    ['gender', profile.gender],
-    ['region', profile.region],
-    ['occupation', profile.occupation],
-    ['industry', profile.industry],
-    ['education', profile.education],
-  ];
-
-  for (const [field, profileValue] of checks) {
-    const allowed = criteria[field];
-    if (!Array.isArray(allowed) || allowed.length === 0) continue; // 無限制
-    if (!profileValue) return false;                 // 有限制但 profile 未填
-    if (!allowed.includes(profileValue)) return false;
-  }
-
-  // Phase 7.4: 最低信譽分檢查
-  if (typeof criteria.minReputationScore === 'number' && criteria.minReputationScore > 0) {
-    const rep = profile.reputationScore ?? 60;
-    if (rep < criteria.minReputationScore) return false;
-  }
-
-  // Phase G.6: 興趣標籤過濾
-  if (Array.isArray(criteria.requiredTagIds) && criteria.requiredTagIds.length > 0) {
-    const tags = profileTagIds ?? new Set<string>();
-    const mode = criteria.tagMatchMode ?? 'any';
-    if (mode === 'all') {
-      if (!criteria.requiredTagIds.every((id) => tags.has(id))) return false;
-    } else {
-      if (!criteria.requiredTagIds.some((id) => tags.has(id))) return false;
-    }
-  }
-
-  return true;
 }

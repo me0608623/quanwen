@@ -1,3 +1,4 @@
+import { ReputationService } from '../responses/reputation.service';
 import { publishContract } from '../surveys/publish-contract';
 import { legacyEvidence } from '../db/preview-rewards';
 import { WorkQueue } from '../db/work-queue';
@@ -604,6 +605,7 @@ export class AdminService {
           ? sql`COALESCE(${surveyResponses.suspiciousFlags}, '[]'::jsonb) || ${JSON.stringify([note])}::jsonb`
           : undefined,
       }).where(eq(surveyResponses.id, responseId));
+      await ReputationService.recordRejection(tx,response.respondentId,responseId);
       if (!['submitted', 'rewarded'].includes(response.status)) return;
       const [updated] = await tx.update(surveys).set(releaseQuota)
         .where(and(eq(surveys.id, response.surveyId), isNull(surveys.lotteryDrawnAt)))

@@ -5,6 +5,7 @@ import { ChartColumn, Info, TriangleAlert } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { reputationRights } from '@/lib/reputation';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useMe, useUpdateProfile, isPlaceholderEmail } from '@/hooks/use-auth';
@@ -193,7 +194,7 @@ export default function ProfilePage() {
               {repLevel.label}
             </span>
             <p className="mt-2 text-xs text-muted-foreground">
-              每完成 10 份問卷 +1 分，保持良好作答習慣可提升分數。
+              {reputationRights(repScore)}。每完成 10 份問卷加 1 分，退件最多扣 5 分。問卷可另設更高門檻。
             </p>
           </div>
         </div>
@@ -495,7 +496,7 @@ function MyQualitySection({
               autoFocus
               className="mt-3 w-full resize-none rounded border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
             />
-            <p className="mt-1 text-[10px] text-slate-400">提交後管理員會審核，若通過會補發獎勵且信譽分 +5</p>
+            <p className="mt-1 text-[10px] text-slate-400">提交後管理員會審核，若通過會補發符合資格的獎勵並恢復實際扣分</p>
             <div className="mt-3 flex justify-end gap-2">
               <button
                 onClick={closeAppeal}

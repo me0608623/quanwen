@@ -1,3 +1,4 @@
+import { assessGuarantee } from './guarantee-policy';
 import { WorkQueue } from '../db/work-queue';
 import { legacyEvidence } from '../db/preview-rewards';
 import { acceptedResponse, guestResponse, rewardEligible, surveyEscrow } from './reward-eligibility';
@@ -601,10 +602,13 @@ export class WalletService {
     sufficient: boolean;
     walletBalance: number;
     requiredAmount: number;
+    guarantee?: Awaited<ReturnType<typeof assessGuarantee>>;
   }> {
     const wallet = await this.getWallet(surveyorId);
     const surveyRows = await this.db
-      .select({ rewardPoints: surveys.rewardPoints, targetCount: surveys.targetCount, surveyorId: surveys.surveyorId })
+      .select({ rewardPoints: surveys.rewardPoints, targetCount: surveys.targetCount, surveyorId: surveys.surveyorId,
+        lotteryCoinAmount:surveys.lotteryCoinAmount, lotteryWinnerCount:surveys.lotteryWinnerCount,
+        deadlineTier:surveys.deadlineTier, audienceCriteria:surveys.audienceCriteria, externalUrl:surveys.externalUrl })
       .from(surveys)
       .where(eq(surveys.id, surveyId))
       .limit(1);
@@ -615,10 +619,13 @@ export class WalletService {
     if (survey.surveyorId !== surveyorId) throw new NotFoundException('找不到問卷');
 
     // 含 10% 手續費，與實際發獎扣款一致；否則剛好足額本金的問卷會通過檢查卻發不出獎。
-    const requiredAmount = this.unitCostFor(survey.rewardPoints) * survey.targetCount;
+    const requiredAmount = survey.lotteryCoinAmount ? survey.lotteryCoinAmount * (survey.lotteryWinnerCount ?? 0)
+      : survey.externalUrl ? 0 : this.unitCostFor(survey.rewardPoints) * survey.targetCount;
     const walletBalance = wallet?.cashBalance ?? 0;
 
     return {
+      ...(survey.deadlineTier==='critical' && survey.rewardPoints>0 && !survey.externalUrl
+        ? {guarantee:await assessGuarantee(this.db,surveyorId,survey,requiredAmount)} : {}),
       sufficient: walletBalance >= requiredAmount,
       walletBalance,
       requiredAmount,
@@ -909,7 +916,7 @@ export class WalletService {
 
   // ─── 鎖定問卷預算（送審時呼叫）────────────────────────────────────────────
   // 將 totalBudget 從 cashBalance 移至 lockedCash
-  // 若餘額不足則警告，但不阻擋（允許問券方後補儲值）
+  // 若餘額不足，整筆發布交易回滾
   //
   // exec?: 傳入外部 transaction 時，鎖定操作掛在呼叫方的交易上，與 surveys.status
   // 更新形成原子操作。不傳則自己開 transaction（獨立調用情境）。
@@ -923,6 +930,7 @@ export class WalletService {
         rewardPoints: surveys.rewardPoints,
         targetCount: surveys.targetCount,
         tier: surveys.deadlineTier,
+        audienceCriteria:surveys.audienceCriteria,
       })
       .from(surveys)
       .where(and(eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId)))
@@ -949,6 +957,10 @@ export class WalletService {
       if (wallet.cash < deficit) throw new BadRequestException('問幣不足，無法全額鎖定預算，問卷尚未發布');
       const lockAmount = deficit;
       if (lockAmount <= 0) return;
+      if (survey.tier === 'critical') {
+        const coverage = await assessGuarantee(tx,surveyorId,survey,totalBudget,true);
+        if (!coverage.allowed) throw new BadRequestException(coverage.reason);
+      }
       const updateResult = await tx
         .update(wallets)
         .set({

@@ -15,6 +15,9 @@ interface RewardsPanelProps {
   deadlineTier: DeadlineTier;
   rewardMode?: 'fixed' | 'lottery';
   lotteryPrize?: string;
+  hideMode?:boolean;
+  poolCoins?:number;
+  onPoolCoinsChange?:(value:number)=>void;
   lotteryWinnerCount?: number;
   lotteryDrawMode?: 'when_full' | 'scheduled' | 'manual';
   lotteryDrawAt?: string;
@@ -54,6 +57,7 @@ export function RewardsPanel({
   deadlineTier,
   rewardMode = 'fixed',
   lotteryPrize = '',
+  hideMode=false, poolCoins=0, onPoolCoinsChange,
   lotteryWinnerCount = 1,
   lotteryDrawMode = 'when_full',
   lotteryDrawAt = '',
@@ -90,8 +94,22 @@ export function RewardsPanel({
   if (rewardMode === 'lottery') {
     return (
       <div className="space-y-4 p-3">
-        <RewardModeSelector value={rewardMode} disabled={disabled} onChange={onRewardModeChange} />
-        <div>
+        {!hideMode && <RewardModeSelector value={rewardMode} disabled={disabled} onChange={onRewardModeChange} />}
+        {onPoolCoinsChange && <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
+          <input type="checkbox" checked={poolCoins>0} disabled={disabled} onChange={e=>{
+            onPoolCoinsChange(e.target.checked ? 50 : 0);
+            if(e.target.checked && lotteryDrawMode==='manual') onLotteryDrawModeChange?.('when_full');
+          }}/>使用問幣獎池
+        </label>}
+        {poolCoins>0 ? <div className="space-y-2 rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm text-teal-950">
+          <label className="block">每名問幣
+            <input type="number" min={1} max={10000} value={poolCoins} disabled={disabled}
+              className="mt-1 w-full rounded-md border border-teal-200 bg-white px-3 py-2"
+              onChange={event=>onPoolCoinsChange?.(Math.max(1,Math.min(10000,Math.trunc(Number(event.target.value)))))} />
+          </label>
+          <p>發布時預留 <strong>{wenCoins(poolCoins*lotteryWinnerCount)}</strong>，不另收手續費。</p>
+          {lotteryWinnerCount>targetCount && <p role="alert" className="text-red-700">名額不能超過目標份數。</p>}
+        </div> : <div>
           <label htmlFor={prefix + '-prize'} className="mb-1 block text-xs font-medium">抽獎獎品 *</label>
           <input id={prefix + '-prize'}
             value={lotteryPrize}
@@ -114,7 +132,7 @@ export function RewardsPanel({
               ))}
             </div>
           )}
-        </div>
+        </div>}
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label htmlFor={prefix + '-winners'} className="mb-1 block text-xs font-medium">中獎名額 *</label>
@@ -151,7 +169,7 @@ export function RewardsPanel({
           >
             <option value="when_full">問卷收滿後自動開獎並通知</option>
             <option value="scheduled">指定日期自動開獎並通知</option>
-            <option value="manual">問卷收滿後，由我手動開獎並通知</option>
+            {!poolCoins && <option value="manual">問卷收滿後，由我手動開獎並通知</option>}
           </select>
         </div>
         {lotteryDrawMode === 'scheduled' && (
@@ -167,12 +185,15 @@ export function RewardsPanel({
           </div>
         )}
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
-          <p className="font-bold">抽獎回報系統會自動處理：</p>
+          {poolCoins ? <p className="text-xs">
+            {lotteryDrawMode==='scheduled' ? '指定時間截止。' : '收滿或發布滿 14 天截止。'}
+            發布後不可暫停、提前結案或變更受眾。複核完成後自動抽出得獎者並入帳，剩餘問幣退回。公開匿名抽獎序號供核對。
+          </p> : <><p className="font-bold">抽獎回報系統會自動處理：</p>
           <ul className="mt-1.5 space-y-1">
             <li>有效填答者會先收到抽獎資格通知，開獎後會收到「中獎 / 未中獎」系統通知。</li>
             <li>若問卷提前截止，會依截止時的有效資格名單開獎；手動開獎時由你在收滿後通知。</li>
             <li>建立者必須於開獎後七日內交付獎品，平台會保留通知與履約核驗紀錄。</li>
-          </ul>
+          </ul></>}
         </div>
         <label className="flex items-start gap-2 text-xs leading-relaxed">
           <input
@@ -183,7 +204,7 @@ export function RewardsPanel({
             onChange={(event) => onLotteryTermsAcceptedChange?.(event.target.checked)}
             className="mt-0.5"
           />
-          <span id={prefix + '-terms'}>我同意於開獎後七日內交付獎品，接受平台留存通知、介入未收到案件並進行履約核驗。</span>
+          <span id={prefix + '-terms'}>{poolCoins ? '我同意全額預留獎池，授權平台自動開獎、發放與退款。' : '我同意於開獎後七日內交付獎品，接受平台留存通知、介入未收到案件並進行履約核驗。'}</span>
         </label>
       </div>
     );
@@ -272,6 +293,8 @@ export function RewardsPanel({
 
         <p className="mb-3 text-xs leading-5 text-slate-600">
               付費問卷自發布起算，先鎖定全額問幣。只計通過審核的填答，結案退未用預算。
+              每份含加急達 50、100、200 問幣，分別需信譽 50、70、90 分。
+              超急每案上限 5,000 問幣，目標每份至少要有兩位符合條件的受眾。
               超急完整開放 24 小時仍未收滿，完成複核後連同手續費全退。自行暫停或提前結案只退餘額。
             </p>
         {!rushing ? (

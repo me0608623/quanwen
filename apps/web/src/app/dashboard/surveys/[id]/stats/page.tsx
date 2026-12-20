@@ -859,6 +859,14 @@ function LotteryPanel({ surveyId, stats }: { surveyId: string; stats: SurveyStat
     : stats.lotteryDrawMode === 'manual'
       ? '收滿後由建立者手動開獎'
       : '收滿後自動開獎';
+  if(data?.pool) return <section className="space-y-3 rounded-2xl border border-teal-200 bg-teal-50 p-5 text-teal-950">
+    <h2 className="text-lg font-bold">託管獎池 · {data.pool.total.toLocaleString()} 問幣</h2>
+    <p className="text-sm">{stats.lotteryWinnerCount} 個名額，每名 {stats.lotteryPrize} · {drawModeLabel}</p>
+    <p className="text-sm">{data.pool.settledAt
+      ? `已開獎，${data.participantCount} 位有效參與者。發出 ${data.pool.paid} 問幣，退回 ${data.pool.refunded} 問幣。`
+      : `已預留全額，目前收集 ${stats.totalResponses} / ${stats.targetCount} 份。複核後自動開獎。`}</p>
+    <a className="inline-block py-2 text-sm font-semibold underline" href={'/lottery/'+surveyId}>查看開獎承諾與驗證紀錄</a>
+  </section>;
   const pendingFulfillment = data?.winners.some((winner) => winner.fulfillmentStatus === 'pending') ?? false;
   const verifiedCount = data?.winners.filter((winner) => winner.fulfillmentStatus === 'verified').length ?? 0;
 

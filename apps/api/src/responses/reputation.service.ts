@@ -1,8 +1,8 @@
-import { Injectable, Inject, Logger } from '@nestjs/common';
+import { Injectable, Inject } from '@nestjs/common';
 import { eq, desc, sql } from 'drizzle-orm';
 import { DB } from '../db';
 import type { AppDb, DbExecutor } from '../db';
-import { respondentProfiles, reputationHistory } from '../db/schema';
+import { surveyResponses, respondentProfiles, reputationHistory } from '../db/schema';
 
 export const REJECTION_SUSPENSION = '連續 3 次填答被退件，暫停接案 7 天';
 
@@ -12,8 +12,6 @@ export const REJECTION_SUSPENSION = '連續 3 次填答被退件，暫停接案 
  */
 @Injectable()
 export class ReputationService {
-  private readonly logger = new Logger(ReputationService.name);
-
   constructor(@Inject(DB) private readonly db: AppDb) {}
 
   /**
@@ -28,40 +26,76 @@ export class ReputationService {
 
     // Transaction ensures the read and atomic SQL update are not interleaved with
     // other concurrent adjustments; GREATEST/LEAST in the UPDATE enforces [0,100].
-    const adjust = async (tx: DbExecutor) => {
-      const rows = await tx
-        .select({ id: respondentProfiles.id, reputationScore: respondentProfiles.reputationScore })
-        .from(respondentProfiles)
-        .where(eq(respondentProfiles.userId, userId))
-        .limit(1).for('update');
-
-      const profile = rows[0];
-      if (!profile) return null;
-
-      const newScore = Math.max(0, Math.min(100, profile.reputationScore + delta));
-      const actualDelta = newScore - profile.reputationScore;
-
-      await tx
-        .update(respondentProfiles)
-        .set({
-          reputationScore: sql`GREATEST(0, LEAST(100, reputation_score + ${delta}))`,
-          updatedAt: new Date(),
-        })
-        .where(eq(respondentProfiles.id, profile.id));
-
-      if (actualDelta !== 0) {
-        await tx.insert(reputationHistory).values({
-          userId,
-          delta: actualDelta,
-          newScore,
-          reason: reason.slice(0, 200),
-        });
-      }
-
-      this.logger.log(`Reputation ${userId}: ${profile.reputationScore} → ${newScore} (Δ${actualDelta}, reason: ${reason})`);
-      return newScore;
-    };
+    const adjust = async (tx: DbExecutor) =>
+      (await ReputationService.change(tx, userId, delta, reason))?.score ?? null;
     return executor ? adjust(executor) : this.db.transaction(adjust);
+  }
+
+  private static async change(tx: DbExecutor, userId: string, delta: number, reason: string) {
+    const rows = await tx
+      .select({ id: respondentProfiles.id, reputationScore: respondentProfiles.reputationScore })
+      .from(respondentProfiles)
+      .where(eq(respondentProfiles.userId, userId))
+      .limit(1)
+      .for('update');
+
+    const profile = rows[0];
+    if (!profile) return null;
+
+    const newScore = Math.max(0, Math.min(100, profile.reputationScore + delta));
+    const actualDelta = newScore - profile.reputationScore;
+
+    await tx
+      .update(respondentProfiles)
+      .set({
+        reputationScore: sql`GREATEST(0, LEAST(100, reputation_score + ${delta}))`,
+        updatedAt: new Date(),
+      })
+      .where(eq(respondentProfiles.id, profile.id));
+
+    if (actualDelta !== 0) {
+      await tx.insert(reputationHistory).values({
+        userId,
+        delta: actualDelta,
+        newScore,
+        reason: reason.slice(0, 200),
+      });
+    }
+
+    return { score: newScore, actualDelta, id: profile.id };
+  }
+
+  // Caller owns the transition to rejected. Record even a zero debit for an exact appeal reversal.
+  static async recordRejection(tx: DbExecutor, userId: string, responseId: string) {
+    const change = await this.change(tx, userId, -5, '填答未通過品質審核');
+    const debit = -(change?.actualDelta ?? 0);
+    await tx
+      .update(surveyResponses)
+      .set({
+        qualityBreakdown: sql`COALESCE(${surveyResponses.qualityBreakdown}, '{}'::jsonb)
+        || jsonb_build_object('reputationDebit', ${debit}::int)`,
+      })
+      .where(eq(surveyResponses.id, responseId));
+    if (!change) return;
+    const recent = await tx
+      .select({ status: surveyResponses.status, id: surveyResponses.id })
+      .from(surveyResponses)
+      .where(sql`respondent_id=${userId} AND status IN ('rejected','submitted','rewarded')`)
+      .orderBy(desc(surveyResponses.submittedAt))
+      .limit(3);
+    if (
+      recent.length !== 3 ||
+      !recent.some((r) => r.id === responseId) ||
+      !recent.every((r) => r.status === 'rejected')
+    )
+      return;
+    const until = new Date(Date.now() + 7 * 86400000);
+    const [held] = await tx
+      .update(respondentProfiles)
+      .set({ suspendedUntil: until, suspendedReason: REJECTION_SUSPENSION, updatedAt: new Date() })
+      .where(sql`id=${change.id} AND (suspended_until IS NULL OR suspended_until <= now())`)
+      .returning({ id: respondentProfiles.id });
+    if (held) return until;
   }
 
   /** 取最近 N 筆歷史（給 profile mini chart 用）*/

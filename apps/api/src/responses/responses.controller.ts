@@ -1,7 +1,7 @@
 import { districts } from '../profile/districts';
 import { readPosition } from '../profile/area';
 import {
-  Controller,
+  Controller, ParseUUIDPipe,
   Get,
   Post,
   Body,
@@ -183,7 +183,10 @@ const ANON_TOKEN_MAX_LENGTH = 256;
 
 @Controller('public/tasks')
 export class PublicTasksController {
-  constructor(private readonly responsesService: ResponsesService) {}
+  constructor(private readonly responsesService: ResponsesService, private readonly lottery: SurveyLotteryService) {}
+
+  @Get(':id/lottery-proof')
+  proof(@Param('id', ParseUUIDPipe) id:string) { return this.lottery.proof(id); }
 
   @Post('drafts')
   @HttpCode(HttpStatus.OK)

@@ -143,6 +143,7 @@ export const CreateSurveyBaseSchema = z.object({
   estimatedMinutes: z.number().int().min(1).max(180).optional(),
   rewardPoints: z.number().int().min(0).max(1000).default(0),
   rewardMode: z.enum(['fixed', 'lottery']).optional(),
+  lotteryCoinAmount: z.number().int().min(1).max(10000).nullable().optional(),
   lotteryPrize: z.string().trim().min(1).max(300).optional(),
   lotteryWinnerCount: z.number().int().min(1).max(1000).optional(),
   lotteryDrawMode: z.enum(['when_full', 'scheduled', 'manual']).optional(),
@@ -207,8 +208,10 @@ export const CreateSurveySchema = CreateSurveyBaseSchema.superRefine((dto, ctx) 
   if (dto.type !== 'mutual' && dto.externalUrl && !dto.estimatedMinutes) {
     ctx.addIssue({ code: 'custom', path: ['estimatedMinutes'], message: '外部問卷必須填寫預估填答分鐘數' });
   }
+  if (dto.lotteryCoinAmount && (dto.rewardMode !== 'lottery' || dto.externalUrl || dto.type==='mutual'))
+    ctx.addIssue({code:'custom',path:['lotteryCoinAmount'],message:'問幣獎池僅適用於站內一般抽獎問卷'});
   if (dto.rewardMode !== 'lottery') return;
-  if (!dto.lotteryPrize) {
+  if (!dto.lotteryCoinAmount && !dto.lotteryPrize) {
     ctx.addIssue({ code: 'custom', path: ['lotteryPrize'], message: '抽獎回饋必須填寫獎品名稱' });
   }
   if (!dto.lotteryWinnerCount) {

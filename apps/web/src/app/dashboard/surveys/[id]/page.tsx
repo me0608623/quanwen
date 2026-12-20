@@ -106,6 +106,7 @@ export default function SurveyDetailPage() {
   const [rewardPoints, setRewardPoints] = useState(0);
   const [brand, setBrand] = useState(emptyBrand);
   const [rewardMode, setRewardMode] = useState<'fixed' | 'lottery'>('fixed');
+  const [poolCoins,setPoolCoins]=useState(0);
   const [lotteryPrize, setLotteryPrize] = useState('');
   const [lotteryWinnerCount, setLotteryWinnerCount] = useState(1);
   const [lotteryDrawMode, setLotteryDrawMode] = useState<'when_full' | 'scheduled' | 'manual'>('when_full');
@@ -155,7 +156,8 @@ export default function SurveyDetailPage() {
     setRewardPoints(survey.baseRewardPoints ?? survey.rewardPoints ?? 0);
     setBrand({ enabled: !!survey.isBrandSurvey, title: survey.couponTitle ?? '', until: isoToLocalInput(survey.couponExpiresAt) });
     setRewardMode(survey.rewardMode ?? 'fixed');
-    setLotteryPrize(survey.lotteryPrize ?? '');
+    setPoolCoins(survey.lotteryCoinAmount ?? 0);
+    setLotteryPrize(survey.lotteryCoinAmount ? '' : survey.lotteryPrize ?? '');
     setLotteryWinnerCount(survey.lotteryWinnerCount ?? 1);
     setLotteryDrawMode(survey.lotteryDrawMode ?? 'when_full');
     setLotteryDrawAt(isoToLocalInput(survey.lotteryDrawAt));
@@ -216,7 +218,7 @@ export default function SurveyDetailPage() {
     dirty,
     value: {
       title, description, minutes, questions, minReputation,
-      brand, rewardPoints, rewardMode, lotteryPrize, lotteryWinnerCount, lotteryDrawMode,
+      brand, rewardPoints, rewardMode, lotteryPrize, poolCoins, lotteryWinnerCount, lotteryDrawMode,
       lotteryDrawAt, targetCount, deadlineTier, scheduledPublishAt, autoCloseAt,
       autoCloseAfterN, audience, reviewModel, theme, coverImageUrl,
       welcomeImages, thankYouMessage, thankYouImages, thankYouRedirectUrl,
@@ -231,6 +233,7 @@ export default function SurveyDetailPage() {
       setBrand(draft.brand ?? emptyBrand);
       setRewardMode(draft.rewardMode);
       setLotteryPrize(draft.lotteryPrize);
+      setPoolCoins(draft.poolCoins ?? 0);
       setLotteryWinnerCount(draft.lotteryWinnerCount);
       setLotteryDrawMode(draft.lotteryDrawMode);
       setLotteryDrawAt(draft.lotteryDrawAt);
@@ -276,7 +279,8 @@ export default function SurveyDetailPage() {
             deadlineTier,
             ...(rewardMode === 'lottery'
               ? {
-                  lotteryPrize: lotteryPrize.trim(),
+                  lotteryCoinAmount:poolCoins || null,
+                  lotteryPrize: poolCoins ? poolCoins+' 問幣' : lotteryPrize.trim(),
                   lotteryWinnerCount,
                   lotteryDrawMode,
                   lotteryDrawAt: lotteryDrawMode === 'scheduled' ? localInputToIso(lotteryDrawAt) ?? undefined : undefined,
@@ -435,7 +439,7 @@ export default function SurveyDetailPage() {
       lotteryDrawMode,
       lotteryDrawAt: lotteryDrawMode === 'scheduled' ? localInputToIso(lotteryDrawAt) : null,
     });
-    const notice = `【抽獎說明】此問卷為抽獎項目：完成填答並通過品質審核即獲得抽獎資格。獎項：${lotteryPrize.trim() || '（請填寫獎項）'}，共 ${lotteryWinnerCount} 份。開獎方式：${drawRule}，中獎將以站內通知告知。`;
+    const notice = `【抽獎說明】此問卷為抽獎項目：完成填答並通過品質審核即獲得抽獎資格。獎項：${poolCoins ? poolCoins+' 問幣' : lotteryPrize.trim() || '（請填寫獎項）'}，共 ${lotteryWinnerCount} 份。開獎方式：${drawRule}，中獎將以站內通知告知。`;
     setDescription((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${notice}` : notice));
     markDirty();
   };
@@ -614,6 +618,8 @@ export default function SurveyDetailPage() {
       isMutual={survey.type === 'mutual'}
       rewardPoints={rewardPoints}
       rewardMode={rewardMode}
+      poolCoins={poolCoins}
+      onPoolCoinsChange={v=>{setPoolCoins(v);markLotteryChanged();}}
       lotteryPrize={lotteryPrize}
       lotteryWinnerCount={lotteryWinnerCount}
       lotteryDrawMode={lotteryDrawMode}
@@ -1084,7 +1090,8 @@ export default function SurveyDetailPage() {
         const incomplete = publishIssues.length > 0;
         const balance = budgetCheck?.walletBalance ?? 0;
         const insufficient = required > 0 && !!budgetCheck && !budgetCheck.sufficient;
-        const hasReward = survey?.type !== 'mutual' && required > 0;
+        const hasReward = rewardMode==='fixed' && survey?.type !== 'mutual' && required > 0;
+        const coverage = hasReward && deadlineTier==='critical' ? budgetCheck?.guarantee : undefined;
         const needAck = hasReward && !feeAcknowledged;
         const effectivePerShare = Math.round(rewardPoints * (DEADLINE_TIER_OPTIONS.find((o) => o.value === deadlineTier)?.multiplier ?? 1));
         const feePerShare = Math.ceil(effectivePerShare * PLATFORM_FEE_RATE);
@@ -1127,7 +1134,7 @@ export default function SurveyDetailPage() {
                 <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
                   <p className="font-bold"><Gift aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 此問卷為抽獎問卷</p>
                   <ul className="mt-1.5 space-y-1">
-                    <li>• 獎項：<b>{lotteryPrize || '（尚未填寫，請先設定獎項）'}</b></li>
+                    <li>• 獎項：<b>{poolCoins ? poolCoins+' 問幣' : lotteryPrize || '（尚未填寫，請先設定獎項）'}</b></li>
                     <li>• 名額：<b>{lotteryWinnerCount} 名</b>中獎者</li>
                     <li>
                       • 開獎方式：<b>
@@ -1140,7 +1147,7 @@ export default function SurveyDetailPage() {
                     </li>
                   </ul>
                   <p className="mt-1.5 text-amber-700">
-                    發布即代表你承諾於開獎後 7 日內交付獎品；填答者會在填答頁看到以上抽獎資訊，平台將追蹤履約。
+                    {poolCoins ? '獎池全額預留，開獎後自動入帳，未抽出的問幣退回錢包。' : '發布即代表你承諾於開獎後 7 日內交付獎品。平台將追蹤履約。'}
                   </p>
                   {descriptionMentionsLottery ? (
                     <p className="mt-2 text-emerald-700"><InlineIcon icon={Check} size={14} /> 問卷說明已提及抽獎資訊。</p>
@@ -1162,6 +1169,9 @@ export default function SurveyDetailPage() {
                 </div>
               )}
 
+              {coverage && <p role="status" className={coverage.allowed ? 'mt-3 text-sm text-teal-800' : 'mt-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-900'}>
+                {coverage.allowed ? '符合超急保證，依目前受眾及單案預算上限，最多可設 '+coverage.maxTarget+' 份。發布後受眾條件將鎖定。' : coverage.reason}
+              </p>}
               {required > 0 ? (
                 <div className="mt-4 space-y-2 rounded-lg border border-border bg-muted/20 p-3 text-sm">
                   {rewardMode === 'fixed' && (
@@ -1260,7 +1270,7 @@ export default function SurveyDetailPage() {
                 <button
                   type="button"
                   onClick={handlePublish}
-                  disabled={insufficient || noQuestions || incomplete || needAck || publishSurvey.isPending || updateSurvey.isPending}
+                  disabled={coverage?.allowed===false || insufficient || noQuestions || incomplete || needAck || publishSurvey.isPending || updateSurvey.isPending}
                   className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
                 >
                   {publishSurvey.isPending || updateSurvey.isPending

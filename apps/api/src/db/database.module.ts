@@ -184,6 +184,7 @@ export async function seedPreview(client: PreviewExecutor, password: string) {
               status           survey_status NOT NULL DEFAULT 'draft',
               reward_points    INTEGER      NOT NULL DEFAULT 0,
               reward_mode      VARCHAR(16)  NOT NULL DEFAULT 'fixed',
+              lottery_coin_amount INTEGER,
               lottery_prize        TEXT,
               lottery_winner_count INTEGER,
               lottery_draw_mode    VARCHAR(16),

@@ -10,6 +10,7 @@ import { PromotionSlot } from '@/components/promotions/promotion-card';
 
 import { Clock3, Lightbulb, Link2, ListChecks, SearchX, Store, Target, Ticket, UsersRound, X, Zap } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
+import { reputationRights } from '@/lib/reputation';
 import Link from 'next/link';
 import { Nearby } from '@/components/forms/geo';
 import { useAvailableSurveys, useConfirmLotteryReceipt, useCreateAppeal, useLotteryResults, useMyAppeals, useMyResponses, useReportLotteryIssue, useRespondentAssistant, useTaskCategoryCounts, type LotteryResult, type LotteryWinning, type MyResponseRecord } from '@/hooks/use-responses';
@@ -195,6 +196,9 @@ function TasksContent() {
       <div className="mb-6">
         <h1 className="text-2xl font-bold">填問卷賺獎勵</h1>
         <p className="text-sm text-muted-foreground mt-1">挑選符合你條件的問卷，認真填答可獲得問幣、優惠券或抽獎資格</p>
+        {respondentProfile && <Link href="/profile" className="mt-2 block text-sm font-medium text-teal-800">
+          信譽 {respondentProfile.reputationScore} 分 · {reputationRights(respondentProfile.reputationScore)}
+        </Link>}
         <Nearby />
       </div>
 
@@ -520,7 +524,7 @@ function TasksContent() {
                   <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
                     <p className="font-bold">抽獎回饋：{s.lotteryPrize ?? '獎品'}</p>
                     <p className="mt-0.5 font-semibold">
-                      {lotteryDisclosure(s)}。有效填答者會收到資格與開獎結果通知，平台追蹤建立者履約。
+                      {lotteryDisclosure(s)}。{s.lotteryCoinAmount ? '獎池已預留，可查驗抽獎結果。' : '有效填答者會收到資格與開獎結果通知，平台追蹤建立者履約。'}
                     </p>
                   </div>
                 )}
@@ -728,6 +732,7 @@ function TasksContent() {
                 {breakdownOpen === r.responseId && (
                   <QualityBreakdownDetail breakdown={r.qualityBreakdown} hasAppeal={byResponse.has(r.responseId)} status={r.status} statusLabel={STATUS_LABELS[r.status] ?? r.status} />
                 )}
+                {r.ticket && <TicketLink id={r.surveyId} ticket={r.ticket}/>}
                 {r.rewardMode === 'lottery' && ['submitted', 'rewarded'].includes(r.status) && (
                   <p className="mt-1 text-xs font-semibold text-amber-800">
                     {r.lotteryDrawnAt
@@ -803,6 +808,11 @@ function LotteryWinningCard({ winning }: { winning: LotteryResult }) {
   const confirm = useConfirmLotteryReceipt();
   const report = useReportLotteryIssue();
   const { canConfirm, canReport, fulfillmentOverdue } = lotteryWinnerActions(winning);
+  if(winning.lotteryCoinAmount) return <section className="rounded-xl border border-teal-200 bg-teal-50 p-4">
+    <h2 className="font-semibold">{winning.surveyTitle}</h2>
+    <p className="mt-1 text-sm font-bold text-teal-900">恭喜中獎，{winning.lotteryCoinAmount} 問幣已入帳</p>
+    <LotteryAuditBadge result={winning}/>
+  </section>;
 
   return (
     <section className="rounded-xl border border-amber-200 bg-amber-50/60 p-4">
@@ -875,7 +885,15 @@ function LotteryWinningCard({ winning }: { winning: LotteryResult }) {
   );
 }
 
+function TicketLink({id,ticket}:{id:string;ticket:string}) {
+  return <div className="mt-2 max-w-full space-y-2 text-xs text-teal-800">
+    <p className="break-all">我的匿名序號 <code className="select-all">{ticket}</code></p>
+    <Link className="inline-block py-2 font-semibold underline" href={'/lottery/'+id}>核對問幣獎池與中獎結果</Link>
+  </div>;
+}
+
 function LotteryAuditBadge({ result }: { result: LotteryResult }) {
+  if(result.ticket) return <TicketLink id={result.surveyId} ticket={result.ticket}/>;
   if (result.drawAuditVerified === null) return null;
   return (
     <p className={`mt-3 rounded-lg px-3 py-2 text-xs font-semibold ${result.drawAuditVerified ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700'}`}>

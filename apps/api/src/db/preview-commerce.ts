@@ -1,5 +1,16 @@
 // Installed only in the disposable app or the checked, isolated preview schema.
 export const COMMERCE_DDL = `
+  ALTER TABLE surveys ADD COLUMN IF NOT EXISTS lottery_coin_amount integer;
+  CREATE TABLE IF NOT EXISTS lottery_pools (
+    survey_id uuid PRIMARY KEY REFERENCES surveys(id) ON DELETE RESTRICT,
+    amount integer NOT NULL CHECK (amount BETWEEN 1 AND 10000),
+    slots integer NOT NULL CHECK (slots BETWEEN 1 AND 1000),
+    seed varchar(64) NOT NULL, commitment varchar(64) NOT NULL,
+    opened_at timestamptz NOT NULL DEFAULT now(),
+    paid integer, refunded integer, settled_at timestamptz,
+    CHECK (settled_at IS NULL OR (paid IS NOT NULL AND refunded IS NOT NULL
+      AND paid >= 0 AND refunded >= 0 AND paid + refunded = amount * slots))
+  );
   CREATE TABLE IF NOT EXISTS merchant_campaigns (
     survey_id uuid PRIMARY KEY REFERENCES surveys(id) ON DELETE RESTRICT,
     enterprise_id uuid NOT NULL REFERENCES promotion_enterprises(id),

@@ -79,6 +79,7 @@ export const SURVEYS_DDL = `
     reward_type       reward_type  NOT NULL DEFAULT 'cash',
     reward_points     INTEGER      NOT NULL DEFAULT 0,
     reward_mode       VARCHAR(16)  NOT NULL DEFAULT 'fixed',
+    lottery_coin_amount INTEGER,
     lottery_prize        TEXT,
     lottery_winner_count INTEGER,
     lottery_draw_mode    VARCHAR(16),
@@ -269,6 +270,15 @@ export const PROFILES_DDL = `
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
   );
+
+      CREATE TABLE reputation_history (
+        id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        delta      INTEGER NOT NULL,
+        new_score  INTEGER NOT NULL,
+        reason     VARCHAR(200) NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
 
   CREATE TABLE interest_tags (
     id         UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
