@@ -27,6 +27,7 @@ export const BehaviorLogSchema = z.object({
 
 export const SubmitResponseSchema = z.object({
   answers: z.array(AnswerSchema).min(1).max(100),
+  draft: z.object({ scope: z.string().regex(/^[a-f0-9]{64}$/), revision: z.string().uuid().nullable() }).optional(),
   // 客戶端記錄的開始填答時間（ISO string），用於反作弊計算
   startToken: z.string().max(100).optional(),
   startedAt: z.string().datetime().optional(),

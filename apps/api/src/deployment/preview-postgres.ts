@@ -1,6 +1,7 @@
 import { PREVIEW_REWARDS_DDL } from '../db/preview-rewards';
 import { WORK_QUEUE_DDL } from '../db/work-queue';
 import { Pool, type ClientBase } from 'pg';
+import { FILL_DRAFTS_DDL } from '../db/fill-drafts';
 import { EDITOR_VERSIONS_DDL } from '../db/editor-versions';
 
 export interface PreviewExecutor {
@@ -62,6 +63,7 @@ export async function initializePreview(pool: Pool, ref: string, password: strin
     }
     await client.query(EDITOR_VERSIONS_DDL);
     await client.query(WORK_QUEUE_DDL);
+    await client.query(FILL_DRAFTS_DDL);
     await client.query(PREVIEW_REWARDS_DDL);
     await client.query('COMMIT');
   } catch (error) {

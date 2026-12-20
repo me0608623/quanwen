@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response as ExpressResponse } from 'express';
+import { FillCommand } from './fill-draft.store';
 import { ResponsesService } from './responses.service';
 import { RespondentAssistantService } from './respondent-assistant.service';
 import { AppealsService } from './appeals.service';
@@ -145,6 +146,13 @@ export class TasksController {
     return this.responsesService.getPublicSurvey(id, user?.id);
   }
 
+  @Post(':id/draft')
+  @HttpCode(HttpStatus.OK)
+  draft(@Param('id') id: string, @Req() req: Request,
+    @Body(new ZodValidationPipe(FillCommand)) command: FillCommand) {
+    return this.responsesService.fillDraft(id, command, (req.user as AuthenticatedUser).id);
+  }
+
   /** POST /tasks/:id/submit — 提交填答 */
   @Post(':id/submit')
   @HttpCode(HttpStatus.CREATED)
@@ -172,6 +180,15 @@ export class PublicTasksController {
   ) {
     const token = (anonToken ?? '').trim().slice(0, ANON_TOKEN_MAX_LENGTH);
     return this.responsesService.getPublicSurvey(id, undefined, token || undefined);
+  }
+
+  @Post(':id/draft')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ short: { ttl: 1000, limit: 5 }, medium: { ttl: 60_000, limit: 90 } })
+  draft(@Param('id') id: string, @Headers('x-anon-token') token: string | undefined,
+    @Body(new ZodValidationPipe(FillCommand)) command: FillCommand) {
+    if (!token || token.length > ANON_TOKEN_MAX_LENGTH) throw new ForbiddenException();
+    return this.responsesService.fillDraft(id, command, undefined, token.trim());
   }
 
   @Post(':id/submit')

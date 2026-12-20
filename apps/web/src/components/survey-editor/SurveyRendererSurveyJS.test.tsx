@@ -1,5 +1,6 @@
+import { api } from '@/lib/api';
 import { removeToken } from '@/lib/token';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SurveyRendererSurveyJS } from './SurveyRendererSurveyJS';
 
@@ -142,4 +143,29 @@ it('preserves the next respondent’s draft when a late submission succeeds', as
   render(<SurveyRendererSurveyJS survey={survey} onSubmit={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: '繼續填答' }));
   expect(screen.getByDisplayValue('新填答者的答案')).toBeTruthy();
+});
+
+it('restores a cloud draft and confirms its final edit before submitting with the original timer', async () => {
+  setup();
+  const snapshot = { answers: { q1: '另一台裝置' }, startedAt: new Date().toISOString(), startToken: 'old' };
+  const request = vi.spyOn(api, 'post').mockResolvedValueOnce({ data: { revision: 'first', snapshot } })
+    .mockImplementationOnce(async (_, data) => ({ data } as never));
+  const submit = vi.fn().mockResolvedValue(undefined);
+  const survey = { ...form, fillSync: true, questions: [...form.questions, {
+    ...form.questions[0], id: 'q2', title: '機密', sortOrder: 1, config: { encrypted: true },
+  }] };
+  render(<SurveyRendererSurveyJS survey={survey} onSubmit={submit} />);
+  fireEvent.click(await screen.findByRole('button', { name: '繼續填答' }));
+  const original = screen.getByDisplayValue('另一台裝置');
+  fireEvent.input(original, { target: { value: '最後修改' } });
+  fireEvent.input(screen.getAllByRole('textbox')[1], { target: { value: '只在交卷時傳送' } });
+  fireEvent.click(screen.getByRole('button', { name: '送出填答' }));
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+  const save = request.mock.calls[1][1] as { revision: string };
+  expect(save).toMatchObject({ op: 'save', base: 'first', snapshot: { answers: { q1: '最後修改' } } });
+  expect(JSON.stringify(save)).not.toContain('只在交卷時傳送');
+  expect(submit.mock.calls[0][1]).toMatchObject({
+    startToken: 'old', draft: { scope: 'scope', revision: save.revision },
+  });
+  expect(request.mock.calls[0][0]).toBe('/tasks/resume/draft');
 });

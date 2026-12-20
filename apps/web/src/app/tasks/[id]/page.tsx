@@ -267,6 +267,7 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
     try {
       const result = await submitResponse.mutateAsync({
         answers,
+        draft: timer?.draft,
         startedAt: timer?.startedAt ?? startedAtRef.current,
         startToken: timer?.startToken ?? survey?.startToken,
         fingerprintId: survey && (survey.rewardPoints > 0 || survey.rewardMode === 'lottery' || survey.isBrandSurvey)

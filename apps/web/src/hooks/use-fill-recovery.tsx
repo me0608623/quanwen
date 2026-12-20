@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { QuestionnaireModel } from '@/lib/question-progress';
 import type { PublicSurvey } from './use-responses';
-import { clearFillDraft, FILL_PREFIX } from '@/lib/draft-storage';
+import { FillSync, type DraftVersion, type FillSnapshot } from '@/lib/fill-sync';
+import { clearFillDraft, FILL_PREFIX, guestKey } from '@/lib/draft-storage';
 
-export type FillTimer = { startedAt: string; startToken?: string };
-type Form = Pick<PublicSurvey, 'questions'> & Partial<Pick<PublicSurvey, 'id' | 'recoveryId' | 'startToken'>>;
+export type FillTimer = { startedAt: string; startToken?: string; draft?: DraftVersion };
+type Form = Pick<PublicSurvey, 'questions'> & Partial<Pick<PublicSurvey, 'id' | 'recoveryId' | 'startToken' | 'fillSync'>>;
 type Snapshot = FillTimer & {
   scope: string;
   time: number;
@@ -42,10 +43,16 @@ function read(key: string, scope: string) {
   return null;
 }
 
-export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: boolean) {
+export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: boolean, guestToken?: string) {
   const scope = form.recoveryId ?? '';
   const key = !preview && scope && form.id ? FILL_PREFIX + form.id : '';
-  const [pending, setPending] = useState(() => read(key, scope));
+  const [cloud] = useState(() => key && form.fillSync ? new FillSync(form.id!, scope, guestToken) : null);
+  const view = useSyncExternalStore(cloud?.subscribe ?? noSubscribe, cloud?.view ?? noView, noView);
+  const [legacy, setPending] = useState(() => read(key, scope));
+  const pending = cloud ? view?.phase !== 'editing' : !!legacy;
+  useEffect(() => {
+    if (cloud) return cloud.start(legacy ?? undefined);
+  }, [cloud, legacy]);
   const [status, setStatus] = useState<'ready' | 'saved' | 'failed' | 'resumed'>('ready');
   const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && !navigator.onLine);
   const timer = useRef<FillTimer>({ startedAt: new Date().toISOString(), startToken: form.startToken });
@@ -69,6 +76,11 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
       if (received.current) return;
       try {
         const answers = safeFields(model, form, model.data, true);
+        if (cloud) {
+          cloud.change(Object.keys(answers).length
+            ? { ...timer.current, page: model.currentPage?.name, answers } : null);
+          return;
+        }
         if (!Object.keys(answers).length) {
           clearFillDraft(key, scope);
           setStatus('ready');
@@ -91,24 +103,28 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
       model.onValueChanged.remove(save);
       model.onCurrentPageChanged.remove(save);
     };
-  }, [key, scope, pending, model, form]);
+  }, [key, scope, pending, model, form, cloud]);
 
   function clear() {
     try { clearFillDraft(key, scope); } catch { setStatus('failed'); }
   }
   function finish() {
     received.current = true;
+    cloud?.finish();
     clear();
   }
-  function resume() {
-    const stored = read(key, scope);
+  function restore(stored?: FillSnapshot | null) {
     if (stored) {
       const { startedAt, startToken, answers, page } = stored;
       timer.current = { startedAt, startToken };
       model.restoreAnswers(safeFields(model, form, answers, false), protectedFields ? undefined : page);
       setStatus('resumed');
     }
-    setPending(null);
+    else if (cloud) {
+      timer.current = { startedAt: new Date().toISOString(), startToken: form.startToken };
+      model.restoreAnswers({}, model.visiblePages[0]?.name);
+    }
+    if (!cloud) setPending(null);
   }
 
   const notice = preview ? null : (
@@ -116,12 +132,14 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
       {offline && <p role="alert" className="mb-2 rounded-xl bg-amber-50 px-4 py-3 text-amber-900">
         目前離線，仍可繼續填答。請保留此分頁，連線恢復後再按「送出填答」。
       </p>}
-      {pending ? (
+      {cloud && view ? (
+        <CloudNotice sync={cloud} view={view} guest={!!guestToken} id={form.id!} offline={offline} restore={restore} />
+      ) : pending ? (
         <section className="rounded-2xl border border-teal-200 bg-teal-50 p-5 text-teal-950">
           <h2 className="text-base font-semibold">要繼續上次的填答嗎？</h2>
           <p className="mt-1">此分頁有尚未確認送出的答案。選擇重新填寫會清除暫存。</p>
           <div className="mt-3 flex flex-wrap gap-3">
-            <button type="button" className="min-h-11 rounded-xl bg-teal-800 px-5 font-semibold text-white" onClick={resume}>繼續填答</button>
+            <button type="button" className="min-h-11 rounded-xl bg-teal-800 px-5 font-semibold text-white" onClick={() => restore(read(key, scope))}>繼續填答</button>
             <button type="button" className="min-h-11 rounded-xl border border-teal-300 px-4" onClick={() => { clear(); setPending(null); }}>重新填寫</button>
           </div>
         </section>
@@ -134,5 +152,93 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
       {protectedFields && <p>加密題不會暫存，續答時請重新填寫。</p>}
     </div>
   );
-  return { timer, finish, notice, offline, pending: !!pending };
+  return { timer, finish, notice, offline, pending, cloud };
+}
+
+const noSubscribe = () => () => {};
+const noView = () => null;
+const primary = 'min-h-11 rounded-xl bg-teal-800 px-4 py-2 font-semibold text-white disabled:opacity-60';
+const secondary = 'min-h-11 rounded-xl border border-teal-300 bg-white px-4 py-2 font-semibold text-teal-900';
+
+function CloudNotice({ sync, view, guest, id, offline, restore }: {
+  sync: FillSync; view: ReturnType<FillSync['view']>; guest: boolean; id: string; offline: boolean;
+  restore: (snapshot: FillSnapshot | null) => void;
+}) {
+  const [entry, setEntry] = useState(false);
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const { phase, status, hasAnswers } = view;
+  const canIssue = guest && hasAnswers && status === 'saved';
+  const canRedeem = guest && !hasAnswers && status === 'ready' && phase === 'editing';
+  async function transfer(redeem: boolean) {
+    setBusy(true);
+    setError('');
+    try {
+      if (!redeem) await sync.issue();
+      else {
+        const token = await sync.redeem(code.toUpperCase().replace(/[\s-]/g, ''));
+        if (!token?.startsWith('qw1.')) throw new Error();
+        localStorage.setItem(guestKey(id), token);
+        window.location.reload();
+      }
+    } catch {
+      setError(redeem ? '無法接續，請檢查續答碼是否有效，或在原裝置重新取得。' : '無法取得續答碼，請確認網路和草稿版本後再試。');
+    } finally { setBusy(false); }
+  }
+  if (phase === 'checking') return <p role="status">正在確認雲端草稿…</p>;
+  if (phase === 'changed' || phase === 'submitted') return (
+    <p role="alert">{phase === 'submitted' ? '這份問卷已經填過了。' : '問卷版本或填答身分已變更。'}
+      <button className={secondary} onClick={() => window.location.reload()}>重新整理</button>
+    </p>
+  );
+  const conflict = phase === 'conflict';
+  const messages = {
+    ready: '作答後自動儲存，草稿保留 24 小時。',
+    saving: '正在同步草稿…',
+    saved: '草稿已同步至雲端，24 小時內可續答。',
+    local: '草稿已保留在此裝置，尚未同步至雲端。',
+    failed: '草稿尚未儲存，請保留此分頁並重試。',
+    readingFailed: '暫時無法讀取雲端草稿，請檢查網路連線。',
+  };
+  return (
+    <section className="space-y-2 rounded-2xl border border-teal-200 bg-teal-50 px-4 py-3 text-teal-950">
+      {phase === 'choose' || conflict ? (
+        <>
+          <h2 className="text-base font-semibold">{conflict ? '另一台裝置已更新草稿' : '要繼續上次的填答嗎？'}</h2>
+          <p>{conflict ? '請選擇要保留的版本。所選版本會取代另一份草稿。' : '繼續填答可復原答案和頁碼。重新填寫會清除這份草稿。'}</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={primary} onClick={() => restore(sync.choose(conflict ? 'remote' : 'local'))}>
+              {conflict ? '使用雲端版本' : '繼續填答'}
+            </button>
+            <button type="button" className={secondary} onClick={() => restore(sync.choose(conflict ? 'local' : 'discard'))}>
+              {conflict ? '保留此裝置版本' : '重新填寫'}
+            </button>
+          </div>
+        </>
+      ) : null}
+      {!conflict && <div className="flex flex-wrap items-center justify-between gap-2">
+        <p role="status">{messages[status]}{!guest && status === 'saved' && ' 在其他裝置使用同一帳號開啟問卷即可。'}</p>
+        {!offline && ['local', 'failed', 'readingFailed'].includes(status) &&
+          <button type="button" className={secondary} onClick={sync.retry}>重試同步</button>}
+        {!offline && canIssue && <button type="button" className={secondary} disabled={busy} onClick={() => void transfer(false)}>
+          {view.code ? '更新續答碼' : '取得續答碼'}
+        </button>}
+        {!offline && canRedeem && <button type="button" className={secondary} onClick={() => setEntry(!entry)}>
+          {entry ? '取消' : '輸入續答碼'}
+        </button>}
+      </div>}
+      {canIssue && view.code && <div>
+        <output className="block break-all font-mono text-base font-semibold tracking-wide">{view.code.match(/.{5}/g)?.join('-')}</output>
+        <p>在另一台裝置開啟同一份問卷，選「輸入續答碼」。限用一次，10 分鐘內有效。修改答案後請重新取得，請勿分享給他人。</p>
+      </div>}
+      {entry && canRedeem && <div className="flex flex-wrap gap-2">
+        <input className="min-h-11 min-w-0 flex-1 basis-52 rounded-xl border border-teal-300 bg-white px-3 font-mono text-base"
+          autoComplete="off" placeholder="輸入 20 碼" aria-label="續答碼" value={code} onChange={e => setCode(e.target.value)} />
+        <button className={primary} type="button" disabled={busy || offline || !/^[\da-f]{20}$/i.test(code.replace(/[\s-]/g, ''))}
+          onClick={() => void transfer(true)}>接續草稿</button>
+      </div>}
+      {error && <p role="alert" className="text-red-800">{error}</p>}
+    </section>
+  );
 }

@@ -27,6 +27,7 @@ import { lotteryDisclosure } from '@/lib/lottery-display';
 import { estimateFillMinutes } from '@/lib/fill-time';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { resolveAssetUrl } from '@/lib/resolve-asset-url';
+import { guestKey } from '@/lib/draft-storage';
 import { getToken } from '@/lib/token';
 import { extractSubmitError } from '@/lib/extract-error';
 import { SidebarNav } from '@/components/survey-glass/sidebar-nav';
@@ -134,7 +135,9 @@ export default function PublicSurveyPage() {
 }
 
 function GuestSurvey({ id }: { id: string }) {
-  const anonToken = useMemo(() => getAnonToken(), []);
+  // A transfer in another tab changes the identity for this survey only.
+  const alias = useSyncExternalStore(subscribeIdentity, () => localStorage.getItem(guestKey(id)), () => null);
+  const anonToken = useMemo(() => alias ?? getAnonToken(), [alias]);
   const { data: survey, isLoading } = usePublicLinkSurvey(id, anonToken);
   return <GuestSession key={survey?.recoveryId ?? id} id={id} anonToken={anonToken} survey={survey} isLoading={isLoading} />;
 }
@@ -352,6 +355,7 @@ function GuestSession({ id, anonToken, survey, isLoading }: {
     try {
       const result = await submit.mutateAsync({
         answers,
+        draft: timer?.draft,
         startedAt: timer?.startedAt ?? startedAtRef.current,
         startToken: timer?.startToken ?? survey?.startToken,
       });
@@ -452,6 +456,7 @@ function GuestSession({ id, anonToken, survey, isLoading }: {
               )}
               <SurveyRendererSurveyJS
                 survey={survey}
+                guestToken={anonToken}
                 onSubmit={handleSubmit}
                 submitting={submit.isPending}
                 onModelReady={setSurveyModel}

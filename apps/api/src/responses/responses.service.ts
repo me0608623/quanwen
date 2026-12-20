@@ -1,3 +1,4 @@
+import { FillDraftStore, type FillCommand } from './fill-draft.store';
 import { legacyEvidence } from '../db/preview-rewards';
 import { Cron } from '@nestjs/schedule';
 import { WorkQueue, type Job } from '../db/work-queue';
@@ -15,6 +16,7 @@ import {
   Inject,
   NotFoundException,
   ConflictException,
+  PreconditionFailedException,
   ServiceUnavailableException,
   BadRequestException,
   ForbiddenException,
@@ -96,6 +98,7 @@ export class ResponsesService {
     private readonly crypto: CryptoService,
     @Optional() private readonly surveyLottery?: SurveyLotteryService,
     @Optional() private readonly jobs?: WorkQueue,
+    @Optional() private readonly drafts?: FillDraftStore,
   ) {}
 
   // ─── 受試者：分類別計數（給 task list 的 filter UI 用） ────────────────────
@@ -243,7 +246,17 @@ export class ResponsesService {
 
   // ─── 受試者：取得公開問卷詳情（含題目）────────────────────────────────────
 
+  async fillDraft(surveyId: string, input: FillCommand, respondentId?: string, header?: string) {
+    if (!this.drafts?.enabled) throw new NotFoundException();
+    const token = this.drafts.guest(surveyId, header ?? '');
+    if (!respondentId && !this.drafts.validGuest(token)) throw new ForbiddenException();
+    const form = await this.getPublicSurvey(surveyId, respondentId, token);
+    if (!form.alreadySubmitted && !form.fillSync) throw new ForbiddenException();
+    return this.drafts.run(form, respondentId ?? 'public:' + token, input);
+  }
+
   async getPublicSurvey(surveyId: string, respondentId?: string, anonToken?: string) {
+    if (anonToken && this.drafts?.enabled) anonToken = this.drafts.guest(surveyId, anonToken);
     const rows = await this.db
       .select()
       .from(surveys)
@@ -341,6 +354,8 @@ export class ResponsesService {
       thankYouRedirectUrl: survey.thankYouRedirectUrl ?? null,
       alreadySubmitted,
       recoveryId,
+      fillSync: Boolean(this.drafts?.enabled && recoveryId && !alreadySubmitted &&
+        (respondentId || (survey.rewardMode !== 'lottery' && this.drafts.validGuest(anonToken)))),
       startToken: survey.estimatedMinutes && !survey.externalUrl
         ? startTimer(surveyId, respondentId ?? 'public:' + (anonToken ?? '')) : undefined,
       randomizationSeed: previewSeed,
@@ -408,6 +423,13 @@ export class ResponsesService {
       .limit(1);
 
     if (existing.length > 0) throw new ConflictException('您已填寫過此問卷');
+    if (this.drafts?.enabled && dto.draft) {
+      const form = timerSubject.startsWith('public:')
+        ? await this.getPublicSurvey(surveyId, undefined, timerSubject.slice(7))
+        : await this.getPublicSurvey(surveyId, respondentId);
+      if (form.alreadySubmitted) throw new ConflictException('您已填寫過此問卷');
+      if (form.recoveryId !== dto.draft.scope) throw new PreconditionFailedException('問卷已變更，請重新整理。');
+    }
 
     if (survey.status !== 'published') throw new BadRequestException('此問卷目前不開放填答');
     if (survey.completedCount >= survey.targetCount) throw new BadRequestException('此問卷已達配額');
@@ -575,6 +597,7 @@ export class ResponsesService {
         .onConflictDoNothing({ target: [surveyResponses.surveyId, surveyResponses.respondentId] })
         .returning({ id: surveyResponses.id });
       if (!inserted) throw new ConflictException('您已填寫過此問卷');
+      await this.drafts?.finish(tx, surveyId, timerSubject, dto.draft);
 
       if (finalStatus === 'submitted') {
         const [quota] = await tx
@@ -684,7 +707,8 @@ export class ResponsesService {
     if (survey?.rewardMode === 'lottery') {
       throw new BadRequestException('抽獎問卷請登入後填答，以便接收開獎通知');
     }
-    const token = (anonToken ?? '').trim();
+    const raw = (anonToken ?? '').trim();
+    const token = this.drafts?.enabled ? this.drafts.guest(surveyId, raw) : raw;
     if (!token) {
       throw new BadRequestException('Missing x-anon-token');
     }

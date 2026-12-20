@@ -32,6 +32,8 @@ it('keeps drafts, queued work, leases and receipts across startup, and refuses a
     await boot();
     await pg.exec(`INSERT INTO editor_draft_versions(owner_id,scope,version,content)
       VALUES ('22222222-2222-2222-2222-222222222222','new',1,'{"title":"保留測試"}');
+      INSERT INTO fill_drafts(survey_id,owner_hash,scope,revision,payload,expires_at)
+        SELECT id,'owner','form',gen_random_uuid(),'sealed',now()+interval '1 day' FROM surveys LIMIT 1;
       INSERT INTO recovery_jobs(kind,ref,state,attempts,lease,due_at,reason) VALUES
         ('audit','qa-review','running',2,gen_random_uuid(),now()+interval '3 minutes','retry'),
         ('reward','qa-pending','ready',1,null,now()+interval '5 minutes','budget'),
@@ -39,6 +41,7 @@ it('keeps drafts, queued work, leases and receipts across startup, and refuses a
     const state = async () => (await pg.query(`SELECT
       (SELECT jsonb_agg(j ORDER BY j.ref) FROM recovery_jobs j) AS jobs,
       (SELECT jsonb_agg(d) FROM editor_draft_versions d) AS drafts,
+      (SELECT jsonb_agg(f) FROM fill_drafts f) AS fills,
       (SELECT jsonb_agg(c ORDER BY c.response_id) FROM preview_reward_checks c) AS checks,
       (SELECT jsonb_agg(t ORDER BY t.id) FROM transactions t) AS ledger`)).rows;
     const before = await state();

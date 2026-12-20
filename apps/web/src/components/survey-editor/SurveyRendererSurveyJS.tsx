@@ -14,7 +14,8 @@ import type { PublicSurvey, AnswerInput } from '@/hooks/use-responses';
 import { DEFAULT_ACCENT, DEFAULT_BACKGROUND, darkenHex, fontFamilyClass } from './survey-style-panel';
 
 export interface SurveyRendererSurveyJSProps {
-  survey: Pick<PublicSurvey, 'title' | 'description' | 'questions' | 'theme'> & Partial<Pick<PublicSurvey, 'id' | 'recoveryId' | 'startToken'>>;
+  survey: Pick<PublicSurvey, 'title' | 'description' | 'questions' | 'theme'> & Partial<Pick<PublicSurvey, 'id' | 'recoveryId' | 'startToken' | 'fillSync'>>;
+  guestToken?: string;
   preview?: boolean;
   /** Resolve on success; reject (or throw) on failure so the form stays editable. */
   onSubmit: (answers: AnswerInput[], timer?: FillTimer) => Promise<void>;
@@ -34,8 +35,11 @@ export function SurveyRendererSurveyJS({
   submitting = false,
   preview = false,
   onModelReady,
+  guestToken,
 }: SurveyRendererSurveyJSProps) {
   const submitInFlight = useRef(false);
+  const [savingForSubmit, setSavingForSubmit] = useState(false);
+  const busy = submitting || savingForSubmit;
   /** True only while we intentionally finish after a successful API submit. */
   const allowFinishRef = useRef(false);
 
@@ -76,7 +80,7 @@ export function SurveyRendererSurveyJS({
 
     return model;
   });
-  const recovery = useFillRecovery(model, survey, preview);
+  const recovery = useFillRecovery(model, survey, preview, guestToken);
 
   useEffect(() => {
     // SurveyJS can restore the whole data object without a per-question
@@ -86,8 +90,8 @@ export function SurveyRendererSurveyJS({
 
   // Submit loading: disable editing + update complete button label
   useEffect(() => {
-    model.setSubmissionState(submitting, submitting ? '送出中…' : preview ? '完成預覽' : recovery.offline ? '離線中，連線後再送出' : '送出填答');
-  }, [model, submitting, preview, recovery.offline]);
+    model.setSubmissionState(busy, busy ? '送出中…' : preview ? '完成預覽' : recovery.offline ? '離線中，連線後再送出' : '送出填答');
+  }, [model, busy, preview, recovery.offline]);
 
   const handleCompleting = useCallback(
     (sender: SurveyModel, options: { allowComplete?: boolean }) => {
@@ -109,15 +113,22 @@ export function SurveyRendererSurveyJS({
       submitInFlight.current = true;
       void (async () => {
         try {
-          if (survey.recoveryId && !preview) await onSubmit(answers, recovery.timer.current);
+          if (recovery.cloud) {
+            setSavingForSubmit(true);
+            const draft = await recovery.cloud.beforeSubmit();
+            if (!draft) return;
+            await onSubmit(answers, { ...recovery.timer.current, draft });
+          } else if (survey.recoveryId && !preview) await onSubmit(answers, recovery.timer.current);
           else await onSubmit(answers);
           recovery.finish();
           allowFinishRef.current = true;
           sender.doComplete();
-        } catch {
+        } catch (err) {
+          recovery.cloud?.submitFailed(err);
           // Parent surfaces the API / anti-cheat message; keep the form editable.
           allowFinishRef.current = false;
         } finally {
+          if (recovery.cloud) setSavingForSubmit(false);
           submitInFlight.current = false;
         }
       })();
@@ -137,7 +148,7 @@ export function SurveyRendererSurveyJS({
     <div
       className={`surveyjs-wrapper mt-5 ${fontClass}`}
       style={{ '--qw-accent': accent, '--qw-accent-dark': accentDark, '--qw-bg': bg } as CSSProperties}
-      aria-busy={submitting || undefined}
+      aria-busy={busy || undefined}
     >
       {recovery.notice}
       {!recovery.pending && <Survey model={model} />}

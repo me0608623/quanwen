@@ -57,6 +57,7 @@ export interface PublicQuestion {
 
 export interface PublicSurvey {
   recoveryId?: string;
+  fillSync?: boolean;
   isBrandSurvey?: boolean;
   couponBrand?: string | null;
   couponTitle?: string | null;
@@ -292,6 +293,7 @@ export function useReportLotteryIssue() {
 }
 
 type Submission = {
+  draft?: import('@/lib/fill-sync').DraftVersion;
   answers: AnswerInput[];
   startedAt?: string;
   startToken?: string;
