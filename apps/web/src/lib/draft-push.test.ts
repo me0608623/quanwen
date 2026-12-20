@@ -142,3 +142,34 @@ it('distinguishes a sleeping server, worker failure, and denied push subscriptio
   pushManager.subscribe.mockRejectedValueOnce({ name: 'NotAllowedError' });
   await expect(enableDraftPush()).rejects.toThrow(/允許券問/);
 });
+
+it('displays a reminder once across concurrent delivery and worker restart and acknowledges the right event', async () => {
+  const fetch = vi.fn().mockResolvedValue({});
+  const active = new Map<string, { data: { id: string } }>();
+  const showNotification = vi.fn(async (_title: string, options: { tag: string; data: { id: string } }) => {
+    active.set(options.tag, { data: options.data });
+  });
+  const getNotifications = async ({ tag }: { tag: string }) => active.has(tag) ? [active.get(tag)] : [];
+  const worker = () => {
+    const listeners = new Map<string, (event: unknown) => void>();
+    runInNewContext(readFileSync('public/draft-reminders-sw.js', 'utf8'), { fetch, self: {
+      registration: { showNotification, getNotifications }, addEventListener: listeners.set.bind(listeners),
+    } });
+    return (deliveryId: string) => {
+      let result!: Promise<unknown>;
+      listeners.get('push')!({ data: { json: () => ({ deliveryId, expires: Date.now() + 30000,
+        body: '提醒', tag: 'survey' }) }, waitUntil: (p: Promise<unknown>) => { result = p; } });
+      return result;
+    };
+  };
+  const first = worker(), id = '77777777-7777-4777-8777-777777777771';
+  await Promise.all([first(id), first(id)]);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch.mock.calls[0][1].body).toBe(JSON.stringify({ id }));
+  const restarted = worker();
+  await restarted(id);
+  expect(showNotification).toHaveBeenCalledOnce();
+  await restarted('77777777-7777-4777-8777-777777777772');
+  expect(showNotification).toHaveBeenCalledTimes(2);
+  expect(active.size).toBe(1);
+});

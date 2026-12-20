@@ -176,15 +176,15 @@ export class DraftDelivery {
     return { device, ...(test && { test }) };
   }
 
-  private async push(device: webpush.PushSubscription, tag: string, body: string, expires: number, testId?: string) {
+  private async push(device: webpush.PushSubscription, tag: string, body: string, expires: number, receipt: { testId: string } | { deliveryId: string }) {
     const keys = await this.keys();
     const ttl = Math.min(3600, Math.floor((expires - Date.now()) / 1000));
     if (ttl <= 0) return 0;
-    const result = await webpush.sendNotification(device, JSON.stringify({ body, tag, expires, testId }), {
+    const result = await webpush.sendNotification(device, JSON.stringify({ body, tag, expires, ...receipt }), {
       // Use a fixed-length base64url-compatible topic for the provider,
       // keeping the service worker's human-readable test tag separate.
-      topic: testId ? hash(tag).slice(0, 32) : tag, TTL: ttl, timeout: 15000,
-      urgency: testId ? 'high' : 'normal', vapidDetails: {
+      topic: 'testId' in receipt ? hash(tag).slice(0, 32) : tag, TTL: ttl, timeout: 15000,
+      urgency: 'testId' in receipt ? 'high' : 'normal', vapidDetails: {
         subject: 'https://quanwen-api-survey-preview.onrender.com',
         publicKey: keys.public_key, privateKey: this.crypto.decrypt(keys.sealed_private),
       },
@@ -219,7 +219,7 @@ export class DraftDelivery {
       return { id: test.id, subscription };
     });
     if (job) {
-      const { status, reason } = await this.push(job.subscription, 'qw-draft-test', '已收到券問的測試推播。', Date.now() + 120000, job.id)
+      const { status, reason } = await this.push(job.subscription, 'qw-draft-test', '已收到券問的測試推播。', Date.now() + 120000, { testId: job.id })
         .then(status => ({ status, reason: null })).catch(pushFailure);
       await this.db.execute(sql`UPDATE draft_push_tests SET accepted=${status >= 200 && status < 300},
         provider_status=${status},failure_reason=${reason} WHERE id=${job.id}`);
@@ -236,6 +236,9 @@ export class DraftDelivery {
     if (!isPreview()) throw new NotFoundException();
     await this.db.execute(sql`UPDATE draft_push_tests SET displayed_at=now()
       WHERE id=${id} AND displayed_at IS NULL AND requested_at>now()-interval '5 minutes'`);
+    // An old or duplicate acknowledgement must not claim the next repeat.
+    await this.db.execute(sql`UPDATE draft_delivery_receipts SET displayed_at=now()
+      WHERE channel='push' AND event_id=${id} AND displayed_at IS NULL AND deadline>extract(epoch FROM now())*1000`);
   }
 
   // Issue one durable attempt per owner, form, effective deadline and channel.
@@ -247,8 +250,8 @@ export class DraftDelivery {
       ON CONFLICT(owner_hash,survey_id,channel,deadline) DO UPDATE SET
         event_id=CASE WHEN r.state='retry' THEN r.event_id ELSE gen_random_uuid() END,
         attempts=CASE WHEN r.state='retry' THEN r.attempts+1 ELSE 1 END,
-        attempted_at=now(),state='sending',retry_at=NULL,target_hash=excluded.target_hash
-      WHERE (r.state='retry' AND r.retry_at<=now() AND r.target_hash=excluded.target_hash)
+        attempted_at=now(),state='sending',retry_at=NULL,target_hash=excluded.target_hash,displayed_at=NULL
+      WHERE (r.state='retry' AND r.displayed_at IS NULL AND r.retry_at<=now() AND r.target_hash=excluded.target_hash)
         OR (r.state IN ('accepted','failed') AND ${minutes}::int>0
           AND r.attempted_at<=now()-${minutes}::int * interval '1 minute')
       RETURNING event_id,attempts`);
@@ -263,7 +266,7 @@ export class DraftDelivery {
         status = await sendReminderMail(attempt.mail!, attempt.id, '券問｜未完成問卷提醒',
           body + '\n查看草稿或調整提醒設定\n' + attempt.origin + '/unfinished');
       } else {
-        status = await this.push(attempt.device!, hash(owner + ':' + item.id).slice(0, 32), body, item.expiresAt);
+        status = await this.push(attempt.device!, hash(owner + ':' + item.id).slice(0, 32), body, item.expiresAt, { deliveryId: attempt.id });
       }
     } catch (error) {
       status = Number((error as { statusCode?: number })?.statusCode ?? 0);

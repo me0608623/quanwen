@@ -1,9 +1,9 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { AlarmClock, Bell, BellOff, ChevronDown } from 'lucide-react';
 import { defaultChannels, intervals, leadTimes, type ReminderSettings } from '@/hooks/use-draft-reminders';
-import { enableDraftPush, pushUnavailable, PushSetupError } from '@/lib/draft-push';
+import { currentPushDevice, enableDraftPush, pushUnavailable, PushSetupError } from '@/lib/draft-push';
 import type { useUnfinished } from '@/hooks/use-unfinished';
 
 type State = ReturnType<typeof useUnfinished>;
@@ -137,6 +137,16 @@ function Editor({ initial, reminders, guest, close }: {
 function PushCheck({ reminders, now }: Pick<State, 'reminders' | 'now'>) {
   const [error, setError] = useState('');
   const test = reminders.settings?.test;
+  const device = reminders.settings?.device;
+  const [here, setHere] = useState<boolean | null>(null);
+  useEffect(() => {
+    let disposed = false;
+    // Checking a saved binding never requests permission or takes it from another browser.
+    void currentPushDevice().then(current => {
+      if (!disposed) setHere(!!current && current === device);
+    }).catch(() => { if (!disposed) setHere(null); });
+    return () => { disposed = true; };
+  }, [device]);
   const age = test ? Math.max(0, now - test.requestedAt) : Infinity;
   const waiting = age < 300000;
   const message = !test || !waiting ? '確認這部裝置能收到通知。每 5 分鐘可測試一次。'
@@ -146,6 +156,9 @@ function PushCheck({ reminders, now }: Pick<State, 'reminders' | 'now'>) {
     : test.accepted ? '推播服務已受理，等候裝置回報。' : '正在等候推播服務回覆。';
   return <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-slate-200 px-4 py-3 sm:px-5">
     <div className="min-w-0 flex-1 basis-48">
+      {here !== null && <p className="mb-1 text-sm font-medium leading-6 text-slate-800">
+        {here ? '手機推播已綁定這部裝置' : '這個瀏覽器尚未綁定。如需改用這部裝置，請在提醒設定中重新綁定。'}
+      </p>}
       <p role="status" className="text-sm leading-6 text-slate-700">{message}</p>
       {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
     </div>

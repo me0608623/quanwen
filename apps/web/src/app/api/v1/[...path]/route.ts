@@ -1,11 +1,12 @@
-// Only the protected repair preview can proxy to the disposable Render instance.
+import { isSurveyPreview, previewOrigin } from '@/lib/preview-origin';
+
+// Only the protected repair preview can proxy to the isolated Render instance.
 const origin = 'https://quanwen-api-survey-preview.onrender.com';
 export const maxDuration = 120;
 export const dynamic = 'force-dynamic';
 
 async function forward(request: Request) {
-  if (process.env.VERCEL_ENV !== 'preview' ||
-      process.env.VERCEL_GIT_COMMIT_REF !== 'codex/repair-local-surveys') {
+  if (!isSurveyPreview()) {
     return new Response(null, { status: 404 });
   }
   const identity = request.headers.get('x-vercel-oidc-token');
@@ -13,7 +14,8 @@ async function forward(request: Request) {
 
   const { pathname, search, origin: webOrigin } = new URL(request.url);
   const target = pathname === '/api/v1/preview-status' ? '/preview-status' : pathname;
-  const headers = new Headers({ 'x-quanwen-preview': identity, 'x-quanwen-origin': webOrigin });
+  const headers = new Headers({ 'x-quanwen-preview': identity, 'x-quanwen-origin':
+    pathname === '/api/v1/tasks/drafts/reminders' ? previewOrigin : webOrigin });
   for (const name of ['authorization', 'content-type', 'accept', 'x-anon-token', 'accept-language']) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
@@ -29,6 +31,10 @@ async function forward(request: Request) {
   for (const name of ['content-type', 'content-disposition', 'retry-after']) {
     const value = upstream.headers.get(name);
     if (value) output.set(name, value);
+  }
+  if (target === '/preview-status' && request.method === 'GET' && upstream.ok) {
+    return Response.json({ ...await upstream.json(), webCommit: process.env.VERCEL_GIT_COMMIT_SHA,
+      previewOrigin }, { headers: output });
   }
   // Only allow same-site handoff tickets and known errors on provider callbacks.
   // Other upstream Location and Set-Cookie headers remain private.

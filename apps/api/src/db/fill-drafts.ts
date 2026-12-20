@@ -67,6 +67,8 @@ export const FILL_DRAFTS_DDL = `
     retry_at timestamptz,
     PRIMARY KEY(owner_hash,survey_id,channel,deadline)
   );
+  ALTER TABLE draft_delivery_receipts ADD COLUMN IF NOT EXISTS displayed_at timestamptz;
+  CREATE INDEX IF NOT EXISTS draft_push_delivery_id ON draft_delivery_receipts(event_id) WHERE channel='push';
   CREATE INDEX IF NOT EXISTS draft_receipt_expiry ON draft_delivery_receipts(deadline);
   CREATE UNIQUE INDEX IF NOT EXISTS draft_notice_per_survey
     ON notifications(user_id, (metadata->>'surveyId')) WHERE metadata->>'kind'='draft_expiry';

@@ -195,6 +195,7 @@ it('lets a verified member choose email alone and blocks an empty selection', as
 
 it('saves guest push consent without keeping credentials in preferences and unregisters on deselection', async () => {
   vi.mocked(pushUnavailable).mockReturnValue(null);
+  vi.mocked(currentPushDevice).mockResolvedValue(null);
   vi.mocked(api.post).mockResolvedValue({ data: [{ ...item, expiresAt: Date.now() + 60000 }] });
   localStorage.setItem(ANON_KEY, id);
   const subscription = { endpoint: 'private-endpoint', keys: { auth: 'secret', p256dh: 'public' } };
@@ -231,10 +232,10 @@ it('tests only the enrolled browser, distinguishes acceptance from display and d
   localStorage.setItem('qw_draft_reminder_v1', JSON.stringify(prefs));
   vi.mocked(api.get).mockResolvedValue({ data: { device } });
   vi.mocked(api.post).mockResolvedValue({ data: [] });
-  vi.mocked(currentPushDevice).mockResolvedValueOnce(null).mockResolvedValue(device);
+  vi.mocked(currentPushDevice).mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValue(device);
   const cleanup = renderList(true);
   fireEvent.click(await screen.findByText('傳送測試推播'));
-  expect(await screen.findByText(/尚未綁定/)).toBeTruthy();
+  expect(await screen.findByText(/請在提醒設定中重新綁定後再測試/)).toBeTruthy();
   expect(vi.mocked(api.post).mock.calls.filter(c => c[0].endsWith('/test-push'))).toHaveLength(0);
   const test = { requestedAt: Date.now(), accepted: true, displayed: false };
   vi.mocked(api.post).mockResolvedValueOnce({ data: { sent: true, test } });
@@ -255,6 +256,7 @@ it('saves in-app and push together and keeps the same subscription when changing
   localStorage.setItem(ANON_KEY, id);
   vi.mocked(api.post).mockResolvedValue({ data: [] });
   vi.mocked(api.put).mockResolvedValue({ data: { device: 'hashed' } });
+  vi.mocked(currentPushDevice).mockResolvedValue('hashed');
   vi.mocked(enableDraftPush).mockResolvedValue(subscription);
   const cleanup = renderList(true);
   await screen.findByText(/提前 2 小時/);
@@ -262,6 +264,7 @@ it('saves in-app and push together and keeps the same subscription when changing
   fireEvent.click(screen.getByLabelText('手機推播'));
   fireEvent.click(screen.getByText('儲存設定'));
   await screen.findByText('站內提醒、手機推播');
+  expect(await screen.findByText('手機推播已綁定這部裝置')).toBeTruthy();
   expect(vi.mocked(api.put).mock.calls[0][1]).toEqual({ ...defaultReminder, channels, subscription });
   expect(guestSettings().channels).toEqual(channels);
   fireEvent.click(screen.getByText('提醒設定'));

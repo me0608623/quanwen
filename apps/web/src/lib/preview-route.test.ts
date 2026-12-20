@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
-import { POST } from '../app/api/v1/[...path]/route';
+import { previewOrigin } from './preview-origin';
+import { GET, POST, PUT } from '../app/api/v1/[...path]/route';
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
@@ -51,4 +52,18 @@ it('only forwards local handoffs on exact preview callback routes', async () => 
   expect((await POST(make('line/callback'))).headers.get('location')).toBe(location);
   location = 'https://example.org/redirect';
   expect((await POST(make('google/callback'))).status).toBe(502);
+});
+
+it('pins reminder links to the branch preview and reports both deployed versions', async () => {
+  vi.stubEnv('VERCEL_ENV', 'preview');
+  vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'codex/repair-local-surveys');
+  vi.stubEnv('VERCEL_GIT_COMMIT_SHA', 'web-build');
+  const base = 'https://quanwen-abcdef123-409500476s-projects.vercel.app/api/v1/';
+  const headers = { 'x-vercel-oidc-token': 'test', 'x-quanwen-origin': 'https://wrong.example' };
+  const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ commit: 'api-build' }));
+  vi.stubGlobal('fetch', send);
+  await PUT(new Request(base + 'tasks/drafts/reminders', { method: 'PUT', headers, body: '{}' }));
+  expect(new Headers(send.mock.calls[0][1].headers).get('x-quanwen-origin')).toBe(previewOrigin);
+  const status = await GET(new Request(base + 'preview-status', { headers }));
+  expect(await status.json()).toEqual({ commit: 'api-build', webCommit: 'web-build', previewOrigin });
 });

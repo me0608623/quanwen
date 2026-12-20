@@ -1,3 +1,4 @@
+import { previewNavigation } from './lib/preview-origin';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
@@ -45,6 +46,11 @@ function decodeJwtRole(token: string): string | null {
 }
 
 export function middleware(request: NextRequest) {
+  const stable = previewNavigation(request);
+  if (stable) return NextResponse.redirect(stable, {
+    status: 307, headers: { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' },
+  });
+
   const token = request.cookies.get('qw_token')?.value;
   const { pathname } = request.nextUrl;
 

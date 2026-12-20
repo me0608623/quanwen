@@ -182,3 +182,63 @@ it('records only known provider status and error names without raw push payloads
   expect(pushFailure({ code: 'ENOTFOUND', body: 'secret' })).toEqual({ status: 0, reason: 'ENOTFOUND' });
   expect(pushFailure(new Error('secret'))).toEqual({ status: 0, reason: 'Unconfirmed' });
 });
+
+it('preserves a dual-channel subscription on deploy and issues one inbox row and one push per window', async () => {
+  vi.stubEnv('USE_PG_MEM', 'true');
+  const notify = vi.mocked(push.sendNotification).mockReset().mockResolvedValue({ statusCode: 201, headers: {}, body: '' });
+  const pg = new PGlite();
+  try {
+    await pg.exec(FULL_SCHEMA_DDL + FILL_DRAFTS_DDL);
+    const db = drizzle(pg, { schema }) as unknown as AppDb;
+    const [author, user] = await db.insert(schema.users).values(
+      (['surveyor', 'respondent'] as const).map(role => ({ role, displayName: role, email: role + '@test.local' }))).returning();
+    const [survey] = await db.insert(schema.surveys).values({
+      title: '草稿測試', surveyorId: author.id, status: 'published', rewardPoints: 0, targetCount: 10,
+    }).returning();
+    const [question] = await db.insert(schema.surveyQuestions).values({
+      surveyId: survey.id, type: 'text', title: '問題', sortOrder: 0, isRequired: true,
+    }).returning();
+    const crypto = new CryptoService();
+    const channels = { inApp: true, email: false, push: true };
+    const before = new DraftDelivery(db, crypto);
+    const prefs = new DraftReminders(db, crypto, before);
+    const initial = await prefs.save(user.id, { ...once, channels, subscription });
+    const key = await before.publicKey();
+    const scope = recoveryScope(survey, user.id, [question], []);
+    await new FillDraftStore(db, crypto).run({ ...survey, alreadySubmitted: false, questions: [question], recoveryId: scope },
+      user.id, { op: 'save', base: null, scope, revision: randomUUID(), snapshot: {
+        startedAt: new Date().toISOString(), answers: { [question.id]: 'private' }, progress: { answered: 1, total: 1 },
+      } });
+    await pg.exec("UPDATE fill_drafts SET expires_at=now()+interval '40 minutes'");
+    await pg.exec(FILL_DRAFTS_DDL);
+    const after = new DraftDelivery(db, new CryptoService());
+    const reloaded = new DraftReminders(db, crypto, after);
+    expect(await after.publicKey()).toEqual(key);
+    expect(initial).toMatchObject({ channels, device: expect.any(String) });
+    expect(await reloaded.read(user.id)).toEqual(initial);
+    await Promise.all([prefs.tick(), before.tick(), reloaded.tick(), after.tick()]);
+    const inbox = () => db.select().from(schema.notifications);
+    const notices = await inbox();
+    expect(notices).toHaveLength(1);
+    expect(notify).toHaveBeenCalledOnce();
+    const payload = JSON.parse(String(notify.mock.calls[0][1]));
+    expect(payload.deliveryId).toBeTruthy();
+    await Promise.all([before.displayed(payload.deliveryId), after.displayed(payload.deliveryId)]);
+    const receipts = () => pg.query('SELECT displayed_at FROM draft_delivery_receipts');
+    expect((await receipts()).rows).toMatchObject([{ displayed_at: expect.anything() }]);
+    await pg.exec('UPDATE notifications SET is_read=true');
+    await reloaded.save(user.id, { ...once, channels });
+    await Promise.all([reloaded.tick(), before.tick(), after.tick()]);
+    expect(await inbox()).toMatchObject([{ id: notices[0].id, isRead: true }]);
+    expect(notify).toHaveBeenCalledOnce();
+    await pg.exec("UPDATE draft_delivery_receipts SET attempted_at=now()-interval '16 minutes'");
+    await reloaded.save(user.id, { ...once, channels, repeatMinutes: 15 });
+    await after.tick();
+    expect(notify).toHaveBeenCalledTimes(2);
+    await before.displayed(payload.deliveryId);
+    expect((await receipts()).rows).toEqual([{ displayed_at: null }]);
+  } finally {
+    await pg.close();
+    vi.unstubAllEnvs();
+  }
+}, 90000);
