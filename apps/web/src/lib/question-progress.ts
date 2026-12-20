@@ -5,7 +5,18 @@ import { Model, type Question, type QuestionMatrixDropdownModel, type QuestionMa
 export function isQuestionAnswered(q: Question) {
   if (q.isEmpty()) return false;
   const type = q.getType();
-  if (type === 'ranking') return q.value.length === (q as import('survey-core').QuestionRankingModel).choices.length;
+  if (type === 'ranking') {
+    const choices = (q as import('survey-core').QuestionRankingModel).choices;
+    if (!Array.isArray(q.value) || q.value.length !== choices.length) return false;
+    const selected = new Set(q.value);
+    return selected.size === choices.length && choices.every(choice => selected.has(choice.value));
+  }
+  if (type === 'checkbox') {
+    const count = q.validators.find(v => v.getType() === 'answercountvalidator') as
+      import('survey-core').AnswerCountValidator | undefined;
+    if (count && q.value.length < count.minCount) return false;
+  }
+  if (typeof q.value === 'string' && !q.value.trim()) return false;
   if (type !== 'matrix' && type !== 'matrixdropdown') return true;
   const rows = (q as QuestionMatrixModel | QuestionMatrixDropdownModel).rows;
   const answered = (row: { value: string }) => {

@@ -93,7 +93,23 @@ export interface AiUsageResponse {
   }>;
 }
 
+export function useSettlementStatus() {
+  return useQuery({
+    queryKey: ['admin', 'settlement-status'],
+    queryFn: async () => (await api.get<{
+      last: { day: string; state: string; reason: string; updated: string } | null;
+      waiting: number; recovered: number; manual: number;
+    } | null>('/admin/reconciliation/status')).data,
+    refetchInterval: 60_000,
+  });
+}
+
 export interface ReconciliationReport {
+  circulation: {
+    issued: number; redeemed: number; available: number; locked: number;
+    paid: number; refunded: number; pending: number; pendingCount: number;
+  };
+  budgets: { id: string; title: string; paid: number; locked: number; pending: number; refunded: number }[];
   generatedAt: string;
   invariants: Array<{
     label: string;

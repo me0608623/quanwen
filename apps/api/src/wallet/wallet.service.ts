@@ -267,6 +267,7 @@ export class WalletService {
     surveyorId: string;
     rewardAmount: number; // 受試者獲得金額
     retryBy?: string;
+    automated?: boolean;
   }): Promise<{ status: 'success' | 'pending' | 'duplicate' | 'skipped' }> {
     const { surveyId, responseId, respondentId, surveyorId, rewardAmount } = params;
 
@@ -309,6 +310,9 @@ export class WalletService {
       const outgoing = existing.find(row => row.type === 'reward_out');
       const fee = existing.find(row => row.type === 'platform_fee');
       if (incoming?.status === 'success') {
+        if (incoming.userId !== respondentId || incoming.amount !== rewardAmount || incoming.surveyId !== surveyId) {
+          throw new ConflictException('已入帳的獎勵與填答不符，請先核對帳務');
+        }
         txResult.duplicate = true;
         return;
       }
@@ -372,6 +376,9 @@ export class WalletService {
       const writeEntry = async (type: 'reward_out' | 'reward_in' | 'platform_fee', amount: number, note: string) => {
         const prior = existing.find(row => row.type === type);
         const state = {
+          ...(params.automated && { actionAt: now, metadata: prior
+            ? sql`coalesce(metadata, '{}'::jsonb) || '{"recoveredBy":"scheduler"}'::jsonb`
+            : { recoveredBy: 'scheduler' } }),
           status: txResult.status, completedAt: txResult.status === 'success' ? now : null,
           ...(params.retryBy && { approvedBy: params.retryBy, actionAt: now }),
         };
@@ -432,8 +439,12 @@ export class WalletService {
       const failure = (err as { cause?: unknown })?.cause ?? err;
       const constraint = failure as { code?: string; constraint?: string };
       if (constraint.code === '23505' && constraint.constraint === 'transactions_related_response_type_unique') {
-        this.logger.log(`Reward skipped: response=${responseId} concurrent duplicate`);
-        return { status: 'duplicate' };
+        const [paid] = await this.db.select({ id: transactions.id }).from(transactions)
+          .where(and(eq(transactions.relatedResponseId, responseId), eq(transactions.type, 'reward_in'),
+            eq(transactions.userId, respondentId), eq(transactions.amount, rewardAmount),
+            eq(transactions.relatedSurveyId, surveyId), eq(transactions.status, 'success'))).limit(1);
+        if (paid) return { status: 'duplicate' };
+        throw new ConflictException('獎勵紀錄有衝突，請先核對帳務');
       }
       throw err;
     }

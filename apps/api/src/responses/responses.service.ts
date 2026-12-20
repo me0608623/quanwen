@@ -1,3 +1,5 @@
+import { Cron } from '@nestjs/schedule';
+import { WorkQueue, type Job } from '../db/work-queue';
 import { guestResponse } from '../wallet/reward-eligibility';
 import { canReceive, releaseQuota } from './quota';
 import { matrixStats } from './matrix-stats';
@@ -92,6 +94,7 @@ export class ResponsesService {
     private readonly spin: SpinService,
     private readonly crypto: CryptoService,
     @Optional() private readonly surveyLottery?: SurveyLotteryService,
+    @Optional() private readonly jobs?: WorkQueue,
   ) {}
 
   // ─── 受試者：分類別計數（給 task list 的 filter UI 用） ────────────────────
@@ -620,12 +623,14 @@ export class ResponsesService {
           })),
         );
       }
+      await this.jobs?.enqueue(tx, 'audit', inserted.id);
       return inserted.id;
     });
 
     // ── 6.5 Quality Audit Pipeline（fire-and-forget，不卡住 submit 回應）────────
     // 配額先原子保留，但發獎與通知統一等品質審核通過後執行。
-    void this.runQualityAuditAsync(responseId, {
+    if (this.jobs?.enabled) void this.drainAudits();
+    else void this.runQualityAuditAsync(responseId, {
       fillDurationSeconds,
       windowSwitchCount: dto.behaviorLog?.windowSwitchCount,
       pasteEventCount: dto.behaviorLog?.pasteEventCount,
@@ -736,6 +741,7 @@ export class ResponsesService {
       perQuestionTimes?: Record<string, number>;
     },
     force = false,
+    job?: Job,
   ): Promise<boolean> {
     try {
       const [previous] = await this.db
@@ -759,6 +765,7 @@ export class ResponsesService {
           couponCode: surveys.couponCode,
           couponExpiresAt: surveys.couponExpiresAt,
           qualityScore: surveyResponses.qualityScore,
+          approved: sql<boolean>`${surveyResponses.qualityBreakdown} @> '{"manuallyApproved":true}'::jsonb`,
           suspiciousFlags: surveyResponses.suspiciousFlags,
         })
         .from(surveyResponses)
@@ -766,8 +773,15 @@ export class ResponsesService {
         .where(eq(surveyResponses.id, responseId))
         .limit(1);
       if (!previous) throw new NotFoundException('填答不存在');
+      if (job && (previous.approved || previous.status === 'rewarded' || previous.status === 'in_progress'
+        || ((previous.status === 'submitted' || !force) && previous.qualityScore !== null)
+        || (previous.status === 'rejected' && (force || (Array.isArray(previous.suspiciousFlags)
+          && previous.suspiciousFlags.some(f => typeof f === 'string' && f.startsWith('人工複核：'))))))) return false;
       if (force && previous.status === 'rejected') throw new ConflictException('已拒絕的填答請走申訴流程');
       const breakdown = await this.qualityAudit.audit(responseId, behavior, { force });
+      if (job && breakdown.llmUnavailable && job.attempts < 3) {
+        throw new ServiceUnavailableException('AI 審核等待重試');
+      }
       // Do not hold a database lock during scoring. A concurrent audit or a manual
       // decision may have changed this response while we waited for the result.
       const applied = await this.db.transaction(async tx => {
@@ -777,6 +791,11 @@ export class ResponsesService {
         }).from(surveyResponses).where(eq(surveyResponses.id, responseId)).for('update');
         if (!current || current.status !== previous.status || current.qualityScore !== previous.qualityScore) return null;
 
+        if (job) {
+          const lock = await tx.execute(sql`SELECT 1 FROM recovery_jobs
+            WHERE kind='audit' AND ref=${responseId} AND lease=${job.lease}::uuid FOR UPDATE`);
+          if (!lock.rows.length || current.manuallyApproved) return null;
+        }
         // A retry can fill in a missing score, but cannot replay or reverse a manual decision.
         const [paid] = previous.rewardMode === 'fixed' && previous.rewardPoints > 0
           ? await tx.select({ id: transactions.id }).from(transactions).where(and(
@@ -840,6 +859,11 @@ export class ResponsesService {
             status: newStatus,
           })
           .where(eq(surveyResponses.id, responseId));
+
+        if (newStatus === 'submitted' && previous.rewardMode === 'fixed'
+          && previous.rewardPoints > 0 && !previous.guest) {
+          await this.jobs?.enqueue(tx, 'reward', responseId, 60);
+        }
 
         let closedCount: number | undefined;
         if (
@@ -918,7 +942,7 @@ export class ResponsesService {
       this.logger.log(`Quality audit ${responseId}: ${breakdown.finalScore} (${breakdown.status})`);
       return true;
     } catch (err) {
-      if (err instanceof ConflictException || err instanceof NotFoundException) throw err;
+      if (err instanceof ConflictException || err instanceof NotFoundException || err instanceof ServiceUnavailableException) throw err;
       this.logger.error(`Quality audit failed for ${responseId}`);
       throw new ServiceUnavailableException('品質審核未完成，請稍後重試');
     }
@@ -1038,7 +1062,109 @@ export class ResponsesService {
     }
   }
 
-  async retryQualityAudit(responseId: string): Promise<{ message: string; responseId: string }> {
+  private draining = false;
+
+  onApplicationBootstrap() {
+    void this.drainAudits();
+  }
+
+  @Cron('*/10 * * * * *')
+  async drainAudits() {
+    if (!this.jobs?.enabled || this.draining) return;
+    this.draining = true;
+    try {
+      for (let i = 0; i < 10; i++) {
+        const job = await this.jobs.claim('audit');
+        if (!job) break;
+        try {
+          const result = await this.retryQualityAudit(job.ref, job);
+          const [row] = await this.db.select({
+            unavailable: sql<boolean>`${surveyResponses.qualityBreakdown} @> '{"llmUnavailable":true}'::jsonb`,
+            status: surveyResponses.status,
+          }).from(surveyResponses).where(eq(surveyResponses.id, job.ref));
+          const manual = !!row?.unavailable && row.status === 'pending_review';
+          await this.jobs.finish(job, manual ? 'model_unavailable' : result.applied ? 'reviewed' : 'unchanged', undefined, manual);
+        } catch (error) {
+          if (error instanceof NotFoundException) {
+            await this.jobs.finish(job, 'deleted');
+          } else {
+            const exhausted = job.attempts >= 3;
+            if (exhausted) await this.deferForManualReview(job);
+            else await this.jobs.finish(job, 'retry', job.attempts === 1 ? 60 : 180);
+          }
+        }
+      }
+    } catch {
+      this.logger.error('審核排程暫停，將重新接手逾時工作');
+    } finally {
+      this.draining = false;
+    }
+  }
+
+  // Release a provisional slot only when the response is still unscored.
+  // Keep the same lock order as scoring: response, lease, survey.
+  private async deferForManualReview(job: Job) {
+    await this.db.transaction(async tx => {
+      const [row] = await tx.select({
+        status: surveyResponses.status, surveyId: surveyResponses.surveyId,
+        score: surveyResponses.qualityScore,
+        approved: sql<boolean>`${surveyResponses.qualityBreakdown} @> '{"manuallyApproved":true}'::jsonb`,
+      }).from(surveyResponses).where(eq(surveyResponses.id, job.ref)).for('update');
+      const provisional = row?.status === 'submitted' && row.score === null && !row.approved;
+      const manual = provisional || row?.status === 'pending_review';
+      const lock = await tx.execute(sql`UPDATE recovery_jobs SET state=${manual ? 'manual' : 'done'},
+        reason=${manual ? 'check_response' : 'unchanged'}, lease=NULL, updated_at=now()
+        WHERE kind='audit' AND ref=${job.ref} AND lease=${job.lease}::uuid RETURNING ref`);
+      if (!lock.rows.length || !provisional) return;
+      const released = await tx.update(surveys).set(releaseQuota)
+        .where(and(eq(surveys.id, row.surveyId), isNull(surveys.lotteryDrawnAt))).returning({ id: surveys.id });
+      if (released.length) {
+        await tx.update(surveyResponses).set({ status: 'pending_review' }).where(eq(surveyResponses.id, job.ref));
+      }
+    });
+  }
+
+  get queueEnabled() { return !!this.jobs?.enabled; }
+
+  async reviewOperations() {
+    if (!this.queueEnabled) return null;
+    const [queue] = (await this.db.execute(sql`SELECT
+        count(*) FILTER (WHERE state='ready' AND attempts=0)::int AS waiting,
+        count(*) FILTER (WHERE state='running')::int AS running,
+        count(*) FILTER (WHERE state='ready' AND attempts>0)::int AS retrying,
+        count(*) FILTER (WHERE state='manual' AND r.status='pending_review')::int AS manual
+      FROM recovery_jobs j JOIN survey_responses r ON r.id::text=j.ref
+      WHERE kind='audit' AND state<>'done'`)).rows;
+    const models = (await this.db.execute(sql`SELECT model, count(*)::int AS calls,
+        count(*) FILTER (WHERE error_kind IS NULL)::int AS successful,
+        round(avg(latency_ms))::int AS latency
+      FROM zai_call_log WHERE created_at >= now() - interval '30 days'
+        AND prompt_key='quality_audit.holistic_judge' AND NOT cache_hit
+      GROUP BY model ORDER BY calls DESC, model`)).rows;
+    const [appeals] = (await this.db.execute(sql`SELECT count(*)::int AS resolved,
+        count(*) FILTER (WHERE status='approved')::int AS overturned
+      FROM response_appeals WHERE status IN ('approved','dismissed')
+        AND resolved_at >= now() - interval '30 days'`)).rows;
+    return { queue, models, appeals };
+  }
+
+  async queueReviews(ids: string[], adminId: string) {
+    if (!this.jobs?.enabled) throw new ServiceUnavailableException('審核排程尚未啟用');
+    const selected = [...new Set(ids)];
+    const queued = await this.db.execute(sql`
+      INSERT INTO recovery_jobs (kind, ref, requested_by)
+      SELECT 'audit', id::text, ${adminId}::uuid FROM survey_responses
+      WHERE id IN (${sql.join(selected.map(id => sql`${id}::uuid`), sql`,`)})
+        AND (status='pending_review' OR (status='submitted' AND quality_score IS NULL))
+        AND NOT COALESCE(quality_breakdown @> '{"manuallyApproved":true}'::jsonb, false)
+      ON CONFLICT (kind, ref) DO UPDATE SET state='ready', requested_by=excluded.requested_by,
+        attempts=0, reason=NULL, lease=NULL, due_at=now(), updated_at=now()
+      WHERE recovery_jobs.state IN ('manual','done') RETURNING ref`);
+    void this.drainAudits();
+    return { queued: queued.rows.length, skipped: selected.length - queued.rows.length };
+  }
+
+  async retryQualityAudit(responseId: string, job?: Job) {
     const [response] = await this.db
       .select({
         fillDurationSeconds: surveyResponses.fillDurationSeconds,
@@ -1057,11 +1183,11 @@ export class ResponsesService {
       totalKeystrokes: behaviorLog?.totalKeystrokes,
       perQuestionTimes: behaviorLog
         ? Object.fromEntries(
-            Object.entries(behaviorLog.perQuestionTimeMs).map(([key, value]) => [key, value / 1000]),
+            Object.entries(behaviorLog.perQuestionTimeMs ?? {}).map(([key, value]) => [key, value / 1000]),
           )
         : undefined,
-    }, true);
-    return { message: applied ? '重新審核完成' : '此填答已由其他審核處理，已保留最新結果', responseId };
+    }, !job || !!job.requested_by, job);
+    return { applied, message: applied ? '重新審核完成' : '此填答已由其他審核處理，已保留最新結果', responseId };
   }
 
   async approvePendingResponse(responseId: string): Promise<{ message: string; responseId: string }> {
@@ -1127,6 +1253,9 @@ export class ResponsesService {
           .update(surveys)
           .set({ status: 'closed' })
           .where(eq(surveys.id, pending.surveyId));
+      }
+      if (!pending.guest && pending.rewardMode === 'fixed' && pending.rewardPoints > 0) {
+        await this.jobs?.enqueue(tx, 'reward', responseId, 60);
       }
       return quota.completedCount;
     });

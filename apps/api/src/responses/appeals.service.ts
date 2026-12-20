@@ -1,3 +1,5 @@
+import { Optional } from '@nestjs/common';
+import { WorkQueue } from '../db/work-queue';
 import { maskIdentifiers } from '../common/pii';
 import { reviewContext } from './review-context';
 import {
@@ -36,6 +38,7 @@ export class AppealsService {
     private readonly reputation: ReputationService,
     private readonly wallet: WalletService,
     private readonly coupons: CouponsService,
+    @Optional() private readonly jobs?: WorkQueue,
   ) {}
 
   /** 受試者：對 rejected response 提出申訴 */
@@ -226,6 +229,9 @@ export class AppealsService {
           brandName: survey.couponBrand, title: survey.couponTitle,
           code: survey.couponCode, expiresAt: survey.couponExpiresAt,
         }, tx);
+      }
+      if (survey.rewardMode === 'fixed' && survey.rewardPoints > 0) {
+        await this.jobs?.enqueue(tx, 'reward', resp.id, 60);
       }
       await this.reputation.adjust(resp.respondentId, 5, '申訴通過補償', tx);
       // Only lift an automatic three-rejection hold if this response was part of it.

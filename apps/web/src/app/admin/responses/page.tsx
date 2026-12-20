@@ -5,6 +5,8 @@ import type { SuspiciousResponse } from '@/hooks/use-admin';
 import { useState } from 'react';
 import {
   useApproveResponse,
+  useReviewBatch,
+  useReviewOperations,
   useRewardBacklog,
   useRetryReward,
   useReAuditResponse,
@@ -34,6 +36,11 @@ import {
   EmptyState,
 } from '@/components/admin/ui';
 
+function canQueue(r: SuspiciousResponse) {
+  return !r.manuallyApproved && (r.status === 'pending_review' || r.stalled)
+    && (!r.auditState || r.auditState === 'manual' || r.auditState === 'done');
+}
+
 function ScoreBadge({ score }: { score: number }) {
   return <Pill tone={score >= 80 ? 'red' : 'amber'}>可疑分 {score}</Pill>;
 }
@@ -47,6 +54,11 @@ function formatDuration(seconds: number | null): string {
 export default function AdminResponsesPage() {
   const { data: responses = [], isLoading, isError, refetch } = useSuspiciousResponses();
   const backlog = useRewardBacklog();
+  const operations = useReviewOperations();
+  const batch = useReviewBatch();
+  const [checked, setChecked] = useState<string[]>([]);
+  const selected = responses.filter(r => canQueue(r) && checked.includes(r.id)).map(r => r.id);
+  const stats = operations.data;
   const retryReward = useRetryReward();
   const rejectResponse = useRejectResponse();
   const approveResponse = useApproveResponse();
@@ -71,6 +83,16 @@ export default function AdminResponsesPage() {
     }
   };
 
+  const handleBatch = async () => {
+    try {
+      const { queued, skipped } = await batch.mutateAsync(selected);
+      setChecked([]);
+      showToast(`已排入 ${queued} 筆，略過 ${skipped} 筆`, 'success');
+    } catch (err) {
+      showToast(extractApiError(err, '排入審核失敗'), 'error');
+    }
+  };
+
   const handleReAudit = async (id: string) => {
     try {
       const outcome = await reAuditResponse.mutateAsync(id);
@@ -89,6 +111,27 @@ export default function AdminResponsesPage() {
         right={<CountBadge n={responses.length} label="筆紀錄" />}
       />
 
+      {operations.isError && <p role="alert">無法取得審核排程。<button className="underline" onClick={() => operations.refetch()}>重試</button></p>}
+      {stats?.queue && (
+        <section className="mb-6 rounded-xl border border-border bg-card p-4 text-sm">
+          <h2 className="text-base font-semibold">審核排程</h2>
+          <dl className="my-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {Object.entries({ 等待中: stats.queue.waiting, 審核中: stats.queue.running, 等待重試: stats.queue.retrying, 失敗轉人工: stats.queue.manual })
+              .map(([label, count]) => <div key={label} className="rounded-lg bg-muted px-3 py-2">
+                <dt className="text-muted-foreground">{label}</dt><dd className="text-xl font-semibold tabular-nums">{count}</dd>
+              </div>)}
+          </dl>
+          <p className="font-medium">近 30 天的 AI 評分</p>
+          {stats.models.length === 0 && <p className="text-muted-foreground">尚無模型呼叫紀錄</p>}
+          {stats.models.map(m => <p key={m.model} className="mt-1 break-words">
+            {m.model} · 呼叫成功 {m.successful}/{m.calls}（{Math.round(m.successful / m.calls * 100)}%）· 平均 {(m.latency / 1000).toFixed(1)} 秒
+          </p>)}
+          <p className="mt-2 text-muted-foreground">近 30 天申訴改判率 {stats.appeals.resolved
+            ? `${Math.round(stats.appeals.overturned / stats.appeals.resolved * 100)}%（${stats.appeals.overturned}/${stats.appeals.resolved}）`
+            : '尚無結案'}。只計已結案申訴，無法代表整體 AI 誤判率。</p>
+        </section>
+      )}
+
       {backlog.isError && <p role="alert">無法取得待補發清單，請重新整理。</p>}
       {!!backlog.data?.length && (
         <section className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-slate-900">
@@ -99,12 +142,13 @@ export default function AdminResponsesPage() {
               <div className="min-w-0 flex-1">
                 <p className="font-medium [overflow-wrap:anywhere]">{item.surveyTitle}</p>
                 <p className="text-xs leading-5 text-slate-600">
-                  {item.status === 'pending' ? '待入帳' : item.status === 'failed' ? '發放失敗' : '尚無入帳紀錄'}
-                  {' · '}{item.submittedAt && new Date(item.submittedAt).toLocaleString('zh-TW')} · {item.id.slice(0, 8)}
+                  {item.scheduled ? '已排入自動補發' : '待人工核對'} · {item.status === 'pending' ? '待入帳' : item.status === 'failed' ? '發放失敗' : '未連結入帳紀錄'}
+                  <br />{item.submittedAt && new Date(item.submittedAt).toLocaleString('zh-TW')} · {item.id.slice(-8)}
                 </p>
               </div>
               <PrimaryButton disabled={retryReward.isPending} onClick={async () => {
-                if (!window.confirm(`確認為這份填答補發 ${item.amount} 問幣？`)) return;
+                const reminder = item.scheduled ? '系統已排程，仍要立即處理嗎？' : '請先確認歷史帳務未曾入帳。';
+                if (!window.confirm(`${reminder}\n確認為這份填答補發 ${item.amount} 問幣？`)) return;
                 try {
                   const result = await retryReward.mutateAsync(item.id);
                   showToast(result.message, 'success');
@@ -120,17 +164,33 @@ export default function AdminResponsesPage() {
       {isError && <p role="alert">無法取得複核清單。<button onClick={() => refetch()} className="underline">重試</button></p>}
       {!isLoading && !isError && responses.length === 0 && <EmptyState>目前沒有可疑填答</EmptyState>}
 
+      {stats?.queue && responses.some(canQueue) && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm text-muted-foreground">勾選待複核或逾時的填答，每次最多 20 筆。</span>
+          <PrimaryButton disabled={!selected.length || batch.isPending} onClick={handleBatch}>
+            排入重新審核（{selected.length}）
+          </PrimaryButton>
+        </div>
+      )}
       <div className="space-y-3">
         {responses.map((r) => (
           <ResponseRow
             key={r.id}
             r={r}
+            selection={stats?.queue && canQueue(r) ? (
+              <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 text-sm">
+                <input type="checkbox" className="size-4" checked={selected.includes(r.id)}
+                  disabled={batch.isPending || (selected.length >= 20 && !selected.includes(r.id))}
+                  onChange={e => setChecked(e.target.checked ? [...selected, r.id] : selected.filter(id => id !== r.id))}
+                  aria-label={`選取 ${r.surveyTitle} ${r.id.slice(-6)}`} />選取
+              </label>
+            ) : null}
             onReject={reason => handleReject(r.id, reason)}
             onApprove={() => handleApprove(r.id)}
             onReAudit={() => handleReAudit(r.id)}
             rejecting={rejectResponse.isPending}
             approving={approveResponse.isPending}
-            reAuditing={reAuditResponse.isPending}
+            reAuditing={reAuditResponse.isPending || batch.isPending}
           />
         ))}
       </div>
@@ -141,9 +201,10 @@ export default function AdminResponsesPage() {
 // ─── Response Row ────────────────────────────────────────────────────────────
 
 function ResponseRow({
-  r, onReject, onApprove, onReAudit, rejecting, approving, reAuditing,
+  r, selection, onReject, onApprove, onReAudit, rejecting, approving, reAuditing,
 }: {
   r: SuspiciousResponse;
+  selection: React.ReactNode;
   onReject: (reason: string) => void;
   onApprove: () => void;
   onReAudit: () => void;
@@ -163,8 +224,13 @@ function ResponseRow({
       <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
         <div className="min-w-0 md:flex-1">
           <div className="flex flex-wrap items-center gap-2">
+            {selection}
+            {r.auditState === 'running' && <Pill tone="neutral">審核中</Pill>}
+            {r.auditState === 'ready' && <Pill tone="neutral">等待審核</Pill>}
+            {r.auditState === 'retry' && <Pill tone="amber">等待重試</Pill>}
+            {r.auditState === 'manual' && r.status === 'pending_review' && <Pill tone="amber">重試已達上限</Pill>}
             <p className="w-full text-sm font-medium [overflow-wrap:anywhere] md:w-auto">{r.surveyTitle}</p>
-            {r.stalled ? <Pill tone="amber">審核逾時</Pill> : <ScoreBadge score={r.antiCheatScore} />}
+            {r.stalled && !r.auditState ? <Pill tone="amber">審核逾時</Pill> : <ScoreBadge score={r.antiCheatScore} />}
             {(r.manuallyApproved || r.status === 'rewarded') && <Pill tone="neutral">已複核通過</Pill>}
             {r.status === 'rejected' && <Pill tone="neutral">已拒絕</Pill>}
             {r.status === 'pending_review' && <Pill tone="amber">待人工審核</Pill>}
@@ -179,7 +245,7 @@ function ResponseRow({
 
         <div className="grid grid-cols-2 gap-2 [&>button]:min-h-11 md:flex md:shrink-0 md:items-center md:[&>button]:min-h-9">
           <AiToggleButton open={aiOpen} onClick={() => setAiOpen((v) => !v)} label="AI 分析" />
-          {canReview && !confirmReject && (
+          {canQueue(r) && !confirmReject && (
             <GhostButton onClick={onReAudit} disabled={busy}>重新審核</GhostButton>
           )}
           {canReview && !confirmReject && (

@@ -201,7 +201,7 @@ describe('ReconciliationService.runDaily (integration)', () => {
 
     const report = await recon.runDaily();
 
-    expect(report.invariants.length).toBe(6);
+    expect(report.invariants.length).toBe(7);
     const fails = report.invariants.filter((i) => !i.pass);
     if (fails.length > 0) {
       // 印出 debug 資訊
@@ -291,7 +291,7 @@ describe('ReconciliationService.runDaily (integration)', () => {
     } finally { await shift(-20); }
   });
 
-  it('4. report.invariants 永遠包含 6 個固定標籤', async () => {
+  it('4. report.invariants 永遠包含 7 個固定標籤', async () => {
     const report = await recon.runDaily();
     const labels = report.invariants.map((i) => i.label);
     expect(labels).toEqual([
@@ -301,10 +301,11 @@ describe('ReconciliationService.runDaily (integration)', () => {
       '逐戶可用與鎖定問幣差額合計',
       'reward_payable 中間帳應為 0',
       '託管帳 = 錢包總和 + 累計手續費 + 禮券應付 + 管理員調整',
+      '獎勵入帳異常筆數',
     ]);
   });
 
-  it('5. 全 6 不變式回到 pass（recover 後）', async () => {
+  it('5. 全 7 不變式回到 pass（recover 後）', async () => {
     const report = await recon.runDaily();
     const fails = report.invariants.filter((i) => !i.pass);
     if (fails.length > 0) {

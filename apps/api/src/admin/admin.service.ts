@@ -1,3 +1,4 @@
+import { WorkQueue } from '../db/work-queue';
 import { reviewContext } from '../responses/review-context';
 import { releaseQuota } from '../responses/quota';
 import { rewardEligible } from '../wallet/reward-eligibility';
@@ -37,6 +38,7 @@ export class AdminService {
     private readonly suspiciousAnalyzer: SuspiciousAnalyzerService,
     private readonly qualityAudit: QualityAuditService,
     @Optional() private readonly lock?: RedisLockService,
+    @Optional() private readonly jobs?: WorkQueue,
   ) {}
 
   // ─── 問卷管理 ────────────────────────────────────────────────────────────────
@@ -503,6 +505,10 @@ export class AdminService {
     const rows = await this.db.select({
       id: surveyResponses.id, surveyTitle: surveys.title, amount: surveys.rewardPoints,
       submittedAt: surveyResponses.submittedAt, status: transactions.status,
+      scheduled: this.jobs?.enabled
+        ? sql<boolean>`EXISTS (SELECT 1 FROM recovery_jobs WHERE kind='reward'
+            AND ref=${surveyResponses.id}::text AND state IN ('ready','running'))`
+        : sql<boolean>`false`,
     }).from(surveyResponses)
       .innerJoin(surveys, eq(surveys.id, surveyResponses.surveyId))
       .leftJoin(transactions, and(eq(transactions.relatedResponseId, surveyResponses.id), eq(transactions.type, 'reward_in')))
@@ -532,6 +538,10 @@ export class AdminService {
       .select({
         id: surveyResponses.id,
         stalled,
+        auditState: this.jobs?.enabled
+          ? sql<string | null>`(SELECT CASE WHEN state='ready' AND attempts > 0 THEN 'retry' ELSE state END
+              FROM recovery_jobs WHERE kind='audit' AND ref=${surveyResponses.id}::text)`
+          : sql<string | null>`null`,
         qualityBreakdown: surveyResponses.qualityBreakdown,
         qualityScore: surveyResponses.qualityScore,
         surveyId: surveyResponses.surveyId,

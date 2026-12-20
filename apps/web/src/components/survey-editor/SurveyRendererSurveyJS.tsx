@@ -61,6 +61,7 @@ export function SurveyRendererSurveyJS({
       }
     });
     model.textUpdateMode = 'onTyping';
+    model.focusOnFirstError = true;
     model.showTitle = !!preview;
     model.showQuestionNumbers = 'on';
     model.questionTitlePattern = 'numRequireTitle';

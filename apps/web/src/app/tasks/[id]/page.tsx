@@ -241,16 +241,20 @@ export default function SurveyFillPage() {
   useEffect(() => {
     if (!surveyModel) return;
     const update = () => {
-      const qs = surveyModel.getAllQuestions(true).filter(q => q.getType() !== 'html');
-      setTotalQuestions(qs.length);
-      setAnsweredCount(qs.filter((q) => !q.isEmpty()).length);
+      const { questionCount, answeredQuestionCount } = surveyModel.getProgressInfo();
+      setTotalQuestions(questionCount);
+      setAnsweredCount(answeredQuestionCount);
     };
     update();
     surveyModel.onValueChanged.add(update);
     surveyModel.onQuestionVisibleChanged.add(update);
+    surveyModel.onPageVisibleChanged.add(update);
+    surveyModel.onCurrentPageChanged.add(update);
     return () => {
       surveyModel.onValueChanged.remove(update);
       surveyModel.onQuestionVisibleChanged.remove(update);
+      surveyModel.onPageVisibleChanged.remove(update);
+      surveyModel.onCurrentPageChanged.remove(update);
     };
   }, [surveyModel]);
 

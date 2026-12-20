@@ -1,3 +1,4 @@
+import { WORK_QUEUE_DDL } from '../db/work-queue';
 import { Pool, type ClientBase } from 'pg';
 import { EDITOR_VERSIONS_DDL } from '../db/editor-versions';
 
@@ -46,6 +47,7 @@ export async function initializePreview(pool: Pool, ref: string, password: strin
       await seed({ exec: sql => client.query(sql), query: sql => client.query(sql) }, password);
     }
     await client.query(EDITOR_VERSIONS_DDL);
+    await client.query(WORK_QUEUE_DDL);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');

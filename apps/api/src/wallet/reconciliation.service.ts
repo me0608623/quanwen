@@ -1,7 +1,10 @@
+import { rewardEligible } from './reward-eligibility';
+import { surveys, surveyResponses } from '../db/schema';
+import { maskIdentifiers } from '../common/pii';
 import { Injectable, Inject, Logger } from '@nestjs/common';
 import { sql, eq } from 'drizzle-orm';
 import { DB } from '../db';
-import type { AppDb } from '../db';
+import type { AppDb, DbExecutor } from '../db';
 import { journalEntries, transactions, wallets, users } from '../db/schema';
 import { NotificationsService } from '../notifications/notifications.service';
 
@@ -21,6 +24,11 @@ export interface ReconciliationReport {
     voucherPayableOutstanding: number;
     rewardPayableOutstanding: number; // 應付未付獎勵（理論上應 = 0）
   };
+  circulation: {
+    issued: number; paid: number; redeemed: number; available: number;
+    locked: number; refunded: number; pending: number; pendingCount: number;
+  };
+  budgets: { id: string; title: string; paid: number; locked: number; pending: number; refunded: number }[];
   unbalancedTransactions: { id: string; debit: number; credit: number }[];
 }
 
@@ -44,7 +52,18 @@ export class ReconciliationService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  async runDaily(): Promise<ReconciliationReport> {
+  async runDaily(notify = true): Promise<ReconciliationReport> {
+    const report = await this.db.transaction(async tx => this.snapshot(tx),
+      { isolationLevel: 'repeatable read', accessMode: 'read only' });
+    const failures = report.invariants.filter(i => !i.pass);
+    if (notify && failures.length) {
+      this.logger.error(`Reconciliation failed: ${failures.length} checks`);
+      await this.alertAdmins(report);
+    }
+    return report;
+  }
+
+  private async snapshot(db: DbExecutor): Promise<ReconciliationReport> {
     const report: ReconciliationReport = {
       generatedAt: new Date().toISOString(),
       invariants: [],
@@ -56,14 +75,16 @@ export class ReconciliationService {
         rewardPayableOutstanding: 0,
       },
       unbalancedTransactions: [],
+      budgets: [],
+      circulation: { issued: 0, paid: 0, redeemed: 0, available: 0, locked: 0, refunded: 0, pending: 0, pendingCount: 0 },
     };
 
     // 1. 不變式 #1：每筆 transaction 的 debit total = credit total
-    const txTotals = await this.db
+    const txTotals = await db
       .select({
         txnId: journalEntries.transactionId,
-        debit: sql<number>`COALESCE(SUM(debit_amount), 0)::int`,
-        credit: sql<number>`COALESCE(SUM(credit_amount), 0)::int`,
+        debit: sql<number>`COALESCE(SUM(debit_amount), 0)::float8`,
+        credit: sql<number>`COALESCE(SUM(credit_amount), 0)::float8`,
       })
       .from(journalEntries)
       .groupBy(journalEntries.transactionId);
@@ -83,10 +104,10 @@ export class ReconciliationService {
     });
 
     // 2. escrow_ecpay 帳本餘額（debits - credits）
-    const escrowRow = await this.db
+    const escrowRow = await db
       .select({
-        debits: sql<number>`COALESCE(SUM(debit_amount), 0)::int`,
-        credits: sql<number>`COALESCE(SUM(credit_amount), 0)::int`,
+        debits: sql<number>`COALESCE(SUM(debit_amount), 0)::float8`,
+        credits: sql<number>`COALESCE(SUM(credit_amount), 0)::float8`,
       })
       .from(journalEntries)
       .where(eq(journalEntries.accountName, 'escrow_ecpay'));
@@ -94,10 +115,10 @@ export class ReconciliationService {
     report.totals.escrowEcpay = escrowBalance;
 
     // 3. 所有 wallet_* 帳本加總
-    const walletJournalRow = await this.db
+    const walletJournalRow = await db
       .select({
-        debits: sql<number>`COALESCE(SUM(debit_amount), 0)::int`,
-        credits: sql<number>`COALESCE(SUM(credit_amount), 0)::int`,
+        debits: sql<number>`COALESCE(SUM(debit_amount), 0)::float8`,
+        credits: sql<number>`COALESCE(SUM(credit_amount), 0)::float8`,
       })
       .from(journalEntries)
       .where(sql`left(account_name,7) = 'wallet_'`);
@@ -106,10 +127,10 @@ export class ReconciliationService {
     // 4. wallets 表 cash_balance + locked_cash 分別計算
     //    cash 部分 應 = journal wallet_* 餘額
     //    locked 部分 應 = journal survey_escrow 餘額（鎖定的錢都在 survey_escrow）
-    const walletTableRow = await this.db
+    const walletTableRow = await db
       .select({
-        cash: sql<number>`COALESCE(SUM(cash_balance), 0)::int`,
-        locked: sql<number>`COALESCE(SUM(locked_cash), 0)::int`,
+        cash: sql<number>`COALESCE(SUM(cash_balance), 0)::float8`,
+        locked: sql<number>`COALESCE(SUM(locked_cash), 0)::float8`,
       })
       .from(wallets);
     const walletCashSum = walletTableRow[0]?.cash ?? 0;
@@ -127,10 +148,10 @@ export class ReconciliationService {
     });
 
     // 4b. locked_cash 對應 survey_escrow journal
-    const surveyEscrowRow = await this.db
+    const surveyEscrowRow = await db
       .select({
-        debits: sql<number>`COALESCE(SUM(debit_amount), 0)::int`,
-        credits: sql<number>`COALESCE(SUM(credit_amount), 0)::int`,
+        debits: sql<number>`COALESCE(SUM(debit_amount), 0)::float8`,
+        credits: sql<number>`COALESCE(SUM(credit_amount), 0)::float8`,
       })
       .from(journalEntries)
       .where(eq(journalEntries.accountName, 'survey_escrow'));
@@ -148,7 +169,7 @@ export class ReconciliationService {
 
     // Equal and opposite errors in two wallets disappear from aggregate
     // totals. Compare each owner and both balances in one database snapshot.
-    const [mismatch] = (await this.db.execute<{ accounts: number; difference: number }>(sql`
+    const [mismatch] = (await db.execute<{ accounts: number; difference: number }>(sql`
       WITH balances AS (
         SELECT user_id::text AS owner, cash_balance AS cash, locked_cash AS locked FROM wallets
         UNION ALL
@@ -172,17 +193,17 @@ export class ReconciliationService {
     });
 
     // 5. platform revenue (sum of platform_fee transactions, success)
-    const feeRow = await this.db
-      .select({ total: sql<number>`COALESCE(SUM(amount), 0)::int` })
+    const feeRow = await db
+      .select({ total: sql<number>`COALESCE(SUM(amount), 0)::float8` })
       .from(transactions)
       .where(sql`type = 'platform_fee' AND status = 'success'`);
     report.totals.platformFeeRevenue = feeRow[0]?.total ?? 0;
 
     // 6. reward_payable 帳本餘額（中間帳，理論上應 = 0 因為立刻完成）
-    const payableRow = await this.db
+    const payableRow = await db
       .select({
-        debits: sql<number>`COALESCE(SUM(debit_amount), 0)::int`,
-        credits: sql<number>`COALESCE(SUM(credit_amount), 0)::int`,
+        debits: sql<number>`COALESCE(SUM(debit_amount), 0)::float8`,
+        credits: sql<number>`COALESCE(SUM(credit_amount), 0)::float8`,
       })
       .from(journalEntries)
       .where(eq(journalEntries.accountName, 'reward_payable'));
@@ -200,10 +221,10 @@ export class ReconciliationService {
     //    Dev 環境用 mockDeposit 走 escrow_mock；prod 走 escrow_ecpay；合計才完整
     //    管理員調整（admin_adjustment）不經 ECPay，以 platform_adjustment 帳戶補償：
     //      增加用戶餘額：DR platform_adjustment / CR wallet_* → expectedEscrow += platform_adj_credits - platform_adj_debits
-    const mockEscrowRow = await this.db
+    const mockEscrowRow = await db
       .select({
-        debits: sql<number>`COALESCE(SUM(debit_amount), 0)::int`,
-        credits: sql<number>`COALESCE(SUM(credit_amount), 0)::int`,
+        debits: sql<number>`COALESCE(SUM(debit_amount), 0)::float8`,
+        credits: sql<number>`COALESCE(SUM(credit_amount), 0)::float8`,
       })
       .from(journalEntries)
       .where(eq(journalEntries.accountName, 'escrow_mock'));
@@ -211,10 +232,10 @@ export class ReconciliationService {
     const totalEscrow = escrowBalance + mockEscrowBalance;
 
     // platform_adjustment net credit = 管理員從用戶扣除的淨額（正=平台回收，負=平台補貼）
-    const platformAdjRow = await this.db
+    const platformAdjRow = await db
       .select({
-        debits: sql<number>`COALESCE(SUM(debit_amount), 0)::int`,
-        credits: sql<number>`COALESCE(SUM(credit_amount), 0)::int`,
+        debits: sql<number>`COALESCE(SUM(debit_amount), 0)::float8`,
+        credits: sql<number>`COALESCE(SUM(credit_amount), 0)::float8`,
       })
       .from(journalEntries)
       .where(eq(journalEntries.accountName, 'platform_adjustment'));
@@ -222,8 +243,8 @@ export class ReconciliationService {
 
     // Redeeming coins transfers the wallet liability to voucher_payable.
     // Point redemptions stay in points_liability, outside this ledger.
-    const [vouchers] = await this.db
-      .select({ net: sql<number>`COALESCE(SUM(credit_amount - debit_amount), 0)::int` })
+    const [vouchers] = await db
+      .select({ net: sql<number>`COALESCE(SUM(credit_amount - debit_amount), 0)::float8` })
       .from(journalEntries)
       .where(eq(journalEntries.accountName, 'voucher_payable'));
     report.totals.voucherPayableOutstanding = vouchers?.net ?? 0;
@@ -241,16 +262,53 @@ export class ReconciliationService {
         : undefined,
     });
 
-    // 任一不變式 fail → 通知 admin
-    const failures = report.invariants.filter((i) => !i.pass);
-    if (failures.length > 0) {
-      this.logger.error(`Reconciliation FAILED: ${failures.length} invariants broken`);
-      this.logger.error(JSON.stringify(report, null, 2));
-      await this.alertAdmins(report);
-    } else {
-      this.logger.log(`Reconciliation OK: all ${report.invariants.length} invariants pass`);
-    }
+    // Count only actual coin movements. A lock can be a pending reward_out;
+    // a refund moves coins back to available balance without issuing new coins.
+    const [flow] = (await db.execute<{ issued: number; paid: number; redeemed: number; refunded: number }>(sql`
+      SELECT coalesce(sum(j.debit_amount) FILTER (WHERE j.account_name IN ('escrow_ecpay','escrow_mock','platform_adjustment')),0)::float8 AS issued,
+        coalesce(sum(j.credit_amount) FILTER (WHERE t.type='reward_in' AND t.status='success' AND left(j.account_name,7)='wallet_'),0)::float8 AS paid,
+        coalesce(sum(j.credit_amount) FILTER (WHERE t.type='coin_spend' AND t.status='success' AND j.account_name='voucher_payable'),0)::float8 AS redeemed,
+        coalesce(sum(j.debit_amount) FILTER (WHERE t.type='refund' AND t.status='success' AND j.account_name='survey_escrow'),0)::float8 AS refunded
+      FROM journal_entries j JOIN transactions t ON j.transaction_id=t.id`)).rows;
+    const outstanding = sql`SELECT ${surveyResponses.surveyId} AS survey_id, sum(${surveys.rewardPoints})::float8 AS pending,
+      count(*)::int AS cases FROM ${surveyResponses} JOIN ${surveys} ON ${surveyResponses.surveyId}=${surveys.id}
+      WHERE ${rewardEligible} AND NOT EXISTS (
+        SELECT 1 FROM transactions p WHERE p.related_response_id=${surveyResponses.id}
+          AND p.type='reward_in' AND p.status='success')
+      GROUP BY ${surveyResponses.surveyId}`;
+    const [pending] = (await db.execute<{ pending: number; cases: number }>(sql`
+      SELECT coalesce(sum(pending),0)::float8 AS pending, coalesce(sum(cases),0)::int AS cases FROM (${outstanding}) unpaid`)).rows;
+    report.circulation = {
+      ...flow, available: walletCashSum, locked: walletLockedSum, pending: pending.pending, pendingCount: pending.cases,
+    };
+    const budgets = (await db.execute<ReconciliationReport['budgets'][number]>(sql`
+      WITH outstanding AS (${outstanding}), movements AS (
+        SELECT t.related_survey_id AS survey_id,
+          coalesce(sum(j.credit_amount) FILTER (WHERE t.type='reward_in' AND t.status='success' AND left(j.account_name,7)='wallet_'),0)::float8 AS paid,
+          coalesce(sum(j.credit_amount - j.debit_amount) FILTER (WHERE j.account_name='survey_escrow'),0)::float8 AS locked,
+          coalesce(sum(j.debit_amount) FILTER (WHERE t.type='refund' AND j.account_name='survey_escrow'),0)::float8 AS refunded
+        FROM transactions t JOIN journal_entries j ON t.id=j.transaction_id
+        WHERE t.related_survey_id IS NOT NULL GROUP BY t.related_survey_id
+      )
+      SELECT s.id, s.title, coalesce(m.paid,0) AS paid, coalesce(m.locked,0) AS locked,
+        coalesce(o.pending,0) AS pending, coalesce(m.refunded,0) AS refunded
+      FROM surveys s LEFT JOIN outstanding o ON o.survey_id=s.id LEFT JOIN movements m ON m.survey_id=s.id
+      WHERE o.survey_id IS NOT NULL OR m.survey_id IS NOT NULL ORDER BY pending DESC, locked DESC, s.id LIMIT 100`)).rows;
+    report.budgets = budgets.map(row => ({ ...row, title: maskIdentifiers(row.title) }));
 
+    const [invalid] = (await db.execute<{ count: number }>(sql`
+      SELECT count(*)::int AS count FROM (
+        SELECT t.id FROM transactions t LEFT JOIN journal_entries j ON j.transaction_id=t.id
+        WHERE t.type = 'reward_in' AND t.status = 'success'
+        GROUP BY t.id, t.amount, t.user_id
+        HAVING coalesce(sum(j.credit_amount) FILTER (WHERE j.account_name='wallet_' || t.user_id::text),0) <> t.amount
+        UNION ALL
+        SELECT min(id::text)::uuid FROM transactions WHERE type='reward_in' AND status='success'
+          AND related_response_id IS NOT NULL GROUP BY related_response_id HAVING count(*) > 1
+      ) bad`)).rows;
+    report.invariants.push({
+      label: '獎勵入帳異常筆數', expected: 0, actual: invalid.count, pass: invalid.count === 0,
+    });
     return report;
   }
 
@@ -273,7 +331,7 @@ export class ReconciliationService {
           type: 'system',
           title: '🚨 對帳異常',
           body: `每日對帳發現 ${report.invariants.filter((i) => !i.pass).length} 項不變式失敗：${failedLabels}`,
-          metadata: { report: report as unknown as Record<string, unknown> },
+          metadata: { generatedAt: report.generatedAt, failures: report.invariants.filter(i => !i.pass).map(i => i.label) },
         });
       } catch (err) {
         this.logger.error(`對帳通知 admin ${admin.id} 失敗`, err);

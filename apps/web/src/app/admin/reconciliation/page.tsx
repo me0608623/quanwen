@@ -5,23 +5,27 @@ import { wenCoins } from '@/lib/rewards';
 import { Check, CircleCheck, CircleX } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
-import { useReconciliation } from '@/hooks/use-admin-audit';
+import Link from 'next/link';
+import { useReconciliation, useSettlementStatus } from '@/hooks/use-admin-audit';
 import { extractApiError } from '@/lib/extract-error';
 
 const checkNames: Record<string, string> = {
   '每筆 transaction 借貸平衡': '借貸不平衡的交易筆數',
   'wallets.cash 加總 = journal wallet_* 餘額': '可用問幣與帳本餘額一致',
   'wallets.locked 加總 = journal survey_escrow 餘額': '鎖定問幣與問卷預算一致',
-  'reward_payable 中間帳應為 0': '獎勵已結清',
+  'reward_payable 中間帳應為 0': '獎勵中間帳餘額為零',
 };
 
 export default function AdminReconciliationPage() {
   const [enabled, setEnabled] = useState(false);
   const query = useReconciliation(enabled);
+  const status = useSettlementStatus();
+  const latest = status.data?.last;
   const report = query.data;
   const hasFail = report?.invariants.some((item) => !item.pass) ?? false;
 
   const run = () => {
+    void status.refetch();
     if (!enabled) {
       setEnabled(true);
     } else {
@@ -33,18 +37,34 @@ export default function AdminReconciliationPage() {
     <main className="mx-auto max-w-6xl px-4 py-10">
       <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
-          <h1 className="text-2xl font-bold">對帳</h1>
-          <p className="mt-1 text-sm text-muted-foreground">每次執行會即時掃描全部帳本</p>
+          <h1 className="text-2xl font-bold">問幣對帳</h1>
+          <p className="mt-1 text-sm text-muted-foreground">手動對帳可查看當下的分錄、餘額及未付獎勵。</p>
         </div>
         <button
           onClick={run}
           disabled={query.isLoading || query.isFetching}
-          className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+          className="min-h-11 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
         >
           {query.isLoading || query.isFetching ? '執行中…' : '執行對帳'}
         </button>
       </div>
 
+      {status.isError && <p role="alert">暫時無法取得每日對帳狀態。</p>}
+      {status.data && (
+        <section className="mb-5 space-y-2 rounded-xl border border-border bg-card p-4 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-semibold">每日自動對帳</h2>
+            <span className="rounded-lg bg-muted px-2 py-1">
+              {!latest ? '等待首次執行' : latest.state === 'running' ? '檢查中'
+                : latest.reason === 'mismatch' ? '發現差異' : latest.reason === 'balanced' ? '帳目一致' : '等待重試'}
+            </span>
+          </div>
+          {latest && <p className="text-muted-foreground">上次更新 {new Date(latest.updated).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' })}（台北時間）</p>}
+          <p>已自動補發 {status.data.recovered} 筆 · 排程中 {status.data.waiting} 筆 · 待人工核對 {status.data.manual} 筆</p>
+          {status.data.manual > 0 && <p className="text-muted-foreground">有待付獎勵未排入自動補發。請先核對歷史入帳紀錄，避免重複給付。</p>}
+          <Link href="/admin/responses" className="inline-block py-1 font-medium text-primary underline">查看待補發清單</Link>
+        </section>
+      )}
       {hasFail && (
         <div className="mb-5 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
           偵測到帳務不一致，請立即檢查失敗項目與不平衡交易。
@@ -74,7 +94,24 @@ export default function AdminReconciliationPage() {
             <TotalCard label="錢包總和" value={wenCoins(report.totals.walletSum)} />
             <TotalCard label="平台手續費收入" value={wenCoins(report.totals.platformFeeRevenue)} />
             <TotalCard label="禮券應付" value={wenCoins(report.totals.voucherPayableOutstanding ?? 0)} />
-            <TotalCard label="未結獎勵應付" value={wenCoins(report.totals.rewardPayableOutstanding)} />
+            <TotalCard label="獎勵中間帳" value={wenCoins(report.totals.rewardPayableOutstanding)} />
+          </section>
+
+          <section className="rounded-lg border border-border bg-card p-5">
+            <h2 className="mb-4 text-base font-semibold">問幣流通</h2>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              {([
+                ['累計發行', report.circulation.issued], ['禮券兌換', report.circulation.redeemed],
+                ['可用餘額', report.circulation.available], ['鎖定預算', report.circulation.locked],
+                ['獎勵已發', report.circulation.paid], ['預算退回', report.circulation.refunded],
+                [`待付 ${report.circulation.pendingCount} 筆`, report.circulation.pending],
+              ] as const).map(([label, value]) => (
+                <div className="min-w-0 rounded-lg bg-muted/50 p-3 [overflow-wrap:anywhere]" key={label}>
+                  <p className="text-xs text-muted-foreground">{label}</p>
+                  <p className="mt-1 font-semibold tabular-nums">{wenCoins(value)}</p>
+                </div>
+              ))}
+            </div>
           </section>
 
           <section className="rounded-lg border border-border bg-card p-5">
@@ -85,7 +122,7 @@ export default function AdminReconciliationPage() {
               <div className="space-y-3">
                 {report.invariants.map((item) => {
                   const diff = item.actual - item.expected;
-                  const format = item.label === '每筆 transaction 借貸平衡' ? (n: number) => n + ' 筆' : wenCoins;
+                  const format = item.label === '每筆 transaction 借貸平衡' || item.label === '獎勵入帳異常筆數' ? (n: number) => n + ' 筆' : wenCoins;
                   return (
                     <div key={item.label} className={`rounded-md border px-4 py-3 ${item.pass ? 'border-green-200 bg-green-50' : 'border-red-200 bg-red-50'}`}>
                       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -106,6 +143,21 @@ export default function AdminReconciliationPage() {
                 })}
               </div>
             )}
+          </section>
+
+          <section className="rounded-lg border border-border bg-card p-5">
+            <h2 className="font-semibold">問卷預算</h2>
+            <p className="mb-3 text-xs text-muted-foreground">金額以問幣計算。優先顯示待付金額較高的問卷，最多 100 份。</p>
+            {report.budgets.length === 0 && <p>尚無預算異動</p>}
+            {report.budgets.map(item => (
+              <div key={item.id} className="border-t border-border py-3 text-sm [overflow-wrap:anywhere]">
+                <p className="font-medium">{item.title}</p>
+                <dl className="mt-2 grid grid-cols-2 gap-2 tabular-nums sm:grid-cols-4">
+                  {([['已鎖定', item.locked], ['已發放', item.paid], ['待發放', item.pending], ['已退回', item.refunded]] as const)
+                    .map(([label, value]) => <div key={label} className="flex gap-2"><dt className="text-muted-foreground">{label}</dt><dd>{value.toLocaleString()}</dd></div>)}
+                </dl>
+              </div>
+            ))}
           </section>
 
           <section className="rounded-lg border border-border bg-card p-5">

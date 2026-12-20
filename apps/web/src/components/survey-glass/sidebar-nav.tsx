@@ -56,11 +56,13 @@ export function SidebarNav({ model }: SidebarNavProps) {
     model.onCurrentPageChanged.add(refresh);
     model.onValueChanged.add(refresh);
     model.onQuestionVisibleChanged.add(refresh);
+    model.onPageVisibleChanged.add(refresh);
     return () => {
       clearTimeout(timer);
       model.onCurrentPageChanged.remove(refresh);
       model.onValueChanged.remove(refresh);
       model.onQuestionVisibleChanged.remove(refresh);
+      model.onPageVisibleChanged.remove(refresh);
     };
   }, [model, refresh]);
 
@@ -154,12 +156,14 @@ export function SidebarNav({ model }: SidebarNavProps) {
       // Respect validation on every intervening page.
       const target = model.visiblePages.indexOf(page);
       if (target < 0) return;
-      if (target < model.currentPageNo) model.currentPage = page;
-      else {
-        while (model.currentPageNo < target) {
-          const before = model.currentPageNo;
-          if (!model.nextPage() || model.currentPageNo <= before) return;
-        }
+      while (model.currentPageNo > target) {
+        const before = model.currentPageNo;
+        model.prevPage();
+        if (model.currentPageNo >= before) return;
+      }
+      while (model.currentPageNo < target) {
+        const before = model.currentPageNo;
+        if (!model.nextPage() || model.currentPageNo <= before) return;
       }
       requestAnimationFrame(() => q.focus());
     } else q.focus();

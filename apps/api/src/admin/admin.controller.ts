@@ -1,6 +1,7 @@
+import { SettlementService } from '../wallet/settlement.service';
 import {
   Controller, Get, Post, Put, Body, Param, Query, Req,
-  UseGuards, HttpCode, HttpStatus,
+  UseGuards, HttpCode, HttpStatus, ParseUUIDPipe,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { AdminService } from './admin.service';
@@ -25,6 +26,7 @@ type RejectSurveyDto = z.infer<typeof RejectSurveySchema>;
 const RejectWithdrawalSchema = z.object({ reason: z.string().min(1).max(200) });
 type RejectWithdrawalDto = z.infer<typeof RejectWithdrawalSchema>;
 
+const ReviewBatch = z.object({ ids: z.array(z.string().uuid()).min(1).max(20) });
 const RejectResponseSchema = z.object({ reason: z.string().trim().min(5).max(500) });
 const ApproveAppealSchema = z.object({ adminNote: z.string().max(500).optional() });
 type ApproveAppealDto = z.infer<typeof ApproveAppealSchema>;
@@ -57,6 +59,7 @@ export class AdminController {
     private readonly multiAccountDetector: MultiAccountDetectorService,
     private readonly mutualService: MutualService,
     private readonly systemConfig: SystemConfigService,
+    private readonly settlement: SettlementService,
   ) {}
 
   // ─── 統計總覽 ────────────────────────────────────────────────────────────────
@@ -152,6 +155,17 @@ export class AdminController {
 
   // ─── 填答管理 ────────────────────────────────────────────────────────────────
 
+  @Get('responses/recovery')
+  recovery() {
+    return this.responses.reviewOperations();
+  }
+
+  @Post('responses/review-batch')
+  @HttpCode(HttpStatus.OK)
+  reviewBatch(@Req() req: Request, @Body(new ZodValidationPipe(ReviewBatch)) dto: z.infer<typeof ReviewBatch>) {
+    return this.responses.queueReviews(dto.ids, (req.user as AuthenticatedUser).id);
+  }
+
   @Get('responses/reward-backlog')
   rewardBacklog() {
     return this.adminService.getRewardBacklog();
@@ -195,7 +209,11 @@ export class AdminController {
   /** POST /admin/responses/:id/re-audit — 手動觸發 quality audit pipeline */
   @Post('responses/:id/re-audit')
   @HttpCode(HttpStatus.OK)
-  async reAudit(@Param('id') id: string) {
+  async reAudit(@Param('id', ParseUUIDPipe) id: string, @Req() req: Request) {
+    if (this.responses.queueEnabled) {
+      const result = await this.responses.queueReviews([id], (req.user as AuthenticatedUser).id);
+      return { responseId: id, message: result.queued ? '已排入重新審核' : '已在排程中或已完成審核' };
+    }
     return this.responses.retryQualityAudit(id);
   }
 
@@ -238,9 +256,14 @@ export class AdminController {
   // ─── 對帳（Phase 8）────────────────────────────────────────────────────────
 
   /** GET /admin/reconciliation — 跑一次對帳並回報結果 */
+  @Get('reconciliation/status')
+  settlementStatus() {
+    return this.settlement.latest();
+  }
+
   @Get('reconciliation')
   runReconciliation() {
-    return this.reconciliation.runDaily();
+    return this.reconciliation.runDaily(false);
   }
 
   /** GET /admin/users/:id/multi-account-scan — 對單一用戶跑多帳號偵測（Phase D.6）*/

@@ -10,6 +10,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.resetAllMocks(); });
 async function analyze(data: unknown) {
   const client = new QueryClient();
   vi.mocked(api.get).mockImplementation(async url => {
+    if (url.endsWith('/recovery')) return { data: null };
     if (url.endsWith('/reward-backlog')) return { data: [] };
     if (url.endsWith('/ai-analysis')) return { data };
     return { data: [{
@@ -94,4 +95,26 @@ it('requires a specific explanation before rejecting a response', async () => {
   await waitFor(() => expect(api.post).toHaveBeenCalledExactlyOnceWith(
     '/admin/responses/review/reject', { reason: '重複填入無關文字' },
   ));
+});
+
+it('batches only eligible reviews, separates operational rates and clears stale selections', async () => {
+  const base = { surveyTitle: '測試問卷', antiCheatScore: 10, suspiciousFlags: [], submittedAt: '2026-12-19T00:00:00Z', status: 'pending_review' };
+  const queue = { waiting: 1, running: 0, retrying: 0, manual: 1 };
+  const models = [{ model: 'glm-4.5-flash', calls: 4, successful: 3, latency: 1200 }];
+  vi.mocked(api.get).mockImplementation(async url => {
+    if (url.endsWith('/recovery')) return { data: { queue, models, appeals: { resolved: 2, overturned: 1 } } };
+    if (url.endsWith('/reward-backlog')) return { data: [] };
+    return { data: [
+      { ...base, id: 'open', auditState: 'manual' }, { ...base, id: 'busy', auditState: 'retry' },
+      { ...base, id: 'done', status: 'rewarded' }, { ...base, id: 'approved', manuallyApproved: true },
+    ] };
+  });
+  vi.mocked(api.post).mockResolvedValue({ data: { queued: 1, skipped: 0 } });
+  render(<QueryClientProvider client={new QueryClient()}><AdminResponsesPage /></QueryClientProvider>);
+  expect(await screen.findByText(/呼叫成功 3\/4（75%）/)).toBeTruthy();
+  expect(screen.getByText(/申訴改判率 50%/)).toBeTruthy();
+  fireEvent.click(await screen.findByRole('checkbox'));
+  fireEvent.click(screen.getByRole('button', { name: '排入重新審核（1）' }));
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/admin/responses/review-batch', { ids: ['open'] }));
+  expect(await screen.findByRole('button', { name: '排入重新審核（0）' })).toBeTruthy();
 });

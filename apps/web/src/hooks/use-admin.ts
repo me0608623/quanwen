@@ -95,6 +95,7 @@ export interface ReviewSignals {
 
 export interface SuspiciousResponse extends ReviewSignals {
   stalled?: boolean;
+  auditState?: 'ready' | 'retry' | 'running' | 'manual' | 'done' | null;
   id: string;
   surveyId: string;
   surveyTitle: string;
@@ -268,6 +269,7 @@ export function useInterveneLotteryIssue() {
 }
 
 type RewardBacklogRow = {
+  scheduled?: boolean;
   id: string;
   amount: number;
   surveyTitle: string;
@@ -291,9 +293,33 @@ export function useRetryReward() {
   });
 }
 
+export interface ReviewOperations {
+  queue: { waiting: number; running: number; retrying: number; manual: number };
+  models: { model: string; calls: number; successful: number; latency: number }[];
+  appeals: { resolved: number; overturned: number };
+}
+
+export function useReviewOperations() {
+  return useQuery<ReviewOperations | null>({
+    queryKey: ['admin', 'responses', 'recovery'],
+    queryFn: async () => (await api.get('/admin/responses/recovery')).data,
+    refetchInterval: q => q.state.data?.queue?.running || q.state.data?.queue?.waiting ? 5000 : 30000,
+  });
+}
+
+export function useReviewBatch() {
+  const refresh = useRefreshReviewQueue();
+  return useMutation({
+    mutationFn: async (ids: string[]) =>
+      (await api.post<{queued: number; skipped: number}>('/admin/responses/review-batch', { ids })).data,
+    onSettled: refresh,
+  });
+}
+
 export function useSuspiciousResponses() {
   return useQuery<SuspiciousResponse[]>({
     queryKey: ['admin', 'responses', 'suspicious'],
+    refetchInterval: q => q.state.data?.some(r => r.auditState === 'running' || r.auditState === 'ready') ? 5000 : 30000,
     queryFn: async () => {
       const { data } = await api.get('/admin/responses/suspicious');
       return data;
@@ -309,6 +335,8 @@ function useRefreshReviewQueue() {
   return () => Promise.all([
     client.invalidateQueries({ queryKey: ['admin', 'responses'] }),
     client.invalidateQueries({ queryKey: ['admin', 'appeals'] }),
+    client.invalidateQueries({ queryKey: ['admin', 'settlement-status'] }),
+    client.invalidateQueries({ queryKey: ['admin', 'reconciliation'] }),
     client.invalidateQueries({ queryKey: ['admin', 'ai-analysis'], refetchType: 'none' }),
     client.invalidateQueries({ queryKey: ['admin', 'stats'] }),
   ]);
