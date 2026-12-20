@@ -154,8 +154,10 @@ export class StageGateway {
     const result = JSON.parse(decodeURIComponent(plain.replace(/\+/g, ' ')));
     const value = result.RtnValue;
     if (result.RtnMsg || !value || Number(value.Amount ?? value['Amount ']) !== amount) throw unavailable();
-    const rows: { Status: string; Amount: number; DateTime: string }[] =
-      result.CloseData ?? value.CloseData ?? [];
+    // For an authorized payment with no capture, ECPay sends {} instead of [].
+    const raw = result.CloseData ?? value.CloseData ?? [];
+    if (!Array.isArray(raw) && (typeof raw !== 'object' || Object.keys(raw).length)) throw unavailable();
+    const rows: { Status: string; Amount: number; DateTime: string }[] = Array.isArray(raw) ? raw : [];
     const active = rows.filter((r) => r.Status !== 'Operation canceled');
     if (active.some((r) => Number(r.Amount) === -amount && ['Captured', 'To be captured'].includes(r.Status)))
       return 'returned';

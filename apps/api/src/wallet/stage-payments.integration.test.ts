@@ -75,9 +75,9 @@ function info(ref: string, amount = 200) {
 function lookup(ref: string, amount = 200) {
   network.mockResolvedValueOnce(new Response(new URLSearchParams(info(ref, amount)).toString()));
 }
-function card(Status: string) {
+function card(Status: string, CloseData: unknown = {}) {
   const cipher = createCipheriv('aes-128-cbc', key, iv);
-  const data = { RtnMsg: '', RtnValue: { Amount: 200, Status } };
+  const data = { RtnMsg: '', RtnValue: { Amount: 200, Status }, CloseData };
   const Data = Buffer.concat([
     cipher.update(encodeURIComponent(JSON.stringify(data))),
     cipher.final(),
@@ -114,7 +114,9 @@ it('checks ownership, isolates stage, rejects invalid/simulated receipts and che
   await Promise.all([pay.notify(info(ref)), pay.notify(info(ref))]);
   expect(network).toHaveBeenCalledTimes(1);
   expect(await balance()).toMatchObject({ cashBalance: 200, lockedCash: 0 });
-  card('To be captured');
+  card('Authorized', { Status: 'unexpected' });
+  await expect(pay.requestRefund(owner, ref)).rejects.toThrow();
+  card('To be captured', [{ Status: 'To be captured', Amount: 200, DateTime: '2026/12/21 00:00:00' }]);
   action(ref);
   action(ref);
   expect(await pay.requestRefund(owner, ref)).toEqual({ ok: true });
