@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { CryptoService } from '../common/crypto.service';
+import { clearDraftNotice } from './draft-reminders';
 import { FillProgress, listUnfinished, type ListInput } from './unfinished';
 import { DB, type AppDb, type DbExecutor } from '../db';
 import type { SubmitResponseDto } from './dto/submit-response.dto';
@@ -97,6 +98,7 @@ export class FillDraftStore {
     await this.lock(tx, id, owner);
     const { rows: [last] } = await tx.execute(sql`DELETE FROM fill_drafts
       WHERE survey_id=${id} AND owner_hash=${owner} RETURNING scope,revision,expires_at > now() AS live`);
+    if (last && !subject.startsWith('public:')) await clearDraftNotice(tx, subject, id);
     if (expected) {
       const actual = last?.live && last.scope === expected.scope ? last.revision : null;
       if (expected.revision !== actual) stale();
@@ -118,7 +120,7 @@ export class FillDraftStore {
       const { rows: [receipt] } = await tx.execute(sql`SELECT 1 FROM survey_responses
         WHERE survey_id=${id} AND respondent_id=${respondent} LIMIT 1`);
       if (receipt) return { submitted: true };
-      const { rows: [row] } = await tx.execute(sql`SELECT revision,payload,updated_at,expires_at FROM fill_drafts
+      const { rows: [row] } = await tx.execute(sql`SELECT revision,payload,updated_at,expires_at,reminded_until FROM fill_drafts
         WHERE survey_id=${id} AND owner_hash=${owner} AND scope=${input.scope} AND expires_at > now() FOR UPDATE`);
       const current = (row?.revision as string | undefined) ?? null;
       const previous = { revision: current, updatedAt: row?.updated_at, expiresAt: row?.expires_at };
@@ -144,6 +146,16 @@ export class FillDraftStore {
         // Retain a revision without content after explicit discard, so a stale
         // tab cannot silently recreate the erased answers.
         const payload = snap ? this.crypto.encrypt(JSON.stringify(snap)) : null;
+        if (!guest) {
+          if (snap && !row?.payload) {
+            await tx.execute(sql`INSERT INTO draft_reminder_settings(user_id,owner_hash)
+              VALUES (${subject},${owner}) ON CONFLICT DO NOTHING`);
+          }
+          // Preserve a reminder on a fixed survey cutoff across autosaves.
+          if (!row || !snap || row.reminded_until != null) {
+            await clearDraftNotice(tx, subject, id, !!snap && !!row);
+          }
+        }
         const { rows: [saved] } = await tx.execute(sql`INSERT INTO fill_drafts
           (survey_id,owner_hash,scope,revision,payload,answered_count,visible_count,expires_at)
           VALUES (${id},${owner},${input.scope},${input.revision},${payload},
@@ -151,6 +163,10 @@ export class FillDraftStore {
           ON CONFLICT (survey_id,owner_hash) DO UPDATE SET scope=excluded.scope, revision=excluded.revision,
             payload=excluded.payload, updated_at=now(), expires_at=excluded.expires_at,
             answered_count=excluded.answered_count, visible_count=excluded.visible_count,
+            reminded_until=CASE WHEN excluded.payload IS NOT NULL AND fill_drafts.scope=excluded.scope
+              THEN fill_drafts.reminded_until END,
+            reminded_at=CASE WHEN excluded.payload IS NOT NULL AND fill_drafts.scope=excluded.scope
+              THEN fill_drafts.reminded_at END,
             code_hash=NULL, transfer=NULL, code_until=NULL RETURNING updated_at,expires_at`);
         return { revision: input.revision, updatedAt: saved.updated_at, expiresAt: saved.expires_at };
       }

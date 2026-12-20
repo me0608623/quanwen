@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { and, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { CryptoService } from '../common/crypto.service';
-import type { AppDb } from '../db';
+import type { DbExecutor } from '../db';
 import { surveys, surveyQuestions, questionOptions } from '../db/schema';
 import { respondentConfig } from '../surveys/respondent-config';
 import { canReceive } from './quota';
@@ -54,7 +54,7 @@ function counts(row: Row, questions: Question[], crypto: CryptoService) {
   return { answered: answered.length, total: questions.length };
 }
 
-export async function listUnfinished(db: AppDb, crypto: CryptoService, subject: string | null,
+export async function listUnfinished(db: DbExecutor, crypto: CryptoService, subject: string | null,
   transfers: Map<string, string>, pending: ListInput['pending']) {
   const owner = (id: string) => transfers.get(id) ?? subject;
   const filters = [...transfers].map(([id, token]) => sql`(survey_id=${id} AND owner_hash=${digest(token)})`);

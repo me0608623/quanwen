@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
@@ -15,15 +16,28 @@ export interface AppNotification {
 }
 
 export function useNotifications() {
-  return useQuery<AppNotification[]>({
+  const client = useQueryClient();
+  const inbox = useQuery<AppNotification[]>({
     queryKey: ['notifications'],
     queryFn: async () => {
       const { data } = await api.get('/notifications');
       return data;
     },
-    staleTime: 30_000,
-    refetchInterval: 60_000,   // 每分鐘自動更新
+    staleTime: 0,
+    gcTime: 0,
+    refetchInterval: 60_000,
   });
+  // The navbar polls independently. Only a complete inbox can supply its count.
+  useEffect(() => {
+    if (!inbox.data || !inbox.isFetchedAfterMount) return;
+    const key = ['notifications', 'unread-count'];
+    if (inbox.data.length >= 50) {
+      void client.invalidateQueries({ queryKey: key });
+    } else {
+      client.setQueryData(key, { count: inbox.data.filter(n => !n.isRead).length });
+    }
+  }, [client, inbox.data, inbox.isFetchedAfterMount, inbox.dataUpdatedAt]);
+  return inbox;
 }
 
 export function useUnreadCount() {

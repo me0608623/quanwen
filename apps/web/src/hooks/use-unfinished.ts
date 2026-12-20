@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { nearExpiry, useDraftReminders, useLocalNotice } from './use-draft-reminders';
 import { SESSION_OWNER } from '@/lib/token';
 import { ANON_KEY, GUEST_PREFIX, OUTBOX_PREFIX } from '@/lib/draft-storage';
 
@@ -11,7 +12,6 @@ export type UnfinishedSurvey = {
   updatedAt: number; expiresAt: number; closesFirst: boolean; unsynced: boolean;
 };
 
-export const warningPeriod = 2 * 60 * 60 * 1000;
 const idPattern = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 
 // The outbox contains answers. Only pass a summary, not the outbox object,
@@ -62,6 +62,7 @@ function currentOwner() {
 
 export function useUnfinished(guest: boolean) {
   const owner = useSyncExternalStore(subscribeOwner, currentOwner, () => null);
+  const reminders = useDraftReminders(guest, owner);
   const [now, setNow] = useState(() => Date.now());
   const query = useQuery({
     queryKey: ['unfinished', guest ? 'guest' : 'member', guest ? null : owner],
@@ -93,6 +94,9 @@ export function useUnfinished(guest: boolean) {
     };
   }, [refetch]);
   const items = (query.data ?? []).filter(row => row.expiresAt > now);
-  return { items, now, guest, refetch, loading: query.isLoading, failed: query.isError || query.isPaused, fetching: query.isFetching,
-    urgent: items.filter(s => s.expiresAt - now <= warningPeriod).length };
+  const prefs = reminders.settings ?? { enabled: false, leadMinutes: 0, repeatMinutes: 0 };
+  const notice = useLocalNotice('qw_draft_seen:' + (guest ? 'guest' : owner),
+    query.isError || query.isPaused ? [] : items.filter(item => guest || item.unsynced), now, prefs);
+  return { reminders, notice, items, now, guest, refetch, loading: query.isLoading, failed: query.isError || query.isPaused, fetching: query.isFetching,
+    urgent: items.filter(s => nearExpiry(s, now, prefs)).length };
 }

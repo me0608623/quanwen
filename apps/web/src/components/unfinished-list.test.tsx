@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '@/lib/api';
 import { ANON_KEY, consumeResume, guestKey, OUTBOX_PREFIX } from '@/lib/draft-storage';
 import { fetchUnfinished, useUnfinished } from '@/hooks/use-unfinished';
+import { defaultReminder, guestSettings, nearExpiry } from '@/hooks/use-draft-reminders';
 import { timeLeft, UnfinishedList } from './unfinished-list';
 
-vi.mock('@/lib/api', () => ({ api: { post: vi.fn() } }));
+vi.mock('@/lib/api', () => ({ api: { post: vi.fn(), get: vi.fn(), put: vi.fn() } }));
 vi.mock('next/link', () => ({ default: ({ href, children, onClick }: {
   href: string; children: React.ReactNode; onClick: (e: React.MouseEvent) => void;
 }) => <a href={href} onClick={e => { e.preventDefault(); onClick?.(e); }}>{children}</a> }));
@@ -23,7 +24,8 @@ const now = Date.UTC(2026, 0, 11, 1);
 const item = { id, title: '滿意度', answered: 1, total: 2, updatedAt: now - 60000,
   expiresAt: now + 3600000, closesFirst: false, unsynced: false };
 const state = { guest: true, now, items: [item], failed: false, loading: false, fetching: false,
-  refetch: vi.fn(), urgent: 1 } as ReturnType<typeof useUnfinished>;
+  refetch: vi.fn(), urgent: 1, notice: { count: 0, dismiss: vi.fn() },
+  reminders: { settings: defaultReminder, save: vi.fn(), refetch: vi.fn(), error: false, saving: false } } as ReturnType<typeof useUnfinished>;
 
 it('shows Taipei time, an expiry alert and a scoped one-use quick resume', () => {
   render(<UnfinishedList state={state} />);
@@ -76,6 +78,7 @@ it('does not pass the local answers or anonymous tokens to the member list', asy
 
 it('removes an expired draft on focus even when a refresh would return stale metadata', async () => {
   const client = new QueryClient();
+  vi.mocked(api.get).mockResolvedValue({ data: defaultReminder });
   const expiring = { ...item, expiresAt: Date.now() + 30000 };
   vi.mocked(api.post).mockResolvedValue({ data: [expiring] });
   function List() {
@@ -91,4 +94,78 @@ it('removes an expired draft on focus even when a refresh would return stale met
   expect(screen.getByText('目前沒有未完成的問卷')).toBeTruthy();
   view.unmount();
   client.clear();
+});
+
+function renderList(guest: boolean) {
+  const client = new QueryClient();
+  function List() {
+    const state = useUnfinished(guest);
+    return <UnfinishedList state={state} />;
+  }
+  const view = render(<QueryClientProvider client={client}><List /></QueryClientProvider>);
+  return () => { view.unmount(); client.clear(); };
+}
+
+it('acknowledges guest notices across reloads, repeats after the selected wait and respects disabling', async () => {
+  localStorage.setItem(ANON_KEY, 'guest');
+  const expiring = { ...item, expiresAt: Date.now() + 50 * 60000 };
+  vi.mocked(api.post).mockResolvedValue({ data: [expiring] });
+  const close = renderList(true);
+  fireEvent.click(await screen.findByText('知道了'));
+  expect(screen.queryByText('知道了')).toBeNull();
+  fireEvent.click(screen.getByText('提醒設定'));
+  fireEvent.change(screen.getByLabelText('提醒時間'), { target: { value: '60' } });
+  fireEvent.change(screen.getByLabelText('提醒頻率'), { target: { value: '15' } });
+  fireEvent.click(screen.getByText('儲存設定'));
+  expect(await screen.findByText('已儲存提醒設定')).toBeTruthy();
+  expect(guestSettings()).toEqual({ enabled: true, leadMinutes: 60, repeatMinutes: 15 });
+  expect(api.put).not.toHaveBeenCalled();
+  close();
+  const cleanup = renderList(true);
+  await screen.findByText('即將到期');
+  expect(screen.queryByText('知道了')).toBeNull();
+  vi.useFakeTimers();
+  vi.advanceTimersByTime(14 * 60000);
+  fireEvent.focus(window);
+  expect(screen.queryByText('知道了')).toBeNull();
+  vi.advanceTimersByTime(60000);
+  fireEvent.focus(window);
+  expect(screen.getAllByText('知道了')).toHaveLength(1);
+  vi.useRealTimers();
+  fireEvent.click(screen.getByText('提醒設定'));
+  fireEvent.click(screen.getByRole('switch'));
+  fireEvent.click(screen.getByText('儲存設定'));
+  await screen.findByText('已儲存提醒設定');
+  expect(guestSettings().enabled).toBe(false);
+  expect(screen.queryByText('知道了')).toBeNull();
+  expect(screen.queryByText('即將到期')).toBeNull();
+  expect(screen.getByRole('progressbar')).toBeTruthy();
+  cleanup();
+});
+
+it('retains the saved member preference on failure and prevents overlapping frequencies', async () => {
+  vi.mocked(api.get).mockResolvedValue({ data: { ...defaultReminder, repeatMinutes: 60 } });
+  vi.mocked(api.post).mockResolvedValue({ data: [] });
+  vi.mocked(api.put).mockRejectedValueOnce(new Error('offline'));
+  const cleanup = renderList(false);
+  await screen.findByText(/提前 2 小時/);
+  fireEvent.click(screen.getByText('提醒設定'));
+  fireEvent.change(screen.getByLabelText('提醒時間'), { target: { value: '30' } });
+  expect((screen.getByLabelText('提醒頻率') as HTMLSelectElement).value).toBe('0');
+  fireEvent.click(screen.getByText('儲存設定'));
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(screen.getByText(/提前 2 小時 ·/)).toBeTruthy();
+  const next = { enabled: true, leadMinutes: 30, repeatMinutes: 0 };
+  vi.mocked(api.put).mockResolvedValueOnce({ data: next });
+  fireEvent.click(screen.getByText('儲存設定'));
+  await waitFor(() => expect(screen.getByText('已儲存提醒設定')).toBeTruthy());
+  expect(screen.getByText('提前 30 分鐘 · 只提醒一次')).toBeTruthy();
+  expect(vi.mocked(api.put).mock.calls[1].slice(0, 2)).toEqual(['/tasks/drafts/reminders', next]);
+  cleanup();
+});
+
+it('includes the selected lead time but never notifies at or past expiry', () => {
+  expect(nearExpiry(item, item.expiresAt - 7200001, defaultReminder)).toBe(false);
+  expect(nearExpiry(item, item.expiresAt - 7200000, defaultReminder)).toBe(true);
+  expect(nearExpiry(item, item.expiresAt, defaultReminder)).toBe(false);
 });

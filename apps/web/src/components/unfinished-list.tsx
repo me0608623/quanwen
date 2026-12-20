@@ -2,7 +2,9 @@
 
 import Link from 'next/link';
 import { AlarmClock, ArrowRight, Clock3, ClipboardCheck, RefreshCw } from 'lucide-react';
-import { warningPeriod, type UnfinishedSurvey, type useUnfinished } from '@/hooks/use-unfinished';
+import { DraftReminders } from './draft-reminders';
+import { nearExpiry } from '@/hooks/use-draft-reminders';
+import type { UnfinishedSurvey, useUnfinished } from '@/hooks/use-unfinished';
 import { formatDateTime } from '@/lib/datetime';
 import { requestResume } from '@/lib/draft-storage';
 
@@ -16,9 +18,8 @@ export function timeLeft(ms: number) {
   return Math.floor(minutes / 60) + ' 小時' + (rest ? ' ' + rest + ' 分鐘' : '');
 }
 
-function DraftRow({ item, now, guest }: { item: UnfinishedSurvey; now: number; guest: boolean }) {
+function DraftRow({ item, now, guest, urgent }: { item: UnfinishedSurvey; now: number; guest: boolean; urgent: boolean }) {
   const remaining = item.expiresAt - now;
-  const urgent = remaining <= warningPeriod;
   const pct = Math.round(item.answered * 100 / item.total);
   const deadline = item.closesFirst ? '問卷截止' : '草稿到期';
   return (
@@ -70,9 +71,10 @@ function DraftRow({ item, now, guest }: { item: UnfinishedSurvey; now: number; g
 }
 
 export function UnfinishedList({ state }: { state: ListState }) {
-  const { items, now, guest, loading, failed, fetching, refetch, urgent } = state;
+  const { items, now, guest, loading, failed, fetching, refetch, reminders } = state;
   return (
     <section aria-label="草稿清單">
+      <DraftReminders state={state} />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-slate-600" role="status">
           {loading ? '正在載入草稿…' : failed ? '清單更新失敗' : items.length + ' 份未完成 · 依到期時間排序'}
@@ -84,12 +86,10 @@ export function UnfinishedList({ state }: { state: ListState }) {
         </button>
       </div>
       {failed && <p role="alert" className="mb-4 rounded-xl bg-rose-50 p-4 text-sm text-rose-900">無法更新草稿清單，請檢查網路後重新整理。</p>}
-      {urgent > 0 && <p role="status" className="mb-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-        <AlarmClock size={18} aria-hidden className="shrink-0" /> 有 {urgent} 份問卷的續答時間不到兩小時，請優先完成。
-      </p>}
       {items.length > 0 ? (
         <ul className="space-y-4">
-          {items.map(item => <DraftRow key={item.id} item={item} now={now} guest={guest} />)}
+          {items.map(item => <DraftRow key={item.id} item={item} now={now} guest={guest}
+            urgent={!!reminders.settings && nearExpiry(item, now, reminders.settings)} />)}
         </ul>
       ) : !loading && !failed && (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-12 text-center">

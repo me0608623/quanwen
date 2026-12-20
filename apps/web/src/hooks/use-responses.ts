@@ -351,6 +351,7 @@ export function useSubmitResponse(surveyId: string, recoveryId?: string) {
   const detailKey = ['tasks', surveyId] as const;
 
   function markReceived(original?: PublicSurvey) {
+    void queryClient.invalidateQueries({ queryKey: ['notifications'] });
     if (!original) return;
     queryClient.setQueryData<PublicSurvey>(detailKey, current =>
       current === original ? { ...current, alreadySubmitted: true, startToken: undefined } : undefined);

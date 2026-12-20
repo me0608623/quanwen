@@ -2,11 +2,12 @@
 
 import { rewardNote } from '@/lib/rewards';
 
-import { CircleCheck, CircleX, ClipboardList, Gift, Handshake, Megaphone, type LucideIcon } from 'lucide-react';
+import { AlarmClock, CircleCheck, CircleX, ClipboardList, Gift, Handshake, Megaphone, type LucideIcon } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useNotifications, useMarkRead, useMarkAllRead, AppNotification } from '@/hooks/use-notifications';
+import { requestResume } from '@/lib/draft-storage';
 import { relativeTime } from '@/lib/relative-time';
 
 const TYPE_ICONS: Record<AppNotification['type'], LucideIcon> = {
@@ -16,6 +17,12 @@ const TYPE_ICONS: Record<AppNotification['type'], LucideIcon> = {
   reward_issued: Gift,
   system: Megaphone,
 };
+
+function reminderTarget(survey: string, expiresAt: number) {
+  if (expiresAt <= Date.now()) return '/tasks?tab=drafts';
+  requestResume(survey, false);
+  return '/tasks/' + encodeURIComponent(survey);
+}
 
 export default function NotificationsPage() {
   const { data: items = [], isLoading, isError, refetch } = useNotifications();
@@ -31,6 +38,10 @@ export default function NotificationsPage() {
     if (!n.isRead) markRead.mutate(n.id);
     // 導向相關頁面
     const meta = n.metadata as Record<string, string> | undefined;
+    if (meta?.kind === 'draft_expiry' && meta.surveyId) {
+      router.push(reminderTarget(meta.surveyId, Number(meta.expiresAt)));
+      return;
+    }
     if (meta?.pairId) {
       // 互惠系統通知（matched / a_filled / unlocked / cancelled / expired）
       router.push(`/mutual/${meta.pairId}`);
@@ -115,6 +126,7 @@ export default function NotificationsPage() {
         {visibleItems.map((n) => (
           <button
             key={n.id}
+            aria-labelledby={'notice-' + n.id}
             onClick={() => handleClick(n)}
             className={[
               'w-full text-left rounded-lg border p-4 transition-colors',
@@ -125,9 +137,9 @@ export default function NotificationsPage() {
           >
             <div className="flex items-start gap-3">
               <span className="text-xl shrink-0 mt-0.5">
-                <InlineIcon size={20} icon={(n.metadata as Record<string, unknown> | undefined)?.pairId ? Handshake : TYPE_ICONS[n.type] ?? Megaphone} />
+                <InlineIcon size={20} icon={n.metadata?.kind === 'draft_expiry' ? AlarmClock : n.metadata?.pairId ? Handshake : TYPE_ICONS[n.type] ?? Megaphone} />
               </span>
-              <div className="flex-1 min-w-0">
+              <div id={'notice-' + n.id} className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <p className={`text-sm font-medium truncate ${!n.isRead ? 'text-foreground' : 'text-muted-foreground'}`}>
                     {n.type === 'reward_issued' ? rewardNote(n.title) : n.title}
@@ -141,6 +153,7 @@ export default function NotificationsPage() {
                 )}
                 <p className="text-xs text-slate-600 mt-1">
                   {relativeTime(n.createdAt)}
+                  {n.metadata?.kind === 'draft_expiry' && <span className="ml-3 font-semibold text-[#126b8a]">繼續填答 →</span>}
                 </p>
               </div>
             </div>
