@@ -1,3 +1,4 @@
+import { monitorStatus } from '../deployment/preview-monitor';
 import { operatingMargin } from './operating-margin';
 import { Controller, Get, Header, Inject, Query, UseGuards } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
@@ -90,7 +91,10 @@ export class OperationsController {
   constructor(@Inject(DB) private readonly db: AppDb) {}
   @Get()
   @Header('Cache-Control', 'private, no-store')
-  report(@Query('days', new ZodValidationPipe(period)) days: string) {
-    return operations(this.db, Number(days));
+  async report(@Query('days', new ZodValidationPipe(period)) days: string) {
+    const report = await operations(this.db, Number(days));
+    if (process.env.QUANWEN_PREVIEW !== '1' || process.env.QW_TEST_PROJECT_REF !== 'ocjpoevqxedjglxarteh')
+      return report;
+    return { ...(report as object), monitor: await monitorStatus(this.db) };
   }
 }

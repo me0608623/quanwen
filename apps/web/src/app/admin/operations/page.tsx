@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, RefreshCw } from 'lucide-react';
+import { ArrowLeft, RefreshCw, DatabaseBackup, TriangleAlert } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useMe } from '@/hooks/use-auth';
 
@@ -15,7 +15,9 @@ type Day = {
   pending: number;
 };
 import { FinanceReport, type Finance } from './finance';
+type Monitoring = { checkedAt: string | null; tables: number | null; issues: string[] };
 type Report = {
+  monitor?: Monitoring;
   finance: Finance;
   daily: Day[];
   since: string;
@@ -54,6 +56,46 @@ function Amount({ name, value }: { name: string; value: string }) {
     </div>
   );
 }
+function PreviewMonitor({ status }: { status: Monitoring }) {
+  const warning = status.issues.length > 0;
+  const verified =
+    status.checkedAt &&
+    new Date(status.checkedAt).toLocaleString('zh-TW', {
+      timeZone: 'Asia/Taipei',
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  return (
+    <section aria-label="預覽站監控" className={shell}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-sm font-semibold">
+          {warning ? (
+            <TriangleAlert aria-hidden className="text-amber-700" size={18} />
+          ) : (
+            <DatabaseBackup aria-hidden className="text-teal-700" size={18} />
+          )}
+          預覽站監控
+        </h2>
+        <p className="text-sm text-slate-600">
+          {verified ? `最近還原驗證 ${verified} · ${status.tables} 張資料表` : '尚未完成首次還原驗證'}
+        </p>
+      </div>
+      {warning && (
+        <ul
+          role="alert"
+          className="mt-3 space-y-1 rounded-lg bg-amber-50 p-3 text-sm leading-6 text-amber-950"
+        >
+          {status.issues.map((issue) => (
+            <li key={issue}>{issue}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
 function Overview({ data: d }: { data: Report }) {
   const totals = d.daily.reduce(
     (a, b) => ({
@@ -78,6 +120,7 @@ function Overview({ data: d }: { data: Report }) {
         />
         <Metric name="仍待審核" value={fmt(totals.pending)} caption="依目前審核結果更新" />
       </div>
+      {d.monitor && <PreviewMonitor status={d.monitor} />}
       <section className={shell}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-bold">每日成長</h2>

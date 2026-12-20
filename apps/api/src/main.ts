@@ -167,6 +167,7 @@ async function bootstrap() {
     if (process.env.QW_TEST_PROJECT_REF === 'ocjpoevqxedjglxarteh' &&
         process.env.RENDER_SERVICE_ID === 'srv-dcigej4ipgvc7391fb30' &&
         process.env.RENDER_GIT_BRANCH === 'codex/repair-local-surveys') {
+      const { monitorPreview } = await import('./deployment/preview-monitor');
       const { previewWake } = await import('./deployment/preview-wake');
       const { DB } = await import('./db');
       const { DraftReminders } = await import('./responses/draft-reminders');
@@ -179,6 +180,7 @@ async function bootstrap() {
       const alerts=app.get(LineAlerts);
       expressApp.use(alerts.webhook());
       expressApp.use(previewWake(app.get(DB), app.get(DraftReminders), app.get(DraftDelivery),alerts,payments,
+        {tick:()=>monitorPreview(app.get(DB))},
         {tick:()=>app.get(Referrals).recover()}));
     }
     expressApp.use(previewAccess);

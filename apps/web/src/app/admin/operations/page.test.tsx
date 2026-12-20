@@ -25,6 +25,7 @@ it('does not fetch operations for publishers', () => {
 it('renders real denominators and switches days without carrying totals forward', async () => {
   const day = { day: '2026-10-09', submitted: 4, pending: 1, valid: 2, published: 1, joined: 8 };
   const data = {
+    monitor: { checkedAt: '2026-10-09T16:35:00Z', tables: 59, issues: ['背景任務逾期'] },
     since: day.day,
     until: day.day,
     daily: [day],
@@ -46,6 +47,8 @@ it('renders real denominators and switches days without carrying totals forward'
     .mockResolvedValueOnce({ data: { ...data, daily: [{ ...day, valid: 3 }] } });
   show('admin');
   await screen.findByText('50.0%');
+  expect(screen.getByText(/最近還原驗證.*10\/10.*00:35.*59 張資料表/)).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).toContain('背景任務逾期');
   expect(screen.getByText('30.0%')).toBeTruthy();
   expect(screen.getByText('—')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('統計期間'), { target: { value: '30' } });
