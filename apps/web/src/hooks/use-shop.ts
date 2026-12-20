@@ -1,6 +1,7 @@
 'use client';
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { finishOrder, recordPending, uncertainResult, type VoucherOrder } from '@/lib/voucher-order';
 import { api } from '@/lib/api';
 
 export interface ShopItem {
@@ -58,15 +59,22 @@ export function useMyRedemptions() {
 export function useRedeem() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ itemId, payment, expectedCost }: {
-      itemId: string;
-      payment: 'coins' | 'points';
-      expectedCost: number;
-    }) => {
-      const { data } = await api.post<{ redemptionId: string; message: string }>(
-        `/shop/redeem/${itemId}`, { payment, expectedCost },
-      );
-      return data;
+    networkMode: 'always',
+    retry: false,
+    mutationFn: async (order: VoucherOrder) => {
+      recordPending(order);
+      const { itemId, payment, expectedCost, requestId } = order;
+      try {
+        const { data } = await api.post<{ redemptionId: string; message: string }>(
+          `/shop/redeem/${itemId}`, { payment, expectedCost, requestId }, { timeout: 25000 },
+        );
+        if (!data?.redemptionId) throw new Error('未收到兌換結果');
+        finishOrder(order);
+        return data;
+      } catch (error) {
+        if (!uncertainResult(error)) finishOrder(order);
+        throw error;
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['shop', 'my-redemptions'] });

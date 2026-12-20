@@ -119,3 +119,12 @@ it('ignores expired and unrelated backups, reports storage failure without disab
   click('復原');
   expect(title().value).toBe('');
 });
+
+it('flushes a mobile background transition before the debounce timer', () => {
+  render(<Form />);
+  edit('待保存的手機編輯');
+  expect(sessionStorage.getItem(key)).toBeNull();
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  fireEvent(document, new Event('visibilitychange'));
+  expect(sessionStorage.getItem(key)).toContain('待保存的手機編輯');
+});

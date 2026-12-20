@@ -49,6 +49,10 @@ it('serializes new autosaves, protects private history and rolls back failed man
   await pg.exec("DELETE FROM editor_draft_versions WHERE survey_id IS NOT NULL");
   await expect(commit()).rejects.toThrow(ConflictException);
   expect((await drafts.list(one, 'new')).versions[0].committed).toBe(true);
+  const reopen = (expectedCommitted: boolean) => drafts.save(one, 'new',
+    { expectedVersion: 1, expectedCommitted, content: fresh });
+  await expect(reopen(false)).rejects.toThrow(ConflictException);
+  expect((await reopen(true)).version).toBe(2);
 });
 
 it('rejects consents and more than 50 questions', async () => {

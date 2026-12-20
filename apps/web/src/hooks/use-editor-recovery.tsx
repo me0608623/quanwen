@@ -123,8 +123,11 @@ export function useEditorRecovery<T extends Content>({ scope, revision, dirty, v
     flushWrite.current = flush;
     const timer = setTimeout(flush, 350);
     cancelWrite.current = () => { done = true; clearTimeout(timer); };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') flush(); };
+    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', flush);
     return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', flush);
       clearTimeout(timer);
       done = true;

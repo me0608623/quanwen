@@ -1,5 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SESSION_OWNER } from '@/lib/token';
+import { finishOrder, openOrder, recordPending, uncertainResult } from '@/lib/voucher-order';
 import { ShopCatalog } from './shop-catalog';
 
 const mutate = vi.hoisted(() => vi.fn());
@@ -12,7 +14,7 @@ vi.mock('@/hooks/use-shop', () => ({
   useRedeem: () => ({ mutate, reset: vi.fn() }),
 }));
 
-afterEach(() => { cleanup(); mutate.mockClear(); });
+afterEach(() => { cleanup(); mutate.mockClear(); sessionStorage.clear(); localStorage.removeItem(SESSION_OWNER); });
 
 describe('選擇商城扣款方式', () => {
   it('餘額篩選依照選定單位即時更新', () => {
@@ -50,7 +52,7 @@ describe('選擇商城扣款方式', () => {
     const dialog = within(screen.getByRole('dialog'));
     expect(dialog.getByText('200 積分')).toBeTruthy();
     fireEvent.click(dialog.getByRole('button', { name: '確認兌換' }));
-    expect(mutate).toHaveBeenCalledWith({ itemId: 'b', payment: 'points', expectedCost: 200 }, expect.anything());
+    expect(mutate).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'b', payment: 'points', expectedCost: 200, requestId: expect.any(String) }), expect.anything());
   });
 
   it.each([['coins', 50, '10 問幣'], ['points', 100, '400 積分']] as const)(
@@ -61,7 +63,28 @@ describe('選擇商城扣款方式', () => {
       expect(dialog.getByText(remaining)).toBeTruthy();
       expect(mutate).not.toHaveBeenCalled();
       fireEvent.click(dialog.getByRole('button', { name: '確認兌換' }));
-      expect(mutate).toHaveBeenCalledWith({ itemId: 'a', payment, expectedCost }, expect.anything());
+      expect(mutate).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'a', payment, expectedCost, requestId: expect.any(String) }), expect.anything());
     },
   );
+});
+
+it('遺失回應後重新打開同一筆兌換會沿用識別碼，完成後可重新購買', () => {
+  localStorage.setItem(SESSION_OWNER, 'user-a');
+  const order = openOrder('a', 'coins', 50);
+  recordPending(order);
+  expect(uncertainResult(new Error('offline'))).toBe(true);
+  expect(uncertainResult({ response: { status: 503 } })).toBe(true);
+  expect(uncertainResult({ response: { status: 409 } })).toBe(false);
+  render(<ShopCatalog />);
+  fireEvent.click(screen.getAllByText('立即兌換')[0]);
+  fireEvent.click(screen.getByText('重試同一筆兌換'));
+  expect(mutate.mock.calls[0][0]).toEqual({ ...order, retry: true });
+  expect(openOrder('a', 'points', 50).requestId).not.toBe(order.requestId);
+  expect(openOrder('a', 'coins', 60).requestId).not.toBe(order.requestId);
+  localStorage.setItem(SESSION_OWNER, 'user-b');
+  expect(openOrder('a', 'coins', 50).requestId).not.toBe(order.requestId);
+  expect(() => recordPending(order)).toThrow('重新登入');
+  localStorage.setItem(SESSION_OWNER, 'user-a');
+  finishOrder(order);
+  expect(openOrder('a', 'coins', 50).requestId).not.toBe(order.requestId);
 });

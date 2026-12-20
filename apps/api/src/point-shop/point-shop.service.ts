@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   Injectable,
   Inject,
@@ -64,10 +65,30 @@ export class PointShopService {
   }
 
   /** 兌換 — 完整原子化交易 */
-  async redeem(userId: string, itemId: string, payment: 'coins' | 'points' = 'points', expectedCost?: number) {
+  async redeem(userId: string, itemId: string, payment: 'coins' | 'points' = 'points', expectedCost?: number, requestId?: string) {
     const coins = payment === 'coins';
     const unit = coins ? '問幣' : '積分';
+    // One reference per account and confirmation. Do not send user IDs to issuers.
+    const reference = requestId && createHash('sha256')
+      .update(userId + '/' + requestId.toLowerCase()).digest('hex');
     const result = await this.db.transaction(async (tx) => {
+      if (reference) {
+        // Check before price, balance or stock. The original order may have
+        // consumed the last voucher while its response was lost in transit.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('shop_redeem'), hashtext(${reference}))`);
+        const [prior] = await tx.select({
+          metadata: transactions.metadata, amount: transactions.amount, status: transactions.status,
+        }).from(transactions).where(and(eq(transactions.userId, userId),
+          eq(transactions.externalProvider, 'shop_redeem'), eq(transactions.externalRef, reference))).limit(1);
+        if (prior) {
+          const receipt = prior.metadata as Record<string, unknown> | null;
+          if (prior.status !== 'success' || receipt?.itemId !== itemId || receipt.payment !== payment ||
+              prior.amount !== expectedCost || typeof receipt.redemptionId !== 'string') {
+            throw new ConflictException('兌換識別碼已使用，請至「我的兌換」確認紀錄。');
+          }
+          return { replay: true as const, redemptionId: receipt.redemptionId };
+        }
+      }
       const [item] = await tx.select().from(pointShopItems)
         .where(eq(pointShopItems.id, itemId)).limit(1).for('update');
       if (!item) throw new NotFoundException('商品不存在');
@@ -97,6 +118,7 @@ export class PointShopService {
 
       const name = displayName(item.name);
       const [txn] = await tx.insert(transactions).values({
+        ...(reference && { externalProvider: 'shop_redeem', externalRef: reference }),
         userId, type: coins ? 'coin_spend' : 'points_spend', amount: cost, status: 'success',
         note: `兌換 ${name}`, completedAt: new Date(),
         metadata: { itemId, itemName: name, payment, faceValueNTD: item.faceValue },
@@ -107,7 +129,7 @@ export class PointShopService {
       ]);
 
       const issued = await this.voucherIssuer.issue({
-        itemName: item.name, faceValue: item.faceValue, category: item.category, redemptionRef: txn.id,
+        itemName: item.name, faceValue: item.faceValue, category: item.category, redemptionRef: reference || txn.id,
       });
       const expiresAt = issued.expiresAt ?? new Date(Date.now() + 180 * 86400000);
       if (!issued.code?.trim() || !(expiresAt.getTime() > Date.now())) {
@@ -120,9 +142,10 @@ export class PointShopService {
       await tx.update(transactions).set({
         metadata: { itemId, itemName: name, payment, faceValueNTD: item.faceValue, redemptionId: redemption.id, voucherRef: issued.providerRef },
       }).where(eq(transactions.id, txn.id));
-      return { redemptionId: redemption.id, cost, name };
+      return { replay: false as const, redemptionId: redemption.id, cost, name };
     });
 
+    if (result.replay) return { redemptionId: result.redemptionId, message: '兌換成功' };
     void this.notifications.create({
       userId, type: 'system', title: `兌換成功｜${result.name}`,
       body: `已扣除 ${result.cost} ${unit}。請至「我的兌換」查看券碼與使用期限。`,

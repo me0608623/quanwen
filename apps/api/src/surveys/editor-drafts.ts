@@ -34,7 +34,8 @@ const existing = z.object({
   thankYouMessage: text, thankYouImages: z.array(text), thankYouRedirectUrl: text,
 }).strict();
 const write = z.object({
-  expectedVersion: number.int().min(0), revision: text.datetime().optional(), content: record,
+  expectedVersion: number.int().min(0), expectedCommitted: z.boolean().optional(),
+  revision: text.datetime().optional(), content: record,
 }).strict();
 type UserRequest = { user: { id: string } };
 type Head = { version: number; committed: boolean; savedAt: Date; title: string };
@@ -129,7 +130,11 @@ export class EditorDraftsController {
     }
     const owner = req.user.id;
     return this.db.transaction(async tx => {
-      await checkHead(tx, owner, scope, expectedVersion, revision);
+      const head = await checkHead(tx, owner, scope, expectedVersion, revision);
+      // A manual save changes the head in place. The version number alone
+      // cannot tell an older tab that its new questionnaire was created.
+      if (input.data.expectedCommitted !== undefined &&
+          input.data.expectedCommitted !== !!head?.committed) throw stale();
       const version = expectedVersion + 1;
       const { rows } = await tx.execute<Head>(sql`
         INSERT INTO editor_draft_versions(owner_id,scope,survey_id,version,base_updated_at,content)

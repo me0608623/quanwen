@@ -10,9 +10,10 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 
 const redeemSchema = z.object({
+  requestId: z.string().uuid().optional(),
   payment: z.enum(['points', 'coins']).default('points'),
   expectedCost: z.number().int().positive().optional(),
-}).strict().default({ payment: 'points' }).refine(data => data.payment !== 'coins' || data.expectedCost !== undefined, '請先確認問幣價格');
+}).strict().default({ payment: 'points' }).refine(data => (data.payment !== 'coins' && !data.requestId) || data.expectedCost !== undefined, '請先確認兌換價格');
 
 @Controller('shop')
 @UseGuards(JwtAuthGuard)
@@ -41,7 +42,7 @@ export class PointShopController {
     @Body(new ZodValidationPipe(redeemSchema)) dto: z.infer<typeof redeemSchema>,
   ) {
     const user = req.user as AuthenticatedUser;
-    return this.shop.redeem(user.id, itemId, dto.payment, dto.expectedCost);
+    return this.shop.redeem(user.id, itemId, dto.payment, dto.expectedCost, dto.requestId);
   }
 
   /** POST /shop/my-redemptions/:id/mark-used — demo 用，標記為已使用 */

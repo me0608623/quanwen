@@ -27,7 +27,7 @@ beforeEach(() => {
   setToken('a', 'one');
   vi.mocked(api.post).mockResolvedValue({ data: { ...head, version: 3 } });
 });
-afterEach(() => { cleanup(); removeToken(); vi.resetAllMocks(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); removeToken(); vi.restoreAllMocks(); vi.resetAllMocks(); vi.useRealTimers(); });
 
 it('pauses when another device has a draft and restores a past version as a new head', async () => {
   vi.mocked(api.get).mockResolvedValueOnce({ data: structuredClone(listing) })
@@ -46,7 +46,7 @@ it('pauses when another device has a draft and restores a past version as a new 
   click('還原此版本');
   await tick();
   await tick(1600);
-  expect(api.post).toHaveBeenCalledWith('/editor-drafts/new', { expectedVersion: 2, content: { title: '舊版' } }, expect.anything());
+  expect(api.post).toHaveBeenCalledWith('/editor-drafts/new', { expectedVersion: 2, expectedCommitted: false, content: { title: '舊版' } }, expect.anything());
   await act(async () => { expect(await manual()).toMatchObject({ editorVersion: 3 }); });
   expect(api.post).toHaveBeenCalledTimes(1);
 });
@@ -77,4 +77,111 @@ it('does not append a version just because JSONB returned reordered keys on anot
   expect(api.post).not.toHaveBeenCalled();
   expect(screen.getByText('已同步 · 第 2 版')).toBeTruthy();
   expect(serializeDraft({ questions: [1, 2] })).not.toBe(serializeDraft({ questions: [2, 1] }));
+});
+
+it('retries the newest offline edit without conflicting with its own unchanged head', async () => {
+  const prior = { versions: [{ ...head, version: 1, committed: true }] };
+  vi.mocked(api.get).mockResolvedValueOnce({ data: structuredClone(prior) })
+    .mockResolvedValueOnce({ data: structuredClone(listing) });
+  vi.mocked(api.post).mockResolvedValueOnce({ data: head }).mockRejectedValueOnce(new Error('offline'));
+  render(<Form />);
+  await tick();
+  edit('最新');
+  await tick(1400);
+  edit('未收到');
+  await tick(1400);
+  expect(screen.getByText('立即重試')).toBeTruthy();
+  edit('最後編輯');
+  fireEvent(window, new Event('online'));
+  await tick();
+  await tick(1500);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(api.post).toHaveBeenLastCalledWith('/editor-drafts/new', expect.objectContaining({
+    expectedVersion: 2, expectedCommitted: false, content: { title: '最後編輯' },
+  }), expect.anything());
+  expect(screen.getByText('已同步 · 第 3 版')).toBeTruthy();
+});
+
+it('reconciles a lost POST response without duplicating a committed network write', async () => {
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { versions: [] } })
+    .mockResolvedValueOnce({ data: { versions: [{ ...head, version: 1 }] } })
+    .mockResolvedValueOnce({ data: { content: { title: '伺服器已收' } } });
+  vi.mocked(api.post).mockRejectedValueOnce(new Error('timeout'));
+  render(<Form />);
+  await tick();
+  edit('伺服器已收');
+  await tick(1500);
+  click('立即重試');
+  await tick();
+  await tick(3000);
+  expect(screen.getByText('已同步 · 第 1 版')).toBeTruthy();
+  expect(api.post).toHaveBeenCalledTimes(1);
+});
+
+it('pauses instead of reusing the version of a different device after a lost response', async () => {
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { versions: [] } })
+    .mockResolvedValueOnce({ data: { versions: [{ ...head, version: 1 }] } })
+    .mockResolvedValueOnce({ data: { content: { title: '手機' } } });
+  vi.mocked(api.post).mockRejectedValueOnce(new Error('timeout'));
+  render(<Form />);
+  await tick();
+  edit('桌面');
+  await tick(1500);
+  click('立即重試');
+  await tick();
+  expect(screen.getByRole('alert').textContent).toContain('暫停同步');
+  expect(screen.getByDisplayValue('桌面')).toBeTruthy();
+  await tick(2000);
+  expect(api.post).toHaveBeenCalledTimes(1);
+});
+
+it('does not replace input typed while a previous version is loading', async () => {
+  let finish!: () => void;
+  vi.mocked(api.get).mockResolvedValueOnce({ data: structuredClone(listing) })
+    .mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ data: { content: { title: '舊資料' } } });
+    }));
+  render(<Form />);
+  await tick();
+  click('繼續最新草稿');
+  edit('剛輸入的內容');
+  await act(async () => { finish(); });
+  expect(screen.getByText(/讀取期間有新的編輯/)).toBeTruthy();
+  expect(screen.getByDisplayValue('剛輸入的內容')).toBeTruthy();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+it('waits offline, then sends only the last edit on reconnect', async () => {
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { versions: [] } });
+  vi.mocked(api.post).mockResolvedValueOnce({ data: { ...head, version: 1 } });
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  render(<Form />);
+  edit('第一段');
+  await tick(21000);
+  edit('最後一段');
+  expect(screen.getByText(/離線中/)).toBeTruthy();
+  expect(api.get).not.toHaveBeenCalled();
+  expect(api.post).not.toHaveBeenCalled();
+  online.mockReturnValue(true);
+  fireEvent(window, new Event('online'));
+  await tick();
+  await tick(1800);
+  expect(api.post).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('已同步 · 第 1 版')).toBeTruthy();
+});
+
+it('does not repeatedly send an oversized draft and retries after it is edited', async () => {
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { versions: [] } });
+  vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 413 } })
+    .mockResolvedValueOnce({ data: { ...head, version: 1 } });
+  render(<Form />);
+  await tick();
+  edit('過大');
+  await tick(1400);
+  expect(screen.getByText(/大小超出限制/)).toBeTruthy();
+  await tick(50000);
+  expect(api.post).toHaveBeenCalledTimes(1);
+  edit('縮小');
+  await tick(1400);
+  expect(screen.getByText('已同步 · 第 1 版')).toBeTruthy();
 });

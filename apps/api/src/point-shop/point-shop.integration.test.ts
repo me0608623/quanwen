@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 /**
  * Phase Z: 積分商城 redeem 整合測試
  *
@@ -324,5 +325,41 @@ describe('PointShopService.redeem (integration)', () => {
     await db.update(schema.pointRedemptions).set({ expiresAt: new Date(0) }).where(eq(schema.pointRedemptions.id, redemptionId));
     await expect(service.markAsUsed(USER_ID, redemptionId)).rejects.toThrow('找不到');
     expect((await service.listMyRedemptions(USER_ID)).find(r => r.id === redemptionId)).toMatchObject({ status: 'expired', pinCode: null });
+  });
+
+  it.each(['coins', 'points'] as const)('同一筆 %s 兌換併發、回應遺失與售罄後重試只發一張券', async payment => {
+    const requestId = randomUUID();
+    const cost = payment === 'coins' ? 100 : 200;
+    await db.update(schema.pointShopItems).set({ stockQty: 1 }).where(eq(schema.pointShopItems.id, ITEM_STOCKED));
+    await db.update(schema.wallets).set({ cashBalance: 500, pointsBalance: 500 }).where(eq(schema.wallets.userId, USER_ID));
+    const issue = vi.spyOn(voucherIssuer, 'issue');
+    const redeem = () => service.redeem(USER_ID, ITEM_STOCKED, payment, cost, requestId);
+    try {
+      const count = (await db.select().from(schema.transactions)).length;
+      const [first, concurrent] = await Promise.all([redeem(), redeem()]);
+      expect(concurrent).toEqual(first);
+      expect(await redeem()).toEqual(first);
+      expect(issue).toHaveBeenCalledTimes(1);
+      expect(await stockOf(ITEM_STOCKED)).toBe(0);
+      expect(await db.select().from(schema.transactions)).toHaveLength(count + 1);
+      const [balance] = await db.select().from(schema.wallets).where(eq(schema.wallets.userId, USER_ID));
+      expect(balance).toMatchObject({ cashBalance: payment === 'coins' ? 400 : 500, pointsBalance: payment === 'points' ? 300 : 500 });
+      await expect(service.redeem(USER_ID, ITEM_711_50, payment, cost, requestId)).rejects.toThrow('識別碼已使用');
+      await expect(service.redeem(USER_ID, ITEM_STOCKED, payment, cost + 1, requestId)).rejects.toThrow('識別碼已使用');
+      await expect(service.redeem(USER_ID, ITEM_STOCKED, payment, cost, randomUUID())).rejects.toThrow('已售罄');
+      await expect(service.redeem('99999999-9999-9999-9999-999999999999', ITEM_STOCKED, payment, cost, requestId)).rejects.toThrow('已售罄');
+    } finally { issue.mockRestore(); }
+  });
+
+  it('發券失敗重試沿用同一筆供應商參考碼', async () => {
+    const requestId = randomUUID();
+    const issue = vi.spyOn(voucherIssuer, 'issue').mockRejectedValueOnce(new Error('逾時'));
+    try {
+      const redeem = () => service.redeem(USER_ID, ITEM_711_50, 'coins', 50, requestId);
+      await expect(redeem()).rejects.toThrow('逾時');
+      await redeem();
+      expect(issue.mock.calls[0][0].redemptionRef).toBeTruthy();
+      expect(issue.mock.calls[0][0].redemptionRef).toBe(issue.mock.calls[1][0].redemptionRef);
+    } finally { issue.mockRestore(); }
   });
 });
