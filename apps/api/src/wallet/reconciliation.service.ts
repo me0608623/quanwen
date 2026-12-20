@@ -100,7 +100,7 @@ export class ReconciliationService {
         credits: sql<number>`COALESCE(SUM(credit_amount), 0)::int`,
       })
       .from(journalEntries)
-      .where(sql`account_name LIKE 'wallet_%'`);
+      .where(sql`left(account_name,7) = 'wallet_'`);
     const walletJournalBalance = (walletJournalRow[0]?.credits ?? 0) - (walletJournalRow[0]?.debits ?? 0);
 
     // 4. wallets 表 cash_balance + locked_cash 分別計算
@@ -144,6 +144,31 @@ export class ReconciliationService {
       note: walletLockedSum !== surveyEscrowBalance
         ? `差額 ${walletLockedSum - surveyEscrowBalance}`
         : undefined,
+    });
+
+    // Equal and opposite errors in two wallets disappear from aggregate
+    // totals. Compare each owner and both balances in one database snapshot.
+    const [mismatch] = (await this.db.execute<{ accounts: number; difference: number }>(sql`
+      WITH balances AS (
+        SELECT user_id::text AS owner, cash_balance AS cash, locked_cash AS locked FROM wallets
+        UNION ALL
+        SELECT substr(account_name, 8), debit_amount - credit_amount, 0
+          FROM journal_entries WHERE left(account_name,7) = 'wallet_'
+        UNION ALL
+        SELECT t.user_id::text, 0, j.debit_amount - j.credit_amount
+          FROM journal_entries j JOIN transactions t ON t.id = j.transaction_id
+          WHERE j.account_name = 'survey_escrow'
+      ), differences AS (
+        SELECT owner, abs(sum(cash)) + abs(sum(locked)) AS diff FROM balances GROUP BY owner
+      )
+      SELECT count(*)::int AS accounts, coalesce(sum(diff),0)::float8 AS difference
+        FROM differences WHERE diff > 0`)).rows;
+    report.invariants.push({
+      label: '逐戶可用與鎖定問幣差額合計',
+      pass: mismatch.accounts === 0,
+      expected: 0,
+      actual: mismatch.difference,
+      note: mismatch.accounts ? `${mismatch.accounts} 個帳戶需要核對` : undefined,
     });
 
     // 5. platform revenue (sum of platform_fee transactions, success)

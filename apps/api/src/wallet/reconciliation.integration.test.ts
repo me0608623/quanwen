@@ -159,7 +159,7 @@ describe('ReconciliationService.runDaily (integration)', () => {
     await client?.close();
   });
 
-  it('1. 完整帳本流程後跑對帳：5 不變式全通過', async () => {
+  it('1. 完整帳本流程後跑對帳：6 不變式全通過', async () => {
     // 1) 問券方 ECPay 入金 NT$1000 — 走 mockDeposit 將進 escrow_mock，這是允許的
     // 為了測 escrow_ecpay 路徑，手動 insert 一筆 deposit + journal
     await db.insert(schema.transactions).values({
@@ -189,7 +189,7 @@ describe('ReconciliationService.runDaily (integration)', () => {
 
     const report = await recon.runDaily();
 
-    expect(report.invariants.length).toBe(5);
+    expect(report.invariants.length).toBe(6);
     const fails = report.invariants.filter((i) => !i.pass);
     if (fails.length > 0) {
       // 印出 debug 資訊
@@ -266,19 +266,33 @@ describe('ReconciliationService.runDaily (integration)', () => {
       .where(eq(schema.wallets.userId, SURVEYOR_ID));
   });
 
-  it('4. report.invariants 永遠包含 5 個固定標籤', async () => {
+  it('兩個錢包的錯帳互相抵銷時仍會按帳戶告警', async () => {
+    const shift = (amount: number) => client.query(`UPDATE wallets SET cash_balance = cash_balance +
+      CASE WHEN user_id = $1 THEN $3::int ELSE -$3::int END WHERE user_id IN ($1, $2)`,
+      [SURVEYOR_ID, RESPONDENT_ID, amount]);
+    await shift(20);
+    try {
+      const report = await recon.runDaily();
+      expect(report.invariants.filter(item => !item.pass)).toMatchObject([
+        { label: '逐戶可用與鎖定問幣差額合計', actual: 40, note: '2 個帳戶需要核對' },
+      ]);
+    } finally { await shift(-20); }
+  });
+
+  it('4. report.invariants 永遠包含 6 個固定標籤', async () => {
     const report = await recon.runDaily();
     const labels = report.invariants.map((i) => i.label);
     expect(labels).toEqual([
       '每筆 transaction 借貸平衡',
       'wallets.cash 加總 = journal wallet_* 餘額',
       'wallets.locked 加總 = journal survey_escrow 餘額',
+      '逐戶可用與鎖定問幣差額合計',
       'reward_payable 中間帳應為 0',
       '託管帳 = 錢包總和 + 累計手續費 + 禮券應付 + 管理員調整',
     ]);
   });
 
-  it('5. 全 5 不變式回到 pass（recover 後）', async () => {
+  it('5. 全 6 不變式回到 pass（recover 後）', async () => {
     const report = await recon.runDaily();
     const fails = report.invariants.filter((i) => !i.pass);
     if (fails.length > 0) {

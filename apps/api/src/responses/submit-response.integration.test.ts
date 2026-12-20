@@ -145,6 +145,40 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     expect(inserted[0].fingerprintId).toBe('visitor_abc123');
   });
 
+  it('holds a second account on a rewarded survey for review even after a high score', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: 'Same browser', surveyorId: SURVEYOR_ID, status: 'published', rewardPoints: 10, targetCount: 5,
+    }).returning();
+    const [other] = await db.insert(schema.users).values({
+      role: 'respondent', displayName: 'Other', email: 'shared@test.local',
+    }).returning();
+    const [q] = await db.insert(schema.surveyQuestions).values({
+      surveyId: survey.id, type: 'text', title: '測試', sortOrder: 0,
+    }).returning();
+    const submit = (id: string) => service.submitResponse(survey.id, id, {
+      answers: [{ questionId: q.id, textAnswer: 'OK' }], fingerprintId: 'visitor_abc123',
+    });
+    await expect(submit(SURVEYOR_ID)).rejects.toThrow('發卷人');
+    const audit = (service as unknown as { qualityAudit: QualityAuditService }).qualityAudit;
+    const good = { ...await audit.audit('mock', { fillDurationSeconds: 10 }), finalScore: 98, status: 'passed' as const };
+    const spy = vi.spyOn(audit, 'audit').mockResolvedValue(good);
+    try {
+      const results = await Promise.all([submit(RESPONDENT_ID), submit(other.id)]);
+      const held = results.filter(r => r.flagged);
+      expect(held).toHaveLength(1);
+      expect(held[0].message).toContain('人工複核');
+      await vi.waitFor(async () => {
+        const rows = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.surveyId, survey.id));
+        expect(rows.every(row => row.qualityScore === 98)).toBe(true);
+      });
+      await service.retryQualityAudit(held[0].responseId);
+      const [row] = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.id, held[0].responseId));
+      expect(row.status).toBe('pending_review');
+      expect(row.suspiciousFlags).toContainEqual(expect.stringContaining('相同瀏覽器'));
+      expect(issueReward).not.toHaveBeenCalledWith(expect.objectContaining({ responseId: held[0].responseId }));
+    } finally { spy.mockRestore(); }
+  });
+
   it('rejects anonymous public submission for lottery surveys so draw notifications remain deliverable', async () => {
     const lotterySurveyId = '33333333-3333-3333-3333-333333333335';
     await client.exec(`

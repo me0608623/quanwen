@@ -306,6 +306,19 @@ describe('PointShopService.redeem (integration)', () => {
     }
   });
 
+  it('拒絕異常負庫存且最後一張券只會售出一次', async () => {
+    const stock = (stockQty: number) => db.update(schema.pointShopItems).set({ stockQty })
+      .where(eq(schema.pointShopItems.id, ITEM_STOCKED));
+    await stock(-2);
+    await expect(service.redeem(USER_ID, ITEM_STOCKED, 'coins', 100)).rejects.toThrow('庫存異常');
+    await stock(1);
+    await db.update(schema.wallets).set({ cashBalance: 300 }).where(eq(schema.wallets.userId, USER_ID));
+    const results = await Promise.allSettled([1, 2].map(() => service.redeem(USER_ID, ITEM_STOCKED, 'coins', 100)));
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    expect(await stockOf(ITEM_STOCKED)).toBe(0);
+    expect((await db.select().from(schema.wallets).where(eq(schema.wallets.userId, USER_ID)))[0].cashBalance).toBe(200);
+  });
+
   it('已過期的禮券無法再次查看券碼或標記使用', async () => {
     const { redemptionId } = await service.redeem(USER_ID, ITEM_711_50);
     await db.update(schema.pointRedemptions).set({ expiresAt: new Date(0) }).where(eq(schema.pointRedemptions.id, redemptionId));

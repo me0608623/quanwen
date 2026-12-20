@@ -272,6 +272,7 @@ export class WalletService {
     const { surveyId, responseId, respondentId, surveyorId, rewardAmount } = params;
 
     if (rewardAmount <= 0) return { status: 'skipped' };
+    if (respondentId === surveyorId) throw new ConflictException('發卷人無法領取自己的獎勵');
 
     let platformFee = this.feeFor(rewardAmount);
     if (!Number.isSafeInteger(platformFee) || platformFee < 0) throw new BadRequestException('手續費設定錯誤');
@@ -893,7 +894,7 @@ export class WalletService {
         targetCount: surveys.targetCount,
       })
       .from(surveys)
-      .where(eq(surveys.id, surveyId))
+      .where(and(eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId)))
       .limit(1);
 
     const survey = surveyRows[0];
@@ -903,18 +904,18 @@ export class WalletService {
     const totalBudget = this.unitCostFor(survey.rewardPoints) * survey.targetCount;
     await this.ensureWallet(surveyorId, reader);
 
-    const walletRows = await reader
-      .select({ cashBalance: wallets.cashBalance })
-      .from(wallets)
-      .where(eq(wallets.userId, surveyorId))
-      .limit(1);
-
-    const available = walletRows[0]?.cashBalance ?? 0;
-    const lockAmount = Math.min(totalBudget, available); // 鎖多少就移多少，不超過餘額
-
-    if (lockAmount <= 0) return;
-
     const performLock = async (tx: DbExecutor) => {
+      const [wallet] = await tx.select({ cash: wallets.cashBalance }).from(wallets)
+        .where(eq(wallets.userId, surveyorId)).for('update');
+      if (!wallet?.cash) return;
+      // A repeated publish or top-up may only fund the remaining deficit.
+      const [balance] = await tx.select({
+        escrow: surveyEscrow(surveyId), paid: sql<number>`count(*)::int`,
+      }).from(transactions).where(and(eq(transactions.relatedSurveyId, surveyId),
+        eq(transactions.type, 'reward_in'), eq(transactions.status, 'success')));
+      const deficit = totalBudget - balance.paid * this.unitCostFor(survey.rewardPoints) - balance.escrow;
+      const lockAmount = Math.min(wallet.cash, deficit);
+      if (lockAmount <= 0) return;
       const updateResult = await tx
         .update(wallets)
         .set({
@@ -959,7 +960,6 @@ export class WalletService {
       await this.db.transaction((tx) => performLock(tx));
     }
 
-    this.logger.log(`Budget locked: survey=${surveyId} amount=${lockAmount}`);
   }
 
   // ─── 退回未用預算（問卷關閉時呼叫）──────────────────────────────────────────
@@ -969,7 +969,7 @@ export class WalletService {
       .select({ rewardPoints: surveys.rewardPoints, targetCount: surveys.targetCount,
         status: surveys.status, completedCount: surveys.completedCount })
       .from(surveys)
-      .where(eq(surveys.id, surveyId))
+      .where(and(eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId)))
       .limit(1);
 
     const survey = surveyRows[0];

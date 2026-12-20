@@ -28,19 +28,14 @@ export default function PrivacyPage() {
           </ul>
         </Section>
 
-        <Section title="2. Browser Fingerprinting（瀏覽器指紋）">
-          <p>
-            為了防止同一使用者重複提交問卷、維持獎勵發放公平性，我們會收集瀏覽器裝置特徵並產生一組穩定的識別碼（fingerprintId）。
-          </p>
+        <Section title="2. 獎勵問卷的防重複領取機制">
+          <p>登入後提交有問幣、抽獎或品牌優惠券的問卷時，瀏覽器會為該份問卷產生隨機識別碼。</p>
           <ul className="list-disc space-y-1 pl-5">
-            <li><strong>收集內容：</strong>裝置/瀏覽器特徵計算後的穩定識別碼（hashed ID）。</li>
-            <li><strong>用途：</strong>偵測同一問卷可能的重複提交與反詐欺分析。</li>
-            <li><strong>不會用於：</strong>廣告投放、跨站追蹤、或出售給第三方。</li>
-            <li><strong>保留期間：</strong>與問卷填答資料一致，最長 1 年。</li>
+            <li>每份問卷使用不同識別碼，不從裝置硬體特徵產生識別碼。</li>
+            <li>識別碼在瀏覽器中有效 7 天，逾期後再次使用時會更新。送出的代碼隨填答紀錄保存，最長 1 年。</li>
+            <li>同一份問卷有多個帳號使用相同識別碼時，後續填答會交由人工複核。共用裝置本身不會導致停權或拒付。</li>
+            <li>識別碼不會用於廣告投放、跨站追蹤或出售給第三方。</li>
           </ul>
-          <p>
-            指紋僅作為風險訊號之一，不會作為唯一封鎖或拒絕依據。
-          </p>
         </Section>
 
         <Section title="3. 我們如何使用資料">

@@ -30,7 +30,12 @@ it('recovers one eligible payout, preserves the original fee and never spends an
       {} as never, {} as never, {} as never, { getPlatformFeeRate: () => rate } as never);
     const service = new AdminService(db as unknown as AppDb, {} as never, wallet, {} as never, {} as never);
     await db.insert(schema.wallets).values({ userId: owner.id, cashBalance: 110 });
-    await wallet.lockSurveyBudget(owner.id, first.id);
+    await db.update(schema.wallets).set({ cashBalance: 330 }).where(eq(schema.wallets.userId, owner.id));
+    await Promise.all([wallet.lockSurveyBudget(owner.id, first.id), wallet.lockSurveyBudget(owner.id, first.id)]);
+    expect(await wallet.getWallet(owner.id)).toMatchObject({ cashBalance: 220, lockedCash: 110 });
+    await db.update(schema.wallets).set({ cashBalance: 0 }).where(eq(schema.wallets.userId, owner.id));
+    await expect(wallet.issueReward({ surveyorId: owner.id, respondentId: owner.id, surveyId: first.id,
+      responseId: entry.id, rewardAmount: 100 })).rejects.toThrow('自己的獎勵');
     expect(await service.getRewardBacklog()).toHaveLength(0);
     expect(await service.getSuspiciousResponses()).toMatchObject([{ id: entry.id, stalled: true }]);
     await expect(service.retryReward(entry.id, admin.id)).rejects.toThrow('符合補發條件');

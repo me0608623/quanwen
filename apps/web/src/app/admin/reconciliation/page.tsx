@@ -8,9 +8,12 @@ import { useState } from 'react';
 import { useReconciliation } from '@/hooks/use-admin-audit';
 import { extractApiError } from '@/lib/extract-error';
 
-function money(n: number) {
-  return `NT$${n.toLocaleString()}`;
-}
+const checkNames: Record<string, string> = {
+  '每筆 transaction 借貸平衡': '借貸不平衡的交易筆數',
+  'wallets.cash 加總 = journal wallet_* 餘額': '可用問幣與帳本餘額一致',
+  'wallets.locked 加總 = journal survey_escrow 餘額': '鎖定問幣與問卷預算一致',
+  'reward_payable 中間帳應為 0': '獎勵已結清',
+};
 
 export default function AdminReconciliationPage() {
   const [enabled, setEnabled] = useState(false);
@@ -67,7 +70,7 @@ export default function AdminReconciliationPage() {
           <p className="text-xs text-muted-foreground">產生時間：{new Date(report.generatedAt).toLocaleString('zh-TW')}</p>
 
           <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            <TotalCard label="綠界保管款" value={money(report.totals.escrowEcpay)} />
+            <TotalCard label="託管問幣" value={wenCoins(report.totals.escrowEcpay)} />
             <TotalCard label="錢包總和" value={wenCoins(report.totals.walletSum)} />
             <TotalCard label="平台手續費收入" value={wenCoins(report.totals.platformFeeRevenue)} />
             <TotalCard label="禮券應付" value={wenCoins(report.totals.voucherPayableOutstanding ?? 0)} />
@@ -75,26 +78,27 @@ export default function AdminReconciliationPage() {
           </section>
 
           <section className="rounded-lg border border-border bg-card p-5">
-            <h2 className="mb-4 text-base font-semibold">帳務不變式</h2>
+            <h2 className="mb-4 text-base font-semibold">對帳檢查</h2>
             {report.invariants.length === 0 ? (
-              <p className="text-sm text-muted-foreground">沒有可檢查的不變式</p>
+              <p className="text-sm text-muted-foreground">沒有可核對的項目</p>
             ) : (
               <div className="space-y-3">
                 {report.invariants.map((item) => {
                   const diff = item.actual - item.expected;
+                  const format = item.label === '每筆 transaction 借貸平衡' ? (n: number) => n + ' 筆' : wenCoins;
                   return (
                     <div key={item.label} className={`rounded-md border px-4 py-3 ${item.pass ? 'border-green-200 bg-green-50' : 'border-red-200 bg-red-50'}`}>
-                      <div className="flex items-start justify-between gap-4">
-                        <div>
-                          <p className={`font-medium ${item.pass ? 'text-green-800' : 'text-red-800'}`}>
-                            {item.pass ? <InlineIcon icon={CircleCheck} size={15} /> : <InlineIcon icon={CircleX} size={15} />} {item.label}
+                      <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div className="min-w-0 flex-1 basis-56">
+                          <p className={`break-words font-medium ${item.pass ? 'text-green-800' : 'text-red-800'}`}>
+                            {item.pass ? <InlineIcon icon={CircleCheck} size={15} /> : <InlineIcon icon={CircleX} size={15} />} {checkNames[item.label] ?? item.label}
                           </p>
                           {item.note && <p className="mt-1 text-sm text-muted-foreground">{item.note}</p>}
                         </div>
                         <div className="text-right text-sm tabular-nums">
-                          <p>Expected {money(item.expected)}</p>
-                          <p>Actual {money(item.actual)}</p>
-                          <p className={diff === 0 ? 'text-muted-foreground' : 'font-semibold text-red-700'}>差額 {money(diff)}</p>
+                          <p>預期 {format(item.expected)}</p>
+                          <p>實際 {format(item.actual)}</p>
+                          <p className={diff === 0 ? 'text-muted-foreground' : 'font-semibold text-red-700'}>差額 {format(diff)}</p>
                         </div>
                       </div>
                     </div>
@@ -125,9 +129,9 @@ export default function AdminReconciliationPage() {
                     {report.unbalancedTransactions.map((tx) => (
                       <tr key={tx.id} className="border-b border-border last:border-0">
                         <td className="py-2 font-mono text-xs">{tx.id}</td>
-                        <td className="py-2 tabular-nums">{money(tx.debit)}</td>
-                        <td className="py-2 tabular-nums">{money(tx.credit)}</td>
-                        <td className="py-2 font-semibold text-red-700 tabular-nums">{money(tx.debit - tx.credit)}</td>
+                        <td className="py-2 tabular-nums">{wenCoins(tx.debit)}</td>
+                        <td className="py-2 tabular-nums">{wenCoins(tx.credit)}</td>
+                        <td className="py-2 font-semibold text-red-700 tabular-nums">{wenCoins(tx.debit - tx.credit)}</td>
                       </tr>
                     ))}
                   </tbody>

@@ -75,6 +75,8 @@ function creatorAnswer(answer: typeof responseAnswers.$inferSelect | undefined, 
   return { value: ratingValue ?? null };
 }
 
+const SHARED_BROWSER_REVIEW = '同一問卷有多個帳號使用相同瀏覽器，請人工複核領獎資格';
+
 @Injectable()
 export class ResponsesService {
   private readonly logger = new Logger(ResponsesService.name);
@@ -361,6 +363,7 @@ export class ResponsesService {
         completedCount: surveys.completedCount,
         surveyorId: surveys.surveyorId,
         rewardPoints: surveys.rewardPoints,
+        isBrandSurvey: surveys.isBrandSurvey,
         rewardMode: surveys.rewardMode,
         lotteryPrize: surveys.lotteryPrize,
         lotteryDrawMode: surveys.lotteryDrawMode,
@@ -373,6 +376,12 @@ export class ResponsesService {
     if (!survey) throw new NotFoundException('問卷不存在');
     if (survey.status !== 'published') throw new BadRequestException('此問卷目前不開放填答');
     if (survey.completedCount >= survey.targetCount) throw new BadRequestException('此問卷已達配額');
+
+    const rewarded = survey.rewardPoints > 0 || survey.rewardMode === 'lottery' || survey.isBrandSurvey;
+    if (rewarded && respondentId === survey.surveyorId) {
+      throw new ForbiddenException('發卷人無法填答自己的獎勵問卷，請使用問卷預覽');
+    }
+    const reviewId = rewarded && !timerSubject.startsWith('public:') ? dto.fingerprintId : undefined;
 
     // ── 2. 防止重複提交 ──────────────────────────────────────────────────────
     const existing = await this.db
@@ -502,7 +511,8 @@ export class ResponsesService {
     );
     const timeFlag = baseline ? timingFlag(baseline, fillDurationSeconds, scored.size, surveyQRows.length) : null;
     if (timeFlag) antiCheatResult.flags.push(timeFlag);
-    const finalStatus = antiCheatResult.score >= 80
+    let sharedBrowser = false;
+    let finalStatus: 'submitted' | 'pending_review' | 'rejected' = antiCheatResult.score >= 80
       ? 'rejected'
       : timeFlag || hasOpenTextOverThreshold
         ? 'pending_review'
@@ -510,6 +520,19 @@ export class ResponsesService {
 
     // ── 5+6. 建立 response 記錄 + 寫入答案（atomic: 避免 orphaned response）──────
     const responseId = await this.db.transaction(async (tx) => {
+      if (reviewId) {
+        // Serialize only claims using the same survey and review ID. A shared
+        // device calls for human review, never an automatic rejection or ban.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${surveyId}), hashtext(${reviewId}))`);
+        const [other] = await tx.select({ id: surveyResponses.id }).from(surveyResponses)
+          .where(and(eq(surveyResponses.surveyId, surveyId), eq(surveyResponses.fingerprintId, reviewId),
+            sql`${surveyResponses.respondentId} <> ${respondentId}`)).limit(1);
+        if (other && finalStatus !== 'rejected') {
+          sharedBrowser = true;
+          antiCheatResult.flags.push(SHARED_BROWSER_REVIEW);
+          finalStatus = 'pending_review';
+        }
+      }
       // Claim the respondent first, so a duplicate racing for the last slot also gets 409.
       const [inserted] = await tx
         .insert(surveyResponses)
@@ -522,7 +545,7 @@ export class ResponsesService {
           fillDurationSeconds,
           antiCheatScore: antiCheatResult.score,
           randomizationSeed,
-          fingerprintId: dto.fingerprintId ?? null,
+          fingerprintId: reviewId ?? null,
           suspiciousFlags: antiCheatResult.flags.length > 0 ? antiCheatResult.flags : null,
           behaviorLog: dto.behaviorLog ?? null,
         })
@@ -597,7 +620,7 @@ export class ResponsesService {
 
     const guest = timerSubject.startsWith('public:');
     if (finalStatus === 'pending_review') {
-      const review = timeFlag ? '正在進行人工複核' : '正在進行品質審核';
+      const review = timeFlag || sharedBrowser ? '正在進行人工複核' : '正在進行品質審核';
       const reward = survey.rewardMode === 'lottery'
         ? '，通過後會取得抽獎資格'
         : survey.rewardPoints > 0 ? (guest ? '，訪客填答不發放獎勵' : '，通過後會發放獎勵') : '';
@@ -759,9 +782,9 @@ export class ResponsesService {
             : 'submitted';
         // An immediate anti-cheat rejection cannot be promoted by background scoring.
         if (previous.status === 'rejected') newStatus = 'rejected';
-        // A good automated score cannot clear a time-based manual review.
+        // Automated scoring cannot clear a manual review for timing or shared devices.
         if (previous.status === 'pending_review' && Array.isArray(previous.suspiciousFlags)
-          && previous.suspiciousFlags.some(flag => typeof flag === 'string' && flag.startsWith(TIME_REVIEW))
+          && previous.suspiciousFlags.some(flag => typeof flag === 'string' && (flag.startsWith(TIME_REVIEW) || flag === SHARED_BROWSER_REVIEW))
           && newStatus === 'submitted') {
           newStatus = 'pending_review';
         }

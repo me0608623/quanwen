@@ -1,5 +1,7 @@
 'use client';
 
+import { rewardReviewId } from '@/lib/reward-review';
+
 import { wenCoins } from '@/lib/rewards';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { PromotionSlot } from '@/components/promotions/promotion-card';
@@ -257,6 +259,8 @@ export default function SurveyFillPage() {
         answers,
         startedAt: startedAtRef.current,
         startToken: survey?.startToken,
+        fingerprintId: survey && (survey.rewardPoints > 0 || survey.rewardMode === 'lottery' || survey.isBrandSurvey)
+          ? rewardReviewId(id) : undefined,
         behaviorLog,
       });
       setReviewMessage(result.flagged ? result.message || '已收到填答，請至填答紀錄查看狀態。' : '');

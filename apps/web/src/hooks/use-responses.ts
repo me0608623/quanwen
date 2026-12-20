@@ -279,13 +279,14 @@ export function useSubmitResponse(surveyId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ answers, startedAt, startToken, behaviorLog }: {
+    mutationFn: async ({ answers, startedAt, startToken, fingerprintId, behaviorLog }: {
       answers: AnswerInput[];
       startedAt?: string;
       startToken?: string;
+      fingerprintId?: string;
       behaviorLog?: unknown;  // BehaviorLog from behavior-tracker.ts
     }) => {
-      const { data } = await api.post(`/tasks/${surveyId}/submit`, { answers, startedAt, startToken, behaviorLog });
+      const { data } = await api.post(`/tasks/${surveyId}/submit`, { answers, startedAt, startToken, fingerprintId, behaviorLog });
       return data as { message: string; responseId: string; flagged: boolean };
     },
     onSuccess: () => {

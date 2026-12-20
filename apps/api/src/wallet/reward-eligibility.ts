@@ -18,6 +18,7 @@ export const acceptedResponse = sql`(
 )`;
 
 export const rewardEligible = sql`${surveys.rewardMode} = 'fixed' AND ${surveys.rewardPoints} > 0
+  AND ${surveys.surveyorId} <> ${surveyResponses.respondentId}
   AND ${acceptedResponse} AND NOT ${guestResponse}`;
 
 // A creator may have several surveys using the same wallet. Each can only

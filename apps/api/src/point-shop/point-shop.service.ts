@@ -72,6 +72,7 @@ export class PointShopService {
         .where(eq(pointShopItems.id, itemId)).limit(1).for('update');
       if (!item) throw new NotFoundException('商品不存在');
       if (!item.active) throw new BadRequestException('此商品已下架');
+      if (!Number.isSafeInteger(item.stockQty) || item.stockQty < -1) throw new ConflictException('商品庫存異常，請稍後再試');
       if (item.stockQty === 0) throw new ConflictException('已售罄');
 
       const cost = coins ? this.coinCost(item.costPoints) : item.costPoints;
