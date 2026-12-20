@@ -125,6 +125,7 @@ export class WalletController {
     @Body(new ZodValidationPipe(DepositSchema)) dto: DepositDto,
   ) {
     const user = req.user as AuthenticatedUser;
+    if (process.env.QUANWEN_PREVIEW === '1') throw new ForbiddenException('請至企業廣告頁使用綠界測試儲值。');
     const html = await this.wallet.createEcpayOrder(user.id, dto.amount);
     return { html };
   }

@@ -46,6 +46,7 @@ const TX_STATUS_COLORS: Record<string, string> = {
 };
 
 function credited(tx: WalletTransaction) {
+  if (tx.externalProvider === 'ecpay_stage_refund') return false;
   if (tx.type === 'admin_adjustment') return tx.metadata?.direction === 'increase';
   return ['deposit', 'reward_in', 'refund', 'points_in'].includes(tx.type);
 }

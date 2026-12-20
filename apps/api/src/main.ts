@@ -173,9 +173,12 @@ async function bootstrap() {
       const { DraftDelivery } = await import('./responses/draft-delivery');
       const { LineAlerts } = await import('./growth/line-alerts');
       const { Referrals } = await import('./growth/referrals');
+      const { StagePayments } = await import('./wallet/stage-payments');
+      const payments = app.get(StagePayments);
+      expressApp.use(payments.webhook());
       const alerts=app.get(LineAlerts);
       expressApp.use(alerts.webhook());
-      expressApp.use(previewWake(app.get(DB), app.get(DraftReminders), app.get(DraftDelivery),alerts,
+      expressApp.use(previewWake(app.get(DB), app.get(DraftReminders), app.get(DraftDelivery),alerts,payments,
         {tick:()=>app.get(Referrals).recover()}));
     }
     expressApp.use(previewAccess);

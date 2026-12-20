@@ -1,3 +1,5 @@
+import { StagePayments, StageController } from './stage-payments';
+import { StageGateway } from './stage-gateway';
 import { SettlementService } from './settlement.service';
 import { Module, forwardRef } from '@nestjs/common';
 import { WalletService } from './wallet.service';
@@ -10,8 +12,8 @@ import { KycModule } from '../kyc/kyc.module';
 
 @Module({
   imports: [NotificationsModule, forwardRef(() => KycModule)],
-  controllers: [WalletController, EcpayWebhookController],
-  providers: [SettlementService, WalletService, EcpayService, ReconciliationService, CouponsService],
+  controllers: [StageController, WalletController, EcpayWebhookController],
+  providers: [StagePayments, StageGateway, SettlementService, WalletService, EcpayService, ReconciliationService, CouponsService],
   exports: [SettlementService, WalletService, ReconciliationService, CouponsService],
 })
 export class WalletModule {}

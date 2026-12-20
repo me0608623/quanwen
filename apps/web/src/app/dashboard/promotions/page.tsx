@@ -1,5 +1,6 @@
 'use client';
 
+import { StagePayments } from '@/components/promotions/stage-payments';
 import { MerchantLeads } from '@/components/growth/leads';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -68,6 +69,7 @@ export default function PromotionsPage() {
       {account.isPending && <p>正在載入企業資料…</p>}
       {account.isError && <p role="alert">無法載入企業資料，請稍後重新整理。</p>}
       {account.data && <EnterprisePanel account={account.data} />}
+      {company?.status === 'approved' && <StagePayments id={company.id} />}
       {company?.status === 'approved' && <Merchant key={company.id} id={company.id} />}
       {company?.status === 'approved' && <MerchantLeads key={'leads-'+company.id} id={company.id}/>}
       {company?.status === 'approved' && <div className="grid min-w-0 gap-5 md:grid-cols-[1.18fr_1fr]">

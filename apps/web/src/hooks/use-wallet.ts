@@ -13,6 +13,7 @@ export interface Wallet {
 }
 
 export interface WalletTransaction {
+  externalProvider?: string | null;
   id: string;
   userId: string;
   type: string;

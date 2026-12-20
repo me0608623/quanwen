@@ -166,6 +166,9 @@ export class WalletService {
       return '1|OK'; // Idempotent — already processed or unknown
     }
 
+    if (body.MerchantID !== process.env.ECPAY_MERCHANT_ID || result.tradeAmt !== txn.amount ||
+        body.SimulatePaid === '1' || (result.rtnCode === '1' && !result.tradeNo)) return '0|InvalidReceipt';
+
     if (['success', 'failed', 'cancelled'].includes(txn.status as string)) {
       this.logger.log(`ECPay callback: txn ${txn.id} already ${txn.status}, treating as duplicate`);
       return '1|OK';
@@ -176,7 +179,7 @@ export class WalletService {
       await this.db
         .update(transactions)
         .set({ status: 'failed', note: `ECPay 付款失敗：${result.rtnMsg}`, completedAt: new Date() })
-        .where(eq(transactions.id, txn.id));
+        .where(and(eq(transactions.id, txn.id),eq(transactions.status,'pending')));
       this.logger.log(`ECPay payment failed: tradeNo=${result.merchantTradeNo} msg=${result.rtnMsg}`);
       return '1|OK';
     }

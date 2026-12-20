@@ -154,7 +154,7 @@ export class ReconciliationService {
         credits: sql<number>`COALESCE(SUM(credit_amount), 0)::float8`,
       })
       .from(journalEntries)
-      .where(eq(journalEntries.accountName, 'survey_escrow'));
+      .where(sql`account_name IN ('survey_escrow','stage_refund_hold')`);
     const surveyEscrowBalance = (surveyEscrowRow[0]?.credits ?? 0) - (surveyEscrowRow[0]?.debits ?? 0);
 
     report.invariants.push({
@@ -178,7 +178,7 @@ export class ReconciliationService {
         UNION ALL
         SELECT t.user_id::text, 0, j.debit_amount - j.credit_amount
           FROM journal_entries j JOIN transactions t ON t.id = j.transaction_id
-          WHERE j.account_name = 'survey_escrow'
+          WHERE j.account_name IN ('survey_escrow','stage_refund_hold')
       ), differences AS (
         SELECT owner, abs(sum(cash)) + abs(sum(locked)) AS diff FROM balances GROUP BY owner
       )
