@@ -1,0 +1,93 @@
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { afterEach, expect, it, vi } from 'vitest';
+import { api } from './api';
+import { enableDraftPush, pushUnavailable } from './draft-push';
+
+vi.mock('./api', () => ({ api: { get: vi.fn() } }));
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
+
+function browser(permission: NotificationPermission) {
+  const keys = { auth: 'test', p256dh: 'public' };
+  const endpoint = 'https://fcm.googleapis.com/fcm/send/fixture';
+  const device = { endpoint, options: { applicationServerKey: new Uint8Array([1, 2, 3]).buffer },
+    toJSON: () => ({ keys, expirationTime: null }) };
+  const pushManager = { getSubscription: vi.fn(), subscribe: vi.fn().mockResolvedValue(device) };
+  const register = vi.fn();
+  const requestPermission = vi.fn().mockResolvedValue('default');
+  vi.stubGlobal('isSecureContext', true);
+  vi.stubGlobal('PushManager', class {});
+  vi.stubGlobal('Notification', { permission, requestPermission });
+  vi.stubGlobal('navigator', { serviceWorker: { register, ready: Promise.resolve({ pushManager }) } });
+  vi.mocked(api.get).mockResolvedValue({ data: { publicKey: 'AQID' } });
+  return { keys, endpoint, requestPermission, device, register, pushManager };
+}
+
+it('does not bind or call the API on dismissal, denied permissions or non-standalone iOS', async () => {
+  const { requestPermission, register } = browser('default');
+  expect(pushUnavailable()).toBeNull();
+  expect(requestPermission).not.toHaveBeenCalled();
+  await expect(enableDraftPush()).rejects.toThrow(/未取得/);
+  expect(requestPermission).toHaveBeenCalledOnce();
+  expect(register).not.toHaveBeenCalled();
+  browser('denied');
+  await expect(enableDraftPush()).rejects.toThrow(/已封鎖/);
+  vi.stubGlobal('navigator', { userAgent: 'iPhone' });
+  expect(pushUnavailable()).toMatch(/加入主畫面/);
+  expect(api.get).not.toHaveBeenCalled();
+});
+
+it('uses an existing subscription for the same key and sends only the required fields', async () => {
+  const { endpoint, keys, register, pushManager, device } = browser('granted');
+  expect(await enableDraftPush()).toEqual({ keys, endpoint });
+  expect(register).toHaveBeenCalledWith('/draft-reminders-sw.js');
+  expect(pushManager.subscribe).toHaveBeenCalledWith({ userVisibleOnly: true, applicationServerKey: new Uint8Array([1, 2, 3]) });
+  pushManager.getSubscription.mockResolvedValue(device);
+  expect(await enableDraftPush()).toEqual({ keys, endpoint });
+  expect(pushManager.subscribe).toHaveBeenCalledOnce();
+});
+
+it('replaces by tag, skips expired pushes and only opens the same-origin unfinished page', async () => {
+  const listeners = new Map<string, (event: unknown) => void>();
+  const showNotification = vi.fn();
+  const clients = { matchAll: vi.fn().mockResolvedValue([]), openWindow: vi.fn() };
+  runInNewContext(readFileSync('public/draft-reminders-sw.js', 'utf8'), { URL, self: {
+    location: { origin: 'https://test.example' }, clients, registration: { showNotification },
+    addEventListener: listeners.set.bind(listeners),
+  } });
+  const fire = async (event: string, expires = 0) => {
+    let result: Promise<unknown> | undefined;
+    listeners.get(event)!({ data: { json: () => ({ expires, tag: 'xyz', body: '提醒', url: 'https://other.example/' }) },
+      notification: { close: vi.fn() }, waitUntil: (p: Promise<unknown>) => { result = p; } });
+    await result;
+  };
+  await fire('push');
+  expect(showNotification).not.toHaveBeenCalled();
+  await fire('push', Date.now() + 60000);
+  expect(showNotification.mock.calls[0][1]).toMatchObject({ tag: 'xyz', renotify: false });
+  await fire('notificationclick');
+  expect(clients.openWindow).toHaveBeenCalledWith('https://test.example/unfinished');
+  const focus = vi.fn();
+  clients.matchAll.mockResolvedValue([{ url: 'https://test.example/unfinished', focus }]);
+  await fire('notificationclick');
+  expect(focus).toHaveBeenCalledOnce();
+  expect(clients.openWindow).toHaveBeenCalledOnce();
+});
+
+it('lets the editor recover from a stalled browser prompt without a late registration', async () => {
+  vi.useFakeTimers();
+  const { requestPermission, register } = browser('default');
+  let grant!: (value: string) => void;
+  requestPermission.mockImplementation(() => new Promise(resolve => { grant = resolve; }));
+  const check = expect(enableDraftPush()).rejects.toThrow(/權限逾時/);
+  await vi.advanceTimersByTimeAsync(15000);
+  await check;
+  grant('granted');
+  expect(register).not.toHaveBeenCalled();
+  expect(api.get).not.toHaveBeenCalled();
+});

@@ -2,6 +2,7 @@ import { Module, forwardRef } from '@nestjs/common';
 import { PublicTasksController, ResponsesController, TasksController } from './responses.controller';
 import { EnterpriseController, EnterpriseService } from './enterprises';
 import { PromotionsController, PromotionsService } from './promotions';
+import { DraftDelivery, GuestDeliveryController } from './draft-delivery';
 import { DraftReminderController, DraftReminders } from './draft-reminders';
 import { FillDraftStore } from './fill-draft.store';
 import { ResponsesService } from './responses.service';
@@ -19,12 +20,13 @@ import { SpinModule } from '../spin/spin.module';
 
 @Module({
   imports: [WalletModule, NotificationsModule, forwardRef(() => SurveysModule), AiAuditModule, SpinModule],
-  controllers: [DraftReminderController, EnterpriseController, PromotionsController, ResponsesController, TasksController, PublicTasksController],
+  controllers: [GuestDeliveryController, DraftReminderController, EnterpriseController, PromotionsController, ResponsesController, TasksController, PublicTasksController],
   providers: [
     EnterpriseService,
     PromotionsService,
     FillDraftStore,
     DraftReminders,
+    DraftDelivery,
     ResponsesService,
     AntiCheatService,
     QualityAuditService,

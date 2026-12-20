@@ -24,6 +24,40 @@ export const FILL_DRAFTS_DDL = `
     lead_minutes integer NOT NULL DEFAULT 120 CHECK (lead_minutes IN (15,30,60,120,360,720)),
     repeat_minutes integer NOT NULL DEFAULT 0 CHECK (repeat_minutes IN (0,15,30,60,120) AND repeat_minutes < lead_minutes)
   );
+  ALTER TABLE draft_reminder_settings
+    ADD COLUMN IF NOT EXISTS in_app boolean NOT NULL DEFAULT true,
+    ADD COLUMN IF NOT EXISTS email boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS email_target text,
+    ADD COLUMN IF NOT EXISTS web_origin text;
+  CREATE TABLE IF NOT EXISTS draft_push_vapid (
+    singleton boolean PRIMARY KEY CHECK(singleton),
+    public_key text NOT NULL,
+    sealed_private text NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS draft_push_devices (
+    owner_hash text PRIMARY KEY,
+    user_id uuid UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    endpoint_hash text UNIQUE NOT NULL,
+    sealed text NOT NULL,
+    lead_minutes integer NOT NULL,
+    repeat_minutes integer NOT NULL,
+    enabled boolean NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE TABLE IF NOT EXISTS draft_delivery_receipts (
+    owner_hash text NOT NULL,
+    survey_id uuid NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
+    channel text NOT NULL CHECK(channel IN ('email','push')),
+    deadline bigint NOT NULL,
+    event_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    target_hash text NOT NULL,
+    attempted_at timestamptz NOT NULL DEFAULT now(),
+    attempts integer NOT NULL DEFAULT 1,
+    state text NOT NULL DEFAULT 'sending' CHECK(state IN ('sending','accepted','failed','retry')),
+    retry_at timestamptz,
+    PRIMARY KEY(owner_hash,survey_id,channel,deadline)
+  );
+  CREATE INDEX IF NOT EXISTS draft_receipt_expiry ON draft_delivery_receipts(deadline);
   CREATE UNIQUE INDEX IF NOT EXISTS draft_notice_per_survey
     ON notifications(user_id, (metadata->>'surveyId')) WHERE metadata->>'kind'='draft_expiry';
   -- Enrol active pre-upgrade member drafts without resolving anonymous identities.

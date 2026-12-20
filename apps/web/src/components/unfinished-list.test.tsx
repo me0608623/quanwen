@@ -1,12 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { enableDraftPush, pushUnavailable } from '@/lib/draft-push';
 import { api } from '@/lib/api';
 import { ANON_KEY, consumeResume, guestKey, OUTBOX_PREFIX } from '@/lib/draft-storage';
 import { fetchUnfinished, useUnfinished } from '@/hooks/use-unfinished';
 import { defaultReminder, guestSettings, nearExpiry } from '@/hooks/use-draft-reminders';
 import { timeLeft, UnfinishedList } from './unfinished-list';
 
+vi.mock('@/lib/draft-push', async original => ({
+  ...await original<typeof import('@/lib/draft-push')>(), enableDraftPush: vi.fn(), pushUnavailable: vi.fn(),
+}));
 vi.mock('@/lib/api', () => ({ api: { post: vi.fn(), get: vi.fn(), put: vi.fn() } }));
 vi.mock('next/link', () => ({ default: ({ href, children, onClick }: {
   href: string; children: React.ReactNode; onClick: (e: React.MouseEvent) => void;
@@ -118,7 +122,7 @@ it('acknowledges guest notices across reloads, repeats after the selected wait a
   fireEvent.change(screen.getByLabelText('提醒頻率'), { target: { value: '15' } });
   fireEvent.click(screen.getByText('儲存設定'));
   expect(await screen.findByText('已儲存提醒設定')).toBeTruthy();
-  expect(guestSettings()).toEqual({ enabled: true, leadMinutes: 60, repeatMinutes: 15 });
+  expect(guestSettings()).toMatchObject({ enabled: true, leadMinutes: 60, repeatMinutes: 15 });
   expect(api.put).not.toHaveBeenCalled();
   close();
   const cleanup = renderList(true);
@@ -160,7 +164,8 @@ it('retains the saved member preference on failure and prevents overlapping freq
   fireEvent.click(screen.getByText('儲存設定'));
   await waitFor(() => expect(screen.getByText('已儲存提醒設定')).toBeTruthy());
   expect(screen.getByText('提前 30 分鐘 · 只提醒一次')).toBeTruthy();
-  expect(vi.mocked(api.put).mock.calls[1].slice(0, 2)).toEqual(['/tasks/drafts/reminders', next]);
+  expect(vi.mocked(api.put).mock.calls[1].slice(0, 2)).toEqual(['/tasks/drafts/reminders', { ...next,
+    channels: { inApp: true, email: false, push: false } }]);
   cleanup();
 });
 
@@ -168,4 +173,53 @@ it('includes the selected lead time but never notifies at or past expiry', () =>
   expect(nearExpiry(item, item.expiresAt - 7200001, defaultReminder)).toBe(false);
   expect(nearExpiry(item, item.expiresAt - 7200000, defaultReminder)).toBe(true);
   expect(nearExpiry(item, item.expiresAt, defaultReminder)).toBe(false);
+});
+
+it('lets a verified member choose email alone and blocks an empty selection', async () => {
+  vi.mocked(api.get).mockResolvedValue({ data: { ...defaultReminder, emailStatus: 'ready', device: null } });
+  vi.mocked(api.post).mockResolvedValue({ data: [] });
+  const channels = { inApp: false, email: true, push: false };
+  vi.mocked(api.put).mockResolvedValue({ data: { ...defaultReminder, channels, emailStatus: 'ready' } });
+  const cleanup = renderList(false);
+  await screen.findByText(/提前 2 小時/);
+  fireEvent.click(screen.getByText('提醒設定'));
+  fireEvent.click(screen.getByLabelText('站內提醒'));
+  expect(screen.getByRole('alert').textContent).toMatch(/至少/);
+  expect((screen.getByText('儲存設定') as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText('電子郵件'));
+  fireEvent.click(screen.getByText('儲存設定'));
+  await screen.findByText('已儲存提醒設定');
+  expect(vi.mocked(api.put).mock.calls[0][1]).toEqual({ ...defaultReminder, channels });
+  cleanup();
+});
+
+it('saves guest push consent without keeping credentials in preferences and unregisters on deselection', async () => {
+  vi.mocked(pushUnavailable).mockReturnValue(null);
+  vi.mocked(api.post).mockResolvedValue({ data: [{ ...item, expiresAt: Date.now() + 60000 }] });
+  localStorage.setItem(ANON_KEY, id);
+  const subscription = { endpoint: 'private-endpoint', keys: { auth: 'secret', p256dh: 'public' } };
+  vi.mocked(enableDraftPush).mockResolvedValue(subscription);
+  vi.mocked(api.put).mockResolvedValueOnce({ data: { device: 'hashed' } }).mockResolvedValueOnce({ data: { device: null } });
+  const cleanup = renderList(true);
+  await screen.findByText('知道了');
+  fireEvent.click(screen.getByText('提醒設定'));
+  expect((screen.getByLabelText('電子郵件') as HTMLInputElement).disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText('手機推播'));
+  fireEvent.click(screen.getByLabelText('站內提醒'));
+  expect(enableDraftPush).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('儲存設定'));
+  await screen.findByText('已儲存提醒設定');
+  expect(screen.queryByText('知道了')).toBeNull();
+  expect(api.put).toHaveBeenCalledWith('/public/tasks/drafts/reminders', {
+    ...defaultReminder, channels: { email: false, inApp: false, push: true }, subscription,
+  }, expect.objectContaining({ headers: { 'x-anon-token': id } }));
+  expect(JSON.stringify(localStorage)).not.toMatch(/private-endpoint|secret/);
+  fireEvent.click(screen.getByText('提醒設定'));
+  fireEvent.click(screen.getByLabelText('手機推播'));
+  fireEvent.click(screen.getByLabelText('站內提醒'));
+  fireEvent.click(screen.getByText('儲存設定'));
+  await screen.findByText('已儲存提醒設定');
+  expect(vi.mocked(api.put).mock.calls[1][1]).toEqual({ ...defaultReminder, channels: { email: false, inApp: true, push: false } });
+  expect(enableDraftPush).toHaveBeenCalledOnce();
+  cleanup();
 });

@@ -3,7 +3,8 @@ import { Cron } from '@nestjs/schedule';
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { Request } from 'express';
-import { z } from 'zod';
+import { DraftDelivery, ReminderInput, type Settings } from './draft-delivery';
+export { ReminderInput } from './draft-delivery';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import { CryptoService } from '../common/crypto.service';
@@ -11,14 +12,6 @@ import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import { DB, type AppDb, type DbExecutor } from '../db';
 import { listUnfinished } from './unfinished';
 
-const lead = [15, 30, 60, 120, 360, 720];
-const repeat = [0, 15, 30, 60, 120];
-export const ReminderInput = z.object({
-  enabled: z.boolean(),
-  leadMinutes: z.number().int().refine(n => lead.includes(n)),
-  repeatMinutes: z.number().int().refine(n => repeat.includes(n)),
-}).strict().refine(p => p.repeatMinutes < p.leadMinutes);
-type Settings = z.infer<typeof ReminderInput>;
 const defaults: Settings = { enabled: true, leadMinutes: 120, repeatMinutes: 0 };
 const hash = (user: string) => createHash('sha256').update(user).digest('hex');
 const deadline = sql`least(f.expires_at,s.auto_close_at,s.expires_at)`;
@@ -39,34 +32,38 @@ const localTime = new Intl.DateTimeFormat('zh-TW', {
 export class DraftReminders {
   private readonly enabled = process.env.QUANWEN_PREVIEW === '1' || process.env.USE_PG_MEM === 'true';
   private readonly logger = new Logger(DraftReminders.name);
-  constructor(@Inject(DB) private readonly db: AppDb, private readonly crypto: CryptoService) {}
+  constructor(@Inject(DB) private readonly db: AppDb, private readonly crypto: CryptoService,
+    private readonly delivery?: DraftDelivery) {}
 
   async read(user: string) {
     if (!this.enabled) throw new NotFoundException();
     const { rows } = await this.db.execute<Settings>(sql`SELECT ${prefs} FROM draft_reminder_settings WHERE user_id=${user}`);
-    return rows[0] ?? defaults;
+    const settings = rows[0] ?? defaults;
+    return this.delivery ? { ...settings, ...await this.delivery.channels(this.db, user) } : settings;
   }
 
-  async save(user: string, settings: Settings) {
+  async save(user: string, settings: Settings, origin?: string) {
     if (!this.enabled) throw new NotFoundException();
     return this.db.transaction(async tx => {
       await tx.execute(sql`INSERT INTO draft_reminder_settings(user_id,owner_hash,enabled,lead_minutes,repeat_minutes)
         VALUES (${user},${hash(user)},${settings.enabled},${settings.leadMinutes},${settings.repeatMinutes})
         ON CONFLICT (user_id) DO UPDATE SET enabled=excluded.enabled,lead_minutes=excluded.lead_minutes,
           repeat_minutes=excluded.repeat_minutes`);
+      await this.delivery?.update(tx, user, settings, origin);
       await this.reconcile(tx, user);
-      return settings;
+      const base = { enabled: settings.enabled, leadMinutes: settings.leadMinutes, repeatMinutes: settings.repeatMinutes };
+      return this.delivery ? { ...base, ...await this.delivery.channels(tx, user) } : base;
     });
   }
 
   // Settings changes and competing workers serialize on this member's settings row.
   // Lock drafts before reading the same eligibility and revision checks as quick resume.
   private async reconcile(tx: DbExecutor, user: string) {
-    const { rows: [p] } = await tx.execute<Settings>(sql`SELECT ${prefs} FROM draft_reminder_settings
+    const { rows: [p] } = await tx.execute<Settings & { in_app: boolean }>(sql`SELECT ${prefs},in_app FROM draft_reminder_settings
       WHERE user_id=${user} FOR UPDATE`);
     const owner = hash(user);
     const due = new Set<string>();
-    if (p?.enabled) {
+    if (p?.enabled && p.in_app) {
       const { rows } = await tx.execute<{ survey_id: string }>(sql`SELECT survey_id FROM fill_drafts
         WHERE owner_hash=${owner} AND payload IS NOT NULL AND expires_at>now() ORDER BY survey_id FOR UPDATE`);
       const locked = new Set(rows.map(r => r.survey_id));
@@ -108,7 +105,7 @@ export class DraftReminders {
     const { rows } = await this.db.execute<{ user_id: string }>(sql`SELECT p.user_id
       FROM draft_reminder_settings p JOIN fill_drafts f ON p.owner_hash=f.owner_hash
       JOIN surveys s ON s.id=f.survey_id
-      WHERE p.enabled AND f.payload IS NOT NULL AND ${deadline}>now()
+      WHERE p.enabled AND p.in_app AND f.payload IS NOT NULL AND ${deadline}>now()
         AND ${deadline}<=now()+p.lead_minutes * interval '1 minute'
         AND (f.reminded_until IS DISTINCT FROM floor(extract(epoch FROM ${deadline})*1000)::bigint
           OR (p.repeat_minutes>0 AND f.reminded_at<=now()-p.repeat_minutes * interval '1 minute'))
@@ -135,6 +132,6 @@ export class DraftReminderController {
 
   @Put()
   save(@Req() req: Request, @Body(new ZodValidationPipe(ReminderInput)) settings: Settings) {
-    return this.reminders.save((req.user as AuthenticatedUser).id, settings);
+    return this.reminders.save((req.user as AuthenticatedUser).id, settings, req.get('x-quanwen-origin') ?? req.get('origin'));
   }
 }

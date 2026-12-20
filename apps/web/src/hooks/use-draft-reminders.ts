@@ -3,14 +3,25 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { ANON_KEY } from '@/lib/draft-storage';
+import type { DraftSubscription } from '@/lib/draft-push';
 import { SESSION_OWNER } from '@/lib/token';
 import type { UnfinishedSurvey } from './use-unfinished';
 
 export const leadTimes = [15, 30, 60, 120, 360, 720];
 export const intervals = [0, 15, 30, 60, 120];
 export const defaultReminder = { enabled: true, leadMinutes: 120, repeatMinutes: 0 };
-export type ReminderSettings = typeof defaultReminder;
+export const defaultChannels = { inApp: true, email: false, push: false };
+export type ReminderSettings = typeof defaultReminder & {
+  channels?: typeof defaultChannels;
+  device?: string | null;
+  emailStatus?: 'ready' | 'unconfigured' | 'unverified' | 'optedOut';
+};
+type PreferenceUpdate = Pick<ReminderSettings, 'enabled' | 'leadMinutes' | 'repeatMinutes' | 'channels'> & {
+  subscription?: DraftSubscription;
+};
 const endpoint = '/tasks/drafts/reminders';
+const guestEndpoint = '/public' + endpoint;
 const guestKey = 'qw_draft_reminder_v1';
 const changeKey = 'qw_draft_reminder_changed';
 
@@ -18,15 +29,28 @@ export function nearExpiry(item: Pick<UnfinishedSurvey, 'expiresAt'>, now: numbe
   return settings.enabled && item.expiresAt > now && item.expiresAt - now <= settings.leadMinutes * 60000;
 }
 
-export function guestSettings() {
+export function guestSettings(): ReminderSettings {
   const parsed = localStorage.getItem(guestKey);
   if (!parsed) return defaultReminder;
   try {
     const p = JSON.parse(parsed);
     if (typeof p.enabled === 'boolean' && leadTimes.includes(p.leadMinutes) &&
-        intervals.includes(p.repeatMinutes) && p.repeatMinutes < p.leadMinutes) return p as ReminderSettings;
+        intervals.includes(p.repeatMinutes) && p.repeatMinutes < p.leadMinutes) {
+      const channels = { inApp: p.channels?.inApp !== false, email: false, push: p.channels?.push === true };
+      return { enabled: p.enabled, leadMinutes: p.leadMinutes, repeatMinutes: p.repeatMinutes, channels };
+    }
   } catch { /* Recover from an old or malformed preference. */ }
   return defaultReminder;
+}
+
+async function readGuest(signal: AbortSignal): Promise<ReminderSettings> {
+  const local = guestSettings();
+  if (!local.channels?.push) return local;
+  const token = localStorage.getItem(ANON_KEY);
+  const device = token && (await api.get<{ device: string | null }>(guestEndpoint, {
+    headers: { 'x-anon-token': token }, signal, timeout: 12000,
+  })).data.device;
+  return { ...local, device, channels: { ...local.channels, push: !!device } };
 }
 
 export function useDraftReminders(guest: boolean, owner: string | null) {
@@ -34,7 +58,7 @@ export function useDraftReminders(guest: boolean, owner: string | null) {
   const key = ['draft-reminders', guest ? 'guest' : 'member', guest ? null : owner];
   const query = useQuery({
     queryKey: key,
-    queryFn: async ({ signal }) => guest ? guestSettings() :
+    queryFn: async ({ signal }) => guest ? readGuest(signal) :
       (await api.get<ReminderSettings>(endpoint, { signal, timeout: 12000 })).data,
     staleTime: 0, gcTime: 0, retry: 1, refetchInterval: guest ? false : 60000,
   });
@@ -50,13 +74,29 @@ export function useDraftReminders(guest: boolean, owner: string | null) {
   const mutation = useMutation({
     retry: false,
     networkMode: 'always',
-    mutationFn: async (next: ReminderSettings) => {
-      if (guest) {
-        localStorage.setItem(guestKey, JSON.stringify(next));
-        return next;
+    mutationFn: async (next: PreferenceUpdate): Promise<ReminderSettings> => {
+      if (!guest) {
+        if (owner !== localStorage.getItem(SESSION_OWNER)) throw new Error('帳號已切換');
+        return (await api.put<ReminderSettings>(endpoint, next, { timeout: 15000 })).data;
       }
-      if (owner !== localStorage.getItem(SESSION_OWNER)) throw new Error('帳號已切換');
-      return (await api.put<ReminderSettings>(endpoint, next, { timeout: 15000 })).data;
+      const { enabled, leadMinutes, repeatMinutes, channels } = next;
+      const local = { enabled, leadMinutes, repeatMinutes, channels };
+      let device: string | null = null;
+      if (channels?.push || guestSettings().channels?.push) {
+        let token = localStorage.getItem(ANON_KEY);
+        if (!token && channels?.push) {
+          token = crypto.randomUUID();
+          localStorage.setItem(ANON_KEY, token);
+        }
+        if (token) {
+          const result = await api.put<{ device: string | null }>(guestEndpoint, next, {
+            headers: { 'x-anon-token': token }, timeout: 15000,
+          });
+          device = result.data.device;
+        }
+      }
+      localStorage.setItem(guestKey, JSON.stringify(local));
+      return { ...local, device };
     },
     onSuccess: async data => {
       await client.cancelQueries({ queryKey: key });
@@ -102,7 +142,7 @@ export function useLocalNotice(key: string, items: UnfinishedSurvey[], now: numb
   const seen = parseSeen(useSyncExternalStore(subscribe, read, () => null));
   const due = items.filter(item => {
     const last = seen[item.id];
-    return nearExpiry(item, now, p) && (!last || last.until !== item.expiresAt ||
+    return p.channels?.inApp !== false && nearExpiry(item, now, p) && (!last || last.until !== item.expiresAt ||
       (p.repeatMinutes > 0 && now - last.at >= p.repeatMinutes * 60000));
   });
   function dismiss() {

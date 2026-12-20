@@ -2,7 +2,8 @@
 
 import { useId, useState } from 'react';
 import { AlarmClock, Bell, BellOff, ChevronDown } from 'lucide-react';
-import { intervals, leadTimes, type ReminderSettings } from '@/hooks/use-draft-reminders';
+import { defaultChannels, intervals, leadTimes, type ReminderSettings } from '@/hooks/use-draft-reminders';
+import { enableDraftPush, pushUnavailable, PushSetupError } from '@/lib/draft-push';
 import type { useUnfinished } from '@/hooks/use-unfinished';
 
 type State = ReturnType<typeof useUnfinished>;
@@ -10,22 +11,56 @@ const duration = (minutes: number) => minutes < 60 ? minutes + ' 分鐘' : minut
 const frequency = (minutes: number) => minutes ? '每 ' + duration(minutes) + '提醒一次' : '只提醒一次';
 const control = 'mt-1.5 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-base font-normal text-slate-900 focus:outline-teal-700 disabled:bg-slate-50 disabled:text-slate-500';
 
+const names = { inApp: '站內提醒', email: '電子郵件', push: '手機推播' };
+const methods = Object.keys(names) as (keyof typeof names)[];
+const emailHelp = {
+  ready: '寄至帳號已驗證的信箱。',
+  unverified: '請先驗證帳號信箱。',
+  optedOut: '你已暫停接收電子郵件。',
+  unconfigured: '預覽站尚未設定寄件服務。',
+};
+
 function Editor({ initial, reminders, guest, close }: {
   initial: ReminderSettings; reminders: State['reminders']; guest: boolean; close: (saved: boolean) => void;
 }) {
   const [draft, setDraft] = useState(initial);
-  const [error, setError] = useState(false);
+  const [channels, setChannels] = useState(initial.channels ?? defaultChannels);
+  const [move, setMove] = useState(false);
+  const [settingUp, setSettingUp] = useState(false);
+  const [error, setError] = useState('');
+  const busy = settingUp || reminders.saving;
+  const bind = draft.enabled && channels.push && (!initial.device || move);
   const { enabled, leadMinutes, repeatMinutes } = draft;
+  const blocked = pushUnavailable();
+  const email = guest ? '僅限已驗證信箱的會員。' : emailHelp[initial.emailStatus ?? 'unconfigured'];
+  const descriptions = {
+    inApp: guest ? '開啟未完成清單時顯示。' : '通知中心保留每份問卷的最新提醒。',
+    email,
+    push: blocked ?? (guest ? '使用這個瀏覽器接收推播。' : '每個帳號僅推播至一部裝置。'),
+  };
+  const empty = enabled && !Object.values(channels).some(Boolean);
   return (
     <form className="space-y-4 border-t border-slate-200 px-4 py-4 sm:px-5" onSubmit={async e => {
       e.preventDefault();
-      if (reminders.saving) return;
-      setError(false);
-      try { await reminders.save(draft); close(true); } catch { setError(true); }
+      if (busy || empty) return;
+      setError('');
+      setSettingUp(true);
+      try {
+        const subscription = bind ? await enableDraftPush() : undefined;
+        const selected = enabled ? channels : initial.channels ?? defaultChannels;
+        await reminders.save({ enabled, leadMinutes, repeatMinutes, channels: selected,
+          ...(subscription && { subscription }) });
+        close(true);
+      } catch (err) {
+        setError(err instanceof PushSetupError ? err.message : bind
+          ? '推播設定失敗，請確認通知權限及連線後重試。' : '無法儲存設定，請確認連線及瀏覽器儲存權限後重試。');
+      } finally {
+        setSettingUp(false);
+      }
     }}>
       <div className="flex items-center justify-between gap-3">
         <span className="text-sm font-semibold text-slate-900">啟用到期提醒</span>
-        <button type="button" role="switch" aria-checked={enabled} aria-label="啟用到期提醒" disabled={reminders.saving}
+        <button type="button" role="switch" aria-checked={enabled} aria-label="啟用到期提醒" disabled={busy}
           onClick={() => setDraft({ ...draft, enabled: !enabled })}
           className="flex min-h-11 items-center gap-2 text-sm font-medium text-slate-700">
           {enabled ? '開啟' : '關閉'}
@@ -34,7 +69,31 @@ function Editor({ initial, reminders, guest, close }: {
           </span>
         </button>
       </div>
-      <fieldset disabled={!enabled || reminders.saving} className="grid gap-4 text-sm font-medium text-slate-700 sm:grid-cols-2">
+      <fieldset disabled={!enabled || busy} className="text-sm text-slate-700 disabled:opacity-60">
+        <legend className="mb-2 font-medium">通知方式（可複選）</legend>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {methods.map(key => {
+            const checked = channels[key];
+            const disabled = !checked && (key === 'email' ? guest || initial.emailStatus !== 'ready' : key === 'push' && !!blocked);
+            return <label key={key} className={'flex items-start gap-2.5 rounded-xl border p-3 ' +
+              (checked ? 'cursor-pointer border-[#126b8a] bg-sky-50/70' : disabled ? 'bg-slate-50' : 'cursor-pointer border-slate-300')}>
+              <input type="checkbox" aria-label={names[key]} checked={checked} disabled={disabled}
+                className="mt-0.5 size-4 shrink-0 accent-[#126b8a]" onChange={e => {
+                  setChannels({ ...channels, [key]: e.target.checked });
+                  setError('');
+                }} />
+              <span><span className="font-semibold">{names[key]}</span>
+                <span className="mt-0.5 block text-xs leading-5 text-slate-600">{descriptions[key]}</span></span>
+            </label>;
+          })}
+        </div>
+        {channels.push && initial.device && !blocked && <label className="mt-2 flex min-h-11 items-center gap-2">
+          <input type="checkbox" aria-label="重新綁定到這部裝置，取代原推播訂閱" checked={move} className="size-4 accent-[#126b8a]" onChange={e => setMove(e.target.checked)} />
+          重新綁定到這部裝置，取代原推播訂閱
+        </label>}
+        {empty && <p role="alert" className="mt-2 text-rose-800">請選擇至少一種通知方式，或關閉到期提醒。</p>}
+      </fieldset>
+      <fieldset disabled={!enabled || busy} className="grid gap-4 text-sm font-medium text-slate-700 sm:grid-cols-2">
         <label>提醒時間
           <select aria-label="提醒時間" value={leadMinutes} className={control} onChange={e => {
             const value = Number(e.target.value);
@@ -51,20 +110,20 @@ function Editor({ initial, reminders, guest, close }: {
         </label>
       </fieldset>
       <div className="space-y-1 text-sm leading-6 text-slate-600">
-        <p>所有未完成問卷共用此設定，以草稿到期或問卷截止中較早的時間為準。</p>
-        <p>{guest ? '訪客設定只保存在這個瀏覽器。開啟清單時會顯示提醒，按「知道了」後才開始計算下次間隔。'
-          : '設定會同步到同一帳號。重複提醒會更新通知中心的同一則訊息。本機未同步的草稿僅在清單提醒。'}</p>
+        <p>以草稿到期或問卷截止中較早的時間為準。各通知方式依所選頻率分別提醒。</p>
+        {(channels.push || channels.email) && <p>僅提醒已同步的草稿，通知不含問卷名稱與答案。
+          {guest && '訪客推播僅適用於在此瀏覽器開始填答的問卷。'}
+          {bind && '儲存時請允許通知。這部裝置只會接收最後綁定的帳號或訪客提醒。'}</p>}
         {enabled && leadMinutes === 15 && <p>提前 15 分鐘時只提醒一次。</p>}
         {!enabled && <p>關閉後仍可查看每份問卷的剩餘時間。</p>}
       </div>
-      {error && <p role="alert" className="text-sm text-rose-800">{guest
-        ? '無法儲存設定，請確認瀏覽器允許本機儲存後再試。' : '無法儲存設定，請檢查連線後重試。'}</p>}
+      {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
       <div className="flex justify-end gap-3">
         <button type="button" className="min-h-11 px-4 text-sm font-medium text-slate-700"
-          disabled={reminders.saving} onClick={() => close(false)}>取消</button>
-        <button type="submit" disabled={reminders.saving}
+          disabled={busy} onClick={() => close(false)}>取消</button>
+        <button type="submit" disabled={busy || empty}
           className="min-h-11 rounded-xl bg-[#126b8a] px-5 text-sm font-semibold text-white hover:bg-[#09546e] disabled:opacity-60">
-          {reminders.saving ? '儲存中…' : '儲存設定'}
+          {busy ? (bind && !reminders.saving ? '正在啟用推播…' : '儲存中…') : '儲存設定'}
         </button>
       </div>
     </form>
@@ -89,6 +148,9 @@ export function DraftReminders({ state }: { state: State }) {
               <p className="text-sm font-semibold text-slate-900">到期提醒</p>
               <p className="mt-1 text-xs leading-5 text-slate-600">{!settings ? (error ? '無法取得提醒設定' : '載入設定中…')
                 : settings.enabled ? '提前 ' + duration(settings.leadMinutes) + ' · ' + frequency(settings.repeatMinutes) : '已關閉'}</p>
+              {settings?.enabled && <p className="text-xs leading-5 text-slate-600">
+                {methods.filter(k => (settings.channels ?? defaultChannels)[k]).map(k => names[k]).join('、') || '請重新選擇通知方式'}
+              </p>}
             </div>
           </div>
           {error && !settings ? (
