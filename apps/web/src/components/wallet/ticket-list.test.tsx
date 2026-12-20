@@ -26,6 +26,19 @@ describe('問幣顯示與票券', () => {
     expect(ticketState({ status: 'active', expiresAt: 'invalid' }, now)).toBe('expired');
   });
 
+  it('企業券預設隱藏，出示後也不能自行核銷', () => {
+    const mark = vi.fn();
+    const code = 'QW-0123456789ABCDEF4321';
+    render(<TicketList now={now} markUsed={mark} tickets={[{...sample, code}]} />);
+    expect(screen.queryByText(code)).toBeNull();
+    fireEvent.click(screen.getByText('顯示券碼'));
+    expect(screen.getByText(code)).toBeTruthy();
+    expect(screen.queryByText('標記已使用')).toBeNull();
+    fireEvent.click(screen.getByText('隱藏'));
+    expect(screen.queryByText(code)).toBeNull();
+    expect(mark).not.toHaveBeenCalled();
+  });
+
   it('即期券優先、遮蔽券碼、標記前需再次確認', async () => {
     const mark = vi.fn().mockResolvedValue(undefined);
     render(<TicketList now={now} markUsed={mark} tickets={[

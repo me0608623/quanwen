@@ -399,8 +399,12 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
               {wenCoins(survey.rewardPoints)} 獎勵將在審核後發放至您的帳戶。
             </p>
           )}
-          {justSubmitted && survey.isBrandSurvey && survey.couponTitle && (
-            <p className="mb-4 text-sm leading-6">「{survey.couponTitle}」須通過審核後才會發放。<Link className="font-semibold text-teal-800 underline" href="/wallet?tab=coupons">查看優惠券夾</Link></p>
+          {survey.isBrandSurvey && survey.couponTitle && (
+            <div className="mx-auto mb-4 max-w-sm space-y-2 text-sm">
+              <p className="break-words leading-6">「{survey.couponTitle}」須通過審核後才會發放。</p>
+              <Link className="flex min-h-11 w-full items-center justify-center whitespace-nowrap rounded-xl border border-teal-200 bg-teal-50 px-4 font-semibold text-teal-900 hover:bg-teal-100 focus-visible:ring-2"
+                href="/wallet?tab=coupons">查看優惠券夾</Link>
+            </div>
           )}
           {justSubmitted && !flagged && survey.rewardMode === 'lottery' && (
             <p className="mb-6 text-[#475569]">
