@@ -61,3 +61,21 @@ it('only retries an outstanding payment after confirmation and updates the list'
   await waitFor(() => expect(screen.queryByText('問幣待補發')).toBeNull());
   expect(api.post).toHaveBeenCalledExactlyOnceWith('/admin/responses/unpaid/retry-reward');
 });
+
+it.each([409, 504])('refreshes the review queue after an uncertain or conflicting approval (%s)', async status => {
+  let reviewed = false;
+  vi.mocked(api.get).mockImplementation(async url => ({
+    data: !reviewed && url.endsWith('/suspicious') ? [{
+      id: 'stale', surveyTitle: '測試審核', antiCheatScore: 0, status: 'pending_review',
+      suspiciousFlags: [], submittedAt: '2026-12-19T00:00:00Z', fillDurationSeconds: 20,
+    }] : [],
+  }));
+  vi.mocked(api.post).mockImplementationOnce(async () => {
+    reviewed = true;
+    throw { response: { status, data: { message: '重新確認填答狀態' } } };
+  });
+  render(<QueryClientProvider client={new QueryClient()}><AdminResponsesPage /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: '核准有效' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: '核准有效' })).toBeNull());
+  expect(api.post).toHaveBeenCalledExactlyOnceWith('/admin/responses/stale/approve');
+});

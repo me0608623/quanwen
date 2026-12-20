@@ -75,7 +75,11 @@ export function useLogin(destination?: string) {
       setToken(token, user.id);
       queryClient.clear(); // 清除前一個用戶的快取，避免跨帳號資料污染
       queryClient.setQueryData(['auth', 'me'], user);
-      router.push(destination ?? (user.role === 'admin' ? '/admin' : '/dashboard'));
+      // The login redirect may belong to the previous tab's administrator.
+      // Avoid reusing a cached review page when a respondent signs in.
+      const adminOnly = destination && /^\/admin(?:[/?#]|$)/.test(destination);
+      const home = user.role === 'admin' ? '/admin' : '/dashboard';
+      router.push(adminOnly && user.role !== 'admin' ? home : destination ?? home);
     },
   });
 }

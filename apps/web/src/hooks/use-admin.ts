@@ -290,42 +290,43 @@ export function useSuspiciousResponses() {
   });
 }
 
+// A stale tab can receive a conflict, or lose the acknowledgement of a
+// successful review. Keep actions disabled until the current queue is read.
+function useRefreshReviewQueue() {
+  const client = useQueryClient();
+  return () => Promise.all([
+    client.invalidateQueries({ queryKey: ['admin', 'responses'] }),
+    client.invalidateQueries({ queryKey: ['admin', 'stats'] }),
+  ]);
+}
+
 export function useRejectResponse() {
-  const queryClient = useQueryClient();
+  const refresh = useRefreshReviewQueue();
   return useMutation({
     mutationFn: async (id: string) => {
       await api.post(`/admin/responses/${id}/reject`);
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin', 'responses'] });
-      queryClient.invalidateQueries({ queryKey: ['admin', 'stats'] });
-    },
+    onSettled: refresh,
   });
 }
 
 export function useApproveResponse() {
-  const queryClient = useQueryClient();
+  const refresh = useRefreshReviewQueue();
   return useMutation({
     mutationFn: async (id: string) => {
       await api.post(`/admin/responses/${id}/approve`);
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin', 'responses'] });
-      queryClient.invalidateQueries({ queryKey: ['admin', 'stats'] });
-    },
+    onSettled: refresh,
   });
 }
 
 export function useReAuditResponse() {
-  const queryClient = useQueryClient();
+  const refresh = useRefreshReviewQueue();
   return useMutation({
     mutationFn: async (id: string) => {
       return (await api.post<{message: string}>(`/admin/responses/${id}/re-audit`)).data;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin', 'responses'] });
-      queryClient.invalidateQueries({ queryKey: ['admin', 'stats'] });
-    },
+    onSettled: refresh,
   });
 }
 

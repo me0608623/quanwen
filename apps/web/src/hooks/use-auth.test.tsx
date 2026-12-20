@@ -54,3 +54,21 @@ it.each([
   unmount();
   client.clear();
 });
+
+it.each([
+  ['respondent', '/admin/responses', '/dashboard'],
+  ['surveyor', '/admin?tab=responses', '/dashboard'],
+  ['admin', '/admin/responses', '/admin/responses'],
+  ['respondent', '/tasks/test', '/tasks/test'],
+])('routes %s from %s to %s after switching accounts', async (role, destination, expected) => {
+  const client = new QueryClient();
+  const { result, unmount } = renderHook(() => useLogin(destination), {
+    wrapper: ({ children }: { children: ReactNode }) =>
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  vi.mocked(api.post).mockResolvedValueOnce({ data: { user: { id: 'next', role }, token: 'session' } });
+  await act(async () => { await result.current.mutateAsync({ email: 'demo@example.test', password: 'test-only' }); });
+  expect(push).toHaveBeenCalledWith(expected);
+  unmount();
+  client.clear();
+});
