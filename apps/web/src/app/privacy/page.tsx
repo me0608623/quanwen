@@ -17,7 +17,7 @@ export default function PrivacyPage() {
       </Link>
 
       <h1 className="mb-2 text-3xl font-bold text-slate-900">隱私權政策</h1>
-      <p className="mb-10 text-sm text-slate-500">最後更新：2026 年 5 月 31 日</p>
+      <p className="mb-10 text-sm text-slate-500">最後更新：2026 年 12 月 20 日</p>
 
       <div className="prose prose-slate max-w-none space-y-8 text-sm leading-relaxed text-slate-700">
         <Section title="1. 我們蒐集哪些資訊">
@@ -36,6 +36,14 @@ export default function PrivacyPage() {
             <li>同一份問卷有多個帳號使用相同識別碼時，後續填答會交由人工複核。共用裝置本身不會導致停權或拒付。</li>
             <li>識別碼不會用於廣告投放、跨站追蹤或出售給第三方。</li>
           </ul>
+        </Section>
+
+        <Section title="好友邀請、品牌聯絡與 LINE 通知">
+          <p>推薦排序會參考你的興趣、所在地區、信譽與最近 30 筆通過審核的填答類別，不讀取答案內容。你可以改用獎勵或時間排序。</p>
+          <p>使用邀請碼功能時，瀏覽器會保留隨機代碼 30 天。平台使用其摘要辨識重複邀請，不與好友分享你的聯絡方式、問卷名稱或答案。</p>
+          <p>品牌問卷完成後，你可以另外同意讓畫面列出的企業聯絡一次。電子郵件或手機號碼會加密保存，與問卷回答分開。企業標記已聯絡、你撤回或授權滿 30 天時，平台會停止提供資料並清除聯絡方式。撤回不影響優惠券及問幣，也無法收回對方先前已查看的資料。</p>
+          <p>啟用 LINE 通知後，平台會加密保存 LINE 識別碼，透過 LINE 發送你選擇的通知。解除綁定會移除識別碼和待送紀錄。</p>
+          <Link className="underline" href="/growth#consents">管理聯絡授權</Link> · <Link className="underline" href="/notifications#line">管理 LINE 通知</Link>
         </Section>
 
         <Section title="3. 我們如何使用資料">

@@ -1,5 +1,6 @@
 'use client';
 
+import { LeadOffer } from '@/components/growth/leads';
 import { rewardReviewId } from '@/lib/reward-review';
 
 import { wenCoins } from '@/lib/rewards';
@@ -454,6 +455,7 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
           </div>
         </GlassCard>
         {justSubmitted && <div className="mx-auto max-w-lg"><PromotionSlot placement="complete" /></div>}
+        {survey.isBrandSurvey && <LeadOffer key={id} survey={id}/>}
       </GlassShell>
     );
   }

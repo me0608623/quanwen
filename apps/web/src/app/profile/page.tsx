@@ -1,5 +1,6 @@
 'use client';
 
+import { InviteLink } from '@/components/growth/common';
 import { wenCoins } from '@/lib/rewards';
 import { ChartColumn, Info, TriangleAlert } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
@@ -171,6 +172,7 @@ export default function ProfilePage() {
       </section>
 
       {/* 信譽分 */}
+      {me?.role==="respondent"&&<InviteLink/>}
       <section className="rounded-lg border border-border p-5">
         <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">
           信譽分數

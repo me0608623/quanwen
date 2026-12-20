@@ -58,7 +58,7 @@ export class TasksController {
   @Get()
   getAvailable(@Req() req: Request, @Query('category') category?: string) {
     const user = req.user as AuthenticatedUser;
-    return this.responsesService.getAvailableSurveys(user.id, category, readPosition(req.get('x-qw-position')));
+    return this.responsesService.getRecommendedSurveys(user.id, category, readPosition(req.get('x-qw-position')));
   }
 
   /** GET /tasks/lottery-winnings — 自己的中獎與履約案件 */

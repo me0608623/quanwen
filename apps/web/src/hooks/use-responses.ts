@@ -10,6 +10,7 @@ import type { SurveyTheme } from '@/hooks/use-surveys';
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface AvailableSurvey {
+  recommendation?:{score:number;reasons:string[]};
   id: string;
   title: string;
   description?: string;
@@ -100,6 +101,7 @@ export interface AnswerInput {
 }
 
 export interface MyResponseRecord {
+  isBrandSurvey?:boolean;
   rewardStatus?: 'paid' | 'pending' | 'review' | 'held' | null;
   responseId: string;
   surveyId: string;

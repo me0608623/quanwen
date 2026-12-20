@@ -1,3 +1,4 @@
+import { GROWTH_DDL } from '../db/preview-growth';
 import { COMMERCE_DDL } from './preview-commerce';
 import { Global, Module } from '@nestjs/common';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -52,6 +53,7 @@ export { DB_TOKEN as DB };
           await client.exec(FILL_DRAFTS_DDL);
           await client.exec(PREVIEW_REWARDS_DDL);
           await client.exec(COMMERCE_DDL);
+          await client.exec(GROWTH_DDL);
           return drizzlePg(client, { schema }) as unknown as AppDb;
         }
 

@@ -1,3 +1,4 @@
+import { recommend } from '../growth/recommendations';
 import { lotteryTicket } from '../wallet/lottery-pool';
 import { matchAudience, rewardFloor, type AudienceCriteria } from '../profile/eligibility';
 import type { Area, Position } from '../profile/area';
@@ -154,6 +155,10 @@ export class ResponsesService {
     }
   }
 
+  async getRecommendedSurveys(user:string,category?:string,position?:Position) {
+    return recommend(this.db,user,await this.getAvailableSurveys(user,category,position));
+  }
+
   async getAvailableSurveys(respondentId: string, category?: string, position?: Position) {
     const eligible = await this.audienceFilter(respondentId, position);
     // 抓所有 published 且未過期的問卷
@@ -295,6 +300,7 @@ export class ResponsesService {
     if (survey.status === 'closed' || (survey.expiresAt && survey.expiresAt <= new Date())) {
       if (!alreadySubmitted) throw new NotFoundException('問卷不存在或尚未上架');
       return { id: survey.id, title: survey.title, alreadySubmitted: true, questions: [],
+        ...(survey.isBrandSurvey ? {isBrandSurvey:true} : {}),
         rewardPoints: 0, isAnonymous: survey.isAnonymous };
     }
 
@@ -1458,6 +1464,7 @@ export class ResponsesService {
         approved: sql<boolean>`${surveyResponses.qualityBreakdown} @> '{"manuallyApproved":true}'::jsonb`,
         submittedAt: surveyResponses.submittedAt,
         surveyTitle: surveys.title,
+        isBrandSurvey: surveys.isBrandSurvey,
         rewardPoints: surveys.rewardPoints,
         rewardMode: surveys.rewardMode,
         lotteryCoinAmount: surveys.lotteryCoinAmount,

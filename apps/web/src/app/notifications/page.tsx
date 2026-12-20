@@ -4,7 +4,8 @@ import { rewardNote } from '@/lib/rewards';
 
 import { AlarmClock, CircleCheck, CircleX, ClipboardList, Gift, Handshake, Megaphone, type LucideIcon } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
-import { useState } from 'react';
+import { LinePanel } from '@/components/growth/line';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useNotifications, useMarkRead, useMarkAllRead, AppNotification } from '@/hooks/use-notifications';
 import { requestResume } from '@/lib/draft-storage';
@@ -30,6 +31,11 @@ export default function NotificationsPage() {
   const markAllRead = useMarkAllRead();
   const router = useRouter();
   const [onlyUnread, setOnlyUnread] = useState(false);
+
+  const [showLine, setShowLine] = useState(false);
+  useEffect(() => {
+    if (window.location.hash === '#line') setShowLine(true);
+  }, []);
 
   const unreadCount = items.filter((n) => !n.isRead).length;
   const visibleItems = onlyUnread ? items.filter((n) => !n.isRead) : items;
@@ -83,6 +89,14 @@ export default function NotificationsPage() {
         </div>
       </div>
 
+      <div className="mb-6">
+        <button type="button" aria-expanded={showLine} aria-controls="line-settings"
+          className="min-h-11 text-sm font-semibold text-teal-800 underline underline-offset-4"
+          onClick={() => setShowLine(v => !v)}>
+          {showLine ? '收合 LINE 通知設定' : '設定 LINE 通知'}
+        </button>
+        <div id="line-settings">{showLine && <LinePanel />}</div>
+      </div>
       {isLoading && (
         <div className="space-y-2" aria-hidden>
           {[0, 1, 2].map((i) => (

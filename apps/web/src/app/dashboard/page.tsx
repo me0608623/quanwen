@@ -1,5 +1,6 @@
 'use client';
 
+import { InviteLink } from '@/components/growth/common';
 import { wenCoins } from '@/lib/rewards';
 import { ChartColumn, ClipboardList, Clock3, Gift, Handshake, ListChecks, TriangleAlert, Zap } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
@@ -119,6 +120,7 @@ export default function DashboardPage() {
 
   return (
     <main>
+      <InviteLink pendingOnly />
       {/* Header */}
       <div className="flex flex-col gap-3 mb-6 sm:flex-row sm:items-center sm:justify-between">
         <div>

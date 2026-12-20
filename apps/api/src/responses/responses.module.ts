@@ -1,3 +1,7 @@
+import { GrowthController } from '../growth/growth.controller';
+import { Referrals } from '../growth/referrals';
+import { Leads } from '../growth/leads';
+import { LineAlerts } from '../growth/line-alerts';
 import { MerchantController } from './merchant';
 import { Module, forwardRef } from '@nestjs/common';
 import { PublicTasksController, ResponsesController, TasksController } from './responses.controller';
@@ -21,8 +25,9 @@ import { SpinModule } from '../spin/spin.module';
 
 @Module({
   imports: [WalletModule, NotificationsModule, forwardRef(() => SurveysModule), AiAuditModule, SpinModule],
-  controllers: [MerchantController, GuestDeliveryController, DraftReminderController, EnterpriseController, PromotionsController, ResponsesController, TasksController, PublicTasksController],
+  controllers: [GrowthController, MerchantController, GuestDeliveryController, DraftReminderController, EnterpriseController, PromotionsController, ResponsesController, TasksController, PublicTasksController],
   providers: [
+    Referrals, Leads, LineAlerts,
     EnterpriseService,
     PromotionsService,
     FillDraftStore,

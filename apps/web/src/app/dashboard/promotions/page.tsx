@@ -1,5 +1,6 @@
 'use client';
 
+import { MerchantLeads } from '@/components/growth/leads';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -68,6 +69,7 @@ export default function PromotionsPage() {
       {account.isError && <p role="alert">無法載入企業資料，請稍後重新整理。</p>}
       {account.data && <EnterprisePanel account={account.data} />}
       {company?.status === 'approved' && <Merchant key={company.id} id={company.id} />}
+      {company?.status === 'approved' && <MerchantLeads key={'leads-'+company.id} id={company.id}/>}
       {company?.status === 'approved' && <div className="grid min-w-0 gap-5 md:grid-cols-[1.18fr_1fr]">
         <form onSubmit={submit} className="min-w-0 space-y-4 rounded-xl border bg-white p-4 text-sm font-medium sm:p-6">
           <div className="grid grid-cols-2 gap-2">
