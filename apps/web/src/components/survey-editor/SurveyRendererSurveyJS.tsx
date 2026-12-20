@@ -20,6 +20,8 @@ export interface SurveyRendererSurveyJSProps {
   /** Resolve on success; reject (or throw) on failure so the form stays editable. */
   onSubmit: (answers: AnswerInput[], timer?: FillTimer) => Promise<void>;
   submitting?: boolean;
+  /** Show the completed state when a draft check finds an existing response. */
+  onAlreadySubmitted?: () => void;
   /** Called once after the SurveyJS model is created; parent can use it for sidebar integration. */
   onModelReady?: (model: SurveyModel) => void;
 }
@@ -33,6 +35,7 @@ export function SurveyRendererSurveyJS({
   survey,
   onSubmit,
   submitting = false,
+  onAlreadySubmitted,
   preview = false,
   onModelReady,
   guestToken,
@@ -80,7 +83,7 @@ export function SurveyRendererSurveyJS({
 
     return model;
   });
-  const recovery = useFillRecovery(model, survey, preview, guestToken);
+  const recovery = useFillRecovery(model, survey, preview, guestToken, onAlreadySubmitted);
 
   useEffect(() => {
     // SurveyJS can restore the whole data object without a per-question

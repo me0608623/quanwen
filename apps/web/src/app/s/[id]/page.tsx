@@ -460,6 +460,7 @@ function GuestSession({ id, anonToken, survey, isLoading }: {
                 survey={survey}
                 guestToken={anonToken}
                 onSubmit={handleSubmit}
+                onAlreadySubmitted={() => setDone(current => current ?? { flagged: false, alreadySubmitted: true })}
                 submitting={submit.isPending}
                 onModelReady={setSurveyModel}
               />

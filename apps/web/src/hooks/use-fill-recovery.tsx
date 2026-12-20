@@ -44,7 +44,8 @@ function read(key: string, scope: string) {
   return null;
 }
 
-export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: boolean, guestToken?: string) {
+export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: boolean,
+  guestToken?: string, onAlreadySubmitted?: () => void) {
   const scope = form.recoveryId ?? '';
   const key = !preview && scope && form.id ? FILL_PREFIX + form.id : '';
   const [cloud] = useState(() => key && form.fillSync ? new FillSync(form.id!, scope, guestToken) : null);
@@ -58,6 +59,11 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
   const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && !navigator.onLine);
   const timer = useRef<FillTimer>({ startedAt: new Date().toISOString(), startToken: form.startToken });
   const received = useRef(false);
+  useEffect(() => {
+    // The submitting page owns its own receipt (including quality review).
+    // Only a confirmed response found by draft sync takes the duplicate path.
+    if (view?.phase === 'submitted' && !received.current) onAlreadySubmitted?.();
+  }, [view?.phase, onAlreadySubmitted]);
   const protectedFields = form.questions.some(q => q.config?.encrypted);
 
   useEffect(() => {
@@ -136,7 +142,8 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
         目前離線，仍可繼續填答。請保留此分頁，連線恢復後再按「送出填答」。
       </p>}
       {cloud && view ? (
-        <CloudNotice sync={cloud} view={view} guest={!!guestToken} id={form.id!} offline={offline} restore={restore} />
+        (view.phase !== 'submitted' || !onAlreadySubmitted) &&
+          <CloudNotice sync={cloud} view={view} guest={!!guestToken} id={form.id!} offline={offline} restore={restore} />
       ) : pending ? (
         <section className="rounded-2xl border border-teal-200 bg-teal-50 p-5 text-teal-950">
           <h2 className="text-base font-semibold">要繼續上次的填答嗎？</h2>
@@ -178,7 +185,7 @@ function CloudNotice({ sync, view, guest, id, offline, restore }: {
     if (consumeResume(id, guest) && phase === 'choose') restore(sync.choose('local'));
   }, [phase, id, guest, restore, sync]);
 
-  const canIssue = guest && hasAnswers && status === 'saved';
+  const canIssue = guest && hasAnswers && status === 'saved' && !view.peerUpdated;
   const canRedeem = guest && !hasAnswers && status === 'ready' && phase === 'editing';
   async function transfer(redeem: boolean) {
     setBusy(true);
@@ -212,9 +219,15 @@ function CloudNotice({ sync, view, guest, id, offline, restore }: {
   };
   return (
     <section className="space-y-2 rounded-2xl border border-teal-200 bg-teal-50 px-4 py-3 text-teal-950">
+      {view.peerUpdated && <div role="status" className="flex flex-wrap items-center justify-between gap-2">
+        <span>其他分頁的填答進度已變更，送出前請先確認。</span>
+        <button type="button" className={secondary} disabled={offline || status === 'saving'} onClick={sync.review}>
+          檢查最新進度
+        </button>
+      </div>}
       {phase === 'choose' || conflict ? (
         <>
-          <h2 className="text-base font-semibold">{conflict ? '另一台裝置已更新草稿' : '要繼續上次的填答嗎？'}</h2>
+          <h2 className="text-base font-semibold">{conflict ? '其他分頁或裝置已更新草稿' : '要繼續上次的填答嗎？'}</h2>
           <p>{conflict ? '請選擇要保留的版本。所選版本會取代另一份草稿。' : '繼續填答可復原答案和頁碼。重新填寫會清除這份草稿。'}</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" className={primary} onClick={() => restore(sync.choose(conflict ? 'remote' : 'local'))}>
@@ -228,7 +241,7 @@ function CloudNotice({ sync, view, guest, id, offline, restore }: {
       ) : null}
       {!conflict && <div className="flex flex-wrap items-center justify-between gap-2">
         <p role="status">{messages[status]}{!guest && status === 'saved' && ' 在其他裝置使用同一帳號開啟問卷即可。'}</p>
-        {!offline && ['local', 'failed', 'readingFailed'].includes(status) &&
+        {!offline && !view.peerUpdated && ['local', 'failed', 'readingFailed'].includes(status) &&
           <button type="button" className={secondary} onClick={sync.retry}>重試同步</button>}
         {!offline && canIssue && <button type="button" className={secondary} disabled={busy} onClick={() => void transfer(false)}>
           {view.code ? '更新續答碼' : '取得續答碼'}

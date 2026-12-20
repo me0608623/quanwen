@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from './api';
-import { OUTBOX_PREFIX } from './draft-storage';
+import { OUTBOX_PREFIX, clearEditorDrafts } from './draft-storage';
 import { FillSync } from './fill-sync';
 
 vi.mock('./api', () => ({ api: { post: vi.fn() } }));
@@ -116,4 +116,146 @@ it('asks which copy to retain when another device erased the draft before submis
   await ready(s, 'conflict');
   expect(s.choose('remote')).toBeNull();
   expect(s.view().hasAnswers).toBe(false);
+});
+
+it.each(['another tab', 'sign-out', 'offline'])('updates only its own queued revision on a late receipt after %s', async reason => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+  let release!: () => void;
+  post.mockResolvedValueOnce(empty).mockResolvedValueOnce(empty)
+    .mockImplementationOnce((_, data) => new Promise(resolve => {
+      release = () => resolve({ data } as never);
+    }));
+  const first = open();
+  const second = open();
+  await Promise.all([ready(first), ready(second)]);
+  first.change(snapshot);
+  const saving = first.flush();
+  first.change({ ...snapshot, answers: { q: '第一個分頁的修改' } });
+  online.mockReturnValue(false);
+  if (reason === 'another tab') second.change({ ...snapshot, answers: { q: '第二個分頁的離線答案' } });
+  else if (reason === 'sign-out') clearEditorDrafts();
+  const key = OUTBOX_PREFIX + scope;
+  const expected = localStorage.getItem(key);
+  if (reason === 'another tab') expect(expected).toContain('第二個分頁的離線答案');
+  else if (reason === 'sign-out') expect(expected).toBeNull();
+
+  release();
+  await saving;
+  if (reason === 'offline') {
+    const queued = JSON.parse(expected!);
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ ...queued, base: queued.previous, previous: undefined });
+    expect(first.view().status).toBe('local');
+  } else {
+    expect(localStorage.getItem(key)).toBe(expected);
+    expect(first.view().status).toBe('failed');
+  }
+});
+
+it('does not recreate an outbox cleared while checking a lost receipt', async () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  const key = OUTBOX_PREFIX + scope;
+  localStorage.setItem(key, JSON.stringify({
+    id: 'example', scope, revision: 'next', base: null, previous: 'sent', time: Date.now(), snapshot,
+  }));
+  post.mockResolvedValueOnce({ data: { revision: 'sent', snapshot } });
+  const sync = open();
+  clearEditorDrafts();
+  await ready(sync, 'choose');
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(sync.view().status).toBe('failed');
+});
+
+const notify = (revision: string, owner = scope) => window.dispatchEvent(new StorageEvent('storage', {
+  key: 'qw_fill_update:' + owner, newValue: revision,
+}));
+
+it('defers to an explicit choice after a sibling saves, and only closes on a verified receipt', async () => {
+  const cloud = { ...snapshot, answers: { q: '最新' } };
+  post.mockResolvedValueOnce({ data: { revision: 'other', snapshot } })
+    .mockResolvedValueOnce({ data: { revision: 'new', snapshot: cloud } })
+    .mockResolvedValueOnce({ data: { submitted: true } });
+  const s = open();
+  await ready(s, 'choose');
+  s.choose('local');
+  notify('submitted', 'unrelated');
+  expect(s.view().peerUpdated).toBeFalsy();
+  notify('new');
+  expect(s.view().peerUpdated).toBe(true);
+  expect(await s.beforeSubmit()).toBeNull();
+  await ready(s, 'conflict');
+  expect(s.choose('remote')).toEqual(cloud);
+  expect(localStorage.getItem(OUTBOX_PREFIX + scope)).toBeNull();
+  notify('submitted');
+  await ready(s, 'submitted');
+  expect(await s.beforeSubmit()).toBeNull();
+  expect(post.mock.calls.every(([, body]) => (body as { op: string }).op === 'read')).toBe(true);
+});
+
+it('does not flush an edit after its local copy was replaced by a sibling', async () => {
+  post.mockResolvedValueOnce(empty);
+  const s = open();
+  await ready(s);
+  s.change(snapshot);
+  const key = OUTBOX_PREFIX + scope;
+  const sibling = JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), revision: 'other' });
+  localStorage.setItem(key, sibling);
+  window.dispatchEvent(new StorageEvent('storage', { key, newValue: sibling }));
+  await s.flush();
+  expect(s.view()).toMatchObject({ status: 'failed', peerUpdated: true });
+  expect(await s.beforeSubmit()).toBeNull();
+  expect(post).toHaveBeenCalledOnce();
+  expect(localStorage.getItem(key)).toBe(sibling);
+});
+
+it('does not overwrite newer offline answers on a delayed 412 after submit', async () => {
+  const key = OUTBOX_PREFIX + scope;
+  const queued = JSON.stringify({ id: 'example', scope, revision: 'other', base: 'first',
+    time: Date.now(), snapshot: { ...snapshot, answers: { q: '另一分頁' } } });
+  post.mockResolvedValueOnce({ data: { revision: 'first', snapshot } })
+    .mockResolvedValueOnce({ data: { revision: 'latest', snapshot } });
+  const s = open();
+  await ready(s, 'choose');
+  s.choose('local');
+  localStorage.setItem(key, queued);
+  s.submitFailed({ response: { status: 412 } });
+  await ready(s, 'conflict');
+  expect(localStorage.getItem(key)).toBe(queued);
+});
+
+it('reports a local draft when connectivity drops during debounce, then flushes only on reconnect', async () => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+  post.mockResolvedValueOnce(empty).mockImplementationOnce(async (_, data) => ({ data } as never));
+  const s = open();
+  await ready(s);
+  s.change(snapshot);
+  online.mockReturnValue(false);
+  window.dispatchEvent(new Event('offline'));
+  expect(s.view().status).toBe('local');
+  expect(await s.beforeSubmit()).toBeNull();
+  online.mockReturnValue(true);
+  window.dispatchEvent(new Event('online'));
+  await vi.waitFor(() => expect(s.view().status).toBe('saved'));
+  expect(post).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])('retains the prior base when reopening without the cloud, edit=%s', async edit => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  const key = OUTBOX_PREFIX + scope;
+  const saved = { id: 'example', scope, revision: 'offline', base: 'earlier', time: Date.now(), snapshot };
+  localStorage.setItem(key, JSON.stringify(saved));
+  post.mockRejectedValueOnce(new Error('connection dropped')).mockImplementationOnce(async (_, data) => ({ data } as never));
+  const s = open();
+  await ready(s, 'choose');
+  expect(s.choose('local')).toEqual(snapshot);
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual(saved);
+  if (edit) s.change({ ...snapshot, answers: { q: '重新開啟後補充' } });
+  online.mockReturnValue(true);
+  window.dispatchEvent(new Event('online'));
+  await vi.waitFor(() => expect(s.view().status).toBe('saved'));
+  expect(s.view().phase).toBe('editing');
+  expect(post.mock.calls[1][1]).toMatchObject({ base: 'earlier', snapshot: {
+    answers: { q: edit ? '重新開啟後補充' : '離線編輯' },
+  } });
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(post).toHaveBeenCalledTimes(2);
 });

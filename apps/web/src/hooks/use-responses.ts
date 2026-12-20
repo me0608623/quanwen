@@ -2,7 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef } from 'react';
-import { SurveyChangedError } from '@/lib/extract-error';
+import { SubmissionBusyError, SurveyChangedError } from '@/lib/extract-error';
 import { clearFillDraft, FILL_PREFIX } from '@/lib/draft-storage';
 import { api } from '@/lib/api';
 import type { SurveyTheme } from '@/hooks/use-surveys';
@@ -318,7 +318,7 @@ function useAnswerSender(surveyId: string, recoveryId?: string, anonToken?: stri
   const path = guest ? `/public/tasks/${surveyId}` : `/tasks/${surveyId}`;
   const config = guest ? { headers: { 'x-anon-token': anonToken } } : {};
 
-  return async (input: Submission) => {
+  const send = async (input: Submission) => {
     if (uncertain.current) {
       // Do not replace the original timer or treat a failed lookup as a duplicate.
       const signal = lookup.current?.signal;
@@ -335,6 +335,11 @@ function useAnswerSender(surveyId: string, recoveryId?: string, anonToken?: stri
       const { data } = await api.post<{ message: string; responseId: string; flagged: boolean }>(
         path + '/submit', input, { ...config, timeout: 25_000 },
       );
+      // A truncated HTTP 2xx response can arrive as a string. Keep the
+      // answers and reconcile the server receipt before any manual retry.
+      if (!data?.responseId || typeof data.responseId !== 'string' || typeof data.flagged !== 'boolean') {
+        throw new Error('Could not confirm receipt');
+      }
       uncertain.current = false;
       return { ...data, alreadySubmitted: false };
     } catch (err) {
@@ -342,6 +347,18 @@ function useAnswerSender(surveyId: string, recoveryId?: string, anonToken?: stri
       uncertain.current = !status || status === 408 || status >= 500;
       throw err;
     }
+  };
+
+  return async (input: Submission) => {
+    // A competing tab should never queue a second POST to run after the first.
+    // The API remains authoritative across devices and on browsers without locks.
+    if (!recoveryId || !navigator.locks?.request) return send(input);
+    const controller = lookup.current;
+    return navigator.locks.request('qw-fill-submit:' + recoveryId, { ifAvailable: true }, lock => {
+      if (!lock) throw new SubmissionBusyError();
+      if (controller?.signal.aborted || controller !== lookup.current) throw new SurveyChangedError();
+      return send(input);
+    });
   };
 }
 

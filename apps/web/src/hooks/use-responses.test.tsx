@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { SurveyChangedError } from '@/lib/extract-error';
+import { extractSubmitError, SurveyChangedError } from '@/lib/extract-error';
 import { api } from '@/lib/api';
 import { usePublicLinkSurvey, useSubmitPublicResponse } from './use-responses';
 
@@ -29,7 +29,7 @@ it.each([200, 409])('checks completion before showing a reopened guest form afte
     .mockResolvedValueOnce({ data: { alreadySubmitted: false, startToken: 'initial' } })
     .mockResolvedValueOnce({ data: { alreadySubmitted: true } });
   if (status === 409) vi.mocked(api.post).mockRejectedValueOnce({ response: { status } });
-  else vi.mocked(api.post).mockResolvedValueOnce({ data: { flagged: false } });
+  else vi.mocked(api.post).mockResolvedValueOnce({ data: { flagged: false, responseId: 'receipt' } });
 
   const first = open('guest-one');
   await waitFor(() => expect(first.result.current.survey.data?.alreadySubmitted).toBe(false));
@@ -142,4 +142,47 @@ it('cancels an outstanding receipt check when leaving the form', async () => {
   await expect(retry).rejects.toBeInstanceOf(SurveyChangedError);
   expect(api.post).toHaveBeenCalledTimes(1);
   client.clear();
+});
+
+it.each(['{', null, {}, { flagged: false }])('verifies incomplete success payload %j before retrying', async data => {
+  const { client, open } = guestForm();
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { alreadySubmitted: false, recoveryId: 'current' } })
+    .mockResolvedValueOnce({ data: { alreadySubmitted: true } });
+  vi.mocked(api.post).mockResolvedValueOnce({ data });
+  const form = open('guest-one');
+  await waitFor(() => expect(form.result.current.survey.data?.alreadySubmitted).toBe(false));
+  const submit = () => form.result.current.submit.mutateAsync({ answers: [] });
+  await act(async () => {
+    await expect(submit()).rejects.toThrow('Could not confirm receipt');
+    await expect(submit()).resolves.toMatchObject({ alreadySubmitted: true });
+  });
+  expect(api.post).toHaveBeenCalledOnce();
+  form.unmount();
+  client.clear();
+});
+
+it('does not queue another submission behind the current tab or expose a guest credential', async () => {
+  const { client, open } = guestForm();
+  const request = vi.fn(async (_key, _options, callback) => callback(null));
+  vi.stubGlobal('navigator', { locks: { request } });
+  vi.mocked(api.get).mockResolvedValue({ data: { alreadySubmitted: false, recoveryId: 'current' } });
+  const form = open('guest-one');
+  try {
+    await waitFor(() => expect(form.result.current.survey.data?.alreadySubmitted).toBe(false));
+    await act(async () => {
+      const submit = () => form.result.current.submit.mutateAsync({ answers: [] });
+      const message = await submit().catch(extractSubmitError);
+      expect(message).toContain('其他分頁正在送出');
+      expect(api.post).not.toHaveBeenCalled();
+      expect(request).toHaveBeenCalledWith('qw-fill-submit:current', { ifAvailable: true }, expect.any(Function));
+      request.mockImplementationOnce(async (_key, _options, callback) => callback({}));
+      vi.mocked(api.post).mockResolvedValueOnce({ data: { responseId: 'one', flagged: false } });
+      await expect(submit()).resolves.toMatchObject({ responseId: 'one' });
+      expect(api.post).toHaveBeenCalledOnce();
+    });
+  } finally {
+    form.unmount();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
 });

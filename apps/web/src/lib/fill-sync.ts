@@ -29,6 +29,7 @@ type View = SaveTimes & {
   status: 'ready' | 'saving' | 'saved' | 'local' | 'failed' | 'readingFailed';
   hasAnswers: boolean;
   code?: string;
+  peerUpdated?: boolean;
 };
 const day = 24 * 60 * 60 * 1000;
 
@@ -61,6 +62,38 @@ export class FillSync {
   private readonly path: string;
   private readonly storage: string;
   private localSaved = false;
+  private superseded = false;
+  private writingRevision?: string;
+
+  // Only publish a revision or a completion signal. Answers and credentials
+  // stay out of the transient cross-tab notification.
+  private get signalKey() { return 'qw_fill_update:' + this.scope; }
+
+  private notify(value: string) {
+    try {
+      localStorage.setItem(this.signalKey, value);
+      localStorage.removeItem(this.signalKey);
+    } catch { /* The server still checks the revision on save and submit. */ }
+  }
+
+  private onStorage = (event: StorageEvent) => {
+    if (!this.active || this.state.phase === 'submitted' || this.state.phase === 'changed') return;
+    if (event.key === this.storage && this.pending && !this.ownsPending()) {
+      this.update({ status: 'failed', peerUpdated: true });
+    }
+    if (event.key !== this.signalKey || !event.newValue || event.newValue === this.remote.revision) return;
+    this.update({ peerUpdated: true, code: undefined });
+    if (event.newValue === 'submitted') {
+      // A storage event alone is never authority to erase a draft.
+      void this.request<Remote>('read').then(result => {
+        if (this.active && result.submitted) this.finish(false);
+      }).catch(() => { /* Recheck before allowing submission. */ });
+    }
+  };
+
+  private offline = () => {
+    if (this.pending) this.update({ status: this.localStatus() });
+  };
 
   constructor(private id: string, private scope: string, private guest?: string) {
     this.path = (guest ? '/public/tasks/' : '/tasks/') + id + '/draft';
@@ -92,12 +125,18 @@ export class FillSync {
     this.active = true;
     this.pending = pendingFor(this.scope) ?? undefined;
     this.localSaved = !!this.pending;
+    this.superseded = false;
+    // A failed initial read must not turn an offline edit into a new draft.
+    // Its saved base remains the server precondition until a read succeeds.
+    if (this.pending) this.remote = { revision: this.pending.base, snapshot: null };
     if (!this.pending && legacy) {
       this.pending = this.edit(legacy);
       this.persist();
     }
     void this.read();
     window.addEventListener('online', this.retry);
+    window.addEventListener('offline', this.offline);
+    window.addEventListener('storage', this.onStorage);
     window.addEventListener('pagehide', this.leave);
     document.addEventListener('visibilitychange', this.hide);
     return () => {
@@ -106,6 +145,8 @@ export class FillSync {
       ++this.epoch;
       clearTimeout(this.delay);
       window.removeEventListener('online', this.retry);
+      window.removeEventListener('offline', this.offline);
+      window.removeEventListener('storage', this.onStorage);
       window.removeEventListener('pagehide', this.leave);
       document.removeEventListener('visibilitychange', this.hide);
     };
@@ -116,9 +157,9 @@ export class FillSync {
     try {
       const remote = await this.request<Remote>('read');
       if (!this.active || epoch !== this.epoch) return;
-      if (remote.submitted) return this.finish();
+      if (remote.submitted) return this.finish(false);
       this.remote = remote;
-      this.update({ updatedAt: remote.updatedAt, expiresAt: remote.expiresAt });
+      this.update({ updatedAt: remote.updatedAt, expiresAt: remote.expiresAt, peerUpdated: false });
       const local = this.pending;
       if (local?.revision === remote.revision) this.ack(local);
       else if (local && local.base !== remote.revision) {
@@ -126,13 +167,12 @@ export class FillSync {
           this.update({ phase: 'conflict', status: 'ready', code: undefined });
           return;
         }
-        local.base = remote.revision;
-        this.persist();
+        this.rebase(local, remote.revision);
       }
       const snapshot = this.pending ? this.pending.snapshot : remote.snapshot;
       this.update({
         phase: snapshot ? 'choose' : 'editing',
-        status: this.pending ? 'local' : snapshot ? 'saved' : 'ready',
+        status: this.pending ? this.localStatus() : snapshot ? 'saved' : 'ready',
         hasAnswers: !!snapshot,
       });
       if (this.pending) void this.flush();
@@ -145,14 +185,34 @@ export class FillSync {
 
   private edit(snapshot: FillSnapshot | null): Pending {
     return { id: this.id, scope: this.scope, snapshot, revision: crypto.randomUUID(), time: Date.now(),
-      base: this.remote.revision, previous: this.sending ? this.pending?.previous ?? this.pending?.revision : undefined };
+      base: this.remote.revision, previous: this.writingRevision ?? this.pending?.previous };
+  }
+
+  private ownsPending() {
+    if (!this.localSaved) return !this.superseded;
+    try {
+      if (JSON.parse(localStorage.getItem(this.storage) ?? 'null')?.revision !== this.pending?.revision) {
+        this.localSaved = false;
+        this.superseded = true;
+      }
+    } catch { this.localSaved = false; }
+    return !this.superseded;
   }
 
   private persist() {
+    this.superseded = false;
     try {
       localStorage.setItem(this.storage, JSON.stringify(this.pending));
       this.localSaved = true;
     } catch { this.localSaved = false; }
+  }
+
+  private rebase(item: Pending, base: string) {
+    item.base = base;
+    item.previous = undefined;
+    // A receipt only updates metadata. Another tab may have replaced the
+    // queued answers or sign-out may have cleared them while we waited.
+    if (this.ownsPending() && this.localSaved) this.persist();
   }
 
   change(snapshot: FillSnapshot | null) {
@@ -172,6 +232,7 @@ export class FillSync {
 
   private ack(edit: Pending) {
     this.remote = { revision: edit.revision, snapshot: edit.snapshot };
+    this.update({ peerUpdated: false });
     if (this.pending === edit) {
       this.pending = undefined;
       try {
@@ -183,9 +244,8 @@ export class FillSync {
       } catch { /* Never remove another tab's unsent edits. */ }
       this.update({ status: edit.snapshot ? 'saved' : 'ready' });
     } else if (this.pending) {
-      this.pending.base = edit.revision;
-      this.pending.previous = undefined;
-      this.persist();
+      this.rebase(this.pending, edit.revision);
+      if (!navigator.onLine || this.superseded) this.update({ status: this.localStatus(), peerUpdated: this.superseded });
     }
   }
 
@@ -202,6 +262,7 @@ export class FillSync {
       if (result.revision !== item.revision) throw new Error('Missing draft receipt');
       this.update({ updatedAt: result.updatedAt, expiresAt: result.expiresAt });
       this.ack(item);
+      this.notify(item.revision);
     } catch (err) {
       if (!this.active || this.state.phase === 'submitted') return;
       if (isStale(err)) {
@@ -210,7 +271,15 @@ export class FillSync {
       } else {
         this.update({ status: this.localStatus() });
         const status = httpStatus(err);
-        if (!status || status >= 500 || status === 429) this.schedule(8000);
+        if (!status || status >= 500 || status === 429 || status === 408) {
+          // The server may have committed this exact edit before the socket
+          // closed. A later edit must recognise the missing receipt.
+          if (this.pending === item && !item.previous) {
+            item.previous = item.revision;
+            if (this.ownsPending() && this.localSaved) this.persist();
+          }
+          this.schedule(8000);
+        }
       }
     }
   }
@@ -220,8 +289,16 @@ export class FillSync {
     while (this.active && this.pending && !this.sending && navigator.onLine &&
       (this.state.phase === 'editing' || this.state.phase === 'choose')) {
       clearTimeout(this.delay);
+      if (!this.ownsPending()) {
+        this.update({ status: 'failed', peerUpdated: true });
+        break;
+      }
+      this.writingRevision = this.pending.revision;
       this.sending = this.write(this.pending);
-      try { await this.sending; } finally { this.sending = undefined; }
+      try { await this.sending; } finally {
+        this.sending = undefined;
+        this.writingRevision = undefined;
+      }
       if (this.state.status !== 'saving') break;
     }
   }
@@ -237,7 +314,7 @@ export class FillSync {
   private hide = () => { if (document.hidden) void this.flush(); };
   private leave = () => {
     const edit = this.pending;
-    if (!edit || !navigator.onLine || this.state.phase !== 'editing') return;
+    if (!edit || !navigator.onLine || this.state.phase !== 'editing' || !this.ownsPending()) return;
     // Browser keepalive is best effort and size limited. The durable outbox
     // remains until a later read confirms this exact revision.
     const headers = new Headers({ 'Content-Type': 'application/json', ...this.headers });
@@ -255,6 +332,13 @@ export class FillSync {
   choose(choice: 'local' | 'remote' | 'discard') {
     const local = this.pending;
     const snapshot = choice === 'discard' ? null : choice === 'local' && local ? local.snapshot : this.remote.snapshot;
+    if (choice === 'local' && local && this.state.phase === 'choose') {
+      // Resuming does not edit the answers. Keep the revision, its predecessor
+      // and its original deadline even if the read failed or a save is pending.
+      this.update({ phase: 'editing', hasAnswers: !!snapshot, status: this.sending ? 'saving' : this.localStatus() });
+      if (!this.sending) void this.flush();
+      return snapshot;
+    }
     if (choice === 'remote' && local) {
       this.pending = undefined;
       try {
@@ -269,18 +353,32 @@ export class FillSync {
   async beforeSubmit(): Promise<DraftVersion | null> {
     await this.flush();
     if (!this.active || this.pending || !navigator.onLine || this.state.phase !== 'editing') return null;
+    if (this.state.peerUpdated || pendingFor(this.scope)) {
+      this.review();
+      return null;
+    }
     return { scope: this.scope, revision: this.remote.revision };
   }
 
-  submitFailed(err: unknown) {
-    if (isStale(err) && this.active) {
-      if (!this.pending && this.remote.snapshot) {
-        this.pending = this.edit(this.remote.snapshot);
-        this.persist();
-      }
-      this.update({ phase: 'checking' });
-      void this.read();
+  review = () => {
+    if (!this.active || this.sending || this.state.phase === 'submitted') return;
+    // Prefer an outstanding edit over a stale server copy. Reading a conflict
+    // must never publish the old form into a different tab's outbox.
+    const queued = pendingFor(this.scope);
+    if (queued && (!this.pending || this.superseded)) {
+      this.pending = queued;
+      this.localSaved = true;
+      this.superseded = false;
+    } else if (!this.pending && this.remote.snapshot && this.state.phase === 'editing') {
+      this.pending = this.edit(this.remote.snapshot);
+      this.localSaved = false;
     }
+    this.update({ phase: 'checking', peerUpdated: false });
+    void this.read();
+  };
+
+  submitFailed(err: unknown) {
+    if (isStale(err)) this.review();
   }
 
   async issue() {
@@ -294,12 +392,14 @@ export class FillSync {
     return result.token;
   }
 
-  finish() {
+  finish(broadcast = true) {
+    if (this.state.phase === 'submitted') return;
     ++this.epoch;
     clearTimeout(this.delay);
     this.pending = undefined;
     try { clearFillDraft(FILL_PREFIX + this.id, this.scope); } catch { /* Storage may be disabled. */ }
     this.update({ phase: 'submitted', hasAnswers: false, code: undefined });
+    if (broadcast) this.notify('submitted');
   }
 }
 

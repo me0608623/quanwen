@@ -590,6 +590,7 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
             <SurveyRendererSurveyJS
               survey={survey}
               onSubmit={handleSubmit}
+              onAlreadySubmitted={() => setSubmitted(current => current ?? 'duplicate')}
               submitting={submitResponse.isPending}
               onModelReady={setSurveyModel}
             />

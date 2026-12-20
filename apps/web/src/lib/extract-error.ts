@@ -24,6 +24,7 @@ export function extractApiError(err: unknown, fallback = '操作失敗，請再�
 }
 
 export class SurveyChangedError extends Error {}
+export class SubmissionBusyError extends Error {}
 
 /**
  * Respondent-facing submit error copy: prefer API anti-cheat / quality messages,
@@ -33,6 +34,7 @@ export function extractSubmitError(
   err: unknown,
   fallback = '提交失敗，請稍後再試',
 ): string {
+  if (err instanceof SubmissionBusyError) return '其他分頁正在送出這份問卷，請稍候。';
   if (err instanceof SurveyChangedError) return '問卷版本或填答身分已變更，請重新整理後確認題目。';
   const status = (err as { response?: { status?: number } })?.response?.status;
   const backendMsg = extractApiError(err, '');

@@ -78,7 +78,7 @@ it('ignores a delayed duplicate when a new session has loaded the same survey', 
 it('keeps a failed attempt editable and shows the thank-you content on a successful retry', async () => {
   const { client, open } = setup();
   vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 422, data: { message: '請確認答案' } } })
-    .mockResolvedValueOnce({ data: { flagged: false, message: '已收到' } });
+    .mockResolvedValueOnce({ data: { responseId: 'receipt', flagged: false, message: '已收到' } });
   const form = open();
   fireEvent.click(await screen.findByText('送出填答'));
   await screen.findByText('請確認答案');
@@ -111,7 +111,7 @@ it.each([200, 409])('keeps a new revision editable after a late HTTP %i on the s
   const { client, open } = setup();
   let complete!: () => void;
   vi.mocked(api.post).mockReturnValueOnce(new Promise((resolve, reject) => {
-    complete = () => status === 409 ? reject({ response: { status } }) : resolve({ data: { flagged: false } });
+    complete = () => status === 409 ? reject({ response: { status } }) : resolve({ data: { responseId: 'receipt', flagged: false } });
   }));
   const form = open();
   fireEvent.click(await screen.findByText('送出填答'));

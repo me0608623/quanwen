@@ -155,7 +155,8 @@ it('restores a cloud draft and confirms its final edit before submitting with th
   const survey = { ...form, fillSync: true, questions: [...form.questions, {
     ...form.questions[0], id: 'q2', title: '機密', sortOrder: 1, config: { encrypted: true },
   }] };
-  render(<SurveyRendererSurveyJS survey={survey} onSubmit={submit} />);
+  const duplicate = vi.fn();
+  render(<SurveyRendererSurveyJS survey={survey} onSubmit={submit} onAlreadySubmitted={duplicate} />);
   fireEvent.click(await screen.findByRole('button', { name: '繼續填答' }));
   const original = screen.getByDisplayValue('另一台裝置');
   fireEvent.input(original, { target: { value: '最後修改' } });
@@ -169,6 +170,8 @@ it('restores a cloud draft and confirms its final edit before submitting with th
     startToken: 'old', draft: { scope: 'scope', revision: save.revision },
   });
   expect(request.mock.calls[0][0]).toBe('/tasks/resume/draft');
+  expect(duplicate).not.toHaveBeenCalled();
+  expect(screen.queryByText(/已經填過/)).toBeNull();
 });
 
 it('opens a selected list entry at the saved page without skipping normal prompts on later visits', async () => {
@@ -187,4 +190,20 @@ it('opens a selected list entry at the saved page without skipping normal prompt
   first.unmount();
   render(<SurveyRendererSurveyJS survey={survey} onSubmit={submit} />);
   expect(await screen.findByRole('button', { name: '繼續填答' })).toBeTruthy();
+});
+
+it('leaves the editable form when another tab confirms a submission', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const request = vi.spyOn(api, 'post').mockResolvedValueOnce({ data: { revision: null, snapshot: null } })
+    .mockResolvedValueOnce({ data: { submitted: true } });
+  const onSubmit = vi.fn();
+  const onAlreadySubmitted = vi.fn();
+  render(<SurveyRendererSurveyJS survey={{ ...form, fillSync: true }}
+    onSubmit={onSubmit} onAlreadySubmitted={onAlreadySubmitted} />);
+  await screen.findByRole('textbox');
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'qw_fill_update:scope', newValue: 'submitted' })); });
+  await waitFor(() => expect(onAlreadySubmitted).toHaveBeenCalledOnce());
+  expect(request.mock.calls.map(([, body]) => (body as { op: string }).op)).toEqual(['read', 'read']);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(onSubmit).not.toHaveBeenCalled();
 });
