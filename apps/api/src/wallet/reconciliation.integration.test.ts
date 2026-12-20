@@ -112,7 +112,17 @@ describe('ReconciliationService.runDaily (integration)', () => {
 
       CREATE TYPE survey_status AS ENUM ('draft','pending_review','published','paused','closed','rejected');
       CREATE TYPE reward_type AS ENUM ('cash','points');
+      CREATE TABLE survey_responses (
+        id UUID PRIMARY KEY,
+        survey_id UUID NOT NULL,
+        respondent_id UUID NOT NULL,
+        status TEXT NOT NULL DEFAULT 'submitted',
+        quality_score INTEGER DEFAULT 95,
+        quality_breakdown JSONB DEFAULT '{"status":"passed"}'
+      );
       CREATE TABLE surveys (
+        reward_mode TEXT NOT NULL DEFAULT 'fixed',
+        external_url TEXT,
         id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         surveyor_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         title       VARCHAR(200) NOT NULL,
@@ -141,8 +151,10 @@ describe('ReconciliationService.runDaily (integration)', () => {
       INSERT INTO wallets (user_id, cash_balance) VALUES
         ('${RESPONDENT_ID}', 0),
         ('${SURVEYOR_ID}', 0);
-      INSERT INTO surveys (id, surveyor_id, title) VALUES
-        ('33333333-3333-3333-3333-333333333301', '${SURVEYOR_ID}', '測試問卷');
+      INSERT INTO survey_responses (id, survey_id, respondent_id) VALUES
+        ('cccccccc-cccc-cccc-cccc-cccccccccc01','33333333-3333-3333-3333-333333333301','${RESPONDENT_ID}');
+      INSERT INTO surveys (reward_points, id, surveyor_id, title) VALUES
+        (200, '33333333-3333-3333-3333-333333333301', '${SURVEYOR_ID}', '測試問卷');
     `);
 
     db = drizzle(client, { schema });

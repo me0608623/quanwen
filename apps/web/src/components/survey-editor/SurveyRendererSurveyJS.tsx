@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useFillRecovery, type FillTimer } from '@/hooks/use-fill-recovery';
 import type { SurveyModel } from 'survey-core';
 import { QuestionnaireModel } from '@/lib/question-progress';
 import { Survey } from 'survey-react-ui';
@@ -13,10 +14,10 @@ import type { PublicSurvey, AnswerInput } from '@/hooks/use-responses';
 import { DEFAULT_ACCENT, DEFAULT_BACKGROUND, darkenHex, fontFamilyClass } from './survey-style-panel';
 
 export interface SurveyRendererSurveyJSProps {
-  survey: Pick<PublicSurvey, 'title' | 'description' | 'questions' | 'theme'>;
+  survey: Pick<PublicSurvey, 'title' | 'description' | 'questions' | 'theme'> & Partial<Pick<PublicSurvey, 'id' | 'recoveryId' | 'startToken'>>;
   preview?: boolean;
   /** Resolve on success; reject (or throw) on failure so the form stays editable. */
-  onSubmit: (answers: AnswerInput[]) => Promise<void>;
+  onSubmit: (answers: AnswerInput[], timer?: FillTimer) => Promise<void>;
   submitting?: boolean;
   /** Called once after the SurveyJS model is created; parent can use it for sidebar integration. */
   onModelReady?: (model: SurveyModel) => void;
@@ -34,14 +35,7 @@ export function SurveyRendererSurveyJS({
   preview = false,
   onModelReady,
 }: SurveyRendererSurveyJSProps) {
-  const modelRef = useRef<SurveyModel | null>(null);
   const submitInFlight = useRef(false);
-  const submittingRef = useRef(submitting);
-  submittingRef.current = submitting;
-  const onSubmitRef = useRef(onSubmit);
-  onSubmitRef.current = onSubmit;
-  const questionsRef = useRef(survey.questions);
-  questionsRef.current = survey.questions;
   /** True only while we intentionally finish after a successful API submit. */
   const allowFinishRef = useRef(false);
 
@@ -52,15 +46,12 @@ export function SurveyRendererSurveyJS({
   const fontClass = fontFamilyClass(survey.theme?.fontFamily);
 
   // Build the SurveyJS model once from the QuanWen survey data
-  const surveyJsJson = quanswenToSurveyJs({
-    title: survey.title,
-    description: survey.description,
-    questions: survey.questions,
-  });
-
-  // Create model lazily
-  if (!modelRef.current) {
-    const model = new QuestionnaireModel(surveyJsJson);
+  const [model] = useState(() => {
+    const model = new QuestionnaireModel(quanswenToSurveyJs({
+      title: survey.title,
+      description: survey.description,
+      questions: survey.questions,
+    }));
     model.onValidateQuestion.add((_, event) => {
       const q = survey.questions.find(item => item.id === event.name);
       const matrix = q?.config?.matrix as { multiple?: boolean; rows?: string[] } | undefined;
@@ -82,24 +73,18 @@ export function SurveyRendererSurveyJS({
     model.pagePrevText = '上一頁';
     model.completeText = preview ? '完成預覽' : '送出填答';
 
-    modelRef.current = model;
-  }
+    return model;
+  });
+  const recovery = useFillRecovery(model, survey, preview);
 
-  const model = modelRef.current;
-
-  // Expose model to parent (fires once after mount)
   useEffect(() => {
-    if (modelRef.current && onModelReady) {
-      onModelReady(modelRef.current);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    onModelReady?.(model);
+  }, [model, onModelReady]);
 
   // Submit loading: disable editing + update complete button label
   useEffect(() => {
-    model.readOnly = submitting;
-    model.completeText = submitting ? '送出中…' : preview ? '完成預覽' : '送出填答';
-  }, [model, submitting, preview]);
+    model.setSubmissionState(submitting, submitting ? '送出中…' : preview ? '完成預覽' : recovery.offline ? '離線中，連線後再送出' : '送出填答');
+  }, [model, submitting, preview, recovery.offline]);
 
   const handleCompleting = useCallback(
     (sender: SurveyModel, options: { allowComplete?: boolean }) => {
@@ -110,17 +95,20 @@ export function SurveyRendererSurveyJS({
       }
       // Block SurveyJS from marking complete until the API accepts the answers.
       options.allowComplete = false;
-      if (submittingRef.current || submitInFlight.current) return;
+      if (submitting || submitInFlight.current || recovery.pending) return;
+      if (!preview && !navigator.onLine) return;
 
       // SurveyJS may retain previous answers until completion. Skip hidden fields
       // when a respondent changes an earlier answer before submitting.
       const visibleIds = new Set(sender.getAllQuestions(true).map((question) => question.name));
-      const answers = extractAnswers(sender.data, questionsRef.current.filter((q) => visibleIds.has(q.id)));
+      const answers = extractAnswers(sender.data, survey.questions.filter((q) => visibleIds.has(q.id)));
       // A second tap can arrive before the parent renders its pending state.
       submitInFlight.current = true;
       void (async () => {
         try {
-          await onSubmitRef.current(answers);
+          if (survey.recoveryId && !preview) await onSubmit(answers, recovery.timer.current);
+          else await onSubmit(answers);
+          recovery.finish();
           allowFinishRef.current = true;
           sender.doComplete();
         } catch {
@@ -131,7 +119,7 @@ export function SurveyRendererSurveyJS({
         }
       })();
     },
-    [],
+    [preview, survey.recoveryId, survey.questions, recovery, submitting, onSubmit],
   );
 
   useEffect(() => {
@@ -148,7 +136,8 @@ export function SurveyRendererSurveyJS({
       style={{ '--qw-accent': accent, '--qw-accent-dark': accentDark, '--qw-bg': bg } as CSSProperties}
       aria-busy={submitting || undefined}
     >
-      <Survey model={model} />
+      {recovery.notice}
+      {!recovery.pending && <Survey model={model} />}
       <style jsx global>{`
         .surveyjs-wrapper {
           --sjs-font-family: inherit;

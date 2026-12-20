@@ -243,7 +243,7 @@ export class ResponsesService {
     const rows = await this.db
       .select()
       .from(surveys)
-      .where(and(eq(surveys.id, surveyId), eq(surveys.status, 'published')))
+      .where(and(eq(surveys.id, surveyId), inArray(surveys.status, ['published', 'closed'])))
       .limit(1);
 
     const survey = rows[0];
@@ -268,6 +268,14 @@ export class ResponsesService {
       alreadySubmitted = existing.length > 0;
     }
 
+    // A lost acknowledgement on the last slot must be recoverable without
+    // reopening the form or exposing closed questions to other visitors.
+    if (survey.status === 'closed') {
+      if (!alreadySubmitted) throw new NotFoundException('問卷不存在或尚未上架');
+      return { id: survey.id, title: survey.title, alreadySubmitted: true, questions: [],
+        rewardPoints: 0, isAnonymous: survey.isAnonymous };
+    }
+
     const questions = await this.db
       .select()
       .from(surveyQuestions)
@@ -290,6 +298,14 @@ export class ResponsesService {
 
     // QUA-204: Generate a preview seed so the frontend can shuffle consistently
     const previewSeed = generateSeed();
+    // Bind local recovery to the respondent and the exact form. Random display
+    // order, participant counts and timer rotation do not invalidate answers.
+    const recoveryId = !survey.externalUrl && (respondentId || anonToken)
+      ? createHash('sha256').update(JSON.stringify([
+        surveyId, respondentId ?? 'public:' + anonToken, survey.title, survey.estimatedMinutes,
+        questions.map(q => ({ ...q, config: respondentConfig(q.config) })),
+        [...options].sort((a, b) => a.id.localeCompare(b.id)),
+      ])).digest('hex') : undefined;
 
     return {
       id: survey.id,
@@ -320,6 +336,7 @@ export class ResponsesService {
       thankYouImages: survey.thankYouImages ?? [],
       thankYouRedirectUrl: survey.thankYouRedirectUrl ?? null,
       alreadySubmitted,
+      recoveryId,
       startToken: survey.estimatedMinutes && !survey.externalUrl
         ? startTimer(surveyId, respondentId ?? 'public:' + (anonToken ?? '')) : undefined,
       randomizationSeed: previewSeed,
@@ -374,15 +391,6 @@ export class ResponsesService {
 
     const survey = surveyRows[0];
     if (!survey) throw new NotFoundException('問卷不存在');
-    if (survey.status !== 'published') throw new BadRequestException('此問卷目前不開放填答');
-    if (survey.completedCount >= survey.targetCount) throw new BadRequestException('此問卷已達配額');
-
-    const rewarded = survey.rewardPoints > 0 || survey.rewardMode === 'lottery' || survey.isBrandSurvey;
-    if (rewarded && respondentId === survey.surveyorId) {
-      throw new ForbiddenException('發卷人無法填答自己的獎勵問卷，請使用問卷預覽');
-    }
-    const reviewId = rewarded && !timerSubject.startsWith('public:') ? dto.fingerprintId : undefined;
-
     // ── 2. 防止重複提交 ──────────────────────────────────────────────────────
     const existing = await this.db
       .select({ id: surveyResponses.id })
@@ -397,10 +405,21 @@ export class ResponsesService {
 
     if (existing.length > 0) throw new ConflictException('您已填寫過此問卷');
 
+    if (survey.status !== 'published') throw new BadRequestException('此問卷目前不開放填答');
+    if (survey.completedCount >= survey.targetCount) throw new BadRequestException('此問卷已達配額');
+
+    const rewarded = survey.rewardPoints > 0 || survey.rewardMode === 'lottery' || survey.isBrandSurvey;
+    if (rewarded && respondentId === survey.surveyorId) {
+      throw new ForbiddenException('發卷人無法填答自己的獎勵問卷，請使用問卷預覽');
+    }
+    const reviewId = rewarded && !timerSubject.startsWith('public:') ? dto.fingerprintId : undefined;
+
+    if (survey.externalUrl) throw new BadRequestException('外部問卷請至指定網站填答，無法在站內領獎');
+
     // ── 3. 計算填答時間 ──────────────────────────────────────────────────────
     const now = new Date();
     let fillDurationSeconds: number | null = null;
-    const baseline = !survey.externalUrl ? survey.estimatedMinutes : null;
+    const baseline = survey.estimatedMinutes;
     if (baseline) {
       fillDurationSeconds = elapsedSeconds(surveyId, timerSubject, dto.startToken, now.getTime());
     } else if (dto.startedAt) {
@@ -957,7 +976,6 @@ export class ResponsesService {
     } else if (survey.rewardMode === 'fixed' && survey.rewardPoints > 0) {
       await this.walletService
         .issueReward({
-          verifyResponse: true,
           surveyId: survey.surveyId,
           responseId,
           respondentId: survey.respondentId,

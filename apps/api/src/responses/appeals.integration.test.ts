@@ -111,6 +111,7 @@ describe('AppealsService + ReputationService (integration)', () => {
       CREATE TYPE survey_status AS ENUM ('draft','pending_review','published','paused','closed','rejected');
       CREATE TYPE reward_type AS ENUM ('cash','points');
       CREATE TABLE surveys (
+        external_url TEXT,
         id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         surveyor_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         title       VARCHAR(200) NOT NULL,

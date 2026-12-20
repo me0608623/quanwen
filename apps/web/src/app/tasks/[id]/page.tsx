@@ -28,6 +28,8 @@ import {
 import type { SurveyModel } from 'survey-core';
 import { usePublicSurvey, useSubmitResponse } from '@/hooks/use-responses';
 import { BehaviorTracker, detectIntervention } from '@/lib/behavior-tracker';
+import { ExternalSurveyLink } from '@/components/survey-glass/external-survey-link';
+import type { FillTimer } from '@/hooks/use-fill-recovery';
 import { SurveyRendererSurveyJS } from '@/components/survey-editor/SurveyRendererSurveyJS';
 import { DEFAULT_ACCENT, DEFAULT_BACKGROUND, darkenHex, fontFamilyClass } from '@/components/survey-editor/survey-style-panel';
 import { resolveAssetUrl } from '@/lib/resolve-asset-url';
@@ -209,7 +211,7 @@ export default function SurveyFillPage() {
   const startedAtRef = useRef<string>(new Date().toISOString());
   const trackerRef = useRef<BehaviorTracker | null>(null);
   const [interventionMsg, setInterventionMsg] = useState<string | null>(null);
-  const [submitted, setSubmitted] = useState(false);
+  const [submitted, setSubmitted] = useState<'new' | 'duplicate' | null>(null);
   // Both manual review and anti-cheat rejection are flagged. Keep the API's distinct explanations.
   const [reviewMessage, setReviewMessage] = useState('');
   const flagged = Boolean(reviewMessage);
@@ -252,24 +254,24 @@ export default function SurveyFillPage() {
     };
   }, [surveyModel]);
 
-  const handleSubmit = async (answers: AnswerInput[]) => {
+  const handleSubmit = async (answers: AnswerInput[], timer?: FillTimer) => {
     const behaviorLog = trackerRef.current?.dump();
     try {
       const result = await submitResponse.mutateAsync({
         answers,
-        startedAt: startedAtRef.current,
-        startToken: survey?.startToken,
+        startedAt: timer?.startedAt ?? startedAtRef.current,
+        startToken: timer?.startToken ?? survey?.startToken,
         fingerprintId: survey && (survey.rewardPoints > 0 || survey.rewardMode === 'lottery' || survey.isBrandSurvey)
           ? rewardReviewId(id) : undefined,
         behaviorLog,
       });
       setReviewMessage(result.flagged ? result.message || '已收到填答，請至填答紀錄查看狀態。' : '');
-      setSubmitted(true);
+      setSubmitted('new');
     } catch (err: unknown) {
       const status = (err as { response?: { status?: number } })?.response?.status;
-      // Already submitted → treat as success so the thank-you state shows
+      // A duplicate closes the form without promising a new reward.
       if (status === 409) {
-        setSubmitted(true);
+        setSubmitted('duplicate');
         return;
       }
       // Re-throw so SurveyRenderer keeps the form editable for retry
@@ -334,23 +336,7 @@ export default function SurveyFillPage() {
               {survey.rewardMode === 'lottery' ? `抽 ${survey.lotteryPrize ?? '獎品'}` : wenCoins(survey.rewardPoints)}
             </GlassPill>
           </div>
-          <div className="mt-7 rounded-xl border border-amber-300/40 bg-amber-50 px-4 py-3 text-left text-xs leading-relaxed text-amber-700">
-            這份問卷在外部平台（例如 Google 表單）填寫。點擊下方按鈕會在新分頁開啟，請依問卷說明完成填答。
-            <br />
-            獎勵由問卷建立者依其填答結果發放。
-          </div>
-          <div className="mt-7">
-            <a
-              href={survey.externalUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <GlassButton>
-                前往填寫問卷
-                <ExternalLink className="h-4 w-4" strokeWidth={1.8} />
-              </GlassButton>
-            </a>
-          </div>
+          <ExternalSurveyLink url={survey.externalUrl} />
           <div className="mt-4">
             <button
               onClick={() => router.push('/tasks')}
@@ -367,7 +353,7 @@ export default function SurveyFillPage() {
 
   // ── Submitted / already submitted ──
   if (submitted || survey.alreadySubmitted) {
-    const justSubmitted = submitted;
+    const justSubmitted = submitted === 'new';
     return (
       <GlassShell {...themeProps}>
         <GlassCard className="mx-auto mt-12 max-w-lg text-center">
@@ -392,7 +378,7 @@ export default function SurveyFillPage() {
               {reviewMessage}
             </p>
           )}
-          {justSubmitted && !flagged && survey.rewardPoints > 0 && (
+          {justSubmitted && !flagged && survey.rewardMode !== 'lottery' && survey.rewardPoints > 0 && (
             <p className="mb-6 text-[#475569]">
               {wenCoins(survey.rewardPoints)} 獎勵將在審核後發放至您的帳戶。
             </p>
@@ -592,6 +578,7 @@ export default function SurveyFillPage() {
 
             {/* SurveyJS Renderer (light glass themed) */}
             <SurveyRendererSurveyJS
+              key={survey.recoveryId ?? id}
               survey={survey}
               onSubmit={handleSubmit}
               submitting={submitResponse.isPending}

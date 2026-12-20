@@ -1,6 +1,8 @@
 'use client';
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { FILL_PREFIX } from '@/lib/draft-storage';
 import { api } from '@/lib/api';
 import type { SurveyTheme } from '@/hooks/use-surveys';
 
@@ -53,6 +55,7 @@ export interface PublicQuestion {
 }
 
 export interface PublicSurvey {
+  recoveryId?: string;
   isBrandSurvey?: boolean;
   couponBrand?: string | null;
   couponTitle?: string | null;
@@ -184,12 +187,20 @@ export function useTaskCategoryCounts() {
   });
 }
 
+function received(id: string, survey: PublicSurvey) {
+  // Another tab may have submitted while this one was disconnected.
+  if (survey.alreadySubmitted) {
+    try { sessionStorage.removeItem(FILL_PREFIX + id); } catch { /* Storage may be disabled. */ }
+  }
+  return survey;
+}
+
 export function usePublicSurvey(id: string) {
   return useQuery<PublicSurvey>({
     queryKey: ['tasks', id],
     queryFn: async () => {
       const { data } = await api.get(`/tasks/${id}`);
-      return data;
+      return received(id, data);
     },
     enabled: !!id,
     // Do not replace a running server timer when the user switches tabs.
@@ -200,11 +211,15 @@ export function usePublicSurvey(id: string) {
 }
 
 export function usePublicLinkSurvey(id: string, anonToken?: string) {
+  // Completion and the start timer belong to one guest visit. Recheck both on
+  // reopen without putting the anonymous credential into a query key.
+  const visit = useMemo(() => anonToken ? crypto.randomUUID() : null, [anonToken]);
   return useQuery<PublicSurvey>({
-    queryKey: ['public-tasks', id],
+    queryKey: ['public-tasks', id, visit],
+    gcTime: 0,
     queryFn: async () => {
       const { data } = await api.get(`/public/tasks/${id}`, { headers: { 'x-anon-token': anonToken } });
-      return data;
+      return received(id, data);
     },
     enabled: !!id,
     // Do not replace a running server timer when the user switches tabs.
@@ -277,8 +292,18 @@ export function useReportLotteryIssue() {
 
 export function useSubmitResponse(surveyId: string) {
   const queryClient = useQueryClient();
+  const detailKey = ['tasks', surveyId] as const;
+
+  function markReceived(original?: PublicSurvey) {
+    if (!original) return;
+    queryClient.setQueryData<PublicSurvey>(detailKey, current =>
+      current === original ? { ...current, alreadySubmitted: true, startToken: undefined } : undefined);
+  }
 
   return useMutation({
+    // A disconnected submission must not silently run later with stale answers.
+    networkMode: 'always',
+    retry: false,
     mutationFn: async ({ answers, startedAt, startToken, fingerprintId, behaviorLog }: {
       answers: AnswerInput[];
       startedAt?: string;
@@ -286,13 +311,22 @@ export function useSubmitResponse(surveyId: string) {
       fingerprintId?: string;
       behaviorLog?: unknown;  // BehaviorLog from behavior-tracker.ts
     }) => {
-      const { data } = await api.post(`/tasks/${surveyId}/submit`, { answers, startedAt, startToken, fingerprintId, behaviorLog });
+      const { data } = await api.post(`/tasks/${surveyId}/submit`, { answers, startedAt, startToken, fingerprintId, behaviorLog }, { timeout: 25_000 });
       return data as { message: string; responseId: string; flagged: boolean };
     },
-    onSuccess: () => {
+    onMutate: () => queryClient.getQueryData<PublicSurvey>(detailKey),
+    onError: (error, _, original) => {
+      if ((error as { response?: { status?: number } }).response?.status !== 409 || !original) return;
+      // A late duplicate must not mark another session's copy as completed.
+      markReceived(original);
+      queryClient.invalidateQueries({ queryKey: ['tasks', 'history'] });
+      queryClient.invalidateQueries({ queryKey: ['tasks', 'available'] });
+      queryClient.invalidateQueries({ queryKey: ['wallet'] });
+    },
+    onSuccess: (_, __, original) => {
+      markReceived(original);
       queryClient.invalidateQueries({ queryKey: ['tasks', 'available'] });
       queryClient.invalidateQueries({ queryKey: ['tasks', 'history'] });
-      queryClient.invalidateQueries({ queryKey: ['tasks', surveyId] });
       queryClient.invalidateQueries({ queryKey: ['wallet'] });
       queryClient.invalidateQueries({ queryKey: ['spin'] }); // 完成填答 +1 抽獎次數
     },
@@ -301,6 +335,9 @@ export function useSubmitResponse(surveyId: string) {
 
 export function useSubmitPublicResponse(surveyId: string, anonToken: string) {
   return useMutation({
+    // A disconnected submission must not silently run later with stale answers.
+    networkMode: 'always',
+    retry: false,
     mutationFn: async ({ answers, startedAt, startToken, behaviorLog }: {
       answers: AnswerInput[];
       startedAt?: string;
@@ -308,7 +345,7 @@ export function useSubmitPublicResponse(surveyId: string, anonToken: string) {
       behaviorLog?: unknown;
     }) => {
       const { data } = await api.post(`/public/tasks/${surveyId}/submit`, { answers, startedAt, startToken, behaviorLog }, {
-        headers: { 'x-anon-token': anonToken },
+        headers: { 'x-anon-token': anonToken }, timeout: 25_000,
       });
       return data as { message: string; responseId: string; flagged: boolean };
     },

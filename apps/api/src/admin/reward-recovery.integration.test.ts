@@ -39,8 +39,14 @@ it('recovers one eligible payout, preserves the original fee and never spends an
     expect(await service.getRewardBacklog()).toHaveLength(0);
     expect(await service.getSuspiciousResponses()).toMatchObject([{ id: entry.id, stalled: true }]);
     await expect(service.retryReward(entry.id, admin.id)).rejects.toThrow('符合補發條件');
+    const claim = { surveyorId: owner.id, respondentId: respondent.id, surveyId: second.id,
+      responseId: entry.id, rewardAmount: 100 };
+    await expect(wallet.issueReward(claim)).rejects.toThrow('尚未通過審核');
     await db.update(schema.surveyResponses).set({ qualityScore: 95, qualityBreakdown: { status: 'passed' } })
       .where(eq(schema.surveyResponses.id, entry.id));
+    for (const mismatch of [{ rewardAmount: 101 }, { respondentId: admin.id }, { surveyId: first.id }]) {
+      await expect(wallet.issueReward({ ...claim, ...mismatch })).rejects.toThrow('獎勵資格');
+    }
     expect(await service.getRewardBacklog()).toMatchObject([{ status: null, amount: 100 }]);
     await expect(service.retryReward(entry.id, admin.id)).rejects.toThrow('尚未入帳');
     expect(await service.getRewardBacklog()).toMatchObject([{ status: 'pending' }]);

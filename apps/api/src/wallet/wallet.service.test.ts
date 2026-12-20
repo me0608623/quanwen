@@ -347,6 +347,11 @@ describe('WalletService', () => {
   });
 
   describe('issueReward', () => {
+    const approved = () => ({
+      from: vi.fn().mockReturnThis(), innerJoin: vi.fn().mockReturnThis(), limit: vi.fn(),
+      where: vi.fn().mockReturnThis(), for: vi.fn().mockResolvedValue([{ id: 'r1' }]),
+    });
+
     it('should return "skipped" for non-positive reward', async () => {
       const result = await service.issueReward({ surveyId: 's1', responseId: 'r1', respondentId: 'a1', surveyorId: 'b1', rewardAmount: 0 });
       expect(result).toEqual({ status: 'skipped' });
@@ -408,11 +413,12 @@ describe('WalletService', () => {
       
       mockDb.transaction.mockImplementation((cb: (tx: any) => Promise<void>) => {
         return cb({
+          execute: vi.fn(),
           select: vi.fn(() => {
             txSelectCallCount++;
             if (txSelectCallCount === 1) return mockTxSelectCheckDup;  // First call: check duplicate
             return mockTxSelectBal;  // Second call: check balance
-          }),
+          }).mockImplementationOnce(approved),
           update: vi.fn(() => {
             txUpdateCallCount++;
             if (txUpdateCallCount === 1) return mockTxUpdate;  // Deduct from surveyor
@@ -473,7 +479,8 @@ describe('WalletService', () => {
 
       mockDb.transaction.mockImplementation((cb: (tx: any) => Promise<void>) => {
         return cb({
-          select: vi.fn(() => mockSelectCheckDup),
+          execute: vi.fn(),
+          select: vi.fn(() => mockSelectCheckDup).mockImplementationOnce(approved),
           update: vi.fn(() => mockTxUpdate),
           insert: vi.fn(() => mockTxInsert),
         });
@@ -490,7 +497,7 @@ describe('WalletService', () => {
         limit: vi.fn().mockResolvedValue([]),
       };
       mockDb.select.mockReturnValueOnce(mockSelect).mockReturnValueOnce(mockSelect);
-      const err = { code: '23505' };
+      const err = { code: '23505', constraint: 'transactions_related_response_type_unique' };
       mockDb.transaction.mockRejectedValue(err);
 
       const result = await service.issueReward({ surveyId: 's1', responseId: 'r1', respondentId: 'a1', surveyorId: 'b1', rewardAmount: 100 });

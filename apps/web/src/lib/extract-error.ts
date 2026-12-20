@@ -33,6 +33,7 @@ export function extractSubmitError(
 ): string {
   const status = (err as { response?: { status?: number } })?.response?.status;
   const backendMsg = extractApiError(err, '');
+  if (!status || status === 408 || status >= 500) return backendMsg || '尚未確認是否收件，請保留此分頁，連線恢復後可再次送出。同一份填答只計一次。';
   if (status === 409) return backendMsg || '這份問卷你已經填過了';
   if (status === 401) return backendMsg || '請重新登入後再試';
   if (status === 403) return backendMsg || '目前無法填寫此問卷（權限不足或未符合受眾條件）';

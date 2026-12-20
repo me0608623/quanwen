@@ -235,6 +235,39 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     expect(detail.alreadySubmitted).toBe(true);
   });
 
+  it('recovers the last receipt after closure only for its owner and blocks a replay', async () => {
+    const [form] = await db.insert(schema.surveys).values({
+      title: '最後名額', surveyorId: SURVEYOR_ID, status: 'closed', targetCount: 1, completedCount: 1, rewardPoints: 50,
+    }).returning();
+    await db.insert(schema.surveyResponses).values({
+      surveyId: form.id, respondentId: RESPONDENT_ID, status: 'rewarded',
+    });
+    expect(await service.getPublicSurvey(form.id, RESPONDENT_ID)).toMatchObject({ alreadySubmitted: true, questions: [] });
+    await expect(service.getPublicSurvey(form.id, SURVEYOR_ID)).rejects.toThrow('問卷不存在');
+    await expect(service.submitResponse(form.id, RESPONDENT_ID, { answers: [] })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('isolates recovery across identities and revisions, and blocks internal rewards for external forms', async () => {
+    const [form] = await db.insert(schema.surveys).values({
+      title: '續答', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 2, rewardPoints: 50,
+    }).returning();
+    const [q] = await db.insert(schema.surveyQuestions).values({
+      surveyId: form.id, type: 'text', title: '飲品', sortOrder: 0,
+    }).returning();
+    const load = async () => (await service.getPublicSurvey(form.id, RESPONDENT_ID)).recoveryId;
+    const scope = await load();
+    expect(scope).toMatch(/^[0-9a-f]{64}$/);
+    expect(await load()).toBe(scope);
+    expect((await service.getPublicSurvey(form.id, undefined, 'anon')).recoveryId).not.toBe(scope);
+    await db.update(schema.surveyQuestions).set({ title: '點心' }).where(eq(schema.surveyQuestions.id, q.id));
+    expect(await load()).not.toBe(scope);
+    await db.update(schema.surveys).set({ externalUrl: 'https://example.com/form' }).where(eq(schema.surveys.id, form.id));
+    await expect(service.submitResponse(form.id, RESPONDENT_ID, {
+      answers: [{ questionId: q.id, textAnswer: '測試' }],
+    })).rejects.toThrow('外部問卷');
+    expect(await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.surveyId, form.id))).toHaveLength(0);
+  });
+
   it('atomically reserves the last quota slot when two respondents submit together', async () => {
     const quotaSurveyId = '33333333-3333-3333-3333-333333333336';
     const quotaQuestionId = '44444444-4444-4444-4444-444444444446';

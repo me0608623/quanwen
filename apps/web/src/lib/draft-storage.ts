@@ -1,3 +1,4 @@
+export const FILL_PREFIX = 'qw_fill_v1:';
 const PREFIX = 'qw_editor_v1:';
 
 export function draftKey(owner: string, scope: string) {
@@ -7,7 +8,7 @@ export function draftKey(owner: string, scope: string) {
 export function clearEditorDrafts() {
   try {
     for (const key of Object.keys(window.sessionStorage)) {
-      if (key.startsWith(PREFIX)) sessionStorage.removeItem(key);
+      if (key.startsWith(PREFIX) || key.startsWith(FILL_PREFIX)) sessionStorage.removeItem(key);
     }
   } catch {
     // Browsers can disallow session storage. Sign-out must still succeed.

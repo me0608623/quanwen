@@ -4,7 +4,7 @@ export const dynamic = 'force-static';
 export const dynamicParams = false;
 
 import { wenCoins } from '@/lib/rewards';
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import type { SurveyModel } from 'survey-core';
 import { usePublicLinkSurvey, useSubmitPublicResponse } from '@/hooks/use-responses';
+import { ExternalSurveyLink } from '@/components/survey-glass/external-survey-link';
+import type { FillTimer } from '@/hooks/use-fill-recovery';
 import { SurveyRendererSurveyJS } from '@/components/survey-editor/SurveyRendererSurveyJS';
 import { DEFAULT_ACCENT, DEFAULT_BACKGROUND, darkenHex, fontFamilyClass } from '@/components/survey-editor/survey-style-panel';
 import { lotteryDisclosure } from '@/lib/lottery-display';
@@ -111,18 +113,23 @@ function getAnonToken() {
   return token;
 }
 
+const subscribeIdentity = (update: () => void) => {
+  window.addEventListener('storage', update);
+  return () => window.removeEventListener('storage', update);
+};
+const identity = () => getToken() ? 'member' : 'guest';
+
 export default function PublicSurveyPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const [guest, setGuest] = useState(false);
+  const visitor = useSyncExternalStore(subscribeIdentity, identity, () => 'loading');
   // Resolve identity before requesting a timer. Guest and member start tokens
   // are bound to different identities and cannot be interchanged at submit.
   useEffect(() => {
-    if (getToken()) router.replace('/tasks/' + id);
-    else setGuest(true);
-  }, [id, router]);
+    if (visitor === 'member') router.replace('/tasks/' + id);
+  }, [id, router, visitor]);
 
-  if (!guest) return <LoadingSpinner label="正在載入問卷" />;
+  if (visitor !== 'guest') return <LoadingSpinner label="正在載入問卷" />;
   return <GuestSurvey key={id} id={id} />;
 }
 
@@ -336,12 +343,12 @@ function GuestSurvey({ id }: { id: string }) {
     );
   }
 
-  const handleSubmit = async (answers: Array<{ questionId: string; textAnswer?: string; selectedOptionIds?: string[]; ratingValue?: number }>) => {
+  const handleSubmit = async (answers: Array<{ questionId: string; textAnswer?: string; selectedOptionIds?: string[]; ratingValue?: number }>, timer?: FillTimer) => {
     try {
       const result = await submit.mutateAsync({
         answers,
-        startedAt: startedAtRef.current,
-        startToken: survey?.startToken,
+        startedAt: timer?.startedAt ?? startedAtRef.current,
+        startToken: timer?.startToken ?? survey?.startToken,
       });
       setDone({ flagged: result.flagged, message: result.message });
     } catch (err: unknown) {
@@ -357,7 +364,7 @@ function GuestSurvey({ id }: { id: string }) {
   };
 
   return (
-    <PublicSurveyShell wide {...themeProps}>
+    <PublicSurveyShell wide={!survey.externalUrl} {...themeProps}>
       <div className={`flex gap-6 ${fontFamilyClass(survey.theme?.fontFamily)}`}>
         {/* Left: survey content */}
         <div className="min-w-0 flex-1">
@@ -390,15 +397,24 @@ function GuestSurvey({ id }: { id: string }) {
                 </div>
               )}
               <div className="mt-6 flex flex-wrap items-center gap-2">
-                <PublicMetaPill>
-                  <ClipboardList className="h-3.5 w-3.5" strokeWidth={1.8} />
-                  {survey.questions.length} 題
-                </PublicMetaPill>
-                {survey.questions.length > 0 && (
-                  <PublicMetaPill>
-                    <Clock3 className="h-3.5 w-3.5" strokeWidth={1.8} />
-                    {survey.estimatedMinutes ? '基本填答時間' : '預估約'} {survey.estimatedMinutes ?? estimateFillMinutes(survey.questions.length)} 分鐘
-                  </PublicMetaPill>
+                {survey.externalUrl ? (
+                  <>
+                    <PublicMetaPill>外部問卷</PublicMetaPill>
+                    {!!survey.estimatedMinutes && <PublicMetaPill>約 {survey.estimatedMinutes} 分鐘</PublicMetaPill>}
+                  </>
+                ) : (
+                  <>
+                    <PublicMetaPill>
+                      <ClipboardList className="h-3.5 w-3.5" strokeWidth={1.8} />
+                      {survey.questions.length} 題
+                    </PublicMetaPill>
+                    {survey.questions.length > 0 && (
+                      <PublicMetaPill>
+                        <Clock3 className="h-3.5 w-3.5" strokeWidth={1.8} />
+                        {survey.estimatedMinutes ? '基本填答時間' : '預估約'} {survey.estimatedMinutes ?? estimateFillMinutes(survey.questions.length)} 分鐘
+                      </PublicMetaPill>
+                    )}
+                  </>
                 )}
                 {survey.isBrandSurvey && survey.couponTitle && (
                   <PublicMetaPill>優惠券 · {survey.couponTitle}</PublicMetaPill>
@@ -410,32 +426,38 @@ function GuestSurvey({ id }: { id: string }) {
                   </PublicMetaPill>
                 )}
               </div>
+              {survey.externalUrl && <ExternalSurveyLink url={survey.externalUrl} />}
             </div>
           </section>
-          {(survey.rewardPoints > 0 || (survey.isBrandSurvey && survey.couponTitle)) && (
-            <div className="my-4 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4">
-              <p className="min-w-0 flex-1 basis-52 text-sm leading-6 text-slate-700">
-                訪客可直接填答，但無法領取獎勵。若要領取，請在作答前登入，通過審核後才會發放。
-              </p>
-              <Link href={loginHref} className="inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-white"
-                style={{ background: 'var(--qw-accent)' }}>登入後填答</Link>
-            </div>
+          {!survey.externalUrl && (
+            <>
+              {(survey.rewardPoints > 0 || (survey.isBrandSurvey && survey.couponTitle)) && (
+                <div className="my-4 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+                  <p className="min-w-0 flex-1 basis-52 text-sm leading-6 text-slate-700">
+                    訪客可直接填答，但無法領取獎勵。若要領取，請在作答前登入，通過審核後才會發放。
+                  </p>
+                  <Link href={loginHref} className="inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-white"
+                    style={{ background: 'var(--qw-accent)' }}>登入後填答</Link>
+                </div>
+              )}
+              {submit.error && (
+                <p className="my-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+                  {extractSubmitError(submit.error)}
+                </p>
+              )}
+              <SurveyRendererSurveyJS
+                key={survey.recoveryId ?? id}
+                survey={survey}
+                onSubmit={handleSubmit}
+                submitting={submit.isPending}
+                onModelReady={setSurveyModel}
+              />
+            </>
           )}
-          {submit.error && (
-            <p className="my-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
-              {extractSubmitError(submit.error)}
-            </p>
-          )}
-          <SurveyRendererSurveyJS
-            survey={survey}
-            onSubmit={handleSubmit}
-            submitting={submit.isPending}
-            onModelReady={setSurveyModel}
-          />
         </div>
 
         {/* Right: sticky progress sidebar */}
-        <SidebarNav model={surveyModel} />
+        {!survey.externalUrl && <SidebarNav model={surveyModel} />}
       </div>
     </PublicSurveyShell>
   );

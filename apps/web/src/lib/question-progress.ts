@@ -34,6 +34,17 @@ export class QuestionnaireModel extends Model {
     });
   }
 
+  setSubmissionState(readOnly: boolean, label: string) {
+    this.readOnly = readOnly;
+    this.completeText = label;
+  }
+
+  restoreAnswers(answers: Record<string, unknown>, page?: string) {
+    this.data = answers;
+    const target = page && this.visiblePages.find(p => p.name === page);
+    if (target) this.currentPage = target;
+  }
+
   // Count each visible top-level question once, not individual matrix cells.
   override getProgressInfo() {
     const fields = this.getAllQuestions(true).filter(q => q.getType() !== 'html');

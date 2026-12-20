@@ -266,7 +266,6 @@ export class WalletService {
     respondentId: string;
     surveyorId: string;
     rewardAmount: number; // 受試者獲得金額
-    verifyResponse?: boolean;
     retryBy?: string;
   }): Promise<{ status: 'success' | 'pending' | 'duplicate' | 'skipped' }> {
     const { surveyId, responseId, respondentId, surveyorId, rewardAmount } = params;
@@ -289,15 +288,15 @@ export class WalletService {
     const txResult = { status: 'pending' as 'success' | 'pending', duplicate: false }; // hoisted so logger/notification can read outside tx
     try {
     await this.db.transaction(async (tx) => {
-      if (params.verifyResponse || params.retryBy) {
-        const [accepted] = await tx.select({ id: surveyResponses.id })
-          .from(surveyResponses).innerJoin(surveys, eq(surveys.id, surveyResponses.surveyId))
-          .where(and(eq(surveyResponses.id, responseId), eq(surveyResponses.respondentId, respondentId),
-            eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId),
-            eq(surveys.rewardPoints, rewardAmount), rewardEligible))
-          .for('update', { of: surveyResponses });
-        if (!accepted) throw new ConflictException('填答尚未通過審核或獎勵資格已變更');
-      }
+      // All callers, including automatic awards and manual retries, must
+      // verify the same response, payee, survey, amount and quality decision.
+      const [accepted] = await tx.select({ id: surveyResponses.id })
+        .from(surveyResponses).innerJoin(surveys, eq(surveys.id, surveyResponses.surveyId))
+        .where(and(eq(surveyResponses.id, responseId), eq(surveyResponses.respondentId, respondentId),
+          eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId),
+          eq(surveys.rewardPoints, rewardAmount), rewardEligible))
+        .for('update', { of: surveyResponses });
+      if (!accepted) throw new ConflictException('填答尚未通過審核或獎勵資格已變更');
 
       const existing = await tx.select({
         id: transactions.id, status: transactions.status, type: transactions.type, amount: transactions.amount,
@@ -332,6 +331,10 @@ export class WalletService {
       // 發布問卷時已把 (獎金+手續費)×目標數 鎖進 lockedCash，發獎理應從這筆托管款支付；
       // 若改從 cashBalance 另扣，鎖定款會永遠退不回 → 等同對問券方雙重收費（已修）。
       // 隔離情境未先鎖定(lockedCash=0)時，fallback 全由 cashBalance 支付，維持既有行為。
+      // Lock both wallets in the same order even when two users reward
+      // each other. Read the escrow after waiting for earlier payouts.
+      await tx.execute(sql`SELECT id FROM wallets
+        WHERE user_id IN (${surveyorId}, ${respondentId}) ORDER BY user_id FOR UPDATE`);
       const [pre] = await tx
         .select({ locked: sql<number>`GREATEST(0, LEAST(${wallets.lockedCash}, ${surveyEscrow(surveyId)}))`, cash: wallets.cashBalance, version: wallets.version })
         .from(wallets)
@@ -426,7 +429,9 @@ export class WalletService {
       }
     });
     } catch (err: unknown) {
-      if ((err as { code?: string })?.code === '23505') {
+      const failure = (err as { cause?: unknown })?.cause ?? err;
+      const constraint = failure as { code?: string; constraint?: string };
+      if (constraint.code === '23505' && constraint.constraint === 'transactions_related_response_type_unique') {
         this.logger.log(`Reward skipped: response=${responseId} concurrent duplicate`);
         return { status: 'duplicate' };
       }

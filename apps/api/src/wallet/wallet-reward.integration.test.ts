@@ -112,7 +112,17 @@ describe('WalletService.issueReward (integration)', () => {
 
       CREATE TYPE survey_status AS ENUM ('draft','pending_review','published','paused','closed','rejected');
       CREATE TYPE reward_type AS ENUM ('cash','points');
+      CREATE TABLE survey_responses (
+        id UUID PRIMARY KEY,
+        survey_id UUID NOT NULL,
+        respondent_id UUID NOT NULL,
+        status TEXT NOT NULL DEFAULT 'submitted',
+        quality_score INTEGER DEFAULT 95,
+        quality_breakdown JSONB DEFAULT '{"status":"passed"}'
+      );
       CREATE TABLE surveys (
+        reward_mode TEXT NOT NULL DEFAULT 'fixed',
+        external_url TEXT,
         id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         surveyor_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         title       VARCHAR(200) NOT NULL,
@@ -155,6 +165,12 @@ describe('WalletService.issueReward (integration)', () => {
     await client?.close();
   });
 
+  async function accepted(responseId: string, amount: number) {
+    await client.query('UPDATE surveys SET reward_points=$1 WHERE id=$2', [amount, SURVEY_ID]);
+    await client.query('INSERT INTO survey_responses(id,survey_id,respondent_id) VALUES ($1,$2,$3)',
+      [responseId, SURVEY_ID, RESPONDENT_ID]);
+  }
+
   async function cashOf(userId: string) {
     const [r] = await db
       .select({ cash: schema.wallets.cashBalance })
@@ -195,6 +211,7 @@ describe('WalletService.issueReward (integration)', () => {
     const surveyorBefore = await cashOf(SURVEYOR_ID);
     const respondentBefore = await cashOf(RESPONDENT_ID);
 
+    await accepted(responseId, 100);
     await service.issueReward({
       surveyId: SURVEY_ID,
       responseId,
@@ -223,6 +240,7 @@ describe('WalletService.issueReward (integration)', () => {
     const surveyorBefore = await cashOf(SURVEYOR_ID);
     const respondentBefore = await cashOf(RESPONDENT_ID);
 
+    await accepted(responseId, surveyorBefore + 100);
     await service.issueReward({
       surveyId: SURVEY_ID,
       responseId,
@@ -268,6 +286,7 @@ describe('WalletService.issueReward (integration)', () => {
       .where(eq(schema.wallets.userId, SURVEYOR_ID));
 
     const responseId = 'cccccccc-cccc-cccc-cccc-cccccccccc04';
+    await accepted(responseId, 250);
     await service.issueReward({
       surveyId: SURVEY_ID,
       responseId,
@@ -300,6 +319,7 @@ describe('WalletService.issueReward (integration)', () => {
     const responseId = 'cccccccc-cccc-cccc-cccc-cccccccccc05';
     const reward = 200;
 
+    await accepted(responseId, reward);
     await service.issueReward({
       surveyId: SURVEY_ID,
       responseId,
@@ -323,6 +343,7 @@ describe('WalletService.issueReward (integration)', () => {
 
   it('6. 同一份填答重試發獎時不重複扣款或入帳', async () => {
     const responseId = 'cccccccc-cccc-cccc-cccc-cccccccccc06';
+    await accepted(responseId, 120);
     await service.issueReward({
       surveyId: SURVEY_ID,
       responseId,

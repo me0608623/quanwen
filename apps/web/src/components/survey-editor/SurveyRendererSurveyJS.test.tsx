@@ -1,8 +1,13 @@
+import { removeToken } from '@/lib/token';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SurveyRendererSurveyJS } from './SurveyRendererSurveyJS';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  sessionStorage.clear();
+});
 
 it('submits once on a rapid double click and allows a corrected retry after rejection', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -31,4 +36,89 @@ it('submits once on a rapid double click and allows a corrected retry after reje
   expect(onSubmit).toHaveBeenCalledTimes(2);
   expect(onSubmit).toHaveBeenLastCalledWith([{ questionId: 'q1', textAnswer: '已更新' }]);
   expect(screen.queryByRole('button', { name: '送出填答' })).toBeNull();
+});
+
+const form = {
+  id: 'resume', recoveryId: 'scope', startToken: 'original', title: '續答',
+  questions: [{ id: 'q1', type: 'text' as const, title: '意見', sortOrder: 0, isRequired: true, options: [] }],
+};
+function enter(value: string) {
+  fireEvent.input(screen.getByRole('textbox'), { target: { value } });
+}
+function setup() {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
+}
+
+it('keeps edits offline, restores the previous page and original timer, and clears only after receipt', async () => {
+  setup();
+  const survey = { ...form, questions: [...form.questions, {
+    ...form.questions[0], id: 'q2', title: '第二題', sortOrder: 1, config: { sectionBreak: { name: '第二頁' } },
+  }] };
+  const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true);
+  const submit = vi.fn().mockRejectedValueOnce(new Error('connection lost')).mockResolvedValue(undefined);
+  const first = render(<SurveyRendererSurveyJS survey={survey} onSubmit={submit} />);
+  enter('第一頁答案');
+  fireEvent.click(screen.getByRole('button', { name: '下一頁' }));
+  online.mockReturnValue(false);
+  fireEvent(window, new Event('offline'));
+  enter('連線中斷時修改');
+  fireEvent.click(await screen.findByRole('button', { name: /離線中/ }, { timeout: 3500 }));
+  expect(submit).not.toHaveBeenCalled();
+  online.mockReturnValue(true);
+  fireEvent(window, new Event('online'));
+  expect(submit).not.toHaveBeenCalled();
+  await screen.findByRole('button', { name: '送出填答' });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '送出填答' })); });
+  expect(submit).toHaveBeenCalledTimes(1);
+  first.unmount();
+  render(<SurveyRendererSurveyJS survey={{ ...survey, startToken: 'new' }} onSubmit={submit} />);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '繼續填答' }));
+  expect(screen.getByDisplayValue('連線中斷時修改')).toBeTruthy();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '送出填答' })); });
+  expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]);
+  expect(submit.mock.calls[1][0]).toHaveLength(2);
+  expect(submit.mock.calls[1][1].startToken).toBe('original');
+  expect(sessionStorage.getItem('qw_fill_v1:resume')).toBeNull();
+});
+
+it.each(['account', 'expired', 'sign-out', 'discard'])('does not reapply answers after %s', (reason) => {
+  setup();
+  const first = render(<SurveyRendererSurveyJS survey={form} onSubmit={vi.fn()} />);
+  enter('舊答案');
+  first.unmount();
+  if (reason === 'expired') vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 7200001);
+  if (reason === 'sign-out') removeToken();
+  const survey = reason === 'account' ? { ...form, recoveryId: 'different' } : form;
+  render(<SurveyRendererSurveyJS survey={survey} onSubmit={vi.fn()} />);
+  if (reason === 'discard') fireEvent.click(screen.getByRole('button', { name: '重新填寫' }));
+  expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
+  expect(screen.queryByText('繼續填答')).toBeNull();
+  expect(sessionStorage.getItem('qw_fill_v1:resume')).toBeNull();
+});
+
+it('never stores encrypted answers, even alongside recoverable answers', () => {
+  setup();
+  const survey = { ...form, questions: [...form.questions, {
+    ...form.questions[0], id: 'q2', title: '個資', sortOrder: 1, config: { encrypted: true },
+  }] };
+  render(<SurveyRendererSurveyJS survey={survey} onSubmit={vi.fn()} />);
+  const [first, second] = screen.getAllByRole('textbox');
+  fireEvent.input(first, { target: { value: '可保留' } });
+  fireEvent.input(second, { target: { value: '不得保留' } });
+  const raw = sessionStorage.getItem('qw_fill_v1:resume');
+  expect(raw).toContain('可保留');
+  expect(raw).not.toContain('不得保留');
+});
+
+it('keeps the live form usable when browser storage is blocked', async () => {
+  setup();
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+  const submit = vi.fn().mockResolvedValue(undefined);
+  render(<SurveyRendererSurveyJS survey={form} onSubmit={submit} />);
+  enter('測試');
+  expect(screen.getByText(/無法暫存/)).toBeTruthy();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '送出填答' })); });
+  expect(submit).toHaveBeenCalledTimes(1);
 });

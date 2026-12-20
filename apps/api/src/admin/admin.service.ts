@@ -517,7 +517,7 @@ export class AdminService {
     }).from(surveyResponses).innerJoin(surveys, eq(surveys.id, surveyResponses.surveyId))
       .where(and(eq(surveyResponses.id, responseId), rewardEligible));
     if (!reward) throw new ConflictException('找不到符合補發條件的填答');
-    const result = await this.wallet.issueReward({ ...reward, responseId, retryBy: adminId, verifyResponse: true });
+    const result = await this.wallet.issueReward({ ...reward, responseId, retryBy: adminId });
     if (result.status === 'pending') throw new ConflictException('問幣尚未入帳，請核對發卷方可用餘額後重試');
     return { message: result.status === 'duplicate' ? '問幣已入帳，未重複發放' : '問幣已補發' };
   }
