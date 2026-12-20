@@ -595,9 +595,14 @@ function TasksContent() {
               className="block overflow-hidden rounded-xl border border-[#E5CF8C] bg-gradient-to-br from-[#FFFDF6] to-[#FBF3DC] transition-all hover:-translate-y-0.5 hover:border-[#C9A227]/60 hover:shadow-md"
             >
               <div className="p-4">
+                {!!s.recommendation?.reasons.length && (
+                  <p className="mb-2 text-xs font-semibold leading-5 text-[#785B08]">
+                    推薦給你 · {s.recommendation.reasons.join('、')}
+                  </p>
+                )}
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded-full bg-[#F3E3AC] px-2 py-0.5 text-[10px] font-semibold text-[#8A6D0B]">
                         <InlineIcon icon={Store} size={15} /> {s.couponBrand ?? '品牌活動'}
                       </span>
