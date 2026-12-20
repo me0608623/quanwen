@@ -62,3 +62,19 @@ it('requires an explicit end rule to skip past the last question', () => {
   expect(visible({ selectedOptionId: '1', skipToQuestionIndex: 3 }, ['1'])).toHaveLength(3);
   expect(visible({ selectedOptionId: '1', skipToEnd: true }, ['1'])).toEqual(['first']);
 });
+
+it.each([
+  { selectedOptionLabel: '否' },
+  { selectedOptionId: 'old-id', selectedOptionLabel: '否' },
+  { selectedOptionId: 'no', selectedOptionLabel: '是' },
+])('resolves a legacy boolean condition without stored options for %o', rule => {
+  const questions = [
+    { id: 'q1', type: 'single_choice', sortOrder: 0, config: { variant: 'yes_no', skipLogic: [{ ...rule, skipToEnd: true }] } },
+    { id: 'q2', type: 'text', sortOrder: 1, config: null },
+  ];
+  for (const id of ['no', 'yes']) {
+    const result = new Set(['q1', 'q2']);
+    applyEditorSkips(questions, new Map([['q1', { selectedOptionIds: [id] }]]), [], result);
+    expect(result.has('q2')).toBe(id === 'yes');
+  }
+});

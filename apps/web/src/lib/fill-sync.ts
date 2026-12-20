@@ -230,18 +230,27 @@ export class FillSync {
     if (this.active && navigator.onLine) this.delay = setTimeout(() => void this.flush(), ms);
   }
 
+  private clearLocalCopy(edit: Pending) {
+    try {
+      const stored = JSON.parse(localStorage.getItem(this.storage) ?? 'null');
+      if (stored?.scope === this.scope && stored.revision === edit.revision) {
+        localStorage.removeItem(this.storage);
+      }
+    } catch { /* Never remove another tab's unsent edits. */ }
+    // A legacy tab copy would be imported again on the next visit, even
+    // after the respondent chose to keep the cloud version.
+    try {
+      const key = FILL_PREFIX + this.id;
+      if (JSON.parse(sessionStorage.getItem(key) ?? 'null')?.scope === this.scope) sessionStorage.removeItem(key);
+    } catch { /* Session storage can be unavailable independently. */ }
+  }
+
   private ack(edit: Pending) {
     this.remote = { revision: edit.revision, snapshot: edit.snapshot };
     this.update({ peerUpdated: false });
     if (this.pending === edit) {
       this.pending = undefined;
-      try {
-        if (JSON.parse(localStorage.getItem(this.storage) ?? 'null')?.revision === edit.revision) {
-          localStorage.removeItem(this.storage);
-        }
-        const key = FILL_PREFIX + this.id;
-        if (JSON.parse(sessionStorage.getItem(key) ?? 'null')?.scope === this.scope) sessionStorage.removeItem(key);
-      } catch { /* Never remove another tab's unsent edits. */ }
+      this.clearLocalCopy(edit);
       this.update({ status: edit.snapshot ? 'saved' : 'ready' });
     } else if (this.pending) {
       this.rebase(this.pending, edit.revision);
@@ -341,9 +350,7 @@ export class FillSync {
     }
     if (choice === 'remote' && local) {
       this.pending = undefined;
-      try {
-        if (pendingFor(this.scope)?.revision === local.revision) localStorage.removeItem(this.storage);
-      } catch { /* Storage may be blocked. */ }
+      this.clearLocalCopy(local);
     }
     this.update({ phase: 'editing', hasAnswers: !!snapshot, status: snapshot ? 'saved' : 'ready', code: undefined });
     if (choice === 'discard' || (choice === 'local' && local)) this.change(snapshot);

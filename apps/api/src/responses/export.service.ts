@@ -22,7 +22,7 @@ import {
 import { matrixStats } from './matrix-stats';
 import { meetsQualityMinimum, qualityDistributionFor } from './quality-distribution';
 import { redactPii } from '../surveys/analysis/anonymizer';
-import { privateField, redactExportAnswer } from './redact-export-answer';
+import { isBlankTextAnswer, privateField, redactExportAnswer } from './redact-export-answer';
 import { toCsvLine } from '../surveys/export/csv-util';
 
 const SYNTHETIC_YES_NO_OPTIONS = [
@@ -73,7 +73,7 @@ function streamAnswerCells(
   const byQuestion = new Map(answers.map(a => [a.questionId, a]));
   return questions.map(q => {
     const a = byQuestion.get(q.id);
-    if (!a) return '';
+    if (!a || isBlankTextAnswer(q, a)) return '';
     const hidden = privateField(q);
     if (hidden) return hidden;
     // Excel needs a numeric cell for formulas. CSV stringifies at write time.
@@ -391,7 +391,7 @@ export class ExportService {
       ];
       for (const q of questions) {
         const a = answerByResponseQuestion.get(this.answerKey(r.id, q.id));
-        if (!a) { row.push(''); continue; }
+        if (!a || isBlankTextAnswer(q, a)) { row.push(''); continue; }
         const hidden = privateField(q);
         if (hidden) { row.push(hidden); continue; }
         if (q.type === 'text' || q.type === 'matrix') row.push(redactExportAnswer(a.textAnswer, q));
@@ -484,7 +484,7 @@ export class ExportService {
       ];
       for (const q of questions) {
         const a = answerByResponseQuestion.get(this.answerKey(r.id, q.id));
-        if (!a) { row.push(''); continue; }
+        if (!a || isBlankTextAnswer(q, a)) { row.push(''); continue; }
         const hidden = privateField(q);
         if (hidden) { row.push(hidden); continue; }
         if (q.type === 'text' || q.type === 'matrix') row.push(redactExportAnswer(a.textAnswer, q));
@@ -837,6 +837,7 @@ export class ExportService {
     question: StatExportQuestion,
     answer: typeof responseAnswers.$inferSelect | undefined,
   ): StatExportCell[] {
+    if (answer && isBlankTextAnswer(question, answer)) return [''];
     const hidden = privateField(question);
     if (answer && hidden) {
       return question.type === 'multiple_choice' ? question.statOptions.map(() => hidden) : [hidden];

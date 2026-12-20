@@ -1,4 +1,4 @@
-import { requestResume } from '@/lib/draft-storage';
+import { FILL_PREFIX, OUTBOX_PREFIX, requestResume } from '@/lib/draft-storage';
 import { api } from '@/lib/api';
 import { removeToken } from '@/lib/token';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -9,6 +9,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   sessionStorage.clear();
+  localStorage.clear();
 });
 
 it('submits once on a rapid double click and allows a corrected retry after rejection', async () => {
@@ -206,4 +207,43 @@ it('leaves the editable form when another tab confirms a submission', async () =
   expect(request.mock.calls.map(([, body]) => (body as { op: string }).op)).toEqual(['read', 'read']);
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(onSubmit).not.toHaveBeenCalled();
+});
+
+it.each(['saved', 'cleared'])('does not reimport rejected tab answers after choosing a %s cloud draft', async state => {
+  setup();
+  const legacy = render(<SurveyRendererSurveyJS survey={form} onSubmit={vi.fn()} />);
+  enter('已放棄的舊答案');
+  legacy.unmount();
+  const snapshot = state === 'saved' ? { answers: { q1: '雲端答案' }, startedAt: new Date().toISOString() } : null;
+  const request = vi.spyOn(api, 'post').mockResolvedValue({ data: { revision: 'new', snapshot } });
+  const survey = { ...form, fillSync: true };
+  const first = render(<SurveyRendererSurveyJS survey={survey} onSubmit={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: '使用雲端版本' }));
+  expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(snapshot?.answers.q1 ?? '');
+  first.unmount();
+
+  render(<SurveyRendererSurveyJS survey={survey} onSubmit={vi.fn()} />);
+  await waitFor(() => expect(screen.queryByText(/正在確認雲端草稿/)).toBeNull());
+  expect(screen.queryByText('其他分頁或裝置已更新草稿')).toBeNull();
+  if (snapshot) fireEvent.click(screen.getByRole('button', { name: '繼續填答' }));
+  expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(snapshot?.answers.q1 ?? '');
+  expect(request.mock.calls.map(([, body]) => (body as { op: string }).op)).toEqual(['read', 'read']);
+});
+
+it('preserves replacement drafts written while the cloud conflict prompt is open', async () => {
+  setup();
+  const tabKey = FILL_PREFIX + form.id;
+  const queueKey = OUTBOX_PREFIX + form.recoveryId;
+  const snapshot = { startedAt: new Date().toISOString(), answers: { q1: '原答案' }, time: Date.now() };
+  sessionStorage.setItem(tabKey, JSON.stringify({ ...snapshot, scope: form.recoveryId }));
+  vi.spyOn(api, 'post').mockResolvedValue({ data: { revision: 'new', snapshot: null } });
+  render(<SurveyRendererSurveyJS survey={{ ...form, fillSync: true }} onSubmit={vi.fn()} />);
+  const choose = await screen.findByRole('button', { name: '使用雲端版本' });
+  const replacement = JSON.stringify({ ...snapshot, scope: 'another-respondent' });
+  const sibling = JSON.stringify({ ...JSON.parse(localStorage.getItem(queueKey)!), revision: 'sibling' });
+  sessionStorage.setItem(tabKey, replacement);
+  localStorage.setItem(queueKey, sibling);
+  fireEvent.click(choose);
+  expect(sessionStorage.getItem(tabKey)).toBe(replacement);
+  expect(localStorage.getItem(queueKey)).toBe(sibling);
 });

@@ -274,23 +274,26 @@ function collectSkipEffects(questions: PublicQuestion[]): {
     }
 
     for (const rule of rules) {
-      // Demo data can refer to an option by label before the database assigns IDs.
-      // Never guess between duplicate labels or override an explicit ID.
       let selectedOptionId = rule.selectedOptionId;
-      if (!selectedOptionId && rule.selectedOptionLabel && ['single_choice', 'multiple_choice'].includes(source.type)) {
+      if (source.config?.variant === 'yes_no') {
+        // Match applyEditorSkips even when a legacy form has no physical options.
+        if (selectedOptionId !== 'yes' && selectedOptionId !== 'no') {
+          const label = source.options.find(o => o.id === selectedOptionId)?.label ?? rule.selectedOptionLabel;
+          if (label !== '是' && label !== '否') continue;
+          selectedOptionId = label === '是' ? 'yes' : 'no';
+        }
+      } else if (!selectedOptionId && rule.selectedOptionLabel && ['single_choice', 'multiple_choice'].includes(source.type)) {
+        // Ordinary choices require a unique label and never override an explicit ID.
         const matches = source.options.filter((option) => option.label === rule.selectedOptionLabel);
         if (matches.length !== 1) continue;
         selectedOptionId = matches[0].id;
       }
       let expression = buildVisibleIfExpression(source.id, { ...rule, selectedOptionId });
       if (selectedOptionId) {
-        const selected = source.options.find(o => o.id === selectedOptionId);
         if (source.config?.variant === 'yes_no') {
-          const value = selectedOptionId === 'yes' || selected?.label === '是' ? true
-            : selectedOptionId === 'no' || selected?.label === '否' ? false : undefined;
-          if (value === undefined) continue;
-          expression = '{' + source.id + '} = ' + value;
+          expression = '{' + source.id + '} = ' + (selectedOptionId === 'yes');
         } else {
+          const selected = source.options.find(o => o.id === selectedOptionId);
           if (!selected || !/^[\w-]+$/.test(selectedOptionId)) continue;
           const value = source.config?.variant !== 'image_choice' && selected === findOtherOption(source.options) ? 'other' : selectedOptionId;
           const operator = source.type === 'multiple_choice' ? ' contains ' : ' = ';

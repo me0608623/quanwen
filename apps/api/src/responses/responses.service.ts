@@ -56,7 +56,7 @@ import { SpinService } from '../spin/spin.service';
 import { toCsvLine } from '../surveys/export/csv-util';
 import { pseudonym, redactPii } from '../surveys/analysis/anonymizer';
 import { redactPayload } from '../common/pii';
-import { privateField, redactExportAnswer } from './redact-export-answer';
+import { isBlankTextAnswer, privateField, redactExportAnswer } from './redact-export-answer';
 import { CryptoService, looksEncryptedCipher } from '../common/crypto.service';
 import { shuffleOptions, generateSeed, type ShuffleOption } from '../surveys/shuffle';
 import { SurveyLotteryService } from '../surveys/survey-lottery.service';
@@ -72,7 +72,7 @@ function creatorAnswer(answer: typeof responseAnswers.$inferSelect | undefined, 
   value: string[] | string | number | null;
   otherText?: string;
 } {
-  if (!answer) return { value: null };
+  if (!answer || isBlankTextAnswer(question, answer)) return { value: null };
   const { selectedOptionIds, textAnswer, ratingValue } = answer;
   const placeholder = privateField(question);
   if (placeholder) return { value: placeholder };

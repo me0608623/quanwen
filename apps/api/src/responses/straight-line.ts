@@ -34,7 +34,12 @@ export function straightLine(questions: Map<string,Question>, answers: AnswerDto
       if (!list || list.length < 2 || a.selectedOptionIds.length >= list.length) continue;
       const indices = a.selectedOptionIds.map(id => list.indexOf(id)).sort();
       if (indices.includes(-1)) continue;
-      group = q.type+'/'+list.length;
+      // A shared display seed only produces the same permutation for the
+      // same option count and shuffle mode. Two choices with the last fixed
+      // always stay in their original order.
+      const mode = cfg.shuffleOption === 'all' ? 'all'
+        : cfg.shuffleOption === 'exceptLast' && list.length > 2 ? 'exceptLast' : 'none';
+      group = [q.type, list.length, mode].join('/');
       selected = indices.join(',');
     } else continue;
     const values = groups.get(group) ?? [];

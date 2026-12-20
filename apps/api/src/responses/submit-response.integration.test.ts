@@ -1364,6 +1364,28 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     expect(JSON.stringify(json) + csv).not.toContain('sample@example.test');
   });
 
+  it('keeps blank private answers missing in creator JSON and CSV', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      title: 'Optional fields', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 1, rewardPoints: 0,
+    }).returning();
+    const surveyId = survey.id;
+    const [name, protectedField] = await db.insert(schema.surveyQuestions).values([
+      { surveyId, type: 'text', title: '請輸入姓名', sortOrder: 0, isRequired: false },
+      { surveyId, type: 'text', title: '私密欄位', sortOrder: 1, isRequired: false, config: { encrypted: true } },
+    ]).returning();
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId, respondentId: RESPONDENT_ID, status: 'submitted', submittedAt: new Date(),
+    }).returning();
+    await db.insert(schema.responseAnswers).values([
+      { surveyId, responseId: response.id, questionId: name.id, textAnswer: '   ' },
+      { surveyId, responseId: response.id, questionId: protectedField.id, textAnswer: null },
+    ]);
+    const json = await service.exportSurveyResponsesJson(surveyId, SURVEYOR_ID);
+    const csv = await service.exportSurveyResponsesCsv(surveyId, SURVEYOR_ID);
+    expect.soft(json.responses[0].answers).toMatchObject([{ value: null }, { value: null }]);
+    expect.soft(csv.trimEnd().split('\n')[1].split(',').slice(-2)).toEqual(['', '']);
+  });
+
   it.each(['Json', 'Csv'] as const)('masks encrypted answers in creator %s exports', async format => {
     const [survey] = await db.insert(schema.surveys).values({
       title: 'Protected export', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 1, rewardPoints: 0,

@@ -638,3 +638,44 @@ describe('extended question models', () => {
     expect(model.getQuestionByName('nps').isVisible).toBe(false);
   });
 });
+
+it.each([
+  { selectedOptionLabel: '否' },
+  { selectedOptionId: 'old-id', selectedOptionLabel: '否' },
+  { selectedOptionId: 'no', selectedOptionLabel: '是' },
+])('matches server branching for a legacy boolean condition without stored options for %o', rule => {
+  const model = new Model(quanswenToSurveyJs({ questions: [
+    { ...baseQuestion, options: [], config: { variant: 'yes_no', skipLogic: [{ ...rule, skipToEnd: true }] } },
+    { ...baseQuestion, id: 'q2', sortOrder: 1 },
+  ] }));
+  model.setValue('q1', true);
+  model.setValue('q2', 'opt-a');
+  model.setValue('q1', false);
+  expect(model.getAllQuestions(true).map(q => q.name)).toEqual(['q1']);
+  expect(model.data).toEqual({ q1: false });
+  expect(model.validate()).toBe(true);
+  model.setValue('q1', true);
+  expect(model.getQuestionByName('q2').isVisible).toBe(true);
+  expect(model.validate()).toBe(false);
+  model.dispose();
+});
+
+it.each([
+  { rule: { selectedOptionLabel: '是' }, skip: true },
+  { rule: { selectedOptionId: 'opt-a', selectedOptionLabel: '否' }, skip: true },
+  { rule: { selectedOptionId: 'no', selectedOptionLabel: '是' }, skip: false },
+  { rule: { selectedOptionLabel: '未知' }, skip: undefined },
+])('resolves boolean jump targets without guessing for $rule', ({ rule, skip }) => {
+  const model = new Model(quanswenToSurveyJs({ questions: [
+    { ...baseQuestion, options: [{ id: 'opt-a', label: '是', sortOrder: 0 }],
+      config: { variant: 'yes_no', skipLogic: [{ ...rule, skipToQuestionIndex: 2 }] } },
+    { ...baseQuestion, id: 'q2', sortOrder: 1 },
+    { ...baseQuestion, id: 'q3', sortOrder: 2 },
+  ] }));
+  for (const value of [true, false]) {
+    model.setValue('q1', value);
+    expect(model.getQuestionByName('q2').isVisible).toBe(value !== skip);
+    expect(model.getQuestionByName('q3').isVisible).toBe(true);
+  }
+  model.dispose();
+});

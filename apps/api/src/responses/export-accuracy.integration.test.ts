@@ -200,6 +200,37 @@ describe('ExportService accuracy (QUA-45 AC3)', () => {
     expect(JSON.stringify(cells)).not.toMatch(/sample@example|0912-345-678/);
   });
 
+  it.each(['xlsx', 'ods', 'stat', 'stream-xlsx', 'stream-csv'])('keeps blank private answers missing in %s', async format => {
+    await client.exec('BEGIN');
+    try {
+      await client.query('UPDATE survey_questions SET title=$1 WHERE id=$2', ['請輸入姓名', Q_TEXT]);
+      await client.query('UPDATE survey_questions SET config=$1 WHERE id=$2', [JSON.stringify({ encrypted: true }), Q_OPTIONAL_TEXT]);
+      await client.query('UPDATE response_answers SET text_answer=$1 WHERE question_id=$2 AND response_id=$3',
+        ['   ', Q_TEXT, RESP_2]);
+      await client.query('UPDATE response_answers SET text_answer=$1 WHERE question_id=$2 AND response_id=$3',
+        ['synthetic-private', Q_OPTIONAL_TEXT, RESP_1]);
+      const out = new SlowWritable();
+      let buf: Buffer;
+      if (format === 'xlsx') buf = await service.generateResponsesExcel(SURVEY_ID, SURVEYOR_ID);
+      else if (format === 'ods') buf = await service.generateResponsesOds(SURVEY_ID, SURVEYOR_ID);
+      else if (format === 'stat') buf = await service.generateStatSoftwareExcel(SURVEY_ID, SURVEYOR_ID);
+      else {
+        if (format === 'stream-xlsx') await service.streamResponsesXlsx(SURVEY_ID, SURVEYOR_ID, out);
+        else await service.streamResponsesCsv(SURVEY_ID, SURVEYOR_ID, out);
+        buf = out.result;
+      }
+      const XLSX = require('xlsx');
+      const book = XLSX.read(buf, { type: 'buffer', raw: true });
+      const rows: unknown[][] = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { header: 1, defval: '' });
+      const first = format.startsWith('stream') ? 4 : 5;
+      const values = (id: string) => rows.find(row => row[0] === id)?.slice(first, first + 3);
+      expect(values(RESP_1)).toEqual(['[已遮蔽]', expect.anything(), expect.stringContaining('已加密')]);
+      expect(values(RESP_2)).toEqual(['', expect.anything(), '']);
+    } finally {
+      await client.exec('ROLLBACK');
+    }
+  });
+
   it('masks metadata and legacy private fields in every sheet, stream and summary', async () => {
     const XLSX = require('xlsx');
     await client.exec('BEGIN');
