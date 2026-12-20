@@ -5,6 +5,7 @@ import { resolve } from 'path';
 config({ path: resolve(__dirname, '../../../.env') });
 
 import { z } from 'zod';
+import { surveyBody } from './common/survey-body';
 import { requestAudit } from './common/request-audit';
 import { randomUUID } from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
@@ -166,7 +167,7 @@ async function bootstrap() {
     expressApp.use(previewAccess);
   }
    
-  expressApp.use('/api/v1/editor-drafts', require('express').json({ limit: '512kb' }));
+  expressApp.use(surveyBody);
   expressApp.use(require('express').urlencoded({ extended: true }));
 
    

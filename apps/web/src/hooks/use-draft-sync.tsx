@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { History } from 'lucide-react';
 import { api } from '@/lib/api';
 import { getToken, SESSION_OWNER } from '@/lib/token';
@@ -24,7 +24,11 @@ export function useDraftSync<T>({ owner, scope, json, edited, pending, revision,
   const [state, setState] = useState<State>('loading');
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState(0);
-  const [tick, setTick] = useState(0);
+  const [view, setView] = useState<Pick<Session, 'owner' | 'url' | 'listing' | 'last' | 'blocked'>>();
+  function snapshot(s: Session) {
+    setView({ owner: s.owner, url: s.url, last: s.last, blocked: s.blocked,
+      listing: s.listing && { ...s.listing, versions: s.listing.versions.map(v => ({ ...v })) } });
+  }
   const active = (s: Session) => current.current === s && !!getToken() &&
     localStorage.getItem(SESSION_OWNER) === s.owner;
 
@@ -37,6 +41,7 @@ export function useDraftSync<T>({ owner, scope, json, edited, pending, revision,
       s.listing = data;
       const head = data.versions[0];
       s.blocked = conflict || (!!head && !head.committed);
+      snapshot(s);
       setSelected(0);
       setState(conflict ? 'conflict' : s.blocked ? 'choice' : 'ready');
     } catch {
@@ -44,12 +49,13 @@ export function useDraftSync<T>({ owner, scope, json, edited, pending, revision,
     }
   }
 
+  const loadSession = useEffectEvent(load);
   useEffect(() => {
     if (!owner || !scope) return;
     const s: Session = { url: '/editor-drafts/' + scope, owner };
     current.current = s;
     setOpen(false);
-    s.loaded = load(s);
+    s.loaded = loadSession(s);
     return () => { current.current = null; };
   }, [owner, scope]);
 
@@ -77,26 +83,28 @@ export function useDraftSync<T>({ owner, scope, json, edited, pending, revision,
       list.versions = [data, ...list.versions].slice(0, 30);
       s.last = content;
       s.committed = false;
+      snapshot(s);
       setState('saved');
     }).catch(err => { failed(s, err); throw err; })
       .finally(() => { s.writing = undefined; });
     await s.writing;
   }
 
+  const saveLatest = useEffectEvent(save);
   useEffect(() => {
     const s = current.current;
     if (!s || pending || !active(s)) return;
     if (state === 'error') {
-      const retry = () => { s.loaded = load(s, !!s.blocked); };
+      const retry = () => { s.loaded = loadSession(s, !!s.blocked); };
       const timer = setTimeout(retry, 20000);
       window.addEventListener('online', retry);
       return () => { clearTimeout(timer); window.removeEventListener('online', retry); };
     }
     if (!['ready', 'saved'].includes(state) || s.blocked || s.last === json ||
         (!edited && (s.last === undefined || s.committed))) return;
-    const timer = setTimeout(() => { void save(s, json).catch(() => {}); }, 1250);
+    const timer = setTimeout(() => { void saveLatest(s, json).catch(() => {}); }, 1250);
     return () => clearTimeout(timer);
-  }, [owner, scope, json, edited, pending, revision, state, tick]);
+  }, [owner, scope, json, edited, pending, revision, state, view]);
 
   async function prepareSave() {
     const s = current.current;
@@ -112,11 +120,12 @@ export function useDraftSync<T>({ owner, scope, json, edited, pending, revision,
       s.listing.versions[0].committed = true;
       s.committed = true;
       s.resolvedRevision = undefined;
+      snapshot(s);
       setState('ready');
     }
   }
 
-  const session = current.current;
+  const session = view;
   const listing = session?.owner === owner && session?.url === '/editor-drafts/' + scope ? session?.listing : undefined;
   const head = listing?.versions[0];
   const busy = state === 'loading' || state === 'saving' || state === 'reading';
@@ -138,7 +147,7 @@ export function useDraftSync<T>({ owner, scope, json, edited, pending, revision,
       setOpen(false);
       setSelected(0);
       setState(historical ? 'ready' : 'saved');
-      setTick(n => n + 1);
+      snapshot(s);
     } catch (err) { failed(s, err); }
   }
 
@@ -160,9 +169,12 @@ export function useDraftSync<T>({ owner, scope, json, edited, pending, revision,
         {head.committed ? '取回已儲存版本' : '繼續最新草稿'}
       </button>}
       <button className={button} type="button" onClick={() => {
-        session.resolvedRevision = listing.revision;
-        session.blocked = false;
-        session.last = undefined;
+        const s = current.current;
+        if (!s || !active(s)) return;
+        s.resolvedRevision = listing.revision;
+        s.blocked = false;
+        s.last = undefined;
+        snapshot(s);
         setState('ready');
       }}>保留目前內容</button>
     </div>}

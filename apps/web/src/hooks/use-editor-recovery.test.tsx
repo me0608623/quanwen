@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { draftKey } from '@/lib/draft-storage';
@@ -15,7 +15,7 @@ let save: () => boolean;
 function Form({ revision = '1', scope = 'new' }: { revision?: string; scope?: string }) {
   const [data, set] = useState({ title: '', questions: [] as SurveyQuestion[] });
   const recovery = useEditorRecovery({ scope, revision, value: data, apply: set });
-  save = recovery.saved;
+  useEffect(() => { save = recovery.saved; });
   return <>
     {recovery.controls}
     <input aria-label="標題" value={data.title} onChange={e => set({ ...data, title: e.target.value })} />

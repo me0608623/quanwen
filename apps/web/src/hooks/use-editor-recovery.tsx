@@ -53,7 +53,7 @@ export function useEditorRecovery<T extends Content>({ scope, revision, dirty, v
   const flushWrite = useRef<(() => void) | null>(null);
   useEffect(() => () => flushWrite.current?.(), []);
   const ready = useRef<string | null>(null);
-  const revisionAtEdit = useRef(revision);
+  const [revisionAtEdit, setRevisionAtEdit] = useState(revision);
   const [loaded, setLoaded] = useState<string | null>(null);
 
   function syncButtons() {
@@ -75,7 +75,7 @@ export function useEditorRecovery<T extends Content>({ scope, revision, dirty, v
   useEffect(() => {
     const h = history.current;
     if (!scope || dirty === false) {
-      revisionAtEdit.current = revision;
+      setRevisionAtEdit(revision);
       if (h.json === json && !h.past.length && !h.future.length) return;
       history.current = { current: value, json, past: [], future: [] };
       typing.current = null;
@@ -115,7 +115,7 @@ export function useEditorRecovery<T extends Content>({ scope, revision, dirty, v
         const active = localStorage.getItem(SESSION_OWNER);
         if (!getToken() || (active && active !== owner)) return;
         sessionStorage.setItem(key, JSON.stringify({
-          content: JSON.parse(json), savedAt: Date.now(), revision: revisionAtEdit.current,
+          content: JSON.parse(json), savedAt: Date.now(), revision: revisionAtEdit,
         }));
         setStatus('saved');
       } catch { setStatus('error'); }
@@ -129,7 +129,7 @@ export function useEditorRecovery<T extends Content>({ scope, revision, dirty, v
       clearTimeout(timer);
       done = true;
     };
-  }, [changed, key, loaded, owner, pending, json]);
+  }, [changed, key, loaded, owner, pending, json, revisionAtEdit]);
 
   function travel(back: boolean) {
     const h = history.current;
@@ -166,7 +166,7 @@ export function useEditorRecovery<T extends Content>({ scope, revision, dirty, v
 
   const remote = useDraftSync<T>({
     owner, scope, json, edited: changed, pending: !!pending || loaded !== key,
-    revision: dirty ? revisionAtEdit.current : revision, apply, clearLocal: remove,
+    revision: dirty ? revisionAtEdit : revision, apply, clearLocal: remove,
   });
 
   // A save may finish after the user has made another edit.

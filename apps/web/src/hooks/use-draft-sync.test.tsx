@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { api } from '@/lib/api';
@@ -15,7 +15,7 @@ function Form() {
     owner: 'one', scope: 'new', json: JSON.stringify({ title }), edited: !!title, pending: false,
     apply: data => setTitle(data.title), clearLocal: () => {},
   });
-  manual = remote.prepareSave;
+  useEffect(() => { manual = remote.prepareSave; });
   return <>{remote.controls}<input aria-label="標題" value={title} onChange={e => setTitle(e.target.value)} /></>;
 }
 const tick = async (ms = 1) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
