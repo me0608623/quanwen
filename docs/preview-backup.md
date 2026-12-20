@@ -16,3 +16,12 @@
 - 手動重驗最新備份可執行 `node apps/api/scripts/preview-backup.cjs verify`。全程離線，會先檢查完整性。只有在一次性資料庫的建表階段才略過主機專屬的 pg_attver 屬性，原始備份與資料內容保持原樣。
 - 管理中心顯示最近還原驗證與未解除的異常。同一事件只發一次站內通知。備份失敗、超過 26 小時未驗證、背景任務逾期 15 分鐘、待人工處理或測試退款超過 30 分鐘會觸發提醒。資料庫無法連線時，先看本機桌面警示和服務紀錄。先核對帳本、銀行測試訂單與工作狀態，避免直接重送款項。
 - 查詢排程用 `systemctl --user list-timers quanwen-preview-backup.timer`，查看結果用 `journalctl --user -u quanwen-preview-backup.service -n 20`。停止排程用 `systemctl --user disable --now quanwen-preview-backup.timer`。只停用測試庫的異常喚醒可用 `SELECT cron.unschedule('quanwen-preview-monitor')`，不影響草稿提醒排程。
+
+## 異地副本與復原
+
+台北時間 03:15 的 systemd 計時器負責本機備份。此裝置的 Codex「券問預覽站每日異地備份驗證」排在 03:45，使用已連接的 Google Drive。排程需本機 Codex、網路及 Drive 授權可用。程式更新後重新安裝本機副本，換電腦時也要在新裝置重新設定排程。
+
+1. 在安裝目錄以 Node 22 執行 `node ~/.local/share/quanwen-preview-backup/bin/preview-backup.cjs offsite`。程式只接受最新一份、26 小時內、權限受限的本機備份。重新做完整的離線還原後才輸出檔名、路徑、表數、位元組數與 SHA-256。自訂路徑、連結、驗證失敗或檔案逾期都會停止。
+2. 只把該份 .qwb 存入使用者本人獨有的「券問 QuanWen｜預覽資料庫加密備份」。資料夾若開放共享，立即停止。已有同名檔案時只核對。上傳後比對雲端父資料夾、權限、大小及 SHA-256。Codex 僅在複製失敗時通知。管理中心的本機驗證時間不能代替雲端回讀紀錄。
+3. 本機保留最近 14 份。Drive 不自動刪除，需留意可用空間。將金鑰另存至受控的離線位置，勿與備份放在同一雲端資料夾。失去原主機與唯一金鑰會導致無法解密。
+4. 取回時以原始 `snapshot-<17 位數字>.qwb` 檔名下載到私人目錄，核對雲端 SHA-256 後執行 `node apps/api/scripts/preview-backup.cjs verify /完整路徑/原檔名.qwb`。使用本機金鑰驗證檔案完整性並在暫存 PostgreSQL 逐表比對。此命令不會覆蓋正在使用的資料庫。

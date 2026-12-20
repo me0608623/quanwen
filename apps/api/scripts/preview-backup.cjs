@@ -6,7 +6,7 @@ const path = require('node:path');
 const { homedir } = require('node:os');
 const { createInterface } = require('node:readline');
 const { spawn, spawnSync } = require('node:child_process');
-const { randomBytes, createCipheriv, createDecipheriv } = require('node:crypto');
+const { createHash, randomBytes, createCipheriv, createDecipheriv } = require('node:crypto');
 const assert = require('node:assert/strict');
 const project = 'ocjpoevqxedjglxarteh';
 const cloud = path.join(homedir(), '.local/share/quanwen-cloud-preview', project);
@@ -181,17 +181,35 @@ function readKey() {
   assert(st.isFile() && st.size === 32 && st.uid === process.getuid() && !(st.mode & 0o077));
   return fs.readFileSync(keyFile);
 }
-async function main(mode) {
-  process.umask(0o077);
-  assert(['run', 'drill', 'verify'].includes(mode));
-  privateDir(store);
-  if (mode === 'verify') {
-    const latest = archives()[0];
-    assert(latest);
-    const checked = verify(fs.readFileSync(path.join(store, latest)), readKey());
-    console.log('Verified', latest, checked, 'tables');
+// The offsite copy is always an authenticated, fully restored .qwb. Never
+// accept an arbitrary path for upload or expose the key or the archive bytes.
+function checkArchive(mode, supplied) {
+  const transfer = mode === 'offsite';
+  assert(!transfer || !supplied);
+  const name = supplied ? path.basename(supplied) : archives()[0];
+  assert(name && /^snapshot-\d{17}\.qwb$/.test(name));
+  const source = supplied ? path.resolve(supplied) : path.join(store, name);
+  const st = fs.lstatSync(source);
+  assert(st.isFile() && st.size <= limit + 1024 * 1024);
+  if (transfer) {
+    assert(st.uid === process.getuid() && !(st.mode & 0o077));
+    assert(st.mtimeMs <= Date.now() && Date.now() - st.mtimeMs < 26 * 3600000);
+  }
+  const archive = fs.readFileSync(source);
+  const tables = verify(archive, readKey());
+  if (!transfer) {
+    console.log('Verified', name, tables, 'tables');
     return;
   }
+  const sha256 = createHash('sha256').update(archive).digest('hex');
+  console.log(JSON.stringify({ source, name, tables, size: archive.length, sha256 }));
+}
+async function main(mode) {
+  process.umask(0o077);
+  assert(['run', 'drill', 'verify', 'offsite'].includes(mode));
+  assert(process.argv.length === 3 || (mode === 'verify' && process.argv.length === 4));
+  privateDir(store);
+  if (mode === 'verify' || mode === 'offsite') return checkArchive(mode, process.argv[3]);
   let phase = 'key';
   let pending;
   try {
