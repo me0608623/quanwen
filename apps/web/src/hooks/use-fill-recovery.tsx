@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { QuestionnaireModel } from '@/lib/question-progress';
 import type { PublicSurvey } from './use-responses';
-import { FILL_PREFIX } from '@/lib/draft-storage';
+import { clearFillDraft, FILL_PREFIX } from '@/lib/draft-storage';
 
 export type FillTimer = { startedAt: string; startToken?: string };
 type Form = Pick<PublicSurvey, 'questions'> & Partial<Pick<PublicSurvey, 'id' | 'recoveryId' | 'startToken'>>;
@@ -70,7 +70,7 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
       try {
         const answers = safeFields(model, form, model.data, true);
         if (!Object.keys(answers).length) {
-          sessionStorage.removeItem(key);
+          clearFillDraft(key, scope);
           setStatus('ready');
           return;
         }
@@ -80,7 +80,7 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
         sessionStorage.setItem(key, JSON.stringify(snapshot));
         setStatus('saved');
       } catch {
-        try { sessionStorage.removeItem(key); } catch { /* Do not restore a stale revision. */ }
+        try { clearFillDraft(key, scope); } catch { /* Do not restore a stale revision. */ }
         setStatus('failed');
       }
     };
@@ -94,8 +94,7 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
   }, [key, scope, pending, model, form]);
 
   function clear() {
-    if (!key) return;
-    try { sessionStorage.removeItem(key); } catch { setStatus('failed'); }
+    try { clearFillDraft(key, scope); } catch { setStatus('failed'); }
   }
   function finish() {
     received.current = true;

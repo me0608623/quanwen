@@ -1,8 +1,9 @@
 'use client';
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useMemo } from 'react';
-import { FILL_PREFIX } from '@/lib/draft-storage';
+import { useEffect, useMemo, useRef } from 'react';
+import { SurveyChangedError } from '@/lib/extract-error';
+import { clearFillDraft, FILL_PREFIX } from '@/lib/draft-storage';
 import { api } from '@/lib/api';
 import type { SurveyTheme } from '@/hooks/use-surveys';
 
@@ -190,7 +191,7 @@ export function useTaskCategoryCounts() {
 function received(id: string, survey: PublicSurvey) {
   // Another tab may have submitted while this one was disconnected.
   if (survey.alreadySubmitted) {
-    try { sessionStorage.removeItem(FILL_PREFIX + id); } catch { /* Storage may be disabled. */ }
+    try { clearFillDraft(FILL_PREFIX + id, survey.recoveryId); } catch { /* Storage may be disabled. */ }
   }
   return survey;
 }
@@ -290,7 +291,60 @@ export function useReportLotteryIssue() {
   });
 }
 
-export function useSubmitResponse(surveyId: string) {
+type Submission = {
+  answers: AnswerInput[];
+  startedAt?: string;
+  startToken?: string;
+  fingerprintId?: string;
+  behaviorLog?: unknown;
+};
+
+// Each form session owns its retry state. Only a deliberate retry can send
+// again, and a lost receipt must be reconciled before we POST edited answers.
+function useAnswerSender(surveyId: string, recoveryId?: string, anonToken?: string) {
+  const uncertain = useRef(false);
+  const lookup = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    lookup.current = controller;
+    uncertain.current = false;
+    // A pending lookup must never turn into a POST after leaving this form.
+    return () => controller.abort();
+  }, [surveyId, recoveryId, anonToken]);
+
+  const guest = anonToken !== undefined;
+  const path = guest ? `/public/tasks/${surveyId}` : `/tasks/${surveyId}`;
+  const config = guest ? { headers: { 'x-anon-token': anonToken } } : {};
+
+  return async (input: Submission) => {
+    if (uncertain.current) {
+      // Do not replace the original timer or treat a failed lookup as a duplicate.
+      const signal = lookup.current?.signal;
+      const { data } = await api.get<PublicSurvey>(path, { ...config, timeout: 10_000, signal })
+        .catch(() => { throw new Error('Could not confirm receipt'); });
+      if (signal?.aborted) throw new SurveyChangedError();
+      if (data.recoveryId && recoveryId && data.recoveryId !== recoveryId) throw new SurveyChangedError();
+      // Closed surveys only return the receipt, without questions or recoveryId.
+      if (data.alreadySubmitted === true) return { alreadySubmitted: true, flagged: false, message: '' };
+      if (data.alreadySubmitted !== false || (recoveryId && !data.recoveryId)) throw new SurveyChangedError();
+    }
+
+    try {
+      const { data } = await api.post<{ message: string; responseId: string; flagged: boolean }>(
+        path + '/submit', input, { ...config, timeout: 25_000 },
+      );
+      uncertain.current = false;
+      return { ...data, alreadySubmitted: false };
+    } catch (err) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      uncertain.current = !status || status === 408 || status >= 500;
+      throw err;
+    }
+  };
+}
+
+export function useSubmitResponse(surveyId: string, recoveryId?: string) {
+  const send = useAnswerSender(surveyId, recoveryId);
   const queryClient = useQueryClient();
   const detailKey = ['tasks', surveyId] as const;
 
@@ -304,16 +358,7 @@ export function useSubmitResponse(surveyId: string) {
     // A disconnected submission must not silently run later with stale answers.
     networkMode: 'always',
     retry: false,
-    mutationFn: async ({ answers, startedAt, startToken, fingerprintId, behaviorLog }: {
-      answers: AnswerInput[];
-      startedAt?: string;
-      startToken?: string;
-      fingerprintId?: string;
-      behaviorLog?: unknown;  // BehaviorLog from behavior-tracker.ts
-    }) => {
-      const { data } = await api.post(`/tasks/${surveyId}/submit`, { answers, startedAt, startToken, fingerprintId, behaviorLog }, { timeout: 25_000 });
-      return data as { message: string; responseId: string; flagged: boolean };
-    },
+    mutationFn: send,
     onMutate: () => queryClient.getQueryData<PublicSurvey>(detailKey),
     onError: (error, _, original) => {
       if ((error as { response?: { status?: number } }).response?.status !== 409 || !original) return;
@@ -333,22 +378,13 @@ export function useSubmitResponse(surveyId: string) {
   });
 }
 
-export function useSubmitPublicResponse(surveyId: string, anonToken: string) {
+export function useSubmitPublicResponse(surveyId: string, anonToken: string, recoveryId?: string) {
+  const send = useAnswerSender(surveyId, recoveryId, anonToken);
   return useMutation({
     // A disconnected submission must not silently run later with stale answers.
     networkMode: 'always',
     retry: false,
-    mutationFn: async ({ answers, startedAt, startToken, behaviorLog }: {
-      answers: AnswerInput[];
-      startedAt?: string;
-      startToken?: string;
-      behaviorLog?: unknown;
-    }) => {
-      const { data } = await api.post(`/public/tasks/${surveyId}/submit`, { answers, startedAt, startToken, behaviorLog }, {
-        headers: { 'x-anon-token': anonToken }, timeout: 25_000,
-      });
-      return data as { message: string; responseId: string; flagged: boolean };
-    },
+    mutationFn: send,
   });
 }
 

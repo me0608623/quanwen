@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { SurveyChangedError } from '@/lib/extract-error';
 import { api } from '@/lib/api';
 import { usePublicLinkSurvey, useSubmitPublicResponse } from './use-responses';
 
@@ -13,7 +14,7 @@ function guestForm() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const open = (guest: string) => renderHook((identity: string) => ({
     survey: usePublicLinkSurvey('example', identity),
-    submit: useSubmitPublicResponse('example', identity),
+    submit: useSubmitPublicResponse('example', identity, 'current'),
   }), {
     initialProps: guest,
     wrapper: ({ children }: { children: ReactNode }) =>
@@ -60,5 +61,85 @@ it('keeps the timer on rerender but never shares it across guest identities', as
   const keys = client.getQueryCache().getAll().map(query => query.queryKey);
   expect(JSON.stringify(keys)).not.toContain('guest-');
   form.unmount();
+  client.clear();
+});
+
+it.each(['current', 'previous', undefined])('only removes a matching draft on late completion for %s', async recoveryId => {
+  const { client, open } = guestForm();
+  let complete!: () => void;
+  vi.mocked(api.get).mockReturnValueOnce(new Promise(resolve => {
+    complete = () => resolve({ data: { alreadySubmitted: true, recoveryId } });
+  }));
+  const first = open('guest-one');
+  const key = 'qw_fill_v1:example';
+  const snapshot = JSON.stringify({ scope: 'current', answers: { q1: '新答案' } });
+  try {
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+    sessionStorage.setItem(key, snapshot);
+    await act(async () => { complete(); });
+    await waitFor(() => expect(first.result.current.survey.data?.alreadySubmitted).toBe(true));
+    expect(sessionStorage.getItem(key)).toBe(recoveryId === 'current' ? null : snapshot);
+  } finally {
+    first.unmount();
+    client.clear();
+    sessionStorage.removeItem(key);
+  }
+});
+
+it('checks a lost guest receipt with the same identity and only sends edits after a negative answer', async () => {
+  const { client, open } = guestForm();
+  const initial = { alreadySubmitted: false, recoveryId: 'current', startToken: 'initial' };
+  vi.mocked(api.get).mockResolvedValueOnce({ data: initial })
+    .mockRejectedValueOnce({ response: { status: 409 } })
+    .mockResolvedValueOnce({ data: { ...initial, recoveryId: 'different' } })
+    .mockResolvedValueOnce({ data: { ...initial, startToken: 'new' } })
+    .mockResolvedValueOnce({ data: { alreadySubmitted: true } });
+  vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 503 } })
+    .mockRejectedValueOnce(new Error('response lost'));
+  const form = open('guest-one');
+  await waitFor(() => expect(form.result.current.survey.data?.startToken).toBe('initial'));
+  const send = (textAnswer: string) => form.result.current.submit.mutateAsync({
+    answers: [{ questionId: 'q', textAnswer }], startToken: 'initial',
+  });
+  await act(async () => {
+    await expect(send('原始')).rejects.toMatchObject({ response: { status: 503 } });
+    await expect(send('查詢失敗')).rejects.toThrow('Could not confirm receipt');
+    await expect(send('版本不符')).rejects.toBeInstanceOf(SurveyChangedError);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    await expect(send('修改')).rejects.toThrow('response lost');
+    await expect(send('已收到')).resolves.toMatchObject({ alreadySubmitted: true });
+  });
+  const credentials = expect.objectContaining({ headers: { 'x-anon-token': 'guest-one' } });
+  expect(api.get).toHaveBeenCalledTimes(5);
+  expect(api.get).toHaveBeenLastCalledWith('/public/tasks/example', credentials);
+  expect(api.post).toHaveBeenCalledTimes(2);
+  expect(api.post).toHaveBeenLastCalledWith('/public/tasks/example/submit', {
+    answers: [{ questionId: 'q', textAnswer: '修改' }], startToken: 'initial',
+  }, credentials);
+  form.unmount();
+  client.clear();
+});
+
+it('cancels an outstanding receipt check when leaving the form', async () => {
+  const { client, open } = guestForm();
+  const data = { alreadySubmitted: false, recoveryId: 'current' };
+  let release!: () => void;
+  vi.mocked(api.get).mockResolvedValueOnce({ data }).mockReturnValueOnce(new Promise(resolve => {
+    release = () => resolve({ data });
+  }));
+  vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 408 } });
+  const form = open('guest-one');
+  await waitFor(() => expect(form.result.current.survey.data?.alreadySubmitted).toBe(false));
+  const send = () => form.result.current.submit.mutateAsync({ answers: [] });
+  await act(async () => {
+    await expect(send()).rejects.toMatchObject({ response: { status: 408 } });
+  });
+  const retry = send();
+  await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+  form.unmount();
+  expect(vi.mocked(api.get).mock.calls[1][1]?.signal?.aborted).toBe(true);
+  release();
+  await expect(retry).rejects.toBeInstanceOf(SurveyChangedError);
+  expect(api.post).toHaveBeenCalledTimes(1);
   client.clear();
 });

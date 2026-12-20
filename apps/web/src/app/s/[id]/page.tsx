@@ -18,7 +18,7 @@ import {
   SearchX,
 } from 'lucide-react';
 import type { SurveyModel } from 'survey-core';
-import { usePublicLinkSurvey, useSubmitPublicResponse } from '@/hooks/use-responses';
+import { type PublicSurvey, usePublicLinkSurvey, useSubmitPublicResponse } from '@/hooks/use-responses';
 import { ExternalSurveyLink } from '@/components/survey-glass/external-survey-link';
 import type { FillTimer } from '@/hooks/use-fill-recovery';
 import { SurveyRendererSurveyJS } from '@/components/survey-editor/SurveyRendererSurveyJS';
@@ -135,11 +135,16 @@ export default function PublicSurveyPage() {
 
 function GuestSurvey({ id }: { id: string }) {
   const anonToken = useMemo(() => getAnonToken(), []);
-  const loginHref = '/auth/login?redirect=' + encodeURIComponent('/tasks/' + id);
-
-  const startedAtRef = useRef<string>(new Date().toISOString());
   const { data: survey, isLoading } = usePublicLinkSurvey(id, anonToken);
-  const submit = useSubmitPublicResponse(id, anonToken);
+  return <GuestSession key={survey?.recoveryId ?? id} id={id} anonToken={anonToken} survey={survey} isLoading={isLoading} />;
+}
+
+function GuestSession({ id, anonToken, survey, isLoading }: {
+  id: string; anonToken: string; survey?: PublicSurvey; isLoading: boolean;
+}) {
+  const loginHref = '/auth/login?redirect=' + encodeURIComponent('/tasks/' + id);
+  const startedAtRef = useRef<string>(new Date().toISOString());
+  const submit = useSubmitPublicResponse(id, anonToken, survey?.recoveryId);
 
   const [done, setDone] = useState<{ flagged: boolean; message?: string; alreadySubmitted?: boolean } | null>(null);
   const [surveyModel, setSurveyModel] = useState<SurveyModel | null>(null);
@@ -350,7 +355,7 @@ function GuestSurvey({ id }: { id: string }) {
         startedAt: timer?.startedAt ?? startedAtRef.current,
         startToken: timer?.startToken ?? survey?.startToken,
       });
-      setDone({ flagged: result.flagged, message: result.message });
+      setDone({ flagged: result.flagged, message: result.message, alreadySubmitted: result.alreadySubmitted });
     } catch (err: unknown) {
       const status = (err as { response?: { status?: number } })?.response?.status;
       if (status === 409) {
@@ -446,7 +451,6 @@ function GuestSurvey({ id }: { id: string }) {
                 </p>
               )}
               <SurveyRendererSurveyJS
-                key={survey.recoveryId ?? id}
                 survey={survey}
                 onSubmit={handleSubmit}
                 submitting={submit.isPending}

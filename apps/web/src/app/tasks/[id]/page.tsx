@@ -26,7 +26,7 @@ import {
   FerrisWheel,
 } from 'lucide-react';
 import type { SurveyModel } from 'survey-core';
-import { usePublicSurvey, useSubmitResponse } from '@/hooks/use-responses';
+import { type PublicSurvey, usePublicSurvey, useSubmitResponse } from '@/hooks/use-responses';
 import { BehaviorTracker, detectIntervention } from '@/lib/behavior-tracker';
 import { ExternalSurveyLink } from '@/components/survey-glass/external-survey-link';
 import type { FillTimer } from '@/hooks/use-fill-recovery';
@@ -198,9 +198,13 @@ function GlassIconCircle({ children, tone = 'blue' }: { children: ReactNode; ton
 
 export default function SurveyFillPage() {
   const { id } = useParams<{ id: string }>();
-  const router = useRouter();
   const { data: survey, isLoading } = usePublicSurvey(id);
-  const submitResponse = useSubmitResponse(id);
+  return <SurveySession key={survey?.recoveryId ?? id} id={id} survey={survey} isLoading={isLoading} />;
+}
+
+function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicSurvey; isLoading: boolean }) {
+  const router = useRouter();
+  const submitResponse = useSubmitResponse(id, survey?.recoveryId);
 
   // 問卷主題：建立者設定的色彩與字型
   const accent = survey?.theme?.accentColor ?? DEFAULT_ACCENT;
@@ -270,7 +274,7 @@ export default function SurveyFillPage() {
         behaviorLog,
       });
       setReviewMessage(result.flagged ? result.message || '已收到填答，請至填答紀錄查看狀態。' : '');
-      setSubmitted('new');
+      setSubmitted(result.alreadySubmitted ? 'duplicate' : 'new');
     } catch (err: unknown) {
       const status = (err as { response?: { status?: number } })?.response?.status;
       // A duplicate closes the form without promising a new reward.
@@ -582,7 +586,6 @@ export default function SurveyFillPage() {
 
             {/* SurveyJS Renderer (light glass themed) */}
             <SurveyRendererSurveyJS
-              key={survey.recoveryId ?? id}
               survey={survey}
               onSubmit={handleSubmit}
               submitting={submitResponse.isPending}

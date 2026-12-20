@@ -90,3 +90,39 @@ it('keeps a failed attempt editable and shows the thank-you content on a success
   form.unmount();
   client.clear();
 });
+
+it('reconciles a lost receipt on manual retry without posting a second response', async () => {
+  const { client, open } = setup();
+  vi.mocked(api.post).mockRejectedValueOnce(new Error('offline'));
+  const form = open();
+  fireEvent.click(await screen.findByText('送出填答'));
+  await screen.findByText(/尚未確認是否收件/);
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { alreadySubmitted: true } });
+  fireEvent.click(screen.getByText('送出填答'));
+  await screen.findByRole('heading', { name: '您已填過此問卷' });
+  expect(screen.queryByText('前往轉盤')).toBeNull();
+  expect(api.post).toHaveBeenCalledTimes(1);
+  expect(client.getQueryData(['tasks', 'example'])).toMatchObject({ alreadySubmitted: true });
+  form.unmount();
+  client.clear();
+});
+
+it.each([200, 409])('keeps a new revision editable after a late HTTP %i on the same page', async status => {
+  const { client, open } = setup();
+  let complete!: () => void;
+  vi.mocked(api.post).mockReturnValueOnce(new Promise((resolve, reject) => {
+    complete = () => status === 409 ? reject({ response: { status } }) : resolve({ data: { flagged: false } });
+  }));
+  const form = open();
+  fireEvent.click(await screen.findByText('送出填答'));
+  await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+  const key = ['tasks', 'example'];
+  const previous = screen.getByText('送出填答');
+  act(() => { client.setQueryData(key, { ...client.getQueryData<object>(key), recoveryId: 'new' }); });
+  await waitFor(() => expect(screen.getByText('送出填答')).not.toBe(previous));
+  await act(async () => { complete(); });
+  expect(screen.getByText('送出填答')).toBeTruthy();
+  expect(client.getQueryData(key)).toMatchObject({ recoveryId: 'new', alreadySubmitted: false });
+  form.unmount();
+  client.clear();
+});

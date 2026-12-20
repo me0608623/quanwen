@@ -23,6 +23,8 @@ export function extractApiError(err: unknown, fallback = '操作失敗，請再�
   return fallback;
 }
 
+export class SurveyChangedError extends Error {}
+
 /**
  * Respondent-facing submit error copy: prefer API anti-cheat / quality messages,
  * with status-aware Traditional Chinese fallbacks.
@@ -31,6 +33,7 @@ export function extractSubmitError(
   err: unknown,
   fallback = '提交失敗，請稍後再試',
 ): string {
+  if (err instanceof SurveyChangedError) return '問卷版本或填答身分已變更，請重新整理後確認題目。';
   const status = (err as { response?: { status?: number } })?.response?.status;
   const backendMsg = extractApiError(err, '');
   if (!status || status === 408 || status >= 500) return backendMsg || '尚未確認是否收件，請保留此分頁，連線恢復後可再次送出。同一份填答只計一次。';

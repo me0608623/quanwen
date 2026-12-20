@@ -122,3 +122,24 @@ it('keeps the live form usable when browser storage is blocked', async () => {
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '送出填答' })); });
   expect(submit).toHaveBeenCalledTimes(1);
 });
+
+it('preserves the next respondent’s draft when a late submission succeeds', async () => {
+  setup();
+  let complete!: () => void;
+  const pending = new Promise<void>(resolve => { complete = resolve; });
+  const submit = vi.fn().mockReturnValue(pending);
+  const first = render(<SurveyRendererSurveyJS survey={form} onSubmit={submit} />);
+  enter('已送出的答案');
+  fireEvent.click(screen.getByRole('button', { name: '送出填答' }));
+  expect(submit).toHaveBeenCalledTimes(1);
+  first.unmount();
+
+  const survey = { ...form, recoveryId: 'new-respondent' };
+  const next = render(<SurveyRendererSurveyJS survey={survey} onSubmit={vi.fn()} />);
+  enter('新填答者的答案');
+  await act(async () => { complete(); });
+  next.unmount();
+  render(<SurveyRendererSurveyJS survey={survey} onSubmit={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: '繼續填答' }));
+  expect(screen.getByDisplayValue('新填答者的答案')).toBeTruthy();
+});
