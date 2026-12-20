@@ -18,6 +18,25 @@ export function pushUnavailable() {
 
 export class PushSetupError extends Error {}
 
+// Render may need a full cold start. Stay below the preview proxy's 120 s budget.
+export const REMINDER_TIMEOUT = 95000;
+
+async function applicationKey() {
+  if (navigator.onLine === false) throw new PushSetupError('目前離線，連線後請再儲存推播設定。');
+  let encoded: string;
+  try {
+    const { data } = await api.get<{ publicKey: string }>('/public/tasks/drafts/push-key', { timeout: REMINDER_TIMEOUT });
+    encoded = data?.publicKey;
+  } catch {
+    throw new PushSetupError('未取得推播公鑰。服務可能仍在啟動，請保持連線後再試。');
+  }
+  if (typeof encoded !== 'string' || !/^[\w-]+$/.test(encoded)) {
+    throw new PushSetupError('推播服務回應異常，請重新開啟預覽頁面。');
+  }
+  const raw = encoded.replace(/-/g, '+').replace(/_/g, '/');
+  return Uint8Array.from(atob(raw), c => c.charCodeAt(0));
+}
+
 async function withDeadline<T>(work: Promise<T>, message: string) {
   let timer: number | undefined;
   try {
@@ -29,7 +48,7 @@ async function withDeadline<T>(work: Promise<T>, message: string) {
   }
 }
 
-export async function enableDraftPush(): Promise<DraftSubscription> {
+export async function enableDraftPush(progress?: (message: string) => void): Promise<DraftSubscription> {
   const reason = pushUnavailable();
   if (reason) throw new PushSetupError(reason);
   // Keep this first request in the save button's user activation, including on iOS.
@@ -38,13 +57,20 @@ export async function enableDraftPush(): Promise<DraftSubscription> {
   ) !== 'granted') {
     throw new PushSetupError('未取得通知權限。請允許通知，或取消勾選手機推播。');
   }
-  const { data } = await api.get<{ publicKey: string }>('/public/tasks/drafts/push-key', { timeout: 12000 });
-  const raw = data.publicKey.replace(/-/g, '+').replace(/_/g, '/');
-  const key = Uint8Array.from(atob(raw), c => c.charCodeAt(0));
+  progress?.('正在連線至推播服務。休眠後首次啟動可能需要約一分鐘，請保持頁面開啟。');
+  const key = await applicationKey();
+  progress?.('正在啟用這部裝置的通知…');
+  let manager: PushManager;
+  try {
+    manager = await withDeadline((async () => {
+      await navigator.serviceWorker.register('/draft-reminders-sw.js');
+      return (await navigator.serviceWorker.ready).pushManager;
+    })(), '通知元件啟動逾時，請重新開啟頁面再試。');
+  } catch (err) {
+    if (err instanceof PushSetupError) throw err;
+    throw new PushSetupError('無法啟動通知元件，請用手機的預設瀏覽器開啟預覽頁面。');
+  }
   return withDeadline((async () => {
-    await navigator.serviceWorker.register('/draft-reminders-sw.js');
-    const registration = await navigator.serviceWorker.ready;
-    const manager = registration.pushManager;
     let current = await manager.getSubscription();
     if (current?.options.applicationServerKey) {
       const saved = new Uint8Array(current.options.applicationServerKey);
@@ -57,7 +83,11 @@ export async function enableDraftPush(): Promise<DraftSubscription> {
     const keys = sub.toJSON().keys;
     if (!keys?.auth || !keys.p256dh) throw new PushSetupError('無法取得推播訂閱，請稍後再試。');
     return { endpoint: sub.endpoint, keys: { auth: keys.auth, p256dh: keys.p256dh } };
-  })(), '推播啟動逾時。請稍後重試，或取消勾選手機推播。');
+  })(), '推播啟動逾時。請稍後重試，或取消勾選手機推播。').catch(err => {
+    if (err instanceof PushSetupError) throw err;
+    if (err?.name === 'NotAllowedError') throw new PushSetupError('請在手機及瀏覽器設定中允許券問顯示通知。');
+    throw new PushSetupError('這部裝置未能完成推播訂閱。請檢查系統通知設定和網路後再試。');
+  });
 }
 
 // Never initiate a permission prompt or replace another device during a test.

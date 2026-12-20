@@ -27,6 +27,7 @@ function Editor({ initial, reminders, guest, close }: {
   const [channels, setChannels] = useState(initial.channels ?? defaultChannels);
   const [move, setMove] = useState(false);
   const [settingUp, setSettingUp] = useState(false);
+  const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
   const busy = settingUp || reminders.saving;
   const bind = draft.enabled && channels.push && (!initial.device || move);
@@ -46,15 +47,17 @@ function Editor({ initial, reminders, guest, close }: {
       setError('');
       setSettingUp(true);
       try {
-        const subscription = bind ? await enableDraftPush() : undefined;
+        const subscription = bind ? await enableDraftPush(setProgress) : undefined;
+        setProgress('');
         const selected = enabled ? channels : initial.channels ?? defaultChannels;
         await reminders.save({ enabled, leadMinutes, repeatMinutes, channels: selected,
           ...(subscription && { subscription }) });
         close(true);
       } catch (err) {
         setError(err instanceof PushSetupError ? err.message : bind
-          ? '推播設定失敗，請確認通知權限及連線後重試。' : '無法儲存設定，請確認連線及瀏覽器儲存權限後重試。');
+          ? '無法儲存這部裝置的推播訂閱。請確認網路與瀏覽器儲存權限後再試。' : '無法儲存設定，請確認連線及瀏覽器儲存權限後重試。');
       } finally {
+        setProgress('');
         setSettingUp(false);
       }
     }}>
@@ -117,6 +120,7 @@ function Editor({ initial, reminders, guest, close }: {
         {enabled && leadMinutes === 15 && <p>提前 15 分鐘時只提醒一次。</p>}
         {!enabled && <p>關閉後仍可查看每份問卷的剩餘時間。</p>}
       </div>
+      {busy && progress && <p role="status" className="text-sm leading-6 text-[#116681]">{progress}</p>}
       {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
       <div className="flex justify-end gap-3">
         <button type="button" className="min-h-11 px-4 text-sm font-medium text-slate-700"

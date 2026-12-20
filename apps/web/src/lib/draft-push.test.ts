@@ -114,3 +114,31 @@ it('acknowledges only a displayed test push and ignores its supplied URL', async
   expect(fetch).toHaveBeenCalledWith('/api/v1/public/tasks/drafts/push-received',
     expect.objectContaining({ body: JSON.stringify({ id: testId }), method: 'POST', redirect: 'error' }));
 });
+
+it('waits for the preview cold start without asking twice or subscribing before the key arrives', async () => {
+  vi.useFakeTimers();
+  const { pushManager, register, endpoint } = browser('granted');
+  const progress = vi.fn();
+  vi.mocked(api.get).mockImplementationOnce((_url, config) => new Promise((resolve, reject) => {
+    setTimeout(() => reject(new Error('request timed out')), config?.timeout ?? 0);
+    setTimeout(() => resolve({ data: { publicKey: 'AQID' } }), 65000);
+  }));
+  const pending = enableDraftPush(progress);
+  await vi.advanceTimersByTimeAsync(25000);
+  expect(progress).toHaveBeenCalledWith(expect.stringContaining('休眠'));
+  expect(register).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(40000);
+  await expect(pending).resolves.toMatchObject({ endpoint });
+  expect(pushManager.subscribe).toHaveBeenCalledOnce();
+  expect(api.get).toHaveBeenCalledOnce();
+});
+
+it('distinguishes a sleeping server, worker failure, and denied push subscription', async () => {
+  const { pushManager, register } = browser('granted');
+  vi.mocked(api.get).mockRejectedValueOnce(new Error('network'));
+  await expect(enableDraftPush()).rejects.toThrow(/推播公鑰/);
+  register.mockRejectedValueOnce(new Error('unsupported'));
+  await expect(enableDraftPush()).rejects.toThrow(/通知元件/);
+  pushManager.subscribe.mockRejectedValueOnce({ name: 'NotAllowedError' });
+  await expect(enableDraftPush()).rejects.toThrow(/允許券問/);
+});

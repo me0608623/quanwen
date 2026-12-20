@@ -4,7 +4,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { ANON_KEY } from '@/lib/draft-storage';
-import { currentPushDevice, PushSetupError, type DraftSubscription } from '@/lib/draft-push';
+import { currentPushDevice, PushSetupError, REMINDER_TIMEOUT, type DraftSubscription } from '@/lib/draft-push';
 import { SESSION_OWNER } from '@/lib/token';
 import type { UnfinishedSurvey } from './use-unfinished';
 
@@ -49,7 +49,7 @@ async function readGuest(signal: AbortSignal): Promise<ReminderSettings> {
   if (!local.channels?.push) return local;
   const token = localStorage.getItem(ANON_KEY);
   const remote = token ? (await api.get<Pick<ReminderSettings, 'device' | 'test'>>(guestEndpoint, {
-    headers: { 'x-anon-token': token }, signal, timeout: 12000,
+    headers: { 'x-anon-token': token }, signal, timeout: REMINDER_TIMEOUT,
   })).data : undefined;
   return { ...local, ...remote, channels: { ...local.channels, push: !!remote?.device } };
 }
@@ -60,7 +60,7 @@ export function useDraftReminders(guest: boolean, owner: string | null) {
   const query = useQuery({
     queryKey: key,
     queryFn: async ({ signal }) => guest ? readGuest(signal) :
-      (await api.get<ReminderSettings>(endpoint, { signal, timeout: 12000 })).data,
+      (await api.get<ReminderSettings>(endpoint, { signal, timeout: REMINDER_TIMEOUT })).data,
     staleTime: 0, gcTime: 0, retry: 1,
     refetchInterval: query => {
       const test = query.state.data?.test;
@@ -83,11 +83,11 @@ export function useDraftReminders(guest: boolean, owner: string | null) {
     mutationFn: async (next: PreferenceUpdate): Promise<ReminderSettings> => {
       if (!guest) {
         if (owner !== localStorage.getItem(SESSION_OWNER)) throw new Error('帳號已切換');
-        return (await api.put<ReminderSettings>(endpoint, next, { timeout: 15000 })).data;
+        return (await api.put<ReminderSettings>(endpoint, next, { timeout: REMINDER_TIMEOUT })).data;
       }
       const { enabled, leadMinutes, repeatMinutes, channels } = next;
       const local = { enabled, leadMinutes, repeatMinutes, channels };
-      let device: string | null = null;
+      let remote: Pick<ReminderSettings, 'device' | 'test'> = { device: null };
       if (channels?.push || guestSettings().channels?.push) {
         let token = localStorage.getItem(ANON_KEY);
         if (!token && channels?.push) {
@@ -95,14 +95,14 @@ export function useDraftReminders(guest: boolean, owner: string | null) {
           localStorage.setItem(ANON_KEY, token);
         }
         if (token) {
-          const result = await api.put<{ device: string | null }>(guestEndpoint, next, {
-            headers: { 'x-anon-token': token }, timeout: 15000,
+          const result = await api.put<Pick<ReminderSettings, 'device' | 'test'>>(guestEndpoint, next, {
+            headers: { 'x-anon-token': token }, timeout: REMINDER_TIMEOUT,
           });
-          device = result.data.device;
+          remote = result.data;
         }
       }
       localStorage.setItem(guestKey, JSON.stringify(local));
-      return { ...local, device };
+      return { ...local, ...remote };
     },
     onSuccess: async data => {
       await client.cancelQueries({ queryKey: key });
@@ -124,7 +124,7 @@ export function useDraftReminders(guest: boolean, owner: string | null) {
       if (guest ? !token : owner !== localStorage.getItem(SESSION_OWNER)) throw new Error('身分已切換');
       const { data } = await api.post<{ sent: boolean; test?: ReminderSettings['test'] }>(
         (guest ? guestEndpoint : endpoint) + '/test-push', { device },
-        { headers: token ? { 'x-anon-token': token } : {}, timeout: 25000 });
+        { headers: token ? { 'x-anon-token': token } : {}, timeout: REMINDER_TIMEOUT });
       if (!data.test) throw new PushSetupError('這部裝置剛測試過，請等 5 分鐘再試。');
       return { test: data.test, device };
     },

@@ -140,7 +140,10 @@ it('deduplicates across workers and restarts, honours consent and removes dead e
     await worker.tick();
     expect(notify).toHaveBeenCalledTimes(3);
     expect(mail).toHaveBeenCalledTimes(3);
-    const device = (await worker.guest(token, guest)).device!;
+    const combined = ReminderInput.parse({ ...guest, channels: { inApp: true, email: false, push: true } });
+    const device = (await worker.guest(token, combined)).device!;
+    expect((await worker.guest(token, { ...combined, subscription: undefined, repeatMinutes: 30 })).device).toBe(device);
+    expect((await pg.query('SELECT * FROM draft_push_devices')).rows).toHaveLength(1);
     await expect(worker.testPush(user.id, device)).rejects.toThrow();
     await expect(worker.testPush(subject, '0'.repeat(64))).rejects.toThrow();
     const checks = await Promise.all([worker.testPush(subject, device), restarted.testPush(subject, device)]);

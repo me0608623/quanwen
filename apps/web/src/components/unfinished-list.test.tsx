@@ -248,3 +248,27 @@ it('tests only the enrolled browser, distinguishes acceptance from display and d
   expect(await screen.findByText(/裝置已回報顯示/)).toBeTruthy();
   cleanup();
 });
+
+it('saves in-app and push together and keeps the same subscription when changing frequency', async () => {
+  const channels = { inApp: true, email: false, push: true };
+  const subscription = { endpoint: 'private-endpoint', keys: { auth: 'secret', p256dh: 'public' } };
+  localStorage.setItem(ANON_KEY, id);
+  vi.mocked(api.post).mockResolvedValue({ data: [] });
+  vi.mocked(api.put).mockResolvedValue({ data: { device: 'hashed' } });
+  vi.mocked(enableDraftPush).mockResolvedValue(subscription);
+  const cleanup = renderList(true);
+  await screen.findByText(/提前 2 小時/);
+  fireEvent.click(screen.getByText('提醒設定'));
+  fireEvent.click(screen.getByLabelText('手機推播'));
+  fireEvent.click(screen.getByText('儲存設定'));
+  await screen.findByText('站內提醒、手機推播');
+  expect(vi.mocked(api.put).mock.calls[0][1]).toEqual({ ...defaultReminder, channels, subscription });
+  expect(guestSettings().channels).toEqual(channels);
+  fireEvent.click(screen.getByText('提醒設定'));
+  fireEvent.change(screen.getByLabelText('提醒頻率'), { target: { value: '30' } });
+  fireEvent.click(screen.getByText('儲存設定'));
+  await screen.findByText('提前 2 小時 · 每 30 分鐘提醒一次');
+  expect(vi.mocked(api.put).mock.calls[1][1]).toEqual({ ...defaultReminder, channels, repeatMinutes: 30 });
+  expect(enableDraftPush).toHaveBeenCalledOnce();
+  cleanup();
+});
