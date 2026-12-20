@@ -38,7 +38,7 @@ export class ZaiCallLogService implements OnModuleInit, OnModuleDestroy {
     void this.db
       .insert(zaiCallLog)
       .values({
-        model: 'glm-5.1', // record() 沒帶 model，用環境預設；未來可擴充 TelemetryRecord 帶 model
+        model: r.model?.trim() || 'unknown',
         promptKey: r.promptKey ?? null,
         promptVersion: r.promptVersion ?? null,
         promptTokens: r.promptTokens,

@@ -490,18 +490,23 @@ describe('WalletService', () => {
       expect(result).toEqual({ status: 'pending' });
     });
 
-    it('should return "duplicate" for concurrent duplicate', async () => {
-      const mockSelect = {
-        from: vi.fn().mockReturnThis(),
-        where: vi.fn().mockReturnThis(),
-        limit: vi.fn().mockResolvedValue([]),
-      };
-      mockDb.select.mockReturnValueOnce(mockSelect).mockReturnValueOnce(mockSelect);
+    it.each([true, false])('verifies a concurrent reward conflict against the ledger (paid=%s)', async paid => {
+      // Both wallets are checked before starting the transfer. After a unique
+      // violation, only a matching successful credit proves it already settled.
+      const limit = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([])
+        .mockResolvedValueOnce(paid ? [{ id: 'matching-credit' }] : []);
+      mockDb.select.mockReturnValue({
+        from: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), limit,
+      });
       const err = { code: '23505', constraint: 'transactions_related_response_type_unique' };
-      mockDb.transaction.mockRejectedValue(err);
-
-      const result = await service.issueReward({ surveyId: 's1', responseId: 'r1', respondentId: 'a1', surveyorId: 'b1', rewardAmount: 100 });
-      expect(result).toEqual({ status: 'duplicate' });
+      mockDb.transaction.mockRejectedValue(paid ? err : { cause: err });
+      const attempt = service.issueReward({
+        surveyId: 's1', responseId: 'r1', respondentId: 'a1', surveyorId: 'b1', rewardAmount: 100,
+      });
+      if (paid) await expect(attempt).resolves.toEqual({ status: 'duplicate' });
+      else await expect(attempt).rejects.toMatchObject({ status: 409 });
+      expect(limit).toHaveBeenCalledTimes(3);
+      expect(mockNotifications.create).not.toHaveBeenCalled();
     });
   });
 

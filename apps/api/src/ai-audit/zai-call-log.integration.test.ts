@@ -84,8 +84,21 @@ describe('ZaiCallLogService (integration)', () => {
     const rows = await db.select().from(schema.zaiCallLog);
     expect(rows.length).toBe(1);
     expect(rows[0]?.totalTokens).toBe(150);
+    expect(rows[0]?.model).toBe('unknown');
     expect(rows[0]?.promptKey).toBe('quality_audit.holistic_judge');
     expect(rows[0]?.cacheHit).toBe(false);
+  });
+
+  it('records the primary timeout and the backup success under their own model names', async () => {
+    zaiTelemetry.record(rec({ model: 'glm-4.7-flash', errorKind: 'timeout', finishReason: 'error' }));
+    zaiTelemetry.record(rec({ model: 'glm-4.5-flash' }));
+    await tick();
+    const rows = await db.select().from(schema.zaiCallLog);
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ model: 'glm-4.7-flash', errorKind: 'timeout' }),
+      expect.objectContaining({ model: 'glm-4.5-flash', errorKind: null }),
+    ]));
   });
 
   it('2. summary() 彙總：排除 cache/error 後算 avgLatency', async () => {

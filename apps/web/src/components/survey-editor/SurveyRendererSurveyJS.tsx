@@ -79,8 +79,10 @@ export function SurveyRendererSurveyJS({
   const recovery = useFillRecovery(model, survey, preview);
 
   useEffect(() => {
-    onModelReady?.(model);
-  }, [model, onModelReady]);
+    // SurveyJS can restore the whole data object without a per-question
+    // change event. Attach progress observers only after the resume choice.
+    if (!recovery.pending) onModelReady?.(model);
+  }, [model, onModelReady, recovery.pending]);
 
   // Submit loading: disable editing + update complete button label
   useEffect(() => {

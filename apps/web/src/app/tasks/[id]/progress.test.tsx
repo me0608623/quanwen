@@ -47,3 +47,27 @@ it.each(['ranking', 'matrix', 'multi-matrix'])('keeps header and mobile progress
   if (kind === 'multi-matrix') choose(1);
   if (kind !== 'matrix') await progress(false);
 });
+
+it('updates the header and mobile bar on same-page resume before the next edit', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const survey = {
+    id: 'progress-resume', recoveryId: 'revision-1', title: '續答進度', rewardPoints: 0,
+    questions: ['建議', '原因'].map((title, sortOrder) => ({
+      id: 'q' + sortOrder, type: 'text', title, sortOrder, isRequired: true, options: [],
+    })),
+  };
+  details.mockReturnValue({ data: survey });
+  const first = render(<SurveyFillPage />);
+  fireEvent.input(screen.getAllByRole('textbox')[0], { target: { value: '加入夜間模式' } });
+  await screen.findByText('1/2');
+  first.unmount();
+  const resumed = render(<SurveyFillPage />);
+  fireEvent.click(await screen.findByRole('button', { name: '繼續填答' }));
+  expect(screen.getByDisplayValue('加入夜間模式')).toBeTruthy();
+  await screen.findByText('1/2');
+  expect(within(resumed.container.querySelector('header')!).getByText('50%')).toBeTruthy();
+  fireEvent.input(screen.getAllByRole('textbox')[0], { target: { value: '' } });
+  await screen.findByText('0/2');
+  expect(sessionStorage.getItem('qw_fill_v1:progress-resume')).toBeNull();
+});
