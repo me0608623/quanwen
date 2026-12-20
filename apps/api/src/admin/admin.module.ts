@@ -1,3 +1,4 @@
+import { OperationsController } from './operations';
 import { Module, forwardRef } from '@nestjs/common';
 import { AdminController } from './admin.controller';
 import { AdminService } from './admin.service';
@@ -26,7 +27,7 @@ import { AiAuditModule } from '../ai-audit/ai-audit.module';
      
     forwardRef(() => require('../mutual/mutual.module').MutualModule),
   ],
-  controllers: [AdminController, AdminUsersController, AdminAuditController],
+  controllers: [OperationsController, AdminController, AdminUsersController, AdminAuditController],
   providers: [
     AdminService,
     AdminUsersService,

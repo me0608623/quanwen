@@ -94,6 +94,7 @@ const QUEUE = [
 
 // 工具型入口（導航，非行動佇列）
 const TOOLS = [
+  { href: '/admin/operations', label: '營運管理中心' },
   { href: '/admin/users', label: '使用者管理' },
   { href: '/admin/transactions', label: '交易稽核' },
   { href: '/admin/reconciliation', label: '對帳' },
