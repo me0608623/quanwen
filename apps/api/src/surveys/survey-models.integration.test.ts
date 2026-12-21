@@ -196,12 +196,59 @@ describe('survey model selection', () => {
   it('protects the original draft and review against invalid responses', async () => {
     jsonChat.mockResolvedValueOnce({ questions: [] }).mockResolvedValueOnce({})
       .mockResolvedValueOnce({ checks: [{ insertAfterIndex: 2, question: { title: '你最常做什麼？', correctValue: '閱讀' } }] })
+      .mockResolvedValueOnce({ checks: [] })
       .mockResolvedValueOnce({});
     await expect(service.generateAiDraft(AiDraftSchema.parse({ topic }))).rejects.toThrow();
     await expect(service.regenerateQuestion(RegenerateQuestionSchema.parse({ topic, currentTitle: '原題' }))).rejects.toThrow();
-    await expect(service.suggestAttentionChecks(id, owner)).rejects.toThrow();
+    await expect(service.suggestAttentionChecks(id, owner)).rejects.toThrow('格式不完整');
     await expect(service.preReview(id, owner)).rejects.toThrow();
     await expect(service.preReview(id, 'another-owner')).rejects.toThrow('無權');
+  });
+
+  it.each([
+    { reason: 'incomplete JSON fields', reply: { checks: [{ insertAfterIndex: 1 }] } },
+    { reason: 'out-of-range location', reply: { checks: [{ ...check, insertAfterIndex: 6 }] } },
+    { reason: 'empty list', reply: { checks: [] } },
+  ])('uses the free backup for $reason before reporting success', async ({ reply }) => {
+    jsonChat.mockReset().mockResolvedValueOnce(reply).mockResolvedValueOnce({ checks: [check] });
+    const result = await service.suggestAttentionChecks(id, owner);
+    expect(result).toMatchObject({
+      requestedModel: 'glm-4.7-flash', model: 'glm-4.5-flash', checks: [{ insertAfterIndex: 2 }],
+    });
+    expect(jsonChat.mock.calls.map(c => c[2].model)).toEqual(SURVEY_MODELS);
+    expect(jsonChat.mock.calls[0][1]).toBe(jsonChat.mock.calls[1][1]);
+    for (const [, , options] of jsonChat.mock.calls) {
+      expect(options).toMatchObject({ promptKey: 'attention-check', cache: false });
+    }
+  });
+
+  it('returns a safe error after malformed outputs without changing the draft or looping', async () => {
+    jsonChat.mockReset().mockRejectedValueOnce(new ZaiError('parse', 'invalid JSON', 1))
+      .mockResolvedValueOnce({ checks: [] });
+    await expect(service.suggestAttentionChecks(id, owner)).rejects.toMatchObject({
+      status: 503, message: expect.stringContaining('格式不完整'),
+    });
+    expect(jsonChat.mock.calls.map(c => c[2].model)).toEqual(SURVEY_MODELS);
+    expect((await service.findOneDetailed(id, owner)).questions).toHaveLength(5);
+  });
+
+  it('distinguishes the same event across saved and newly proposed checks on fallback', async () => {
+    const draft = await service.create(owner, CreateSurveySchema.parse({
+      title: topic,
+      questions: [
+        { ...question, title: '活動通知：「咖啡品鑑會」將在一樓舉行。依照通知，活動在哪一層樓？', sortOrder: 0 },
+        ...Array.from({ length: 19 }, (_, i) => ({ ...question, sortOrder: i + 1 })),
+      ],
+    }));
+    jsonChat.mockReset()
+      .mockRejectedValueOnce(new ZaiError('http_5xx', '503', 1, 503))
+      .mockResolvedValueOnce({ checks: [check, { ...check, event: '咖啡 品鑑會', insertAfterIndex: 7 }] });
+    const result = await service.suggestAttentionChecks(draft.id, owner);
+    expect(result).toMatchObject({ requestedModel: 'glm-4.7-flash', model: 'glm-4.5-flash' });
+    expect(result.checks.map(c => c.question.title)).toEqual([
+      expect.stringContaining('第 2 場'), expect.stringContaining('第 3 場'),
+    ]);
+    for (const { question: item } of result.checks) expect(item.title).toContain(item.correctValue);
   });
 
   it('ignores any supplied answer, checks the insertion range and handles overload', async () => {
@@ -212,7 +259,7 @@ describe('survey model selection', () => {
     const item = result.checks[0].question;
     expect(item.correctValue).not.toBe('錯誤');
     expect(item.title).toContain(item.correctValue);
-    await expect(service.suggestAttentionChecks(id, owner)).rejects.toThrow('格式不完整');
+    await expect(service.suggestAttentionChecks(id, owner, 'glm-4.5-flash')).rejects.toThrow('格式不完整');
     await expect(service.preReview(id, owner, 'glm-4.5-flash')).rejects.toThrow('模型忙碌');
     jsonChat.mockReset();
   });
