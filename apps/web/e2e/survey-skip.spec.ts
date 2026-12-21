@@ -88,7 +88,7 @@ for (const [width, fixture] of [
       test.skip(process.env.QW_TRUST_FIXTURES !== '1', '僅隔離資料');
       expect(baseURL).toBe('http://127.0.0.63:3460');
       const id = (n: number) => '88888888-8888-4888-8888-8888888890' + fixture + n;
-      await login(page, 'aa');
+      await login(page, width === 390 ? 'mixedMobile' : 'mixedDesktop');
       const form = page.waitForResponse(
         (r) =>
           r
