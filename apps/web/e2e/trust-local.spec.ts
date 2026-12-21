@@ -1,0 +1,149 @@
+import { expect, test, type Page } from '@playwright/test';
+import { login } from './helpers/auth';
+const prefix = '88888888-8888-4888-8888-88888888';
+test.skip(process.env.QW_TRUST_FIXTURES !== '1', '需要隔離的合成測試資料');
+const shot = async (p: Page, s: string) => {
+  await p.screenshot({
+    path: test.info().outputPath(s + '.png'),
+    animations: 'disabled',
+    fullPage: true,
+  });
+  expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+};
+test.beforeEach(async ({ baseURL }) => {
+  expect(baseURL).toMatch(/^http:\/\/(localhost|127\.0\.0\.\d+):\d+$/);
+});
+for (const width of [1366, 390]) {
+  test.describe('隔離 ' + width, () => {
+    test.use({
+      viewport: { width, height: 860 },
+      isMobile: width === 390,
+      hasTouch: width === 390,
+    });
+    test('待審鎖定與公開連結', async ({ page }) => {
+      await login(page, 'surveyor');
+      await page.goto('/mutual/' + prefix + '8803');
+      await expect(page.getByRole('heading', { name: /等候人工複核/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: '送出填答' })).toHaveCount(0);
+      await shot(page, 'pending-' + width);
+      await page.goto('/mutual');
+      await expect(page.getByText('等候人工複核', { exact: true })).toBeVisible();
+      await shot(page, 'pair-list-' + width);
+      const blocked = page.waitForResponse(
+        (r) => r.url().includes('/api/v1/tasks/' + prefix + '8203') && r.request().method() === 'GET',
+        { timeout: 13000 },
+      );
+      await page.goto('/tasks/' + prefix + '8203');
+      expect((await blocked).status()).toBe(404);
+      await expect(page.getByRole('heading', { name: /問卷不存在/ })).toBeVisible();
+      await expect(page.getByText('請分享最近一次印象深刻的體驗')).toHaveCount(0);
+    });
+    test('草稿與輸入欄位篩選', async ({ page }) => {
+      const saves: string[] = [];
+      page.on('request', (r) => {
+        if (r.url().endsWith('/draft') && r.postDataJSON()?.op === 'save') saves.push(r.postData()!);
+      });
+      await page.goto('/s/' + prefix + '8001');
+      await expect(page.getByText(/標記為個資/)).toBeVisible();
+      const first = page.getByRole('textbox', { name: /散步/ });
+      const second = page.getByRole('textbox', { name: /聯絡電話/ });
+      await first.fill('河濱步道');
+      await second.fill('private-test-0000');
+      await expect(page.getByText(/草稿已同步至雲端/)).toBeVisible();
+      expect(saves.join('')).toContain('河濱步道');
+      expect(saves.join('')).not.toContain('private-test-0000');
+      expect(
+        await page.evaluate(() =>
+          JSON.stringify([localStorage, sessionStorage]).includes('private-test-0000'),
+        ),
+      ).toBe(false);
+      await page.reload();
+      await page
+        .getByRole('button', {
+          name: /繼續填答|接續作答|恢復草稿|接續填答|從上次|繼續作答/,
+        })
+        .first()
+        .click({ timeout: 8000 });
+      await expect(first).toHaveValue('河濱步道');
+      await expect(second).toHaveValue('');
+      await shot(page, 'privacy-' + width);
+    });
+  });
+}
+test('獨立兩個帳號提交站內問卷與遮蔽', async ({ browser, baseURL }) => {
+  const a = await browser.newPage({
+    baseURL,
+    viewport: { width: 1366, height: 900 },
+  });
+  const b = await browser.newPage({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  try {
+    await login(a, 'surveyor');
+    await login(b, 'respondent');
+    const path = '/mutual/' + prefix + '8805';
+    for (const page of [a, b]) {
+      await page.goto(path);
+      await page
+        .getByRole('textbox', { name: /請分享/ })
+        .fill('最喜歡在河邊散步，尤其傍晚吹著微風很舒服，測試信箱 demo@example.test');
+      const post = page.waitForResponse(
+        (r) => r.url().endsWith('/submit') && r.request().method() === 'POST',
+      );
+      await page.getByRole('button', { name: '送出填答' }).click();
+      const res = await post;
+      expect(res.status()).toBeLessThan(300);
+      await page.waitForURL('**/mutual');
+      if (page === a) {
+        await page.goto(path);
+        await expect(page.getByText('你的填答已送出')).toBeVisible();
+      }
+    }
+    for (const [i, page] of [a, b].entries()) {
+      await page.goto(path);
+      await expect(page.getByText(/最喜歡在河邊/)).toBeVisible();
+      await expect(page.getByText(/demo@example/)).toHaveCount(0);
+      await shot(page, 'unlocked-' + (i === 0 ? '1366' : '390'));
+    }
+  } finally {
+    await a.close();
+    await b.close();
+  }
+});
+
+test('匿名直連仍不顯示互惠問卷內容', async ({ page }) => {
+  const blocked = page.waitForResponse(
+    (r) => r.url().includes('/public/tasks/' + prefix + '8203') && r.request().method() === 'GET',
+    { timeout: 12000 },
+  );
+  await page.goto('/s/' + prefix + '8203');
+  expect((await blocked).status()).toBe(404);
+  await expect(page.getByText('請分享最近一次印象深刻的體驗')).toHaveCount(0);
+});
+test('管理員複核互惠不得送入一般問卷重審佇列', async ({ page }) => {
+  await login(page, 'admin');
+  await page.goto('/admin/responses');
+  await expect(page.getByText('候審範例・乙卷')).toBeVisible();
+  await expect(page.getByText('互惠配對', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '重新審核', exact: true })).toHaveCount(0);
+  await shot(page, 'manual-review');
+  await page.getByRole('button', { name: /比較模型與盲評/ }).click();
+  await expect(page.getByText('glm-4.7-flash', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '不確定', exact: true }).click();
+  await expect(page.getByText(/人工盲評 · 已標註 1 \/ 300/)).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: '人工盲評標籤' }).click();
+  await shot(page, 'calibration-390');
+  await page.getByRole('button', { name: /AI 審核校準/ }).click();
+  await page.setViewportSize({ width: 1366, height: 900 });
+  const approved = page.waitForResponse(
+    (r) => r.url().endsWith('/' + prefix + '8903/approve') && r.request().method() === 'POST',
+    { timeout: 12000 },
+  );
+  await page.getByRole('button', { name: '核准有效' }).click({ timeout: 6000 });
+  expect((await approved).status()).toBe(200);
+  await expect(page.getByText('候審範例・乙卷')).toHaveCount(0);
+});

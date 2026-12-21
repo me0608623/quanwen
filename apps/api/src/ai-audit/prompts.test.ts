@@ -82,7 +82,7 @@ describe('AI prompt registry', () => {
     const meta = metaOf(HOLISTIC_JUDGE);
     expect(meta).toEqual({
       key: 'quality_audit.holistic_judge',
-      version: '1.0.0',
+      version: '1.1.0',
     });
   });
 });
@@ -101,14 +101,14 @@ describe('resolvePrompt (Phase II.6 feature flag)', () => {
   it('無 env override → 回 default entry', async () => {
     const { resolvePrompt, HOLISTIC_JUDGE } = await import('./prompts');
     const p = resolvePrompt(HOLISTIC_JUDGE);
-    expect(p.version).toBe('1.0.0');
+    expect(p.version).toBe('1.1.0');
   });
 
   it('env 指定 default version → 仍回 default', async () => {
     const { resolvePrompt, HOLISTIC_JUDGE } = await import('./prompts');
-    process.env[ENV_KEY] = '1.0.0';
+    process.env[ENV_KEY] = '1.1.0';
     const p = resolvePrompt(HOLISTIC_JUDGE);
-    expect(p.version).toBe('1.0.0');
+    expect(p.version).toBe('1.1.0');
   });
 
   it('env 指定存在的 alt version → 用 alt', async () => {
@@ -129,7 +129,7 @@ describe('resolvePrompt (Phase II.6 feature flag)', () => {
     const { resolvePrompt, HOLISTIC_JUDGE } = await import('./prompts');
     process.env[ENV_KEY] = '99.99.99';
     const p = resolvePrompt(HOLISTIC_JUDGE);
-    expect(p.version).toBe('1.0.0');
+    expect(p.version).toBe('1.1.0');
   });
 
   it('envKeyFor 把 key dotted notation 轉成 env-safe', async () => {

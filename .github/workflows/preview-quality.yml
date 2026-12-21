@@ -1,0 +1,36 @@
+name: Preview quality
+on:
+  push:
+    branches: [codex/repair-local-surveys]
+permissions:
+  contents: read
+concurrency:
+  group: quanwen-preview-tests
+  cancel-in-progress: true
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: node --test scripts/preview-gate.test.mjs && node scripts/preview-gate.mjs check
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter web exec playwright install --with-deps chromium
+      - run: node scripts/preview-gate.mjs ci
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-layout
+          path: apps/web/test-results/**/*.png
+          retention-days: 5

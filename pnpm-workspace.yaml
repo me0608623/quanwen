@@ -8,6 +8,7 @@ allowBuilds:
   '@scarf/scarf': true
   unrs-resolver: true
   core-js: true
+  tesseract.js: false
 allowBuiltDependencies:
   - '@nestjs/core'
   - es5-ext

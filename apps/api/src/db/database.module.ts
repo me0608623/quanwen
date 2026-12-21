@@ -1,3 +1,5 @@
+import { PROOF_DDL } from '../mutual/proof-image';
+import { CALIBRATION_DDL } from '../db/preview-calibration';
 import { STORE_OPENING_DDL } from '../deployment/preview-monitor';
 import { PILOT_DDL } from '../db/preview-pilot';
 import { GROWTH_DDL } from '../db/preview-growth';
@@ -57,6 +59,8 @@ export { DB_TOKEN as DB };
           await client.exec(COMMERCE_DDL);
           await client.exec(GROWTH_DDL);
           await client.exec(PILOT_DDL);
+          await client.exec(PROOF_DDL);
+          await client.exec(CALIBRATION_DDL);
           await client.exec(STORE_OPENING_DDL);
           return drizzlePg(client, { schema }) as unknown as AppDb;
         }
@@ -1187,4 +1191,10 @@ export async function seedPreview(client: PreviewExecutor, password: string) {
               ('${AA_ID}',  5, 62, '申訴通過補償',     NOW() - INTERVAL '9 days'),
               ('${AA_ID}',  1, 63, '完成 30 份問卷',   NOW() - INTERVAL '3 days');
           `);
+          if (process.env.QW_TRUST_FIXTURES === '1' && process.env.NODE_ENV === 'test'
+            && process.env.USE_PG_MEM === 'true' && !process.env.QUANWEN_PREVIEW && !process.env.RENDER) {
+            const { trustFixtures } = await import('./trust-fixtures');
+            await client.exec(trustFixtures(AA_ID, BB_ID));
+          }
+
 }

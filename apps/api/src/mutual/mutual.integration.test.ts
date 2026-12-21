@@ -18,6 +18,8 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { PGlite } from '@electric-sql/pglite';
 import { eq } from 'drizzle-orm';
 import { BadRequestException } from '@nestjs/common';
+import { PROOF_DDL } from './proof-image';
+import sharp = require('sharp');
 import { FULL_SCHEMA_DDL } from '../test-helpers/pglite-ddl';
 import * as schema from '../db/schema';
 import { CryptoService, ENCRYPTED_ANSWER_PLACEHOLDER } from '../common/crypto.service';
@@ -45,6 +47,7 @@ describe('MutualService (integration)', () => {
   beforeAll(async () => {
     client = new PGlite();
     await client.exec(FULL_SCHEMA_DDL);
+    await client.exec(PROOF_DDL);
 
     await client.exec(`
       INSERT INTO users (id, email, role, display_name) VALUES
@@ -983,6 +986,28 @@ describe('MutualService (integration)', () => {
     await service.reviewIfMutual(responseId, true);
     expect((await service.getPairWithSurvey(id, U1)).pair.status).toBe('expired');
     expect(repCalls).toHaveLength(0);
+  });
+
+  it('私密截圖以配對隔離、雙方完成才解鎖，到期即使尚未清理也不可讀',async()=>{
+    const {id}=await matchForSubmission(true);
+    const image=await sharp({create:{width:160,height:120,channels:3,background:'white'}}).jpeg().toBuffer();
+    await expect(service.submitImage(id,U3,image)).rejects.toThrow();
+    await expect(service.submitImage(id,U1,Buffer.from('bad'))).rejects.toThrow();
+    await service.submitImage(id,U1,image);
+    const mine=await service.readImage(id,U1,'a');
+    expect((await sharp(mine).metadata()).format).toBe('webp');
+    const stored=await client.query<{ciphertext:string}>('select ciphertext from mutual_private_images');
+    expect(stored.rows[0].ciphertext).not.toContain(mine.toString('base64'));
+    await expect(service.readImage(id,U2,'a')).rejects.toThrow();
+    await expect(service.submitImage(id,U1,image)).rejects.toThrow();
+    await service.submitImage(id,U2,image);
+    expect(await service.readImage(id,U2,'a')).toEqual(mine);
+    await expect(service.readImage(id,U3,'a')).rejects.toThrow();
+    await client.exec("UPDATE mutual_private_images SET expires_at=now()-interval '1 minute'");
+    await expect(service.readImage(id,U1,'a')).rejects.toThrow();
+    vi.stubEnv('USE_PG_MEM','true');
+    try { await service.purgeProofImages(); } finally { vi.unstubAllEnvs(); }
+    expect((await client.query('select * from mutual_private_images')).rows).toHaveLength(0);
   });
 
   it('雙方都上傳後才能查看對方截圖，互評前隱藏對方評分', async () => {

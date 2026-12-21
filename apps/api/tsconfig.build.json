@@ -1,6 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
+    "incremental": false,
     "ignoreDeprecations": "6.0"
   },
   "exclude": ["node_modules", "test", "dist", "**/*spec.ts", "**/*.test.ts"]

@@ -262,8 +262,11 @@ export function useMatchMutualByCode() {
 export function useSubmitMutualProof() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ pairId, proofUrl }: { pairId: string; proofUrl: string }) => {
-      const { data } = await api.post<{ pairId: string; status: string }>(`/mutual/${pairId}/proof`, { proofUrl });
+    gcTime: 0,
+    mutationFn: async ({ pairId, image }: { pairId: string; image: Blob }) => {
+      const body = new FormData();
+      body.append('image',image,'proof.jpg');
+      const { data } = await api.post<{ pairId: string; status: string }>(`/mutual/${pairId}/proof/image`, body);
       return data;
     },
     onSuccess: (_, p) => {

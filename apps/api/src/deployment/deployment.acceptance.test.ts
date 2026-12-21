@@ -37,7 +37,11 @@ describe('QUA-274 — deployment assets are wired for free hosting', () => {
 
     expect(vercelJson.framework).toBe('nextjs');
     expect(vercelJson.installCommand).toBe('pnpm install --frozen-lockfile');
-    expect(vercelJson.buildCommand).toBe('pnpm build');
+    expect(vercelJson.buildCommand).toBe('node ../../scripts/preview-gate.mjs vercel && pnpm build');
+    const gate=readRepoFile('scripts/preview-gate.mjs');
+    expect(gate).toContain("process.env.VERCEL_ENV !== 'preview'");
+    expect(gate).toContain('process.env.VERCEL_GIT_COMMIT_REF !== branch');
+    expect(readRepoFile('apps/api/Dockerfile')).toContain('node /source/scripts/preview-gate.mjs check');
     expect(vercelJson.devCommand).toBe('pnpm dev');
   });
 

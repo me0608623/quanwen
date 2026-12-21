@@ -602,6 +602,7 @@ export class AdminService {
       notifyId = response.respondentId;
       await tx.update(surveyResponses).set({
         status: 'rejected',
+        qualityBreakdown: sql`coalesce(${surveyResponses.qualityBreakdown}, '{}'::jsonb) || '{"manuallyApproved":false}'::jsonb`,
         suspiciousFlags: note
           ? sql`COALESCE(${surveyResponses.suspiciousFlags}, '[]'::jsonb) || ${JSON.stringify([note])}::jsonb`
           : undefined,
@@ -824,40 +825,37 @@ export class AdminService {
     }));
   }
 
-  async forceCancelMutualPair(pairId: string, reason: string, adminId: string): Promise<void> {
-    const rows = await this.db
-      .select()
-      .from(mutualPairs)
-      .where(eq(mutualPairs.id, pairId))
-      .limit(1);
-    const pair = rows[0];
-    if (!pair) throw new NotFoundException('配對不存在');
-    if (pair.status === 'both_done' || pair.status === 'cancelled' || pair.status === 'expired') {
-      return; // 已是終端狀態，無 op
-    }
-
-    await this.db
-      .update(mutualPairs)
+  async forceCancelMutualPair(pairId: string, reason: string, adminId: string): Promise<boolean> {
+    // 取消與交卷、到期可能同時發生。只通知這次實際取消的配對成員。
+    const [pair] = await this.db.update(mutualPairs)
       .set({ status: 'cancelled', updatedAt: new Date() })
-      .where(eq(mutualPairs.id, pairId));
+      .where(and(
+        eq(mutualPairs.id, pairId),
+        inArray(mutualPairs.status, ['waiting', 'matched', 'a_done', 'b_done']),
+      ))
+      .returning({ aUserId: mutualPairs.aUserId, bUserId: mutualPairs.bUserId });
+    if (!pair) {
+      const [existing] = await this.db.select({ id: mutualPairs.id }).from(mutualPairs)
+        .where(eq(mutualPairs.id, pairId)).limit(1);
+      if (!existing) throw new NotFoundException('配對不存在');
+      return false;
+    }
 
     this.logger.warn(`Admin force-cancelled mutual pair ${pairId} by ${adminId.slice(0, 8)}`);
-
-    await this.notifications.create({
-      userId: pair.aUserId,
-      type: 'system',
-      title: '互惠配對被取消 (admin)',
-      body: `管理員手動取消配對：${reason}`,
-      metadata: { pairId },
-    });
-    if (pair.bUserId) {
-      await this.notifications.create({
-        userId: pair.bUserId,
-        type: 'system',
-        title: '互惠配對被取消 (admin)',
-        body: `管理員手動取消配對：${reason}`,
-        metadata: { pairId },
-      });
+    for (const userId of [pair.aUserId, pair.bUserId]) {
+      if (!userId) continue;
+      try {
+        await this.notifications.create({
+          userId,
+          type: 'system',
+          title: '互惠配對被取消 (admin)',
+          body: `管理員手動取消配對：${reason}`,
+          metadata: { pairId },
+        });
+      } catch {
+        this.logger.error(`Failed to notify participant of cancelled mutual pair ${pairId}`);
+      }
     }
+    return true;
   }
 }

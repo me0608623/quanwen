@@ -1,5 +1,6 @@
 'use client';
 
+import { CalibrationPanel } from '@/components/admin/calibration';
 import { ReviewEvidence } from '@/components/admin/review-evidence';
 import type { SuspiciousResponse } from '@/hooks/use-admin';
 import { useState } from 'react';
@@ -111,6 +112,7 @@ export default function AdminResponsesPage() {
         right={<CountBadge n={responses.length} label="筆紀錄" />}
       />
 
+      <CalibrationPanel />
       {operations.isError && <p role="alert">無法取得審核排程。<button className="underline" onClick={() => operations.refetch()}>重試</button></p>}
       {stats?.queue && (
         <section className="mb-6 rounded-xl border border-border bg-card p-4 text-sm">

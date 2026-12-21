@@ -1,3 +1,4 @@
+import { confident } from '../admin/calibration-cases';
 import { withModelFallback } from '../ai/model-fallback';
 import { isContactField, redactPayload } from '../common/pii';
 import { BadRequestException, Injectable, Logger, Inject } from '@nestjs/common';
@@ -58,6 +59,10 @@ export interface QualityBreakdown {
 
   // Layer 3: LLM 分數（只在灰色地帶才有）
   llmScore: number | null;
+  originalVerdict?: 'passed'|'suspicious'|'rejected';
+  promptVersion?: string;
+  modelConfidence?: number;
+  recommendation?: 'approve'|'manual_review'|'reject';
   llmUnavailable?: boolean;
   llmModel?: string;
   llmRequestedModel?: string;
@@ -243,6 +248,7 @@ export class QualityAuditService {
 
     let reviewReason: string | undefined;
     let llmUnavailable = false;
+    let modelConfidence: number | undefined;
     if (behaviorScore >= 40 && behaviorScore < 75 && (survey.aiReviewEnabled !== false || survey.type === 'mutual' || options.force)) {
       try {
         const llm = await this.callHolisticJudge({
@@ -257,6 +263,7 @@ export class QualityAuditService {
           respondentProfile,
         });
         llmScore = llm.sincerity_score;
+        modelConfidence = llm.confidence;
         llmModel = llm.model;
         llmRequestedModel = llm.requestedModel;
         llmReasoning = llm.summary ?? llm.primary_concern ?? '';
@@ -269,6 +276,10 @@ export class QualityAuditService {
           llmEvidence = [];
           llmScore = null;
           reviewReason = 'AI 引用了未列入評分的題號，轉人工複核';
+        } else if (!confident(modelConfidence)) {
+          reviewReason = 'AI 證據信心不足或缺少信心評分，轉人工複核';
+        } else if (llmRecommendation === 'reject' && !llmEvidence.some(item => /(?:Q\s*|第\s*)\d+/i.test(item))) {
+          reviewReason = 'AI 退件未提供可核對的題號，轉人工複核';
         } else if (llmRecommendation === 'reject' && behaviorScore >= 50
           && (signalScores.attentionCheck === null || signalScores.attentionCheck === 100)) {
           reviewReason = 'AI 退件建議缺少獨立佐證，轉人工複核';
@@ -298,6 +309,8 @@ export class QualityAuditService {
       ...(llmUnavailable && { llmUnavailable: true }),
       llmModel,
       llmRequestedModel,
+      ...(llmModel && {originalVerdict:status, modelConfidence,
+        promptVersion:resolvePrompt(HOLISTIC_JUDGE).version, recommendation:llmRecommendation ?? 'manual_review'}),
       llmReasoning,
       llmEvidence,
       finalScore,
@@ -569,6 +582,7 @@ export class QualityAuditService {
     model: string;
     requestedModel?: string;
     sincerity_score: number;
+    confidence?: number;
     primary_concern?: string;
     evidence?: string[];
     recommendation?: 'approve' | 'manual_review' | 'reject';
@@ -615,6 +629,7 @@ export class QualityAuditService {
       '請以 JSON 格式回覆：',
       '{',
       '  "sincerity_score": 0-100,',
+      '  "confidence": 0-100 的整數，表示證據充分程度,',
       '  "primary_concern": "若分數 < 70，最主要的疑慮",',
       '  "evidence": ["具體跡象，引用題號"],',
       '  "recommendation": "approve" | "manual_review" | "reject",',

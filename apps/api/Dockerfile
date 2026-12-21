@@ -6,6 +6,13 @@ WORKDIR /app
 
 # ─── deps stage：只裝 node_modules，cache 友善 ──
 FROM base AS deps
+# A Render preview consumes the same tested source as the web build.
+# A read-only context mount keeps the frontend and test inputs out of all image layers.
+ARG RENDER_GIT_BRANCH
+ARG RENDER_SERVICE_ID
+ARG QW_TEST_PROJECT_REF
+RUN --mount=type=bind,target=/source,readonly \
+    if [ "$RENDER_GIT_BRANCH" = "codex/repair-local-surveys" ] || [ "$RENDER_SERVICE_ID" = "srv-dcigej4ipgvc7391fb30" ] || [ -n "$QW_TEST_PROJECT_REF" ]; then node /source/scripts/preview-gate.mjs check; fi
 COPY pnpm-workspace.yaml pnpm-lock.yaml package.json ./
 COPY apps/api/package.json ./apps/api/package.json
 COPY packages/shared-types/package.json ./packages/shared-types/package.json

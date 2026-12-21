@@ -14,7 +14,7 @@ const STATUS_FILTERS: Array<{ value: string; label: string }> = [
   { value: 'a_done',    label: 'A 完成' },
   { value: 'b_done',    label: 'B 完成' },
   { value: 'both_done', label: '已解鎖' },
-  { value: 'cancelled', label: 'AI 退件' },
+  { value: 'cancelled', label: '已取消' },
   { value: 'expired',   label: '超時' },
 ];
 
@@ -39,8 +39,8 @@ export default function AdminMutualPage() {
     const reason = window.prompt(`取消這個配對的理由？\n\n${pair.a.displayName} ↔ ${pair.b?.displayName ?? '(無對手)'}`, '管理員介入');
     if (!reason || reason.trim().length === 0) return;
     try {
-      await cancel.mutateAsync({ id: pair.id, reason: reason.trim() });
-      showToast('已強制取消配對', 'success');
+      const result = await cancel.mutateAsync({ id: pair.id, reason: reason.trim() });
+      showToast(result.message, result.cancelled === false ? 'info' : 'success');
     } catch (err) {
       showToast(extractApiError(err, '取消失敗'), 'error');
     }

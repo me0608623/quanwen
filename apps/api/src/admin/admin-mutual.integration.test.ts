@@ -8,7 +8,8 @@
  *  4. forceCancelMutualPair: status=both_done → no-op (已終端)
  *  5. forceCancelMutualPair: 不存在 → NotFound
  */
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
+import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { PGlite } from '@electric-sql/pglite';
 import { NotFoundException } from '@nestjs/common';
@@ -235,6 +236,48 @@ describe('AdminService (mutual) integration', () => {
     const userIds = cancelNotifs.map((c) => c.userId);
     expect(userIds).toContain(U1);
     expect(userIds).toContain(U2);
+  });
+
+  it.each(['both_done', 'expired'] as const)('並行取消不可覆蓋搶先寫入的 %s 或發出錯誤通知', async status => {
+    const aSurveyId = await createSurvey(U1, 'TEST A');
+    const bSurveyId = await createSurvey(U2, 'TEST B');
+    const pairId = await createPair({ aUserId: U1, aSurveyId, bUserId: U2, bSurveyId, status: 'a_done' });
+
+    // 同時排入取消與另一筆有狀態條件的更新，只有先寫入的一方能改變配對。
+    const cancel = service.forceCancelMutualPair(pairId, '測試', ADMIN);
+    const finished = await db.update(schema.mutualPairs).set({ status }).where(and(
+      eq(schema.mutualPairs.id, pairId), eq(schema.mutualPairs.status, 'a_done'),
+    )).returning({ id: schema.mutualPairs.id });
+    const changed = await cancel;
+    const result = await client.query<{ status: string }>('SELECT status FROM mutual_pairs WHERE id=$1', [pairId]);
+    const won = finished.length === 0;
+    expect(result.rows[0].status).toBe(won ? 'cancelled' : status);
+    expect(notifCalls).toHaveLength(won ? 2 : 0);
+    expect(changed).toBe(won);
+  });
+
+  it.each(['waiting', 'matched', 'a_done', 'b_done'] as const)('並行取消 %s 只生效一次，雙方各收到一次通知', async status => {
+    const aSurveyId = await createSurvey(U1, 'TEST A');
+    const other = status === 'waiting' ? {} : { bUserId: U2, bSurveyId: await createSurvey(U2, 'TEST B') };
+    const pairId = await createPair({ aUserId: U1, aSurveyId, ...other, status });
+    const outcomes = await Promise.all(['第一次', '第二次'].map(reason =>
+      service.forceCancelMutualPair(pairId, reason, ADMIN)));
+    expect(notifCalls.map(c => c.userId).sort()).toEqual(status === 'waiting' ? [U1] : [U1, U2]);
+    expect(new Set(notifCalls.map(c => c.body)).size).toBe(1);
+    expect(outcomes.sort()).toEqual([false, true]);
+    await expect(service.forceCancelMutualPair(pairId, '重送', ADMIN)).resolves.toBe(false);
+  });
+
+  it('取消完成後首位通知失敗仍通知另一方，重送不重複通知', async () => {
+    const aSurveyId = await createSurvey(U1, 'TEST A');
+    const bSurveyId = await createSurvey(U2, 'TEST B');
+    const pairId = await createPair({ aUserId: U1, aSurveyId, bUserId: U2, bSurveyId, status: 'matched' });
+    const create = vi.fn().mockRejectedValueOnce(new Error('測試通知故障')).mockResolvedValue(undefined);
+    const admin = new AdminService(db as unknown as AppDb, { create } as unknown as NotificationsService,
+      {} as WalletService, {} as SuspiciousAnalyzerService, {} as QualityAuditService);
+    await expect(admin.forceCancelMutualPair(pairId, '測試', ADMIN)).resolves.toBe(true);
+    await expect(admin.forceCancelMutualPair(pairId, '重送', ADMIN)).resolves.toBe(false);
+    expect(create.mock.calls.map(([dto]) => dto.userId)).toEqual([U1, U2]);
   });
 
   it('5. forceCancelMutualPair: both_done → no-op (不重複通知)', async () => {

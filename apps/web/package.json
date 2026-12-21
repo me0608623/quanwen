@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --port 3000",
-    "build": "next build",
+    "dev": "node scripts/ocr-assets.mjs && next dev --port 3000",
+    "build": "node scripts/ocr-assets.mjs && next build",
     "build:mobile": "BUILD_TARGET=mobile next build",
     "start": "next start",
     "lint": "eslint .",
@@ -25,6 +25,8 @@
     "@radix-ui/react-toast": "^1.2.15",
     "@tanstack/react-query": "^5.100.14",
     "@tanstack/react-query-devtools": "^5.100.14",
+    "@tesseract.js-data/chi_tra": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
     "axios": "^1.16.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -44,6 +46,8 @@
     "survey-react-ui": "^2.5.26",
     "tailwind-merge": "^3.6.0",
     "tailwindcss-animate": "^1.0.7",
+    "tesseract.js": "6.0.1",
+    "tesseract.js-core": "6.0.0",
     "three": "^0.184.0",
     "zod": "^4.4.3",
     "zustand": "^5.0.14"

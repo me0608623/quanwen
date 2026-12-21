@@ -1,5 +1,5 @@
 import {
-  Controller,
+  Controller, Header, StreamableFile, UploadedFile, UseInterceptors, ParseUUIDPipe,
   Get,
   Post,
   Body,
@@ -9,6 +9,8 @@ import {
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { MAX_PROOF } from './proof-image';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { MutualService } from './mutual.service';
@@ -100,6 +102,20 @@ export class MutualController {
   }
 
   /** POST /mutual/:id/proof — 外部連結互惠: 上傳完成截圖 */
+  @Post(':id/proof/image')
+  @UseInterceptors(FileInterceptor('image', {limits:{ fileSize: MAX_PROOF, files:1, fields:0, parts:2 }}))
+  upload(@Req() req: Request, @Param('id', ParseUUIDPipe) id:string, @UploadedFile() file?: {buffer:Buffer}) {
+    return this.mutual.submitImage(id,(req.user as AuthenticatedUser).id,file?.buffer);
+  }
+
+  @Get(':id/proof/:side')
+  @Header('Cache-Control','private, no-store')
+  @Header('X-Content-Type-Options','nosniff')
+  async image(@Req() req: Request, @Param('id', ParseUUIDPipe) id:string, @Param('side') side:string) {
+    const image = await this.mutual.readImage(id,(req.user as AuthenticatedUser).id, side);
+    return new StreamableFile(image,{type:'image/webp'});
+  }
+
   @Post(':id/proof')
   @HttpCode(HttpStatus.OK)
   submitProof(

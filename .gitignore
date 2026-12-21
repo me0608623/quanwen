@@ -61,3 +61,4 @@ apps/mobile/ios/
 artifacts/mobile/
 *.apk
 *.aab
+/apps/web/public/proof-ocr/

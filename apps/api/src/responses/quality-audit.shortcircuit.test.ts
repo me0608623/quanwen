@@ -335,13 +335,17 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     expect(chat.mock.calls[0][2]?.model).toBe('glm-4.7-flash');
     await db.update(schema.surveys).set({ aiReviewModel: 'glm-4.5-flash' })
       .where(eq(schema.surveys.id, survey.id));
-    chat.mockResolvedValueOnce({ sincerity_score: 15, recommendation: 'reject' });
+    chat.mockResolvedValueOnce({ sincerity_score: 15, recommendation: 'reject', confidence:95,evidence:['Q1 內容與指定值不符'] });
     expect(await run()).toMatchObject({ finalScore: 34, status: 'rejected' });
+    for (const signal of [{confidence:79,evidence:['Q1']},{confidence:98},{}]) {
+      chat.mockResolvedValueOnce({sincerity_score:15,recommendation:'reject',...signal});
+      expect(await run()).toMatchObject({status:'suspicious',originalVerdict:'suspicious',promptVersion:'1.1.0'});
+    }
     expect(chat.mock.calls[1][2]?.model).toBe('glm-4.5-flash');
     await db.update(schema.surveys).set({ aiReviewEnabled: false })
       .where(eq(schema.surveys.id, survey.id));
     expect(await run()).toMatchObject({ finalScore: 62, status: 'suspicious', llmScore: null });
-    expect(chat).toHaveBeenCalledTimes(2);
+    expect(chat).toHaveBeenCalledTimes(5);
 
     await db.update(schema.surveys).set({ aiReviewEnabled: true, aiReviewModel: 'glm-4.7-flash' })
       .where(eq(schema.surveys.id, survey.id));

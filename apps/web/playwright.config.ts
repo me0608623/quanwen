@@ -12,7 +12,9 @@ import { defineConfig, devices } from '@playwright/test';
  *   pnpm --filter web test:e2e smoke      # 只跑 smoke
  *   pnpm --filter web test:e2e --headed   # 看到瀏覽器
  */
+const guarded = process.env.QW_TRUST_FIXTURES === '1';
 export default defineConfig({
+  ...(guarded && {timeout:60000, expect:{timeout:12000}}),
   testDir: './e2e',
   fullyParallel: false, // demo 共用同個 DB，串行避免互卡
   forbidOnly: !!process.env.CI,
@@ -25,9 +27,10 @@ export default defineConfig({
     : 'list',
   use: {
     baseURL: process.env.WEB_URL ?? 'http://localhost:3000',
+    ...(guarded && process.env.QW_SYSTEM_CHROME === '1' ? {channel:'chrome'} : {}),
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
-    video: 'retain-on-failure',
+    video: guarded ? 'off' : 'retain-on-failure',
     actionTimeout: 10_000,
     // 讓所有 context 初始就帶有歡迎 modal 已讀 flag，
     // 避免 WelcomeModal overlay 攔截任何測試的點擊事件。
@@ -48,7 +51,19 @@ export default defineConfig({
     },
   ],
 
-  webServer: process.env.CI
+  webServer: guarded ? [
+    {
+      command: 'node ../api/dist/main.js', url:'http://127.0.0.63:3461/health',
+      reuseExistingServer:false, timeout:120000,
+      env:{ NODE_ENV:'test', PORT:'3461', USE_PG_MEM:'true', QUANWEN_PREVIEW:'',
+        DATABASE_URL:'postgres://127.0.0.1:1/disabled', JWT_SECRET:'isolated-tests-use-a-disposable-jwt-key',
+        ZAI_API_KEY:'', REDIS_URL:'', SMTP_HOST:'', RESEND_API_KEY:'' },
+    },
+    {
+      command:'pnpm exec next start -p 3460 -H 127.0.0.63',url:'http://127.0.0.63:3460',
+      reuseExistingServer:false,timeout:120000,
+    },
+  ] : process.env.CI
     ? [
         {
           // CI 用 build 產物啟動（job 已跑 pnpm --filter api build）。

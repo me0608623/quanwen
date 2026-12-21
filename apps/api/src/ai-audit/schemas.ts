@@ -45,6 +45,7 @@ export const holisticJudgeSchema = z
       .catch([] as string[])
       .transform((arr) => arr ?? []),
 
+    confidence: z.number().int().min(0).max(100).optional().catch(undefined),
     recommendation: recommendationSchema.optional(),
 
     summary: z.string().max(500).optional().catch(undefined),

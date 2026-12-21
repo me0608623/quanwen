@@ -30,7 +30,7 @@ SELECT format($sql$
  SELECT %L, count(*), encode(sha256(convert_to(coalesce(string_agg(h, '' ORDER BY h COLLATE "C"), ''),'UTF8')),'hex')
  FROM (SELECT encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') h FROM qw_preview.%I t) AS signatures;
 $sql$, tablename, tablename)
-FROM pg_tables WHERE schemaname='qw_preview' ORDER BY tablename COLLATE "C"
+FROM pg_tables WHERE schemaname='qw_preview' AND tablename<>'mutual_private_images' ORDER BY tablename COLLATE "C"
 \gexec
 `;
 
@@ -96,6 +96,7 @@ SELECT 'snapshot:' || pg_export_snapshot();
         '--no-owner',
         '--no-privileges',
         '--schema=qw_preview',
+        '--exclude-table-data=qw_preview.mutual_private_images',
         '--format=custom',
         '--snapshot=' + snapshot,
       ]);

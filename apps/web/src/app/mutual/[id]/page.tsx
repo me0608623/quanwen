@@ -1,5 +1,6 @@
 'use client';
 
+import { PrivateProof, ProofUpload } from '@/components/mutual/proof-upload';
 import type { SurveyModel } from 'survey-core';
 import { SidebarNav } from '@/components/survey-glass/sidebar-nav';
 import { ResponsePaper } from '@/components/paper/response';
@@ -427,7 +428,6 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
   const { pair, survey } = data;
   const proof = useSubmitMutualProof();
   const rate = useRateMutual();
-  const [proofUrl, setProofUrl] = useState('');
   const [rating, setRating] = useState(0);
   const { showToast, toastNode } = useAppToast();
 
@@ -438,11 +438,9 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
   const isDone = pair.status === 'both_done';
   const isDead = pair.status === 'expired' || pair.status === 'cancelled';
 
-  const handleProof = async () => {
-    if (!proofUrl.trim()) return;
+  const handleProof = async (image:Blob) => {
     try {
-      await proof.mutateAsync({ pairId: pair.id, proofUrl: proofUrl.trim() });
-      setProofUrl('');
+      await proof.mutateAsync({ pairId: pair.id, image });
       showToast('證明已送出', 'success');
     } catch (err) {
       showToast(extractApiError(err, '上傳失敗'), 'error');
@@ -494,31 +492,16 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
           {/* Step 2: 上傳截圖 */}
           <section className="rounded-lg border border-border p-4 space-y-2">
             <p className="text-sm font-semibold">② 上傳你的完成截圖</p>
-            <p className="text-sm text-muted-foreground">請先遮住姓名、信箱和其他個資。雙方都上傳後，對方即可開啟你的截圖連結。</p>
             {myProof ? (
-              <div className="rounded-md border border-emerald-200 bg-emerald-50 p-2">
-                <p className="text-xs text-emerald-700"><InlineIcon icon={Check} size={14} /> 你已上傳截圖</p>
-                <a href={myProof} target="_blank" rel="noreferrer" className="text-xs text-primary underline break-all">{myProof}</a>
+              <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3">
+                <p className="text-sm text-emerald-800"><InlineIcon icon={Check} size={14} /> 你已上傳截圖</p>
+                {myProof.startsWith('private:') ? <>
+                  <PrivateProof key={pair.id+myUserId} pairId={pair.id} side={iAmA?'a':'b'} />
+                  <p className="mt-2 text-xs">上傳 7 天後到期，取消配對後無法查看。</p>
+                </> : /^https?:\/\//i.test(myProof) && <a href={myProof} target="_blank" rel="noreferrer" className="text-xs text-primary underline">查看原始外部連結</a>}
               </div>
-            ) : (
-              <div className="flex gap-2">
-                <input
-                  type="url"
-                  aria-label="填答完成截圖連結"
-                  value={proofUrl}
-                  onChange={(e) => setProofUrl(e.target.value)}
-                  placeholder="貼上截圖圖片連結 https://..."
-                  className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-2 text-base"
-                />
-                <button
-                  onClick={handleProof}
-                  disabled={proof.isPending || !proofUrl.trim()}
-                  className="rounded-md bg-primary px-4 py-2 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
-                >
-                  {proof.isPending ? '上傳中…' : '上傳'}
-                </button>
-              </div>
-            )}
+            ) : !isDead && myUserId && <ProofUpload key={pair.id+myUserId} busy={proof.isPending} onSend={handleProof}/>}
+            {isDone && otherProof?.startsWith('private:') && <PrivateProof key={'other'+pair.id+myUserId} pairId={pair.id} other side={iAmA?'b':'a'}/>}
             <p className="text-xs text-muted-foreground">
               對方{(iAmA ? pair.bFilledAt : pair.aFilledAt) ? '已上傳' : '尚未上傳'}
               {isDone && otherProof && /^https?:\/\//i.test(otherProof) && (

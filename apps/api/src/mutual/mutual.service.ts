@@ -1,3 +1,4 @@
+import { sanitizeProof } from './proof-image';
 import { maskIdentifiers } from '../common/pii';
 import { isBlankTextAnswer, redactExportAnswer } from '../responses/redact-export-answer';
 import { validateSubmission } from '../responses/validate-submission';
@@ -894,11 +895,53 @@ export class MutualService {
     if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
       throw new BadRequestException('請提供不含帳密的 http 或 https 截圖連結');
     }
+    return this.saveProof(pairId,userId,proofUrl);
+  }
+
+  async submitImage(pairId:string,userId:string, input?:Buffer) {
+    if (!input?.length) throw new BadRequestException('請選取圖片');
+    if (!this.crypto) throw new ServiceUnavailableException('圖片保護服務未就緒');
+    const [pair] = await this.db.select().from(mutualPairs).where(eq(mutualPairs.id,pairId));
+    // Reject unrelated and repeated uploads before decoding. Recheck under the row lock below.
+    await this.submissionTarget(this.db,pair,userId,'proof');
+    const image=await sanitizeProof(input);
+    return this.saveProof(pairId,userId,null,this.crypto.encrypt(image.toString('base64')));
+  }
+
+  async readImage(pairId:string,userId:string,side:string) {
+    const missing=()=>new NotFoundException('圖片已到期或無法查看');
+    if (!['a','b'].includes(side) || !this.crypto) throw missing();
+    const {rows} = await this.db.execute<{ciphertext:string}>(sql`
+      SELECT i.ciphertext FROM mutual_private_images i JOIN mutual_pairs p ON p.id=i.pair_id
+      WHERE i.pair_id=${pairId} AND i.side=${side} AND i.expires_at>now()
+        AND i.owner_id=CASE i.side WHEN 'a' THEN p.a_user_id ELSE p.b_user_id END
+        AND ${userId}::uuid IN (p.a_user_id,p.b_user_id)
+        AND p.status NOT IN ('cancelled','expired')
+        AND (p.status='both_done' OR (i.owner_id=${userId} AND p.expires_at>now()))`);
+    if (!rows[0]) throw missing();
+    return Buffer.from(this.crypto.decrypt(rows[0].ciphertext),'base64');
+  }
+
+  @Cron(CronExpression.EVERY_HOUR)
+  async purgeProofImages() {
+    if (process.env.QUANWEN_PREVIEW === '1' || process.env.USE_PG_MEM === 'true') {
+      await this.db.execute(sql`DELETE FROM mutual_private_images i WHERE expires_at<=now()
+        OR EXISTS (SELECT 1 FROM mutual_pairs p WHERE p.id=i.pair_id AND p.status IN ('cancelled','expired'))`);
+    }
+  }
+
+  private async saveProof(pairId:string,userId:string,link:string|null,ciphertext?:string) {
     // 鎖定配對後再判定雙方完成狀態，避免同時提交覆寫彼此的進度。
     const { pair, isA, status } = await this.db.transaction(async tx => {
       const [row] = await tx.select().from(mutualPairs).where(eq(mutualPairs.id, pairId)).for('update');
       const { pair, isA } = await this.submissionTarget(tx, row, userId, 'proof');
       const now = new Date();
+      const side = isA ? 'a' : 'b';
+      const proofUrl = link ?? 'private:'+side;
+      if (ciphertext) {
+        await tx.execute(sql`INSERT INTO mutual_private_images(pair_id,side,owner_id,ciphertext)
+          VALUES (${pairId},${side},${userId},${ciphertext})`);
+      }
       const otherProof = isA ? pair.bProofUrl : pair.aProofUrl;
       const [updated] = await tx.update(mutualPairs).set({
         ...(isA ? { aProofUrl: proofUrl, aFilledAt: now } : { bProofUrl: proofUrl, bFilledAt: now }),

@@ -298,8 +298,8 @@ export class AdminController {
     @Body(new ZodValidationPipe(z.object({ reason: z.string().min(1).max(500) }))) dto: { reason: string },
   ) {
     const user = req.user as AuthenticatedUser;
-    await this.adminService.forceCancelMutualPair(id, dto.reason, user.id);
-    return { message: '配對已取消' };
+    const cancelled = await this.adminService.forceCancelMutualPair(id, dto.reason, user.id);
+    return { cancelled, message: cancelled ? '配對已取消' : '配對已結束，本次未變更' };
   }
 
   // ─── 申訴管理（Phase 6）────────────────────────────────────────────────────

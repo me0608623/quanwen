@@ -278,7 +278,11 @@ async function bootstrap() {
   }
 
   const port = process.env.PORT ?? 3001;
-  await app.listen(port);
+  if (process.env.QW_TRUST_FIXTURES === '1' && process.env.USE_PG_MEM === 'true') {
+    await app.listen(port, '127.0.0.63');
+  } else {
+    await app.listen(port);
+  }
   if (process.env.QUANWEN_PREVIEW === '1') {
     const { DB } = await import('./db');
     checkAfterBoot(app.get(DB));
