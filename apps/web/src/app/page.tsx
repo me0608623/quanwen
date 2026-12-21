@@ -2,7 +2,8 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Plus } from 'lucide-react';
 import { AgoraNav } from '@/components/marketing/agora-nav';
-import { Wordmark, Arrow, Compass, Laurel } from '@/components/marketing/agora-marks';
+import { Wordmark, Arrow } from '@/components/marketing/agora-marks';
+import { PaperPanel } from '@/components/marketing/paper-panel';
 import { footerColumns } from '@/components/marketing/marketing-footer';
 import s from '@/components/marketing/agora.module.css';
 
@@ -18,6 +19,7 @@ export const metadata: Metadata = {
 
 const roles = [
   {
+    side: 'left',
     heading: '我要發問卷',
     line: '找到合適的填答者',
     benefit: '讓每份回覆都有價值',
@@ -25,13 +27,14 @@ const roles = [
     href: '/dashboard/surveys/new',
   },
   {
+    side: 'right',
     heading: '我要填問卷',
     line: '分享你的觀點',
     benefit: '累積問幣，兌換好禮',
     action: '探索問卷',
     href: '/tasks',
   },
-];
+] as const;
 const steps = [
   {
     numeral: 'I',
@@ -90,7 +93,7 @@ function Comparison() {
   return (
     <section className={s.comparison} id="how-it-works" aria-labelledby="steps-heading">
       <h2 id="steps-heading" className={s.title}>
-        <span>問卷媒合怎麼進行？</span>
+        問卷媒合怎麼進行？
       </h2>
       <table>
         <thead>
@@ -131,24 +134,20 @@ export default function HomePage() {
       <main>
         <h1 className="sr-only">券問，發問卷與填問卷的媒合平台</h1>
         <section className={s.hero} id="modes" aria-label="選擇開始方式">
-          {roles.map(({ heading, line, benefit, action, href }) => (
-            <article key={href} className={s.panel}>
-              <div className={s.intro}>
-                <Laurel />
-                <h2>{heading}</h2>
-                <p>
-                  {line}
-                  <br />
-                  {benefit}
-                </p>
-                <Link href={href} prefetch={false} className={s.cta}>
-                  {action}
-                  <Arrow />
-                </Link>
-              </div>
-            </article>
+          {roles.map(({ side, heading, line, benefit, action, href }) => (
+            <PaperPanel key={href} side={side}>
+              <h2>{heading}</h2>
+              <p>
+                {line}
+                <br />
+                {benefit}
+              </p>
+              <Link href={href} prefetch={false} className={s.cta}>
+                {action}
+                <Arrow />
+              </Link>
+            </PaperPanel>
           ))}
-          <Compass />
         </section>
         <Comparison />
         <section className={s.exchange} id="mutual-flow">
@@ -167,7 +166,7 @@ export default function HomePage() {
         </section>
         <section id="questions" className={s.faq} aria-labelledby="faq-heading">
           <h2 className={s.title} id="faq-heading">
-            <span>常見問題</span>
+            常見問題
           </h2>
           {questions.map(([q, a]) => (
             <details key={q}>
