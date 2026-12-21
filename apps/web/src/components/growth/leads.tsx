@@ -166,13 +166,13 @@ export function MerchantLeads({ id }: { id: string }) {
   return (
     <section className={card}>
       <h2 className="text-lg font-bold text-slate-950">潛在客戶名單</h2>
-      <p>可在已發布的品牌問卷交卷頁邀請填答者留下聯絡方式。每人限聯絡一次，不得轉售或與答案比對。</p>
+      <p>僅一般品牌問卷可邀請填答者留下聯絡方式，封閉試填不蒐集名單。每人限聯絡一次，不得轉售或與答案比對。</p>
       {q.isError && (
         <button className={outline} onClick={() => q.refetch()}>
           重試讀取名單
         </button>
       )}
-      {q.data?.length === 0 && <p>發布附有優惠券的品牌問卷後，即可在這裡開啟邀請。</p>}
+      {q.data?.length === 0 && <p>目前沒有可開啟邀請的一般品牌問卷。</p>}
       {current && (
         <>
           <label className="block max-w-full font-medium">

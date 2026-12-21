@@ -172,6 +172,22 @@ it('requires separate consent, encrypts contacts, scopes merchant access and era
   expect(await leads.campaigns(owner)).toMatchObject([{ enabled: true, total: 1 }]);
   expect(await leads.list(other, survey)).toEqual([]);
   await expect(leads.manage(other, id, 'reveal')).rejects.toThrow();
+  // Even a legacy campaign with a pre-existing consent becomes inaccessible to
+  // marketing tools once it belongs to the closed pilot. Withdrawal remains available.
+  const mode=process.env.USE_PG_MEM;
+  vi.stubEnv('USE_PG_MEM','true');
+  try {
+    await db.execute(sql`INSERT INTO merchant_pilots(enterprise_id,survey_id,state) VALUES(${enterprise},${survey},'accepted')`);
+    expect(await leads.campaigns(owner)).toEqual([]);
+    expect((await leads.offer(guest,survey)).offer).toBeNull();
+    await expect(leads.toggle(owner,survey,true)).rejects.toThrow();
+    expect(await leads.list(owner,survey)).toEqual([]);
+    await expect(leads.manage(owner,id,'reveal')).rejects.toThrow();
+    expect(await leads.mine(guest)).toHaveLength(1);
+  } finally {
+    await db.execute(sql`DELETE FROM merchant_pilots WHERE survey_id=${survey}`);
+    vi.stubEnv('USE_PG_MEM',mode);
+  }
   expect(JSON.stringify(await leads.list(owner, survey))).not.toContain(payload.contact);
   expect(JSON.stringify((await pg.query('SELECT * FROM lead_consents')).rows)).not.toContain(payload.contact);
   expect(await leads.manage(owner, id, 'reveal')).toEqual({ contact: payload.contact });

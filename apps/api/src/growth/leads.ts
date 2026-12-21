@@ -1,3 +1,4 @@
+import { pilotVisible } from '../responses/pilot-access';
 import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
@@ -23,7 +24,7 @@ export const LeadInput = z
     name: z.string().trim().min(1).max(100),
   })
   .strict();
-const valid = sql`l.ended_at IS NULL AND l.expires_at>now() AND l.enterprise_name=e.name AND e.status='approved'
+const valid = () => sql`${pilotVisible(null,sql`l.survey_id`)} AND l.ended_at IS NULL AND l.expires_at>now() AND l.enterprise_name=e.name AND e.status='approved'
  AND EXISTS (SELECT 1 FROM survey_responses WHERE respondent_id=l.user_id AND survey_id=l.survey_id AND ${acceptedResponse})`;
 
 @Injectable()
@@ -41,7 +42,7 @@ export class Leads {
      JOIN lead_offers o ON o.survey_id=m.survey_id AND o.enabled
      JOIN promotion_enterprises e ON m.enterprise_id=e.id AND e.status='approved'
      LEFT JOIN lead_consents l ON l.survey_id=m.survey_id AND l.user_id=${user}
-     WHERE m.survey_id=${survey} AND respondent_id=${user} AND e.owner_id<>${user}
+     WHERE m.survey_id=${survey} AND ${pilotVisible(null,sql`m.survey_id`)} AND respondent_id=${user} AND e.owner_id<>${user}
        AND survey_responses.status IN ('submitted','rewarded','pending_review')
        AND (l.id IS NULL OR (l.ended_at IS NULL AND l.expires_at>now()))`);
     return { offer: offer ? { ...offer, version: 1, purpose: PURPOSE } : null };
@@ -56,7 +57,7 @@ export class Leads {
     FROM merchant_campaigns m JOIN promotion_enterprises e ON m.enterprise_id=e.id
     JOIN lead_offers o ON o.survey_id=m.survey_id
     JOIN survey_responses ON survey_responses.survey_id=m.survey_id AND respondent_id=${user}
-    WHERE m.survey_id=${survey} AND o.enabled AND e.status='approved' AND e.id=${input.enterprise}
+    WHERE m.survey_id=${survey} AND ${pilotVisible(null,sql`m.survey_id`)} AND o.enabled AND e.status='approved' AND e.id=${input.enterprise}
       AND e.name=${input.name} AND e.owner_id<>${user} AND ${acceptedResponse}
     FOR SHARE OF o,e,survey_responses
     ON CONFLICT(survey_id,user_id) DO NOTHING RETURNING id,expires_at AS "expiresAt"`);
@@ -78,18 +79,18 @@ export class Leads {
   async campaigns(owner: string) {
     return (
       await this.db.execute(sql`SELECT s.id,s.title,coalesce(o.enabled,false) AS enabled,
-     (SELECT count(*)::int FROM lead_consents l WHERE l.survey_id=s.id AND l.enterprise_id=e.id AND ${valid}) AS total
+     (SELECT count(*)::int FROM lead_consents l WHERE l.survey_id=s.id AND l.enterprise_id=e.id AND ${valid()}) AS total
     FROM merchant_campaigns m JOIN surveys s ON m.survey_id=s.id
     JOIN promotion_enterprises e ON e.id=m.enterprise_id
     LEFT JOIN lead_offers o ON o.survey_id=s.id
-    WHERE e.status='approved' AND e.owner_id=${owner} AND s.surveyor_id=e.owner_id
+    WHERE e.status='approved' AND e.owner_id=${owner} AND s.surveyor_id=e.owner_id AND ${pilotVisible(null,sql`m.survey_id`)}
     ORDER BY s.published_at DESC`)
     ).rows;
   }
   async toggle(owner: string, survey: string, enabled: boolean) {
     const result = await this.db.execute(sql`INSERT INTO lead_offers(survey_id,enabled)
     SELECT m.survey_id,${enabled} FROM merchant_campaigns m JOIN promotion_enterprises e ON e.id=m.enterprise_id
-      JOIN surveys s ON s.id=m.survey_id WHERE m.survey_id=${survey} AND s.surveyor_id=${owner}
+      JOIN surveys s ON s.id=m.survey_id WHERE m.survey_id=${survey} AND ${pilotVisible(null,sql`m.survey_id`)} AND s.surveyor_id=${owner}
         AND e.status='approved' AND e.owner_id=${owner}
     ON CONFLICT(survey_id) DO UPDATE SET enabled=excluded.enabled,updated_at=now() RETURNING survey_id`);
     if (!result.rows.length) throw new NotFoundException('找不到可管理的品牌問卷。');
@@ -100,7 +101,7 @@ export class Leads {
       await this.db.execute(sql`SELECT l.id,l.created_at AS "createdAt",l.expires_at AS "expiresAt",
       l.contacted_at AS "contactedAt",l.purpose FROM lead_consents l
       JOIN promotion_enterprises e ON e.id=l.enterprise_id
-      WHERE e.owner_id=${owner} AND l.survey_id=${survey} AND ${valid} ORDER BY l.created_at DESC`)
+      WHERE e.owner_id=${owner} AND l.survey_id=${survey} AND ${valid()} ORDER BY l.created_at DESC`)
     ).rows;
   }
   async manage(owner: string, id: string, action: 'reveal' | 'contacted' | 'remove') {
@@ -112,7 +113,7 @@ export class Leads {
         contacted_at: Date | null;
       }>(sql`SELECT l.contact_cipher,l.contacted_at
       FROM lead_consents l JOIN promotion_enterprises e ON e.id=l.enterprise_id
-      WHERE e.owner_id=${owner} AND l.id=${id} AND ${valid} FOR UPDATE OF l`);
+      WHERE e.owner_id=${owner} AND l.id=${id} AND ${valid()} FOR UPDATE OF l`);
       if (!row) throw new NotFoundException('找不到有效授權。');
       if (action === 'remove') {
         await tx.execute(
