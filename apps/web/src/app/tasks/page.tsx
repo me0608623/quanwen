@@ -15,7 +15,7 @@ import { PromotionSlot } from '@/components/promotions/promotion-card';
 
 import p from '@/components/paper/workspace.module.css';
 import { PaperPage, AssistantHeader, Metric, SurveySearch } from '@/components/paper/workspace';
-import { Clock3, Lightbulb, Link2, SearchX, Store, Target, Ticket, UsersRound, X, Zap } from 'lucide-react';
+import { ArrowRight, Clock3, Lightbulb, Link2, SearchX, Store, Target, Ticket, UsersRound, X, Zap } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { reputationRights } from '@/lib/reputation';
 import Link from 'next/link';
@@ -210,7 +210,7 @@ function TasksContent() {
       </div>
 
       {tab !== 'drafts' && drafts.items.length > 0 && (
-        <button type="button" className="mb-5 flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-paper-leaf bg-paper-mist px-4 py-3 text-left text-sm font-medium text-paper-forest"
+        <button type="button" className="mb-5 flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-paper-resume/40 bg-paper-resume-light px-4 py-3 text-left text-sm font-medium text-paper-resume"
           onClick={() => setTab('drafts')}>
           <span>有 {drafts.items.length} 份未完成問卷
             {drafts.urgent > 0 && <span className="ml-2 font-semibold text-paper-brown">{drafts.urgent} 份即將到期</span>}
@@ -227,9 +227,10 @@ function TasksContent() {
           suffix="份"
           extra={availableCount > 0 ? `固定獎勵 ${wenCoins(potentialReward)}` : '完善資料以接收更多'}
         />
-        <Metric label="已完成" value={completedCount} suffix="份" />
+        <Metric label="已完成" tone="complete" value={completedCount} suffix="份" />
         <Metric
           label="累計收益"
+          tone="reward"
           value={earnedReward}
           suffix="問幣"
           extra={availableLotteryCount > 0 ? `${availableLotteryCount} 份可參與抽獎` : undefined}
@@ -459,7 +460,7 @@ function TasksContent() {
                       </div>
                     </div>
                     <div className="max-w-[42%] shrink-0 break-words text-right">
-                      <span className="text-base font-extrabold text-paper-sage">{rewardLabel(s)}</span>
+                      <span className="text-base font-extrabold text-paper-reward">{rewardLabel(s)}</span>
                       <p className="text-[10px] uppercase tracking-wide text-paper-muted mt-0.5">獎勵</p>
                     </div>
                   </div>
@@ -500,18 +501,17 @@ function TasksContent() {
                   )}
                 </div>
                 {s.rewardMode === 'lottery' && (
-                  <div className="mt-2 rounded-md border border-paper-peach bg-paper-peach px-2 py-1.5 text-xs text-paper-brown">
+                  <div className="mt-2 rounded-md border border-paper-reward/20 bg-paper-reward-light px-2 py-1.5 text-xs text-paper-reward">
                     <p className="font-bold">抽獎回饋：{s.lotteryPrize ?? '獎品'}</p>
                     <p className="mt-0.5 font-semibold">
                       {lotteryDisclosure(s)}。{s.lotteryCoinAmount ? '獎池已預留，可查驗抽獎結果。' : '有效填答者會收到資格與開獎結果通知，平台追蹤建立者履約。'}
                     </p>
                   </div>
                 )}
-                {s.coverImageUrl && (
-                  <div className="flex justify-end mt-2">
-                    <span className="text-base font-extrabold text-paper-sage">{rewardLabel(s)}</span>
-                  </div>
-                )}
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  {s.coverImageUrl && <span className="text-base font-extrabold text-paper-reward">{rewardLabel(s)}</span>}
+                  <span className={p.taskAction}>查看問卷 <ArrowRight size={16} aria-hidden /></span>
+                </div>
               </div>
             </Link>
             {index === Math.min(3, displayedSurveys.length) - 1 && <PromotionSlot placement="list" />}
@@ -591,7 +591,7 @@ function TasksContent() {
                     )}
                   </div>
                   <div className="max-w-[45%] shrink-0 break-words text-right">
-                    <span className="text-sm font-bold text-paper-clay"><InlineIcon icon={Ticket} /> {s.couponTitle}</span>
+                    <span className="text-sm font-bold text-paper-reward"><InlineIcon icon={Ticket} /> {s.couponTitle}</span>
                     {s.rewardPoints > 0 && <p className="text-sm font-semibold">另得 {wenCoins(s.rewardPoints)}</p>}
                     <p className="mt-1 text-xs text-paper-clay">審核通過後發放</p>
                     {s.couponExpiresAt && <p className="text-xs text-paper-clay">有效至 {formatDate(s.couponExpiresAt)}</p>}
@@ -601,6 +601,7 @@ function TasksContent() {
                   <span>{s.completedCount}/{s.targetCount} 份</span>
                   {s.expiresAt && <span>截止 {new Date(s.expiresAt).toLocaleDateString('zh-TW')}</span>}
                   {s.isAnonymous && <span className="rounded bg-paper-peach/70 px-1.5 py-0.5">匿名</span>}
+                  <span className={p.taskAction}>查看問卷 <ArrowRight size={16} aria-hidden /></span>
                 </div>
               </div>
             </Link>
@@ -952,8 +953,8 @@ function AssistantPanel() {
 
           {/* Earnings snapshot */}
           <div className="grid grid-cols-3 gap-2">
-            <EarnStat label="已完成" value={data.earnings.completed} suffix="份" />
-            <EarnStat label="累計收益" value={data.earnings.totalEarned} suffix="問幣" />
+            <EarnStat label="已完成" tone="complete" value={data.earnings.completed} suffix="份" />
+            <EarnStat label="累計收益" tone="reward" value={data.earnings.totalEarned} suffix="問幣" />
             <EarnStat label="本週潛能" value={data.earnings.weeklyPotential} suffix="問幣" hint="(若每天 1 份)" />
           </div>
 
@@ -982,7 +983,8 @@ function AssistantPanel() {
   );
 }
 
-function EarnStat({ label, value, prefix, suffix, hint }: {
+function EarnStat({ label, value, prefix, suffix, hint, tone }: {
+  tone?: React.ComponentProps<typeof Metric>['tone'];
   label: string;
   value: number;
   prefix?: string;
@@ -992,7 +994,7 @@ function EarnStat({ label, value, prefix, suffix, hint }: {
   return (
     <div className="rounded-lg bg-white/80 p-2.5 border border-paper-sage/10">
       <p className="text-[10px] uppercase tracking-wide text-paper-muted">{label}</p>
-      <p className="mt-0.5 text-base font-bold text-paper-ink">
+      <p data-tone={tone} className="mt-0.5 text-base font-bold text-paper-ink">
         {prefix && <span className="text-xs font-normal text-paper-muted mr-0.5">{prefix}</span>}
         {value}
         {suffix && <span className="ml-0.5 text-xs font-normal text-paper-muted">{suffix}</span>}

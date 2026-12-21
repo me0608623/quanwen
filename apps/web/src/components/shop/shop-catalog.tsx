@@ -89,7 +89,7 @@ export function ShopCatalog({ initialPayment = 'coins', compact = false, showHea
                 <BookOpen size={18} aria-hidden />AI 方案
               </Link>
               {showMyRedemptionsLink && (
-                <Link href="/shop/my-redemptions" className={p.primary}>
+                <Link href="/shop/my-redemptions" className={p.button}>
                   <Ticket size={18} aria-hidden />我的兌換
                 </Link>
               )}
@@ -99,12 +99,12 @@ export function ShopCatalog({ initialPayment = 'coins', compact = false, showHea
         <div className="grid grid-cols-2 gap-2.5" role="group" aria-label="選擇兌換方式">
           {(['coins', 'points'] as const).map(key => (
             <button key={key} type="button" onClick={() => setPayment(key)} aria-pressed={key === payment}
-              className={`${p.payment} flex min-w-0 items-center justify-between gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors sm:px-4 ${payment === key ? 'border-paper-deep bg-paper-tint text-paper-deep ring-1 ring-paper-deep' : 'border-paper-line bg-white text-paper-muted hover:border-paper-edge'}`}>
+              className={`${p.payment} flex min-w-0 items-center justify-between gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors sm:px-4 ${payment === key ? 'border-paper-review bg-paper-review-light text-paper-review-hover ring-1 ring-paper-review' : 'border-paper-line bg-white text-paper-muted hover:border-paper-edge'}`}>
               <span className={compact ? '' : 'sm:flex sm:items-center sm:gap-3'}>
                 <span className="block text-xs font-medium sm:text-sm">{key === 'coins' ? '可用問幣' : '可用積分'}</span>
                 <strong className="block text-xl tabular-nums">{hydrated && wallet.data ? (key === 'coins' ? wallet.data.cashBalance : wallet.data.pointsBalance).toLocaleString('zh-TW') : '—'}</strong>
               </span>
-              <span aria-hidden="true" className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${payment === key ? 'bg-paper-deep text-white' : 'border border-paper-edge'}`}>
+              <span aria-hidden="true" className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${payment === key ? 'bg-paper-review text-white' : 'border border-paper-edge'}`}>
                 {payment === key && <Check size={14} strokeWidth={3} />}
               </span>
             </button>
@@ -198,7 +198,7 @@ export function ShopCatalog({ initialPayment = 'coins', compact = false, showHea
                             {item.stockQty >= 0 && <span className="block text-xs text-paper-muted">剩餘 {item.stockQty} 份</span>}
                           </div>
                           <button type="button" disabled={!affordable || redeem.isPending} onClick={() => { redeem.reset(); setRedeemed(false); setConfirming({ ...item, order: openOrder(item.id, payment, cost(item)) }); }}
-                            className="min-h-11 rounded-lg bg-paper-deep px-4 text-sm font-semibold text-white hover:bg-paper-accent disabled:bg-paper-sand disabled:text-paper-muted">
+                            className="min-h-11 rounded-lg bg-paper-reward px-4 text-sm font-semibold text-white enabled:hover:bg-paper-deep disabled:bg-paper-sand disabled:text-paper-muted">
                             {affordable ? '立即兌換' : !valid ? '暫時無法兌換' : `還差 ${amount(price - balance)}`}
                           </button>
                         </div>
@@ -216,9 +216,9 @@ export function ShopCatalog({ initialPayment = 'coins', compact = false, showHea
           <Dialog.Content data-paper="shop" className={`${p.dialog} fixed left-1/2 top-1/2 z-[61] w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 p-6`}>
             <Dialog.Title className="text-lg font-bold">確認兌換</Dialog.Title>
             <Dialog.Description className="mt-2 text-sm text-paper-ink">{confirming.name} · 1 份</Dialog.Description>
-            <dl className="my-4 space-y-2 rounded-lg bg-paper-sand p-4 text-sm">
-              <div className="flex justify-between"><dt>本次扣除</dt><dd className="font-bold">{amount(cost(confirming))}</dd></div>
-              {!retrying && !changed && <div className="flex justify-between"><dt>兌換後餘額</dt><dd>{amount(balance - cost(confirming))}</dd></div>}
+            <dl className={p.review}>
+              <div><dt>本次扣除</dt><dd><strong>{amount(cost(confirming))}</strong></dd></div>
+              {!retrying && !changed && <div><dt>兌換後餘額</dt><dd>{amount(balance - cost(confirming))}</dd></div>}
             </dl>
             <p className="text-sm text-paper-muted">僅扣除{coins ? '問幣' : '積分'}，兌換後請至「我的兌換」查看券碼與期限。</p>
             {confirming.demo && <p className="mt-2 text-xs text-paper-brown">測試禮券無法於門市或線上消費。</p>}
@@ -229,8 +229,8 @@ export function ShopCatalog({ initialPayment = 'coins', compact = false, showHea
             {!retrying && changed && <p role="alert" className="mt-2 text-sm text-red-700">商品或價格已變更，請關閉後重新選擇。</p>}
             {!retrying && !changed && redeem.isError && <p role="alert" className="mt-2 text-sm text-red-700">{redeem.error instanceof VoucherSessionError ? redeem.error.message : extractApiError(redeem.error, '兌換失敗，請重新確認餘額。')}</p>}
             <div className="mt-5 flex justify-end gap-3">
-              <Dialog.Close disabled={redeem.isPending} className="min-h-11 rounded-lg border px-4 text-sm">取消</Dialog.Close>
-              <button type="button" disabled={redeem.isPending || (!retrying && (changed || redeem.isError || balance < cost(confirming)))} onClick={handleRedeem} className="min-h-11 rounded-lg bg-paper-deep px-4 text-sm font-semibold text-white disabled:opacity-50">{redeem.isPending ? '處理中…' : retrying ? '重試同一筆兌換' : '確認兌換'}</button>
+              <Dialog.Close disabled={redeem.isPending} className="min-h-11 rounded-lg border border-paper-edge px-4 text-sm hover:bg-paper-sand">取消</Dialog.Close>
+              <button type="button" disabled={redeem.isPending || (!retrying && (changed || redeem.isError || balance < cost(confirming)))} onClick={handleRedeem} className="min-h-11 rounded-lg bg-paper-review px-4 text-sm font-semibold text-white enabled:hover:bg-paper-review-hover disabled:bg-paper-sand disabled:text-paper-muted">{redeem.isPending ? '處理中…' : retrying ? '重試同一筆兌換' : '確認兌換'}</button>
             </div>
           </Dialog.Content>
         </Dialog.Portal>}

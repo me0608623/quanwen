@@ -12,6 +12,12 @@ const config: Config = {
     extend: {
       colors: {
         paper: {
+          // Action colours keep their meaning across different paper backgrounds.
+          create: { DEFAULT: "#d5220c", hover: "#ac1a09" },
+          review: { DEFAULT: "#164aa5", hover: "#103579", light: "#edf3ff" },
+          resume: { DEFAULT: "#00654e", hover: "#004b3b", light: "#e6f5ed" },
+          match: { DEFAULT: "#6a3896", hover: "#522679" },
+          reward: { DEFAULT: "#874800", light: "#fff1ce" },
           // Section colours fall back to the original sage for shared controls.
           accent: "rgb(var(--paper-accent, 65 89 52) / <alpha-value>)",
           deep: "rgb(var(--paper-deep, 38 58 29) / <alpha-value>)",

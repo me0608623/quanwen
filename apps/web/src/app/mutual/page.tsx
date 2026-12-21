@@ -175,9 +175,9 @@ export default function MutualPage() {
       {myStats && myStats.total > 0 && (
         <div className={p.metrics}>
           <Metric label="累計配對" value={myStats.total} />
-          <Metric label="已解鎖" value={myStats.byStatus.both_done ?? 0} />
+          <Metric tone="complete" label="已解鎖" value={myStats.byStatus.both_done ?? 0} />
           <Metric label="進行中" value={(myStats.byStatus.matched ?? 0) + (myStats.byStatus.a_done ?? 0) + (myStats.byStatus.b_done ?? 0)} />
-          <Metric label="成功率" value={`${myStats.successRate}%`} />
+          <Metric tone="review" label="成功率" value={`${myStats.successRate}%`} />
         </div>
       )}
 
@@ -205,7 +205,7 @@ export default function MutualPage() {
           <button
             type="submit"
             disabled={matchByCode.isPending || !matchCode.trim()}
-            className={p.primary}
+            className={`${p.primary} ${p.match}`}
           >
             {matchByCode.isPending ? '配對中...' : '指定填寫'}
           </button>
@@ -365,7 +365,7 @@ function PairCard({ pair }: { pair: MutualPair }) {
           {canFill && (
             <Link
               href={`/mutual/${pair.id}`}
-              className="rounded-md bg-paper-deep px-3 py-1.5 text-xs font-bold text-white hover:bg-paper-deep/90"
+              className="rounded-md bg-paper-resume px-3 py-1.5 text-xs font-bold text-white hover:bg-paper-resume-hover"
             >
               去填寫 →
             </Link>
@@ -425,7 +425,7 @@ function PoolCard({
           type="button"
           onClick={onSelect}
           disabled={isPending}
-          className={p.primary}
+          className={`${p.primary} ${p.match}`}
         >
           選擇並填寫
         </button>

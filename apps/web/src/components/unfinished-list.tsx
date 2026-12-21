@@ -35,11 +35,11 @@ function DraftRow({ item, now, guest, urgent }: { item: UnfinishedSurvey; now: n
           </div>
           <div className="mt-3 flex items-center justify-between gap-2 text-sm">
             <span className="text-slate-700">已答 {item.answered} / {item.total} 題{pct === 100 && ' · 尚未交卷'}</span>
-            <span className="font-semibold tabular-nums text-[#116681]">{pct}%</span>
+            <span className="font-semibold tabular-nums text-paper-resume">{pct}%</span>
           </div>
           <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label={item.title}
             aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-            <div className="h-full rounded-full bg-[#16829a]" style={{ width: pct + '%' }} />
+            <div className="h-full rounded-full bg-paper-resume" style={{ width: pct + '%' }} />
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs leading-5 text-slate-600">
             <span className="flex items-center gap-1.5">
@@ -60,7 +60,7 @@ function DraftRow({ item, now, guest, urgent }: { item: UnfinishedSurvey; now: n
             onClick={e => {
               if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) requestResume(item.id, guest);
             }}
-            className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#126b8a] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#09546e] focus-visible:outline-offset-4"
+            className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-paper-resume px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-paper-resume-hover focus-visible:outline-offset-4"
             aria-label={'繼續填答「' + item.title + '」'}>
             繼續填答 <ArrowRight size={16} aria-hidden />
           </Link>
@@ -80,7 +80,7 @@ export function UnfinishedList({ state }: { state: ListState }) {
           {loading ? '正在載入草稿…' : failed ? '清單更新失敗' : items.length + ' 份未完成 · 依到期時間排序'}
         </p>
         <button type="button" disabled={fetching} onClick={() => void refetch()}
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-medium text-[#116681] hover:bg-sky-50">
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-medium text-paper-resume hover:bg-paper-resume-light">
           <RefreshCw size={15} aria-hidden className={fetching ? 'animate-spin' : undefined} />
           {fetching ? '更新中' : '重新整理'}
         </button>

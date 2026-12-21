@@ -29,16 +29,18 @@ export function Metric({
   value,
   suffix,
   extra,
+  tone,
 }: {
   label: string;
   value: string | number;
   suffix?: string;
   extra?: string;
+  tone?: 'complete' | 'review' | 'reward';
 }) {
   return (
     <div>
       <p>{label}</p>
-      <strong>{typeof value === 'number' ? value.toLocaleString('zh-TW') : value}</strong>
+      <strong data-tone={tone}>{typeof value === 'number' ? value.toLocaleString('zh-TW') : value}</strong>
       {suffix && <span>{suffix}</span>}
       {extra && <small>{extra}</small>}
     </div>

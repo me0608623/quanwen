@@ -53,7 +53,7 @@
   flex-shrink: 0;
 }
 :is(.page, .nav, .dialog) :is(a, button, summary, input, select, textarea):focus-visible {
-  @apply outline outline-2 outline-offset-2 outline-paper-accent;
+  @apply outline outline-2 outline-offset-2 outline-paper-review;
 }
 .page {
   min-height: calc(100svh - 72px);
@@ -174,13 +174,19 @@
 }
 .button:hover, .buttons :is(a,button):hover { @apply bg-paper-tint border-paper-accent; }
 .primary { @apply text-white bg-paper-deep border-paper-deep; }
-.primary:hover { @apply bg-paper-accent; }
+.primary:not(:disabled):hover { @apply bg-paper-accent; }
+/* Brighter ink is reserved for the action, leaving the paper and navigation quiet. */
+.primary.create { @apply bg-paper-create border-paper-create; }
+.primary.create:hover { @apply bg-paper-create-hover border-paper-create-hover; }
+.primary.match { @apply bg-paper-match border-paper-match; }
+.primary.match:not(:disabled):hover { @apply bg-paper-match-hover border-paper-match-hover; }
+.primary:disabled { @apply bg-paper-sand border-paper-line text-paper-muted; }
 .button, .buttons :is(a,button) { color: var(--ink); }
 .page button:disabled { cursor: not-allowed; }
 .buttons { gap: .45rem; }
 .buttons :is(a,button) { font-size: clamp(.84rem,1vw,1rem); min-height: 38px; padding: .42em .78em; }
-.buttons a:first-child { @apply border-paper-accent text-paper-accent; }
-.buttons a:first-child:hover { @apply bg-paper-tint; }
+.buttons a.analysis { @apply border-paper-review text-paper-review; }
+.buttons a.analysis:hover { @apply bg-paper-review-light; }
 .buttons button[data-delete] { @apply text-red-800 border-transparent; }
 .buttons button[data-delete]:hover { @apply bg-red-50; }
 
@@ -202,7 +208,9 @@
   font-size: clamp(2rem,2.9vw,3rem);
   line-height: 1.35;
 }
-.metrics > div:nth-child(even) strong { @apply text-paper-accent; }
+.page [data-tone='complete'] { @apply text-paper-resume; }
+.page [data-tone='review'] { @apply text-paper-review; }
+.page [data-tone='reward'] { @apply text-paper-reward; }
 .metrics span { margin-left: 4px; font-size: .8rem; }
 .metrics small { display: block; font-size: .78rem; }
 .metrics :is(span,small) { @apply text-paper-muted; font-weight: 500; }
@@ -257,7 +265,7 @@
 .meta span, .progress span { display: inline-flex; align-items: center; gap: .38rem; }
 .progress { margin-top: .35rem; font-size: .86rem; }
 .track { @apply h-2 rounded-full bg-paper-sand overflow-hidden; width: clamp(84px,12vw,200px); }
-.track div { @apply h-full rounded-full bg-paper-accent; }
+.track div { @apply h-full rounded-full bg-paper-review; }
 
 .taskTabs {
   @apply flex overflow-x-auto border-b border-paper-line;
@@ -290,7 +298,13 @@
   @apply block rounded-lg overflow-hidden bg-white border border-paper-line;
   transition: border-color .2s;
 }
-.task:hover { @apply border-paper-accent; }
+.task:hover { @apply border-paper-resume; }
+.taskAction {
+  @apply inline-flex items-center gap-1 font-semibold text-sm text-paper-resume;
+  margin-left: auto;
+  white-space: nowrap;
+}
+a:is(:hover, :focus-visible) .taskAction { text-decoration: underline; text-underline-offset: .22em; }
 .taskTitle { font-size: 1.23rem; line-height: 1.5; font-weight: 700; overflow-wrap: anywhere; }
 .poolNote { @apply text-paper-accent; display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
 .codeBox { @apply rounded-lg bg-paper-tint text-paper-deep; padding: 1.5rem; }
@@ -298,6 +312,17 @@
 .codeBox p, .section > div > p { @apply text-paper-muted text-sm; line-height: 1.7; }
 .codeForm { display: flex; gap: .6rem; margin-top: 1rem; }
 .codeForm input { flex: 1; background: white; }
+.codeForm:focus-within input { @apply border-paper-match; }
+.page .codeForm input:focus-visible { @apply outline-paper-match; }
+.review {
+  @apply bg-paper-review-light text-paper-review-hover rounded-lg p-4 my-4 text-sm;
+  font-variant-numeric: tabular-nums;
+}
+.review > div { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+.review > div + div { @apply border-t border-paper-review/20 mt-2 pt-2; }
+.review dd { @apply text-right break-words; min-width: 0; }
+.review dt { flex-shrink: 0; }
+.review strong { @apply text-lg text-paper-review; }
 .section { margin-top: 2rem; }
 .section > div:first-child { margin-bottom: 1rem; }
 .dialog { @apply rounded-lg shadow-xl; max-height: 88dvh; overflow-y: auto; }

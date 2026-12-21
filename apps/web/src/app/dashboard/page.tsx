@@ -142,7 +142,7 @@ export default function DashboardPage() {
           <Link href="/dashboard/surveys/import" className={p.button}>
             <Upload size={18} aria-hidden />匯入問卷
           </Link>
-          <Link href="/dashboard/surveys/new" className={p.primary}>
+          <Link href="/dashboard/surveys/new" className={`${p.primary} ${p.create}`}>
             <Plus size={19} aria-hidden />新增問卷
           </Link>
         </div>
@@ -154,12 +154,13 @@ export default function DashboardPage() {
           <Kpi label="問卷總數" value={totalSurveys} suffix="份" />
           <Kpi
             label="上架中"
+            tone="complete"
             value={publishedCount}
             suffix="份"
             extra={lockedBudget > 0 ? `鎖定預算 ${wenCoins(lockedBudget)}` : undefined}
           />
           <Kpi label="草稿" value={draftCount} suffix="份" />
-          <Kpi label="累計回收" value={totalResponses} extra={`完成率 ${avgCompletion}%`} />
+          <Kpi label="累計回收" tone="review" value={totalResponses} extra={`完成率 ${avgCompletion}%`} />
         </div>
       )}
 
@@ -199,14 +200,14 @@ export default function DashboardPage() {
           <div className="flex flex-wrap items-center justify-center gap-3">
             <Link
               href="/dashboard/surveys/new"
-              className="rounded-md bg-paper-accent px-4 py-2 text-sm font-semibold text-white hover:bg-paper-deep"
-          >
+              className={p.button}
+            >
               建立第一份問卷
             </Link>
             <Link
               href="/dashboard/surveys/import"
-              className="rounded-md border border-paper-accent/40 px-4 py-2 text-sm font-semibold text-paper-accent hover:bg-paper-accent/5"
-          >
+              className={p.button}
+            >
               或匯入現有問卷
             </Link>
           </div>
@@ -252,6 +253,7 @@ export default function DashboardPage() {
       {/* Survey list */}
       <div className={filteredSurveys.length ? p.list : undefined}>
         {filteredSurveys.slice(0, surveyLimit).map((survey) => {
+          const isEditableDraft = survey.status === 'draft' || survey.status === 'rejected';
           const completion = survey.targetCount > 0
             ? Math.round(((survey.completedCount ?? 0) / survey.targetCount) * 100)
             : 0;
@@ -312,13 +314,14 @@ export default function DashboardPage() {
                 </div>
                 <div className={p.buttons}>
                   <Link
+                    className={isEditableDraft ? undefined : p.analysis}
                     href={
                       survey.status === 'published' || survey.status === 'closed'
                         ? `/dashboard/surveys/${survey.id}/stats`
                         : `/dashboard/surveys/${survey.id}`
                     }
                   >
-                    {survey.status === 'draft' || survey.status === 'rejected' ? <><Pencil aria-hidden size={16} />編輯</> : <><ChartColumn aria-hidden size={16} />查看分析</>}
+                    {isEditableDraft ? <><Pencil aria-hidden size={16} />編輯</> : <><ChartColumn aria-hidden size={16} />查看分析</>}
                   </Link>
                   {survey.status === 'published' && (
                     <Link
@@ -343,7 +346,7 @@ export default function DashboardPage() {
                       <Link2 size={16} aria-hidden />{copiedId === survey.id ? '已複製!' : '複製連結'}
                     </button>
                   )}
-                  {(survey.status === 'draft' || survey.status === 'rejected') && (
+                  {isEditableDraft && (
                     <button
                       onClick={() => {
                         if (confirm('確定刪除？')) deleteSurvey.mutate(survey.id);
@@ -467,7 +470,8 @@ function AssistantCard() {
   );
 }
 
-function Kpi({ label, value, suffix, extra }: {
+function Kpi({ label, value, suffix, extra, tone }: {
+  tone?: React.ComponentProps<typeof Metric>['tone'];
   label: string;
   value: number;
   suffix?: string;
@@ -489,5 +493,5 @@ function Kpi({ label, value, suffix, extra }: {
     });
     return () => { tw.kill(); };
   }, [value]);
-  return <Metric label={label} value={display} suffix={suffix} extra={extra} />;
+  return <Metric tone={tone} label={label} value={display} suffix={suffix} extra={extra} />;
 }
