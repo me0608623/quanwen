@@ -3,7 +3,7 @@ import type { DbExecutor } from '../db';
 import { respondentProfiles as profiles, respondentTags, users } from '../db/schema';
 import { matchAudience, rewardFloor, type AudienceCriteria } from '../profile/eligibility';
 
-const limits = { perSurvey: 5000, perOwner: 10000, platform: 50000, candidatesPerSlot: 2 };
+export const limits = { perSurvey: 5000, perOwner: 10000, platform: 50000, candidatesPerSlot: 2 };
 type Request = { audienceCriteria: unknown; targetCount: number; rewardPoints: number };
 
 export async function assessGuarantee(

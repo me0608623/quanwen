@@ -1,4 +1,6 @@
 'use client';
+import { Retention } from './retention';
+import { Pricing } from '@/components/promotions/pricing';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
@@ -342,12 +344,12 @@ function Overview({ data: d }: { data: Report }) {
 }
 export default function OperationsPage() {
   const { data: me, isError } = useMe();
-  const [finance, setFinance] = useState(false);
+  const [tab, setTab] = useState(0);
   const [days, setDays] = useState(7);
   const q = useQuery<Report>({
     queryKey: ['management', me?.id, days],
     queryFn: async () => (await api.get('/admin/operations', { params: { days } })).data,
-    enabled: me?.role === 'admin',
+    enabled: me?.role === 'admin' && tab !== 2,
     retry: 1,
     refetchInterval: 60000,
   });
@@ -363,10 +365,10 @@ export default function OperationsPage() {
         <div>
           <h1 className="text-2xl font-bold">營運管理中心</h1>
           <p className="mt-1 text-xs text-slate-600">
-            {q.data && date(q.data.since) + ' 至 ' + date(q.data.until) + ' · '}台灣時間 · 無分母以「—」表示
+            {tab !== 2 && q.data && date(q.data.since) + ' 至 ' + date(q.data.until) + ' · '}台灣時間 · 無分母以「—」表示
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        {tab !== 2 && <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="統計期間"
             value={days}
@@ -388,26 +390,26 @@ export default function OperationsPage() {
             <RefreshCw size={16} />
             {q.isFetching ? '更新中' : '更新'}
           </button>
-        </div>
+        </div>}
       </div>
       <div role="group" aria-label="報表類型" className="flex flex-wrap gap-2">
-        {['營運概況', '營收與成本'].map((name, i) => (
+        {['營運概況', '營收與成本', '填答者留存'].map((name, i) => (
           <button
             type="button"
             key={name}
             className="min-h-11 rounded-lg border px-4 text-sm font-semibold aria-pressed:bg-slate-900 aria-pressed:text-white"
-            aria-pressed={finance === !!i}
-            onClick={() => setFinance(!!i)}
+            aria-pressed={tab === i}
+            onClick={() => setTab(i)}
           >
             {name}
           </button>
         ))}
       </div>
-      {q.isError ? (
+      {tab === 2 ? <Retention id={me.id} /> : q.isError ? (
         <p role="alert">無法更新報表，請稍後再試。</p>
       ) : q.data ? (
-        finance ? (
-          <FinanceReport data={q.data.finance} />
+        tab === 1 ? (
+          <><Pricing admin /><FinanceReport data={q.data.finance} /></>
         ) : (
           <Overview data={q.data} />
         )

@@ -1,3 +1,4 @@
+import { BusinessController } from './business';
 import { PilotPasses } from './pilot-passes';
 import { PilotController } from './pilot';
 import { GrowthController } from '../growth/growth.controller';
@@ -27,7 +28,7 @@ import { SpinModule } from '../spin/spin.module';
 
 @Module({
   imports: [WalletModule, NotificationsModule, forwardRef(() => SurveysModule), AiAuditModule, SpinModule],
-  controllers: [PilotPasses, PilotController, GrowthController, MerchantController, GuestDeliveryController, DraftReminderController, EnterpriseController, PromotionsController, ResponsesController, TasksController, PublicTasksController],
+  controllers: [BusinessController, PilotPasses, PilotController, GrowthController, MerchantController, GuestDeliveryController, DraftReminderController, EnterpriseController, PromotionsController, ResponsesController, TasksController, PublicTasksController],
   providers: [
     Referrals, Leads, LineAlerts,
     EnterpriseService,

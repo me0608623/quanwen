@@ -1,5 +1,7 @@
 'use client';
 
+import { BusinessPdf } from '@/components/promotions/business-pdf';
+import { Pricing } from '@/components/promotions/pricing';
 import { PilotShop, usePilotShop } from '@/components/promotions/pilot-shop';
 import { StagePayments } from '@/components/promotions/stage-payments';
 import { MerchantLeads } from '@/components/growth/leads';
@@ -71,6 +73,8 @@ export default function PromotionsPage() {
       {account.isPending && <p>正在載入企業資料…</p>}
       {account.isError && <p role="alert">無法載入企業資料，請稍後重新整理。</p>}
       {account.data && <EnterprisePanel account={account.data} />}
+      <Pricing />
+      {company?.status === 'approved' && <BusinessPdf key={'pdf-'+company.id} id={company.id} />}
       {company?.status === 'approved' && <PilotShop key={'pilot-'+company.id} id={company.id} />}
       {company?.status === 'approved' && <StagePayments id={company.id} />}
       {company?.status === 'approved' && <Merchant key={company.id} id={company.id} />}

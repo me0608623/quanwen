@@ -49,7 +49,7 @@ export class WalletService {
   private feeFor(reward: number): number {
     return Math.ceil(reward * this.systemConfig.getPlatformFeeRate());
   }
-  private unitCostFor(reward: number): number {
+  unitCostFor(reward: number): number {
     return reward + this.feeFor(reward);
   }
 
