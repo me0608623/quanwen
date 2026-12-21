@@ -453,9 +453,10 @@ export interface MyAppealRecord {
   resolvedAt?: string | null;
 }
 
-export function useMyAppeals() {
+export function useMyAppeals(enabled = true) {
   return useQuery<MyAppealRecord[]>({
     queryKey: ['tasks', 'appeals'],
+    enabled,
     queryFn: async () => {
       const { data } = await api.get<MyAppealRecord[]>('/tasks/appeals');
       return data;

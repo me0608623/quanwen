@@ -1,3 +1,5 @@
+import { DeferredFonts } from '@/components/deferred-fonts';
+import { PreviewHealth } from "@/components/preview-health";
 import type { Metadata } from "next";
 import "./globals.css";
 import { Providers } from "./providers";
@@ -59,13 +61,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteLd) }}
       />
-      <link
-        href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;700&display=swap"
-        rel="stylesheet"
-      />
       {/* Static export + Capacitor local mode：bridge.js 在 React 之前載入，不再需要 fetch hack */}
     </head>
     <body className="font-sans" suppressHydrationWarning><Providers>
+      <DeferredFonts />
       <DeepLinkHandler />
       <a
         href="#main-content"
@@ -73,6 +72,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       >
         跳至主要內容
       </a>
+      <PreviewHealth />
       <ConditionalNavbar />
       <div id="main-content" tabIndex={-1} className="outline-none">{children}</div>
     </Providers></body>

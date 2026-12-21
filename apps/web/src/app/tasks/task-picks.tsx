@@ -31,6 +31,24 @@ export function useTaskVisit(member?: string) {
   }, [member]);
 }
 
+// Only load shared UI code. Fetching a particular survey here could record an
+// unintentional view or start the respondent's timer before opening the form.
+export function useWarmForm(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled || typeof window.requestIdleCallback !== 'function') return;
+    const network = (navigator as Navigator & {
+      connection?: { saveData?: boolean; effectiveType?: string };
+    }).connection;
+    if (network?.saveData || (network?.effectiveType && network.effectiveType !== '4g')) return;
+    const job = window.requestIdleCallback(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void import('@/components/survey-editor/SurveyRendererSurveyJS').catch(() => undefined);
+      }
+    });
+    return () => window.cancelIdleCallback(job);
+  }, [enabled]);
+}
+
 const budgets = [0, 3, 5, 10];
 function duration(task: AvailableSurvey) {
   return task.estimatedMinutes || (task.questionCount ? estimateFillMinutes(task.questionCount) : null);
@@ -67,6 +85,18 @@ export function ResumeTask({ item, now, count, view }: {
   </div>;
 }
 
+type Skip = { id: string; until: number };
+const skipPeriod = 24 * 60 * 60 * 1000;
+
+function readSkips(key: string, now: number): Skip[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? '[]');
+    if (!Array.isArray(saved)) return [];
+    return saved.slice(-100).filter(item => typeof item?.id === 'string' &&
+      Number.isFinite(item.until) && item.until > now && item.until <= now + skipPeriod + 60000);
+  } catch { return []; }
+}
+
 type Props = { member: string; tasks: AvailableSurvey[]; drafts: UnfinishedSurvey[]; now: number };
 
 export function TaskPicks({ member, tasks, drafts, now }: Props) {
@@ -78,12 +108,23 @@ export function TaskPicks({ member, tasks, drafts, now }: Props) {
     } catch { return 0; }
   });
   const [selected, setSelected] = useState('');
-  const picks = shortlist(tasks, drafts, limit, now);
+  const skipKey = 'qw:task-skips:' + member;
+  const [skipped, setSkipped] = useState(() => readSkips(skipKey, now));
+  const active = skipped.filter(item => item.until > now);
+  const hidden = new Set(active.map(item => item.id));
+  const candidates = shortlist(tasks, drafts, limit, now);
+  const picks = candidates.filter(item => !hidden.has(item.id));
+  const saveSkips = (items: Skip[]) => {
+    setSelected('');
+    setSkipped(items);
+    try { localStorage.setItem(skipKey, JSON.stringify(items)); } catch { /* Session only */ }
+  };
   const index = Math.max(0, picks.findIndex(s => s.id === selected));
   const task = picks[index];
   const minutes = task && duration(task);
   const reasons = task?.recommendation?.reasons.slice(0, 2) ?? [];
-  if (!limit && !task) return null;
+  if (limit && task) reasons.unshift('符合你選的填答時間');
+  if (!limit && !task && !active.length) return null;
   const change = (value: number) => {
     setSelected('');
     setLimit(value);
@@ -114,13 +155,20 @@ export function TaskPicks({ member, tasks, drafts, now }: Props) {
         {picks.length > 1 && <button type="button" onClick={() => setSelected(picks[(index+1)%picks.length].id)}>
           <RefreshCw aria-hidden size={15}/>換一份
         </button>}
+        <button type="button" onClick={() => saveSkips([...active.slice(-99), { id: task.id, until: Date.now() + skipPeriod }])}>
+          略過一天
+        </button>
         <Link className={styles.go} href={'/tasks/'+task.id} prefetch={false} aria-label={'開始填答「'+task.title+'」'}>
           開始填答 <ArrowRight aria-hidden size={17}/>
         </Link>
       </div>
     </div> : <div className={styles.pick}>
-      <p role="status">目前沒有符合時間的推薦，仍可瀏覽下方所有問卷。</p>
-      <button className={styles.go} onClick={() => change(0)}>不限時間</button>
+      <p role="status">{candidates.length ? '已略過符合條件的推薦' : limit ? '目前沒有符合時間的推薦' : '暫時沒有新的推薦'}，仍可瀏覽下方所有問卷。</p>
+      {!!limit && <button className={styles.go} onClick={() => change(0)}>不限時間</button>}
+    </div>}
+    {!!active.length && <div className={styles.skipped}>
+      <span role="status">本機已略過 {hidden.size} 份，24 小時後恢復推薦</span>
+      <button type="button" onClick={() => saveSkips([])}>復原略過</button>
     </div>}
   </section>;
 }

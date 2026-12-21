@@ -271,3 +271,31 @@ it('checks signed LINE binding, PIN, retry keys, four event types, opt-out and d
   await service.unlink(guest);
   expect((await service.status(guest)).linked).toBe(false);
 });
+
+it('uses recent opens only for their owner and drops old or submitted activity', async () => {
+  const [opened] = await db.insert(schema.surveys).values({
+    title: '閱讀習慣', surveyorId: owner, status: 'published', type: 'standard',
+    category: 'education', targetCount: 10,
+  }).returning();
+  const task = { publishedAt: new Date(), rewardPoints: 5, externalUrl: null, audienceCriteria: {} };
+  const candidates = [{ ...task, id: 'a', category: 'tech' }, { ...task, id: 'b', category: 'education' }];
+  const mode = process.env.USE_PG_MEM;
+  vi.stubEnv('USE_PG_MEM', 'true');
+  try {
+    await db.execute(sql`INSERT INTO task_journeys(member_id,survey_id,opened_at,last_seen,stage)
+      VALUES (${host},${opened.id},now(),now(),0)`);
+    const list = await recommend(db, host, Promise.resolve(candidates));
+    expect(list.map(t => t.id)).toEqual(['b','a']);
+    expect(list[0].recommendation.reasons).toContain('與近期瀏覽的問卷同類');
+    expect((await recommend(db, guest, candidates))[0].id).toBe('a');
+    await db.execute(sql`UPDATE task_journeys SET last_seen=now()-interval '15 days' WHERE survey_id=${opened.id}`);
+    expect((await recommend(db, host, candidates))[0].id).toBe('a');
+    await db.execute(sql`UPDATE task_journeys SET last_seen=now() WHERE survey_id=${opened.id}`);
+    await db.insert(schema.surveyResponses).values({ surveyId: opened.id, respondentId: host,
+      status: 'pending_review', submittedAt: new Date() });
+    expect((await recommend(db, host, candidates))[0].id).toBe('a');
+    expect(rankEligible(candidates, {
+      tags: [], region: null, district: null, reputation: 60, recent: ['tech'], viewed: Array(20).fill('education'),
+    })[0].id).toBe('a');
+  } finally { vi.stubEnv('USE_PG_MEM', mode); }
+});

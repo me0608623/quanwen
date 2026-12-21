@@ -20,20 +20,34 @@ async function forward(request: Request) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+  const started = Date.now();
+  const unavailable = () => Response.json({ message: '預覽服務連線中，請稍後重試。' }, {
+    status: 503, headers: { 'cache-control': 'private, no-store', 'retry-after': '4' },
+  });
   const upstream = await fetch(origin + target + search, {
     method: request.method,
     headers,
     body: request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.arrayBuffer(),
     cache: 'no-store',
     redirect: 'manual',
-  });
+    ...(target === '/preview-status' && { signal: AbortSignal.timeout(8000) }),
+  }).catch(() => null);
+  // A sleeping host can respond with HTTP 200 and an HTML interstitial.
+  // It must never enter a query cache or be interpreted as a receipt.
+  if (!upstream || (upstream.status !== 303 && upstream.headers.get('content-type')?.includes('text/html'))) {
+    await upstream?.body?.cancel().catch(() => undefined);
+    return unavailable();
+  }
   const output = new Headers({ 'cache-control': 'private, no-store' });
+  output.set('server-timing', 'upstream;dur=' + (Date.now() - started));
   for (const name of ['content-type', 'content-disposition', 'retry-after']) {
     const value = upstream.headers.get(name);
     if (value) output.set(name, value);
   }
   if (target === '/preview-status' && request.method === 'GET' && upstream.ok) {
-    return Response.json({ ...await upstream.json(), webCommit: process.env.VERCEL_GIT_COMMIT_SHA,
+    const status = await upstream.json().catch(() => null);
+    if (typeof status?.commit !== 'string') return unavailable();
+    return Response.json({ ...status, webCommit: process.env.VERCEL_GIT_COMMIT_SHA,
       previewOrigin }, { headers: output });
   }
   // Only allow same-site handoff tickets and known errors on provider callbacks.

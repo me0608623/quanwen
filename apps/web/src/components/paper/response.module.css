@@ -60,7 +60,15 @@
 @media (max-width: 767px) {
   .navigation, .layout { width: calc(100% - 32px); }
   .navigation { font-size: .82rem; }
-  .layout { margin-top: .9rem; }
+  .layout { margin-top: .9rem; flex-direction: column; gap: .75rem; }
+  :global(body:has(nav[aria-label="主要導覽"])) .layout { --fill-nav-offset: 61px; }
+  .sheet { width: 100%; }
+  .sheet :global(.sd-question) { scroll-margin-top: calc(70px + var(--fill-nav-offset, 0px)); }
+  .sheet :is(input, textarea, select, button) {
+    scroll-margin-top: calc(70px + var(--fill-nav-offset, 0px));
+    scroll-margin-bottom: calc(env(safe-area-inset-bottom) + 18px);
+  }
+  .sheet :is(textarea, input:not([type="radio"], [type="checkbox"])) { font-size: 16px; }
   .cover { padding: 23px 20px; background-size: 100% 100%, 165% 416%; }
   .cover h1 { font-size: clamp(1.5rem,6.2vw,2rem); }
   .cover p { font-size: .91rem; margin-top: .45rem; }

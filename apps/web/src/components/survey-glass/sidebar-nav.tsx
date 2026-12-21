@@ -12,6 +12,7 @@ interface DotData {
   name: string;
   number: number;
   answered: boolean;
+  required: boolean;
   preview: string;
 }
 
@@ -30,6 +31,7 @@ export function getAnswerPreview(model: SurveyModel, questionName: string): stri
 
 export function SidebarNav({ model }: SidebarNavProps) {
   const [dots, setDots] = useState<DotData[]>([]);
+  const rail = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState<number | null>(null);
   // Track by question name instead of DOM index to survive DOM/model order mismatch
   const [currentScrollName, setCurrentScrollName] = useState<string | null>(null);
@@ -44,6 +46,7 @@ export function SidebarNav({ model }: SidebarNavProps) {
       name: q.name,
       number: numbers.get(q.name) ?? i + 1,
       answered: isQuestionAnswered(q),
+      required: q.isRequired,
       preview: getAnswerPreview(model, q.name),
     }));
     dotsRef.current = next;
@@ -93,7 +96,7 @@ export function SidebarNav({ model }: SidebarNavProps) {
       const active = field?.closest('.sd-question');
       if (field && active && active.closest('.surveyjs-wrapper')) {
         const box = field.getBoundingClientRect();
-        if (box.bottom > 70 && box.top < window.innerHeight - 54) winner = active;
+        if (box.bottom > 105 && box.top < window.innerHeight - 10) winner = active;
       }
       const name = winner.getAttribute('data-name');
       // Only update when the name resolves to a known dot; keeps the previous highlight
@@ -152,6 +155,18 @@ export function SidebarNav({ model }: SidebarNavProps) {
   const answeredCount = dots.filter((d) => d.answered).length;
   const total = dots.length;
   const pct = total > 0 ? Math.round((answeredCount / total) * 100) : 0;
+
+  const missing = dots.find(dot => dot.required && !dot.answered);
+  useEffect(() => {
+    const list = rail.current;
+    const current = list?.children[currentIdx] as HTMLElement | undefined;
+    if (!list || !current || !list.clientWidth) return;
+    // Only scroll the rail. scrollIntoView would also move the questionnaire.
+    const left = current.offsetLeft - list.scrollLeft;
+    if (left < 0 || left + current.offsetWidth > list.clientWidth) {
+      list.scrollLeft = current.offsetLeft - (list.clientWidth - current.offsetWidth) / 2;
+    }
+  }, [currentIdx, total, missing?.name]);
 
   const scrollTo = (name: string) => {
     if (!model) return;
@@ -313,12 +328,13 @@ export function SidebarNav({ model }: SidebarNavProps) {
       </aside>
 
       {/* Sufficient touch area and an explicit number even without colour. */}
-      <nav aria-label="題號導覽" className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-3 border-t border-[#ded8c9] bg-[#fffdf9] px-4 pt-1 md:hidden"
-        style={{ paddingBottom: 'max(.25rem, env(safe-area-inset-bottom))' }}>
+      <nav aria-label="題號導覽"
+        className="sticky z-40 order-first flex w-full min-w-0 items-center gap-2 border-y border-[#ded8c9] bg-[#fffdf9] px-1 py-1 md:hidden"
+        style={{ top: 'var(--fill-nav-offset, 0px)' }}>
         <span className="shrink-0 text-sm font-semibold tabular-nums text-[#34442e]">{answeredCount}/{total}</span>
-        <div className="flex min-w-0 gap-1 overflow-x-auto">
+        <div ref={rail} className="relative flex min-w-0 flex-1 gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none]">
           {dots.map((d, i) => (
-            <button key={d.name} onClick={() => scrollTo(d.name)}
+            <button type="button" key={d.name} onClick={() => scrollTo(d.name)}
               aria-label={`第 ${d.number} 題${d.answered ? '（已作答）' : ''}`}
               aria-current={i === currentIdx ? 'step' : undefined}
               className="grid h-11 w-11 shrink-0 place-items-center rounded-md text-sm font-semibold text-[#37342b] aria-[current]:bg-[#40532a] aria-[current]:text-white">
@@ -326,6 +342,11 @@ export function SidebarNav({ model }: SidebarNavProps) {
             </button>
           ))}
         </div>
+        {missing && <button type="button" onClick={() => scrollTo(missing.name)}
+          aria-label={'找必答，前往第 ' + missing.number + ' 題'}
+          className="min-h-11 shrink-0 px-1 text-sm font-semibold text-[#40532a] underline underline-offset-4">
+          找必答
+        </button>}
       </nav>
     </>
   );

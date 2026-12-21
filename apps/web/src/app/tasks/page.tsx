@@ -1,6 +1,6 @@
 'use client';
 
-import { TaskPicks, ResumeTask, useTaskVisit } from './task-picks';
+import { TaskPicks, ResumeTask, useTaskVisit, useWarmForm } from './task-picks';
 import { TaskCoinGoal } from '@/components/feedback/coin-goal';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { useMe } from '@/hooks/use-auth';
@@ -109,8 +109,9 @@ function TasksContent() {
   const { data: surveys = [], isLoading: surveysLoading, isError: surveysError, refetch: refetchSurveys } = useAvailableSurveys();
   const { data: history = [], isLoading: historyLoading, isError: historyError, refetch: refetchHistory } = useMyResponses();
   const { data: lotteryResults = [], isLoading: lotteryResultsLoading } = useLotteryResults();
+  useWarmForm(browsing && surveys.length > 0);
   useTaskVisit(browsing && !surveysLoading && !surveysError && viewer?.role === 'respondent' ? viewer.id : undefined);
-  const appeals = useMyAppeals();
+  const appeals = useMyAppeals(tab === 'history');
   const createAppeal = useCreateAppeal();
   const [breakdownOpen, setBreakdownOpen] = useState<string | null>(null);
   const [appealTarget, setAppealTarget] = useState<MyResponseRecord | null>(null);
@@ -140,11 +141,11 @@ function TasksContent() {
   const kw = query.trim().toLowerCase();
   // 總數包含一般與企業問卷，兩個分頁各自計數。
   const { regular, brandSurveys, catCounts } = groupTasks(surveys);
-  const displayedSurveys = regular
+  const filteredSurveys = regular
     .filter((s) => !category || s.category === category)
     .filter((s) => !urgentOnly || (s.deadlineTier && s.deadlineTier !== 'standard'))
-    .filter((s) => !kw || s.title.toLowerCase().includes(kw))
-    .sort((a, b) => {
+    .filter((s) => !kw || s.title.toLowerCase().includes(kw));
+  const displayedSurveys = sortBy === 'recommended' ? filteredSurveys : [...filteredSurveys].sort((a, b) => {
     if (sortBy === 'reward') return (b.rewardPoints ?? 0) - (a.rewardPoints ?? 0);
     if (sortBy === 'newest') return new Date(b.publishedAt ?? 0).getTime() - new Date(a.publishedAt ?? 0).getTime();
     return 0;
@@ -208,7 +209,7 @@ function TasksContent() {
         <ResumeTask item={drafts.items[0]} count={drafts.items.length} now={drafts.now} view={() => setTab('drafts')} />
       )}
       {tab === 'available' && viewer?.id && !surveysLoading && !surveysError && (
-        <TaskPicks key={viewer.id} member={viewer.id} tasks={displayedSurveys} drafts={drafts.items} now={drafts.now} />
+        <TaskPicks key={viewer.id} member={viewer.id} tasks={filteredSurveys} drafts={drafts.items} now={drafts.now} />
       )}
 
       {/* Tabs — horizontally scrollable on mobile to prevent overflow */}

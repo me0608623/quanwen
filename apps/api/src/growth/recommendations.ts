@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { AppDb } from '../db';
 import { rewardFloor, type AudienceCriteria } from '../profile/eligibility';
+import { pilotEnabled, pilotVisible } from '../responses/pilot-access';
 import { acceptedResponse } from '../wallet/reward-eligibility';
 
 type Candidate = {
@@ -17,11 +18,19 @@ type Signals = {
   district: string | null;
   reputation: number;
   recent: string[];
+  viewed?: string[];
 };
 
 // Only score tasks that the existing eligibility query has already admitted.
 export function rankEligible<T extends Candidate>(tasks: T[], signals: Signals) {
   const tags = new Set(signals.tags);
+  // Bounded, deterministic weights. Fresh accepted work outweighs curiosity.
+  const history = new Map<string, number>();
+  signals.recent.forEach((category, i) => {
+    history.set(category, (history.get(category) ?? 0) + (i < 5 ? 4 : i < 15 ? 2 : 1));
+  });
+  const views = new Map<string, number>();
+  for (const category of signals.viewed ?? []) views.set(category, (views.get(category) ?? 0) + 1);
   return tasks
     .map((task) => {
       const criteria = (task.audienceCriteria ?? {}) as AudienceCriteria;
@@ -48,10 +57,15 @@ export function rankEligible<T extends Candidate>(tasks: T[], signals: Signals) 
         score += min >= 90 ? 16 : 10;
         reasons.push('信譽達標');
       }
-      const count = task.category ? signals.recent.filter((c) => c === task.category).length : 0;
-      if (count) {
-        score += 12 + Math.min(count, 6) * 2;
+      const completed = history.get(task.category ?? '') ?? 0;
+      const viewed = views.get(task.category ?? '') ?? 0;
+      if (completed) {
+        score += 12 + Math.min(completed, 12);
         reasons.push('常填的類別');
+      }
+      if (viewed) {
+        score += Math.min(8, viewed * 3);
+        if (!completed) reasons.push('與近期瀏覽的問卷同類');
       }
       return { ...task, recommendation: { score, reasons } };
     })
@@ -63,16 +77,25 @@ export function rankEligible<T extends Candidate>(tasks: T[], signals: Signals) 
     );
 }
 
-export async function recommend<T extends Candidate>(db: AppDb, user: string, tasks: T[]) {
-  if (!tasks.length) return [];
-  const {
-    rows: [signals],
-  } = await db.execute<Signals>(sql`SELECT p.region,p.district,p.reputation_score AS reputation,
+export async function recommend<T extends Candidate>(db: AppDb, user: string, candidates: T[] | Promise<T[]>) {
+  // Only use recent unsubmitted opens. One row per member and survey.
+  // Never inspect answer text, draft contents or a user's browsing elsewhere.
+  const viewed = pilotEnabled() ? sql`ARRAY(
+    SELECT s.category::text FROM task_journeys j JOIN surveys s ON s.id=j.survey_id
+    WHERE j.member_id=p.user_id AND j.last_seen >= now()-interval '14 days'
+      AND s.category IS NOT NULL AND s.type='standard' AND s.external_url IS NULL
+      AND s.surveyor_id<>p.user_id AND ${pilotVisible(null, sql`s.id`)}
+      AND NOT EXISTS (SELECT FROM survey_responses r WHERE r.survey_id=s.id AND r.respondent_id=p.user_id)
+    ORDER BY j.last_seen DESC, j.survey_id LIMIT 20
+  )` : sql`ARRAY[]::text[]`;
+  // Personal signals and candidate eligibility are independent reads.
+  const [tasks, { rows: [signals] }] = await Promise.all([candidates, db.execute<Signals>(sql`SELECT p.region,p.district,p.reputation_score AS reputation,
+    ${viewed} AS viewed,
     ARRAY(SELECT tag_id::text FROM respondent_tags WHERE respondent_profile_id=p.id) AS tags,
     ARRAY(SELECT s.category::text FROM survey_responses JOIN surveys s ON s.id=survey_responses.survey_id
       WHERE respondent_id=p.user_id AND s.category IS NOT NULL AND ${acceptedResponse}
-      ORDER BY submitted_at DESC LIMIT 30) AS recent
-    FROM respondent_profiles p WHERE p.user_id=${user}`);
+      ORDER BY submitted_at DESC, s.id LIMIT 30) AS recent
+    FROM respondent_profiles p WHERE p.user_id=${user}`)]);
   return rankEligible(
     tasks,
     signals ?? { tags: [], region: null, district: null, reputation: 60, recent: [] },

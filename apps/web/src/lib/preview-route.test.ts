@@ -67,3 +67,19 @@ it('pins reminder links to the branch preview and reports both deployed versions
   const status = await GET(new Request(base + 'preview-status', { headers }));
   expect(await status.json()).toEqual({ commit: 'api-build', webCommit: 'web-build', previewOrigin });
 });
+
+it.each(['html', 'offline'])('never returns a false receipt or replays a write when the host is %s', async mode => {
+  vi.stubEnv('VERCEL_ENV', 'preview');
+  vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'codex/repair-local-surveys');
+  const send = vi.fn(async () => {
+    if (mode === 'offline') throw new TypeError('Network error');
+    return new Response('<html>waking</html>', { headers: { 'content-type': 'text/html' } });
+  });
+  vi.stubGlobal('fetch', send);
+  const response = await POST(new Request(previewOrigin + '/api/v1/tasks/example/submit', {
+    method: 'POST', headers: { 'x-vercel-oidc-token': 'test' }, body: '{}',
+  }));
+  expect(response.status).toBe(503);
+  expect(response.headers.get('cache-control')).toContain('no-store');
+  expect(send).toHaveBeenCalledOnce();
+});

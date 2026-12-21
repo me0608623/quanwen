@@ -1,5 +1,7 @@
 'use client';
 
+import type { SurveyModel } from 'survey-core';
+import { SidebarNav } from '@/components/survey-glass/sidebar-nav';
 import { ResponsePaper } from '@/components/paper/response';
 
 export const dynamic = 'force-static';
@@ -23,6 +25,7 @@ export default function MutualFillPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const pairId = params.id;
+  const [surveyModel, setSurveyModel] = useState<SurveyModel | null>(null);
 
   const { data, isLoading, error, failureCount, refetch } = useMutualPair(pairId);
   const { data: me } = useMe();
@@ -181,10 +184,12 @@ export default function MutualFillPage() {
 
   return (
     <ResponsePaper survey={survey} count={survey.questions.length}
+      sidebar={<SidebarNav model={surveyModel} />}
       navigation={<Link href="/mutual">← 回互惠列表</Link>}>
       {toastNode}
       <div className="mb-4"><PairFeedback pair={pair} /></div>
       <SurveyRendererSurveyJS
+        onModelReady={setSurveyModel}
         survey={{
           title: survey.title,
           questions: survey.questions.map(q => ({ ...q, config: q.config ?? undefined, description: q.description ?? undefined })),

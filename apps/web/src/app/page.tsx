@@ -130,6 +130,7 @@ function Comparison() {
 export default function HomePage() {
   return (
     <div className={s.home}>
+      <link rel="preload" as="image" href="/agora/paper.webp" fetchPriority="high" />
       <AgoraNav />
       <main>
         <h1 className="sr-only">券問，發問卷與填問卷的媒合平台</h1>

@@ -157,7 +157,7 @@ export class ResponsesService {
   }
 
   async getRecommendedSurveys(user:string,category?:string,position?:Position) {
-    return recommend(this.db,user,await this.getAvailableSurveys(user,category,position));
+    return recommend(this.db, user, this.getAvailableSurveys(user, category, position));
   }
 
   async getAvailableSurveys(respondentId: string, category?: string, position?: Position) {
@@ -178,13 +178,10 @@ export class ResponsesService {
       ? and(eq(surveys.status, 'published'), eq(surveys.type, 'standard'), eq(surveys.category, normalizedCategory))
       : and(eq(surveys.status, 'published'), eq(surveys.type, 'standard'));
 
-    // Subquery: count questions per survey (used for client-side duration/difficulty filters)
-    const questionCountSq = this.db
-      .select({ surveyId: surveyQuestions.surveyId, cnt: sql<number>`count(*)::int`.as('cnt') })
-      .from(surveyQuestions)
-      .groupBy(surveyQuestions.surveyId)
-      .as('qc');
-
+    // Count questions only for candidates using survey_questions_survey_idx.
+    // Filter receipts in SQL (unique survey_id + respondent_id), not by
+    // loading a member's entire response history into application memory.
+    const now = new Date();
     const allPublished = await this.db
       .select({
         id: surveys.id,
@@ -216,33 +213,20 @@ export class ResponsesService {
         couponBrand: surveys.couponBrand,
         couponTitle: surveys.couponTitle,
         couponExpiresAt: surveys.couponExpiresAt,
-        questionCount: sql<number>`coalesce(${questionCountSq.cnt}, 0)`,
+        questionCount: sql<number>`(SELECT count(*)::int FROM survey_questions q WHERE q.survey_id=surveys.id)`,
       })
       .from(surveys)
-      .leftJoin(questionCountSq, sql`${surveys.id} = ${questionCountSq.surveyId}`)
-      .where(and(whereClause, pilotVisible(respondentId)))
+      .where(and(
+        whereClause,
+        sql`(${surveys.expiresAt} IS NULL OR ${surveys.expiresAt} > ${now.toISOString()}::timestamptz)`,
+        sql`${surveys.completedCount} < ${surveys.targetCount}`,
+        sql`NOT EXISTS (SELECT FROM survey_responses r WHERE r.survey_id=surveys.id
+          AND r.respondent_id=${respondentId})`,
+        pilotVisible(respondentId),
+      ))
       .orderBy(desc(surveys.rewardPoints), desc(surveys.publishedAt));
 
-    // 已有填答紀錄的問卷 id。包含待審、退件與已發獎，避免列表顯示後提交才撞 unique constraint。
-    const submittedRows = await this.db
-      .select({ surveyId: surveyResponses.surveyId })
-      .from(surveyResponses)
-      .where(
-        and(
-          eq(surveyResponses.respondentId, respondentId),
-        ),
-      );
-    const submittedIds = new Set(submittedRows.map((r) => r.surveyId));
-
-    const now = new Date();
-
     return allPublished.filter((s) => {
-      // 已填過 → 不顯示
-      if (submittedIds.has(s.id)) return false;
-      // 已過期 → 不顯示
-      if (s.expiresAt && new Date(s.expiresAt) < now) return false;
-      // 已達配額 → 不顯示
-      if (s.completedCount >= s.targetCount) return false;
       // 受眾篩選
       return eligible(s.audienceCriteria, s.externalUrl ? 0 : s.rewardPoints);
     }).map(s => s.couponExpiresAt && s.couponExpiresAt <= now

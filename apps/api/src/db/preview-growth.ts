@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS task_journeys (
   stage smallint NOT NULL CHECK(stage BETWEEN 0 AND 3),
   PRIMARY KEY(member_id,survey_id)
 );
+CREATE INDEX IF NOT EXISTS task_journeys_recent ON task_journeys(member_id,last_seen DESC);
 CREATE INDEX IF NOT EXISTS task_journeys_opened ON task_journeys(opened_at);
 CREATE TABLE IF NOT EXISTS referral_codes (
   user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

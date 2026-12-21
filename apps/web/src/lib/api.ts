@@ -1,3 +1,4 @@
+import { ensurePreview, previewClient } from './preview-ready';
 import { nearbyPosition } from './nearby';
 import axios from 'axios';
 import { getToken, removeToken } from './token';
@@ -8,8 +9,14 @@ export const api = axios.create({
 });
 
 // 自動附 JWT
-api.interceptors.request.use((config) => {
+api.interceptors.request.use(async (config) => {
   const token = getToken();
+  if (previewClient() && (config.method === 'get' || config.url === '/tasks/visit' ||
+      config.url === '/tasks/drafts' || config.url === '/public/tasks/drafts')) {
+    const ready = await ensurePreview();
+    if (token !== getToken()) throw new axios.CanceledError('Session changed');
+    if (!ready) throw new Error('預覽服務暫時無法連線');
+  }
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }

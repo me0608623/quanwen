@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useFillViewport } from '@/hooks/use-fill-viewport';
 import { useFillRecovery, type FillTimer } from '@/hooks/use-fill-recovery';
 import type { SurveyModel } from 'survey-core';
 import { FillProgress } from '@/components/feedback/fill-progress';
@@ -41,6 +42,7 @@ export function SurveyRendererSurveyJS({
   onModelReady,
   guestToken,
 }: SurveyRendererSurveyJSProps) {
+  useFillViewport(!preview);
   const submitInFlight = useRef(false);
   const [savingForSubmit, setSavingForSubmit] = useState(false);
   const busy = submitting || savingForSubmit;
@@ -419,6 +421,48 @@ export function SurveyRendererSurveyJS({
         }
         .surveyjs-wrapper .sd-table td {
           border-color: rgba(0,0,0,0.06);
+        }
+        @media (max-width: 767px) {
+          .surveyjs-wrapper .sd-question--mobile .sd-table__cell { margin-top: 0; min-width: 0; }
+          .surveyjs-wrapper .sd-question--mobile .sd-table .sd-table__row {
+            padding-block: 12px;
+            border-top: 1px solid #ded8c9;
+          }
+          .surveyjs-wrapper .sd-question--mobile .sd-table__cell--row-text,
+          .surveyjs-wrapper .sd-question--mobile .sd-matrix__cell:first-of-type {
+            font-weight: 650;
+            color: #37342c;
+            padding-block: .5rem;
+            white-space: normal;
+          }
+          .surveyjs-wrapper .sd-question--mobile .sd-table label {
+            min-height: 46px;
+            display: flex;
+            align-items: center;
+            flex: 1;
+            gap: 8px;
+            padding-block: 4px;
+          }
+          .surveyjs-wrapper .sd-question--mobile .sd-table .sd-item { padding: 0; }
+          .surveyjs-wrapper .sd-question--mobile .sd-table__cell:has(input[type=checkbox]) {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: .75rem;
+          }
+          .surveyjs-wrapper .sd-question--mobile .sd-table__responsive-title {
+            flex: 1;
+            min-width: 0;
+            padding: 0;
+            font-weight: 400;
+            overflow-wrap: anywhere;
+          }
+          .surveyjs-wrapper .sd-question--mobile .sd-table__cell--boolean .sd-question {
+            padding: 0;
+            border-top: 0;
+          }
+          .surveyjs-wrapper .sd-navigation__complete-btn { width: 100%; min-height: 50px; }
+          .surveyjs-wrapper .sd-body__navigation { padding-bottom: max(1rem,env(safe-area-inset-bottom)); }
         }
         /* ===== Validation errors ===== */
         .surveyjs-wrapper .sd-question__erbox {
