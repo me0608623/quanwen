@@ -7,7 +7,8 @@ import { api } from '@/lib/api';
 const names = { audit:'品質審核', reward:'問幣發放', reconcile:'自動對帳' };
 type Job = { kind:keyof typeof names; ready:number; running:number; expired:number;
   manual:number; recovered:number; late:number; mismatch:number };
-const checks = { checking:'正在檢查版本與首頁', ok:'首頁與前後端版本一致', error:'部署檢查失敗', local:'本機測試環境' };
+const checks = { checking:'正在檢查資料庫', waiting:'等待受保護的預覽站連線',
+  mismatch:'前後端版本不一致', ok:'測試資料庫與前後端版本已確認', error:'資料庫啟動檢查失敗', local:'本機測試環境' };
 const outcomes = { ok:'成功', failed:'失敗', limited:'限流', timeout:'逾時' };
 type HealthReport = {
   requests:number; errors:number; p95:number|null; attempts:number; failures:number; limited:number;
@@ -42,14 +43,15 @@ export function HealthView({data:d}:{data:HealthReport}) {
     d.jobs?.some(j=>j.late || j.expired) && '有任務逾期或等待接手',
     d.jobs?.some(j=>j.manual) && '有任務需要人工複核',
     d.jobs?.some(j=>j.mismatch) && '問幣對帳發現差異',
-    d.deployment.state==='error' && '請檢查預覽部署',
+    d.deployment.state==='error' && '請檢查預覽資料庫',
+    d.deployment.state==='mismatch' && '請核對前後端部署',
     d.errors>0 && '近 15 分鐘出現伺服器錯誤',
     d.failures>0 && 'AI 呼叫曾失敗，請核對備援結果',
   ].filter(Boolean);
   return <>
     <div className={panel} style={{background:warnings.length?'#fff6e4':'#ecf4eb'}}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-lg font-bold">{warnings.length?'需要留意':d.deployment.state==='checking'?'部署檢查中':'服務運作正常'}</h3>
+        <h3 className="text-lg font-bold">{warnings.length?'需要留意':['checking','waiting'].includes(d.deployment.state)?'部署檢查中':'服務運作正常'}</h3>
         <span>更新於 {timestamp(d.at)} · 每 30 秒更新</span>
       </div>
       <p className="mt-1">{checks[d.deployment.state]} {d.commit && ' · '+d.commit} · 已運行 {Math.floor(d.uptime/60)} 分鐘</p>

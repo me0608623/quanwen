@@ -5,23 +5,25 @@ import { pilotEnabled } from '../responses/pilot-access';
 import { runtime } from '../common/runtime-signals';
 
 const web = 'https://quanwen-git-codex-repair-local-surveys-409500476s-projects.vercel.app';
-type Check = 'checking' | 'ok' | 'error' | 'local';
+type Check = 'checking' | 'waiting' | 'mismatch' | 'ok' | 'error' | 'local';
 let deployment: { state: Check; at: number | null; tries: number } = { state: 'local', at: null, tries: 0 };
+let expected: string | undefined;
+let webState: 'waiting' | 'ok' | 'mismatch' = 'waiting';
 
-// Only the known test backend may make a read-only, credential-free request to
-// the branch alias. Verify both sides after boot, including during a rolling deploy.
-export async function deploymentCheck(db: DbExecutor, sha: string) {
-  await db.execute(sql`SELECT s.id,r.status,d.revision,j.state FROM surveys s
-    LEFT JOIN survey_responses r ON false LEFT JOIN fill_drafts d ON false
-    LEFT JOIN recovery_jobs j ON false LIMIT 1`);
-  const get = (path: string) => fetch(web + path, {
-    redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(11000),
-  });
-  const [front, status] = await Promise.all([get('/'), get('/api/v1/preview-status')]);
-  if (!front.ok || !status.ok) return false;
-  const info = await status.json();
-  return info?.commit === sha && info?.webCommit === sha && info?.database === 'supabase' &&
-    (await front.text()).includes('探索問卷');
+function report(state: Check, tries: number) {
+  deployment = { state, at: Date.now(), tries };
+  console.log(JSON.stringify({ msg: 'preview_smoke', ...deployment }));
+}
+
+// The branch alias is behind Vercel SSO. Only the authenticated branch proxy
+// may report its build. Never treat a sign-in redirect as evidence of health.
+export function observePreviewBuild(origin?: string, commit?: string) {
+  if (!expected || origin !== web || !commit || !/^[a-f0-9]{40}$/.test(commit)) return;
+  const state = expected === commit ? 'ok' : 'mismatch';
+  if (state === webState) return;
+  webState = state;
+  // Even a verified web request cannot clear a failed database check.
+  if (['waiting','mismatch','ok'].includes(deployment.state)) report(state, deployment.tries);
 }
 
 export function checkAfterBoot(db: DbExecutor) {
@@ -29,15 +31,22 @@ export function checkAfterBoot(db: DbExecutor) {
   if (!sha || process.env.QUANWEN_PREVIEW !== '1' || process.env.RENDER_GIT_BRANCH !== 'codex/repair-local-surveys' ||
     process.env.RENDER_SERVICE_ID !== 'srv-dcigej4ipgvc7391fb30' ||
     process.env.QW_TEST_PROJECT_REF !== 'ocjpoevqxedjglxarteh') return;
+  expected = sha;
+  webState = 'waiting';
   deployment = { state: 'checking', at: null, tries: 0 };
   async function run() {
-    const ok = await deploymentCheck(db, sha!).catch(() => false);
     const tries = deployment.tries + 1;
-    deployment = { state: ok ? 'ok' : tries >= 6 ? 'error' : 'checking', at: Date.now(), tries };
-    if (!ok && tries < 6) setTimeout(run, tries * 15000).unref();
-    console.log(JSON.stringify({ msg: 'preview_smoke', ...deployment }));
+    try {
+      await db.execute(sql`SELECT s.id,r.status,d.revision,j.state,t.started_at FROM surveys s
+        LEFT JOIN survey_responses r ON false LEFT JOIN fill_drafts d ON false
+        LEFT JOIN recovery_jobs j ON false LEFT JOIN task_recommendations t ON false LIMIT 1`);
+      report(webState, tries);
+    } catch {
+      report(tries >= 6 ? 'error' : 'checking', tries);
+      if (tries < 6) setTimeout(run, tries * 15000).unref();
+    }
   }
-  setTimeout(run, 5000).unref();
+  void run();
 }
 
 export async function runtimeHealth(db: DbExecutor) {

@@ -16,6 +16,11 @@ async function forward(request: Request) {
   const target = pathname === '/api/v1/preview-status' ? '/preview-status' : pathname;
   const headers = new Headers({ 'x-quanwen-preview': identity, 'x-quanwen-origin':
     pathname === '/api/v1/tasks/drafts/reminders' ? previewOrigin : webOrigin });
+  // The commit comes only from the branch deployment, never from a client header.
+  const build = process.env.VERCEL_GIT_COMMIT_SHA;
+  if (webOrigin === previewOrigin && build && /^[a-f0-9]{40}$/.test(build)) {
+    headers.set('x-quanwen-web-commit', build);
+  }
   for (const name of ['authorization', 'content-type', 'accept', 'x-anon-token', 'x-qw-position', 'accept-language']) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);

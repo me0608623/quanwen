@@ -83,3 +83,18 @@ it.each(['html', 'offline'])('never returns a false receipt or replays a write w
   expect(response.headers.get('cache-control')).toContain('no-store');
   expect(send).toHaveBeenCalledOnce();
 });
+
+it('reports the actual branch build only for its fixed preview origin',async()=>{
+  vi.stubEnv('VERCEL_ENV','preview');
+  vi.stubEnv('VERCEL_GIT_COMMIT_REF','codex/repair-local-surveys');
+  vi.stubEnv('VERCEL_GIT_COMMIT_SHA','a'.repeat(40));
+  const send=vi.fn(async (_url:string,_init:RequestInit)=>Response.json({commit:'api'}));
+  vi.stubGlobal('fetch',send);
+  for(const base of [previewOrigin,'https://other.example']) {
+    await GET(new Request(base+'/api/v1/preview-status',{headers:{
+      'x-vercel-oidc-token':'identity','x-quanwen-web-commit':'b'.repeat(40),
+    }}));
+    expect(new Headers(send.mock.calls.at(-1)![1].headers).get('x-quanwen-web-commit'))
+      .toBe(base===previewOrigin?'a'.repeat(40):null);
+  }
+});
