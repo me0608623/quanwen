@@ -3,6 +3,7 @@
 export const dynamic = 'force-static';
 export const dynamicParams = false;
 
+import { publishNotice } from '@/lib/publish-notice';
 import { wenCoins } from '@/lib/rewards';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Check, Clock3, Flag, Gift, PencilLine, TriangleAlert } from 'lucide-react';
@@ -1106,7 +1107,7 @@ export default function SurveyDetailPage() {
             >
               <h2 className="text-base font-semibold text-foreground">確認發布問卷</h2>
               <p className="mt-1 text-xs text-muted-foreground">
-                發布後問卷將立即上架開放填答；AI 會在背景進行品質掃描並提供改善建議。
+                {publishNotice(survey)}
               </p>
 
               {scheduledPublishAt && new Date(scheduledPublishAt).getTime() > Date.now() && (
