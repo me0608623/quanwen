@@ -3,7 +3,8 @@
 export const dynamic = 'force-static';
 export const dynamicParams = false;
 
-import { ArrowUpRight, Check, Circle, CircleDot, CircleCheck, Square, SquareCheck, CircleX, Clock3, Handshake, Lightbulb, Link2, Star, TimerOff } from 'lucide-react';
+import { ArrowUpRight, Check, Circle, CircleDot, CircleCheck, Square, SquareCheck, CircleX, Clock3, Lightbulb, Link2, Star, TimerOff } from 'lucide-react';
+import { PairFeedback } from '@/components/feedback/match-notice';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -21,7 +22,7 @@ export default function MutualFillPage() {
   const router = useRouter();
   const pairId = params.id;
 
-  const { data, isLoading, error, failureCount } = useMutualPair(pairId);
+  const { data, isLoading, error, failureCount, refetch } = useMutualPair(pairId);
   const { data: me } = useMe();
   const submit = useSubmitMutualResponse();
   const reEnqueue = useReEnqueueMutual();
@@ -50,7 +51,7 @@ export default function MutualFillPage() {
       </main>
     );
   }
-  if (error || !data) {
+  if (!data || (error && data.pair.status !== 'waiting')) {
     return (
       <main className="mx-auto max-w-3xl px-4 py-10">
       {toastNode}
@@ -79,6 +80,10 @@ export default function MutualFillPage() {
 
   const { pair, survey, unlocked } = data;
 
+  if (pair.status === 'waiting') {
+    return <WaitingView createdAt={pair.createdAt} failureCount={failureCount} isError={!!error} refetch={refetch} />;
+  }
+
   // 外部連結互惠 → 走截圖證明 + 互評流程（不是站內填答）
   if (survey?.externalUrl) {
     return <ExternalMutualView data={data} myUserId={me?.id} />;
@@ -86,10 +91,6 @@ export default function MutualFillPage() {
 
   if (pair.status === 'both_done') {
     return <UnlockedView unlocked={unlocked} />;
-  }
-
-  if (pair.status === 'waiting') {
-    return <WaitingView pairId={pairId} createdAt={pair.createdAt} />;
   }
 
   if (pair.status === 'expired') {
@@ -154,6 +155,19 @@ export default function MutualFillPage() {
     );
   }
 
+  const alreadyFilled = me?.id && (
+    (me.id === pair.aUserId && pair.aFilledAt) || (me.id === pair.bUserId && pair.bFilledAt)
+  );
+  if (alreadyFilled) {
+    return (
+      <main className="mx-auto max-w-3xl space-y-4 px-4 py-10">
+        <h1 className="text-2xl font-semibold text-paper-resume">你的填答已送出</h1>
+        <p>雙方通過審核後即可查看回答。你可以回到互惠列表查看進度。</p>
+        <Link href="/mutual" className="inline-block py-3 font-semibold text-paper-match underline">回互惠列表</Link>
+      </main>
+    );
+  }
+
   if (!survey) {
     return (
       <main className="mx-auto max-w-3xl px-4 py-10 text-muted-foreground">
@@ -174,9 +188,7 @@ export default function MutualFillPage() {
         {survey.description && (
           <p className="mt-1 text-sm text-muted-foreground">{survey.description}</p>
         )}
-        <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          這是你的互惠對手發的問卷。你填完後，等對方也填完你的，雙方就同時解鎖看對方填答。
-        </div>
+        <div className="mt-4"><PairFeedback pair={pair} /></div>
       </div>
 
       <SurveyRendererSurveyJS
@@ -199,15 +211,14 @@ export default function MutualFillPage() {
   );
 }
 
-function WaitingView({ pairId, createdAt }: { pairId: string; createdAt: string }) {
-  const router = useRouter();
-  const { data: pairData, failureCount, isError, refetch } = useMutualPair(pairId);
+function WaitingView({ createdAt, failureCount, isError, refetch }: {
+  createdAt: string; failureCount: number; isError: boolean; refetch: () => void;
+}) {
   const { data: poolStats } = useMutualPoolStats();
 
   const [elapsedSecs, setElapsedSecs] = useState(() =>
     Math.floor((Date.now() - new Date(createdAt).getTime()) / 1000),
   );
-  const [redirectIn, setRedirectIn] = useState<number | null>(null);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -216,42 +227,12 @@ function WaitingView({ pairId, createdAt }: { pairId: string; createdAt: string 
     return () => clearInterval(id);
   }, [createdAt]);
 
-  useEffect(() => {
-    if (pairData && pairData.pair.status !== 'waiting') {
-      setRedirectIn(3);
-    }
-  }, [pairData]);
-
-  useEffect(() => {
-    if (redirectIn === null) return;
-    if (redirectIn <= 0) {
-      router.refresh();
-      return;
-    }
-    const t = setTimeout(() => setRedirectIn((n) => (n !== null ? n - 1 : null)), 1000);
-    return () => clearTimeout(t);
-  }, [redirectIn, router]);
-
   const formatElapsed = (secs: number): string => {
     if (secs < 60) return `${secs} 秒`;
     const mins = Math.floor(secs / 60);
     if (mins < 60) return `${mins} 分鐘`;
     return `${Math.floor(mins / 60)} 小時 ${mins % 60} 分鐘`;
   };
-
-  if (redirectIn !== null) {
-    return (
-      <main className="mx-auto max-w-3xl px-4 py-10 space-y-4 text-center">
-        <div className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-3xl">
-          <InlineIcon icon={Handshake} size={28} />
-        </div>
-        <h1 className="text-2xl font-bold text-emerald-700">配對成功！</h1>
-        <p className="text-sm text-muted-foreground">
-          {redirectIn > 0 ? `${redirectIn} 秒後自動跳轉…` : '跳轉中…'}
-        </p>
-      </main>
-    );
-  }
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-10 space-y-6">
@@ -317,7 +298,7 @@ function WaitingView({ pairId, createdAt }: { pairId: string; createdAt: string 
       </div>
 
       <p className="text-xs text-muted-foreground text-center">
-        每 15 秒自動更新 · 配對成功後自動跳轉
+        每 15 秒自動更新，配對成功後會顯示對方的問卷。
       </p>
     </main>
   );
@@ -488,6 +469,7 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
         </span>
       </div>
 
+      {!myProof && <PairFeedback pair={pair} external />}
       {isDead ? (
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
           此配對已{pair.status === 'expired' ? '超時' : '取消'}。
@@ -520,6 +502,7 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
               <div className="flex gap-2">
                 <input
                   type="url"
+                  aria-label="填答完成截圖連結"
                   value={proofUrl}
                   onChange={(e) => setProofUrl(e.target.value)}
                   placeholder="貼上截圖圖片連結 https://..."

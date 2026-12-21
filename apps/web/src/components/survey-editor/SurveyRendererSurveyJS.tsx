@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useFillRecovery, type FillTimer } from '@/hooks/use-fill-recovery';
 import type { SurveyModel } from 'survey-core';
+import { FillProgress } from '@/components/feedback/fill-progress';
 import { QuestionnaireModel } from '@/lib/question-progress';
 import { Survey } from 'survey-react-ui';
 import './question-controls';
@@ -73,7 +74,7 @@ export function SurveyRendererSurveyJS({
     model.showQuestionNumbers = 'on';
     model.questionTitlePattern = 'numRequireTitle';
     // 顯示填答進度（已答題數），讓受試者知道還剩多少；單頁問卷也適用
-    model.showProgressBar = 'top';
+    model.showProgressBar = preview ? 'top' : false;
     model.progressBarType = 'questions';
     // QUA-141: use Traditional Chinese for all built-in SurveyJS strings
     model.locale = 'zh-tw';
@@ -154,6 +155,7 @@ export function SurveyRendererSurveyJS({
       aria-busy={busy || undefined}
     >
       {recovery.notice}
+      {!preview && !recovery.pending && <FillProgress model={model} busy={busy} />}
       {!recovery.pending && <Survey model={model} />}
       <style jsx global>{`
         .surveyjs-wrapper {

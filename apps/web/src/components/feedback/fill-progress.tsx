@@ -1,0 +1,58 @@
+import { useEffect, useState } from 'react';
+import { CircleCheck, ListChecks } from 'lucide-react';
+import type { QuestionnaireModel } from '@/lib/question-progress';
+import s from './feedback.module.css';
+
+type Progress = ReturnType<QuestionnaireModel['getProgressInfo']>;
+
+// Only counts cross this boundary. Neither the selected option nor its score
+// can affect the copy, icon or colour.
+export function progressHint(info: Progress) {
+  const { questionCount: total, answeredQuestionCount: answered, requiredQuestionCount: required } = info;
+  const missing = required - info.requiredAnsweredQuestionCount;
+  if (total === 0) return '';
+  if (answered === total) return '全數已填，尚未送出';
+  if (!missing) return required ? '必答題已填，選答可略過' : '全為選答，可自由略過';
+  if (answered * 2 === total) return '完成一半，還有 ' + missing + ' 題必答';
+  if (answered * 2 > total) return '已過半，還有 ' + missing + ' 題必答';
+  return '還有 ' + missing + ' 題必答';
+}
+
+export function FillProgress({ model, busy }: { model: QuestionnaireModel; busy: boolean }) {
+  const [info, setInfo] = useState(() => model.getProgressInfo());
+  useEffect(() => {
+    const refresh = () => {
+      const next = model.getProgressInfo();
+      setInfo(old => old.questionCount === next.questionCount &&
+        old.answeredQuestionCount === next.answeredQuestionCount &&
+        old.requiredQuestionCount === next.requiredQuestionCount &&
+        old.requiredAnsweredQuestionCount === next.requiredAnsweredQuestionCount ? old : next);
+    };
+    model.onValueChanged.add(refresh);
+    model.onQuestionVisibleChanged.add(refresh);
+    model.onPageVisibleChanged.add(refresh);
+    model.onCurrentPageChanged.add(refresh);
+    return () => {
+      model.onValueChanged.remove(refresh);
+      model.onQuestionVisibleChanged.remove(refresh);
+      model.onPageVisibleChanged.remove(refresh);
+      model.onCurrentPageChanged.remove(refresh);
+    };
+  }, [model]);
+  const { questionCount: total, answeredQuestionCount: answered } = info;
+  if (!total) return null;
+  const Mark = answered === total ? CircleCheck : ListChecks;
+  return (
+    <div className={s.fill}>
+      <div className={s.fillRow}>
+        <strong><Mark aria-hidden size={17} />已答 {answered} / {total} 題</strong>
+        <span role="status" aria-atomic="true">{busy ? '正在送出…' : progressHint(info)}</span>
+      </div>
+      <div className={s.meter} role="progressbar" aria-label="目前可見題目的填答進度"
+        aria-valuemin={0} aria-valuemax={total} aria-valuenow={answered}
+        aria-valuetext={`已答 ${answered} 題，共 ${total} 題`}>
+        <span style={{ width: `${100 * answered / total}%` }} />
+      </div>
+    </div>
+  );
+}

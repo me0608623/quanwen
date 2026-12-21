@@ -2,6 +2,7 @@
 
 import { useHydrated } from '@/hooks/use-hydrated';
 import p from '@/components/paper/workspace.module.css';
+import { MatchHighlight } from '@/components/feedback/match-notice';
 import { PaperPage, Metric } from '@/components/paper/workspace';
 import * as Dialog from '@radix-ui/react-dialog';
 import { BookOpen, Plus, X, CircleCheck, CircleX, Clock3, Handshake, Star, Timer, TimerOff } from 'lucide-react';
@@ -119,6 +120,8 @@ export default function MutualPage() {
 
   const list = pairs ?? [];
   const waiting = list.filter((p) => p.status === 'waiting');
+  // The API only counts completed, expired and cancelled pairs in this rate.
+  const hasClosedPairs = myStats && (myStats.byStatus.both_done || myStats.byStatus.expired || myStats.byStatus.cancelled);
   const active = list.filter((p) => ['matched', 'a_done', 'b_done'].includes(p.status));
   const done = list.filter((p) => p.status === 'both_done');
   const cancelled = list.filter((p) => p.status === 'cancelled');
@@ -154,6 +157,7 @@ export default function MutualPage() {
           </button>
         </div>
       )}
+      {!error && <MatchHighlight pairs={active} />}
       <div className={p.toolbar}>
         <div className={p.poolNote}>
           <Handshake size={22} aria-hidden />
@@ -177,7 +181,7 @@ export default function MutualPage() {
           <Metric label="累計配對" value={myStats.total} />
           <Metric tone="complete" label="已解鎖" value={myStats.byStatus.both_done ?? 0} />
           <Metric label="進行中" value={(myStats.byStatus.matched ?? 0) + (myStats.byStatus.a_done ?? 0) + (myStats.byStatus.b_done ?? 0)} />
-          <Metric tone="review" label="成功率" value={`${myStats.successRate}%`} />
+          <Metric tone="review" label="結案互填完成率" value={hasClosedPairs ? `${myStats.successRate}%` : "—"} />
         </div>
       )}
 
@@ -232,13 +236,13 @@ export default function MutualPage() {
       {list.length === 0 && <EmptyState />}
 
       {active.length > 0 && (
-        <Section title={<> <InlineIcon icon={Timer} /> 進行中</>} subtitle="配對成功，至少有一方該動作">
+        <Section title={<> <InlineIcon icon={Timer} /> 進行中</>} subtitle="查看彼此的填答進度與下一步">
           {active.map((p) => <PairCard key={p.id} pair={p} />)}
         </Section>
       )}
 
       {waiting.length > 0 && (
-        <Section title={<> <InlineIcon icon={Clock3} /> 配對中</>} subtitle="等系統幫你找到對手（每 30 秒掃一次）">
+        <Section title={<> <InlineIcon icon={Clock3} /> 配對中</>} subtitle="系統每 30 秒尋找一次互惠夥伴">
           {waiting.map((p) => <PairCard key={p.id} pair={p} />)}
         </Section>
       )}
@@ -299,7 +303,7 @@ function RulesModal() {
           <ol className="mt-4 space-y-3 text-sm text-paper-muted">
             <li><span className="font-semibold text-paper-ink">1.</span> 先發佈一份類型為互惠的問卷，問卷會進入配對池。</li>
             <li><span className="font-semibold text-paper-ink">2.</span> 可等待系統自動配對，也可從列表選別人的問卷，或輸入朋友提供的互惠編號。</li>
-            <li><span className="font-semibold text-paper-ink">3.</span> 你填完對方問卷後，對方會在進行中看到「對方已填寫完畢，請盡快填寫對方的問卷」。</li>
+            <li><span className="font-semibold text-paper-ink">3.</span> 你送出填答後，對方可以在「進行中」查看進度。</li>
             <li><span className="font-semibold text-paper-ink">4.</span> 兩邊填答都通過 AI 審核後，才會同時解鎖彼此答案；任何一方退件會取消配對。</li>
           </ol>
         </Dialog.Content>
@@ -340,7 +344,7 @@ function PairCard({ pair }: { pair: MutualPair }) {
 
           {otherAlreadyFilledMine && (
             <div className="mt-3 rounded-md border border-paper-accent/30 bg-paper-deep/10 px-3 py-2 text-xs font-medium text-paper-accent">
-              對方已填寫完畢，請盡快填寫對方的問卷後獲得對方問卷答案。
+              對方已送出填答。雙方通過審核後即可查看回答。
             </div>
           )}
 

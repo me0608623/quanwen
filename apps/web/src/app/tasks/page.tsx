@@ -1,5 +1,6 @@
 'use client';
 
+import { TaskCoinGoal } from '@/components/feedback/coin-goal';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { useMe } from '@/hooks/use-auth';
 import { TesterPass } from '@/components/promotions/pilot-passes';
@@ -237,6 +238,7 @@ function TasksContent() {
         />
       </div>
 
+      {hydrated && viewer?.id && tab === 'available' && <TaskCoinGoal userId={viewer.id} />}
       <AssistantPanel />
       </>}
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { CoinGoal } from '@/components/feedback/coin-goal';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { useMemo, useRef, useState } from 'react';
 import p from '@/components/paper/workspace.module.css';
@@ -111,6 +112,9 @@ export function ShopCatalog({ initialPayment = 'coins', compact = false, showHea
           ))}
         </div>
       </div>
+      {coins && !compact && hydrated && wallet.data && !wallet.isError && !items.isError && (
+        <CoinGoal wallet={wallet.data} items={products} />
+      )}
       <div role="search" aria-label="搜尋商城" className="space-y-3">
         <div className="relative flex items-center">
           <Search className="pointer-events-none absolute left-3.5 text-paper-muted" size={19} aria-hidden="true" />

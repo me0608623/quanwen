@@ -10,7 +10,7 @@ import { PromotionSlot } from '@/components/promotions/promotion-card';
 export const dynamic = 'force-static';
 export const dynamicParams = false;
 
-import { useState, useRef, useEffect, type CSSProperties, type ReactNode } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, type CSSProperties, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
@@ -201,6 +201,14 @@ function GlassIconCircle({ children, tone = 'blue' }: { children: ReactNode; ton
 export default function SurveyFillPage() {
   const { id } = useParams<{ id: string }>();
   const { data: survey, isLoading, error } = usePublicSurvey(id);
+  // A long task list can leave the loading shell scrolled to its bottom.
+  // Reset on entry only, before recovery or SurveyJS page navigation.
+  const ready = !!survey;
+  useLayoutEffect(() => {
+    if (ready && !window.location.hash && window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+  }, [id, ready]);
   const reason = error ? extractApiError(error,'') : '';
   if (!survey && /受眾條件|地區限制/.test(reason)) return <main className="mx-auto max-w-lg space-y-4 p-6">
     <h1 className="text-xl font-semibold">確認填答資格</h1><p>{reason}</p>
@@ -396,9 +404,12 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
             </p>
           )}
           {justSubmitted && !flagged && survey.rewardMode !== 'lottery' && survey.rewardPoints > 0 && (
-            <p className="mb-6 text-[#475569]">
-              {wenCoins(survey.rewardPoints)} 獎勵將在審核後發放至您的帳戶。
-            </p>
+            <div className="mx-auto mb-6 max-w-sm rounded-xl border border-[#e6cca3] bg-[#fff6e4] p-4 text-paper-reward">
+              <p className="text-sm">本次問卷獎勵</p>
+              <strong className="block text-2xl tabular-nums">{wenCoins(survey.rewardPoints)}</strong>
+              <p className="mt-1 text-sm">通過審核後才會發放，實際入帳以錢包為準。</p>
+              <Link className="mt-1 inline-flex min-h-11 items-center font-semibold underline underline-offset-4" href="/tasks?tab=history">查看填答紀錄</Link>
+            </div>
           )}
           {survey.isBrandSurvey && survey.couponTitle && (
             <div className="mx-auto mb-4 max-w-sm space-y-2 text-sm">

@@ -1,0 +1,112 @@
+/* Feedback belongs to the surrounding UI. Never target an answer control. */
+.meter {
+  height: 6px;
+  background: #e5eaf0;
+  border-radius: 99px;
+  overflow: hidden;
+}
+.meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: currentColor;
+}
+.fill {
+  z-index: 12;
+  margin: 0 0 14px;
+  padding: 12px 16px;
+  border: 1px solid #dde3e9;
+  border-radius: 12px;
+  background: #fff;
+  color: #30465e;
+  font-size: .85rem;
+  font-variant-numeric: tabular-nums;
+}
+.fill .meter { margin: 8px 0 0; }
+.fillRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.fillRow strong, .goalTitle, .match h2 { display: flex; gap: 8px; align-items: center; font-weight: 700; }
+.fillRow svg, .goalTitle svg { flex-shrink: 0; }
+:global(body:has(nav[aria-label="主要導覽"])) .fill { --offset: clamp(67px, 4.8vw + 1px, 81px); }
+/* The phone layout already has a fixed navigation bar. Leave room for
+   the question and keyboard, especially after an in-page jump. */
+.fill ~ * :global(.sd-page),
+.fill ~ * :global(.sd-question) { scroll-margin-top: 74px; }
+@media (min-height: 600px) and (min-width: 1024px) {
+  .fill { position: sticky; top: var(--offset, 0px); }
+  .fill ~ * :global(.sd-page),
+  .fill ~ * :global(.sd-question) { scroll-margin-top: 10.5rem; }
+}
+.goal, .match {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 18px 22px;
+  border-radius: 10px;
+  line-height: 1.6;
+  font-size: .92rem;
+  overflow-wrap: anywhere;
+}
+.goal { background: #fff6e4; color: #603508; border: 1px solid #e6cca3; }
+.goal::before, .match::before {
+  position: absolute;
+  content: '';
+  inset: 0 0 0 auto;
+  width: min(40%, 380px);
+  opacity: .15;
+  pointer-events: none;
+  background: url('/agora/rosette.svg') right center / cover no-repeat;
+  mask-image: linear-gradient(to right, transparent, black);
+  z-index: -1;
+}
+.goalTitle { font-size: 1rem; }
+.goal .meter { background: #f1dfbd; margin: 9px 0 5px; color: #985512; }
+.goal[data-reached='true'] .meter { color: #00654e; }
+.goal select {
+  border: 1px solid #b78f60;
+  border-radius: 7px;
+  padding: 0 10px;
+  background: #fffcf6;
+  min-height: 44px;
+  width: 100%;
+  font-size: 1rem;
+  color: #543313;
+  text-overflow: ellipsis;
+}
+.goalPicker { width: min(38%, 310px); min-width: 0; }
+.match { background: #f6eff9; color: #48295c; border: 1px solid #dfcce8; }
+.match::before { background-image: url('/agora/weave.svg'); }
+.match h2 { font-size: 1.13rem; }
+.matchMark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #6a3896;
+  color: white;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .meter > span { transition: width 350ms ease-out; }
+  .matchMark { animation: reveal .5s ease-out; }
+  @keyframes reveal {
+    from { transform: scale(.88); opacity: .5; }
+    65% { transform: scale(1.05); }
+  }
+}
+@media (max-width: 680px) {
+  .goal, .match { padding: 14px; font-size: .86rem; gap: 10px; }
+  .goal { flex-direction: column; align-items: stretch; }
+  .goalPicker { width: 100%; }
+  .match { align-items: flex-start; flex-wrap: wrap; }
+  .match a { width: 100%; }
+  .fill { padding: 10px 12px; font-size: .8rem; }
+}
