@@ -7,7 +7,7 @@ import type { AppDb } from '../db';
 import { FULL_SCHEMA_DDL } from '../test-helpers/pglite-ddl';
 import { PREVIEW_WALLET_DDL } from '../db/preview-wallet';
 import { WORK_QUEUE_DDL } from '../db/work-queue';
-import { MONITOR_DDL, monitorPreview, monitorStatus } from './preview-monitor';
+import { STORE_OPENING_DDL, MONITOR_DDL, monitorPreview, monitorStatus } from './preview-monitor';
 
 it('wakes on incident transitions, not on every check, and never notifies respondents', async () => {
   const pg = new PGlite();
@@ -77,6 +77,19 @@ it('wakes on incident transitions, not on every check, and never notifies respon
     await monitorPreview(db);
     await monitorPreview(db);
     expect(await roles()).toEqual(Array(10).fill('admin'));
+    await pg.exec(`INSERT INTO users(id,email,role,display_name) VALUES ('11111111-1111-1111-1111-111111111111','fixture@example.invalid','respondent','tester');
+      INSERT INTO wallets(user_id,points_balance) VALUES('11111111-1111-1111-1111-111111111111',490);
+      INSERT INTO transactions(id,user_id,type,status,amount,note,completed_at)
+      VALUES('55555555-5555-5555-5555-555555555505','11111111-1111-1111-1111-111111111111','points_in','success',500,'禮券商城體驗積分',now());`);
+    await pg.exec(STORE_OPENING_DDL);
+    expect(await monitorStatus(db)).toMatchObject({signals:{point_gaps:1,unbalanced:1}});
+    await pg.exec("UPDATE wallets SET points_balance=500 WHERE points_balance=490");
+    await pg.exec(STORE_OPENING_DDL+STORE_OPENING_DDL);
+    expect(await monitorStatus(db)).toMatchObject({signals:{point_gaps:0,unbalanced:1}});
+    const actual=await pg.query(`SELECT w.points_balance,count(j.id)::int AS lines,sum(j.credit_amount)::int AS cr,sum(j.debit_amount)::int AS dr
+      FROM transactions t JOIN wallets w ON t.user_id=w.user_id JOIN journal_entries j ON j.transaction_id=t.id
+      WHERE t.id='55555555-5555-5555-5555-555555555505' GROUP BY w.id`);
+    expect(actual.rows).toEqual([{points_balance:500,lines:2,cr:500,dr:500}]);
     expect(await due()).toBe(false);
   } finally {
     await pg.close();

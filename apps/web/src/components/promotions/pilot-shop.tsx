@@ -364,11 +364,16 @@ function Reply({ p }: { p: Pilot }) {
   );
 }
 
-export function PilotShop({ id }: { id: string }) {
-  const query = useQuery({
+export function usePilotShop(id?:string) {
+  return useQuery({
+    enabled: !!id,
     queryKey: ['merchant-pilot', 'shop', id],
     queryFn: async () => (await api.get<Account>(pilotPath)).data,
   });
+}
+
+export function PilotShop({ id }: { id: string }) {
+  const query = usePilotShop(id);
   const { post, busy, notice } = usePilotAction();
   const p = query.data?.pilot;
   if (query.isError)

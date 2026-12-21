@@ -1,6 +1,6 @@
 'use client';
 
-import { PilotShop } from '@/components/promotions/pilot-shop';
+import { PilotShop, usePilotShop } from '@/components/promotions/pilot-shop';
 import { StagePayments } from '@/components/promotions/stage-payments';
 import { MerchantLeads } from '@/components/growth/leads';
 import { useState, type FormEvent } from 'react';
@@ -21,8 +21,6 @@ export default function PromotionsPage() {
   const { data: me } = useMe();
   const canManage = me?.role === 'surveyor' || me?.role === 'admin';
   const { data: surveys = [], dataUpdatedAt } = useMySurveys();
-  const open = surveys.filter(s => s.type !== 'mutual' && s.status === 'published'
-    && s.completedCount < s.targetCount && (!s.expiresAt || new Date(s.expiresAt).getTime() > dataUpdatedAt));
   const cache = useQueryClient();
   const key = ['promotions', me?.id];
   const account = useQuery({ queryKey: [...key, 'account'], enabled: canManage, queryFn: async () => (await api.get<Account>('/promotions/enterprise')).data });
@@ -31,6 +29,9 @@ export default function PromotionsPage() {
   const [targeting,setTargeting] = useState<Geo>({});
   const [kind, setKind] = useState<'survey' | 'brand'>('survey');
   const company = account.data?.enterprise;
+  const pilot = usePilotShop(company?.status === 'approved' ? company.id : undefined);
+  const open = surveys.filter(s => !pilot.isLoading && s.id !== pilot.data?.pilot?.survey?.id && s.type !== 'mutual' && s.status === 'published'
+    && s.completedCount < s.targetCount && (!s.expiresAt || new Date(s.expiresAt).getTime() > dataUpdatedAt));
   const [budget, setBudget] = useState('100');
   const [headline, setHeadline] = useState('');
   const [copy, setCopy] = useState('');
@@ -93,7 +94,7 @@ export default function PromotionsPage() {
             <Link href="/dashboard/surveys/new" className="inline-block text-xs font-semibold text-[#126b8a]">建立新問卷 →</Link>
           </> : <label className="block">活動網址<input aria-label="活動網址" className={field} type="url" required pattern="https://.+" placeholder="https://example.com" maxLength={500} value={url} onChange={e => setUrl(e.target.value)} /><span className="mt-1 block text-xs text-slate-600">請使用與認證官網相同的網域。</span></label>}
           {kind==='brand' ? <GeoFields value={targeting} onChange={setTargeting} /> :
-            <p className="text-xs text-slate-600">問卷推廣沿用該問卷的地區與受眾條件。</p>}
+            <p className="text-xs text-slate-600">問卷推廣沿用該問卷的地區與受眾條件。封閉試填問卷僅限專屬邀請，無法投放廣告。</p>}
           <label className="block">廣告標題<input aria-label="廣告標題" className={field} required maxLength={60} value={headline} onChange={e => setHeadline(e.target.value)} /></label>
           <label className="block">廣告說明（選填）<textarea aria-label="廣告說明（選填）" className={field} rows={2} maxLength={160} value={copy} onChange={e => setCopy(e.target.value)} /></label>
           <div className="grid gap-3 sm:grid-cols-2">

@@ -1,3 +1,4 @@
+import { STORE_OPENING_DDL } from '../deployment/preview-monitor';
 import { PILOT_DDL } from '../db/preview-pilot';
 import { GROWTH_DDL } from '../db/preview-growth';
 import { COMMERCE_DDL } from './preview-commerce';
@@ -56,6 +57,7 @@ export { DB_TOKEN as DB };
           await client.exec(COMMERCE_DDL);
           await client.exec(GROWTH_DDL);
           await client.exec(PILOT_DDL);
+          await client.exec(STORE_OPENING_DDL);
           return drizzlePg(client, { schema }) as unknown as AppDb;
         }
 

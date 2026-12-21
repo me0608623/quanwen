@@ -1,5 +1,5 @@
 import { PILOT_DDL } from '../db/preview-pilot';
-import { MONITOR_DDL } from './preview-monitor';
+import { MONITOR_DDL, STORE_OPENING_DDL } from './preview-monitor';
 import { GROWTH_DDL } from '../db/preview-growth';
 import { COMMERCE_DDL } from '../db/preview-commerce';
 import { PREVIEW_REWARDS_DDL } from '../db/preview-rewards';
@@ -72,6 +72,7 @@ export async function initializePreview(pool: Pool, ref: string, password: strin
     await client.query(COMMERCE_DDL);
     await client.query(GROWTH_DDL);
     await client.query(PILOT_DDL);
+    await client.query(STORE_OPENING_DDL);
     await client.query(MONITOR_DDL);
     await client.query('COMMIT');
   } catch (error) {

@@ -3,6 +3,25 @@ import type { AppDb } from '../db';
 
 // Only installed in the identity-checked test schema. No backup payloads,
 // paths, respondent identifiers or provider details are stored here.
+// This exact pre-existing demo credit was already included in the wallet.
+// Never touch the wallet, create a new credit or repair a partial journal.
+// Initialization holds the preview migration lock throughout this statement.
+export const STORE_OPENING_DDL = `
+ WITH opening AS (
+   SELECT t.id,t.user_id,t.amount,t.completed_at FROM transactions t JOIN wallets w ON w.user_id=t.user_id
+   WHERE t.id='55555555-5555-5555-5555-555555555505' AND t.user_id='11111111-1111-1111-1111-111111111111'
+   AND t.type='points_in' AND t.status='success' AND t.amount=500 AND t.note='禮券商城體驗積分'
+   AND t.related_response_id IS NULL AND t.related_survey_id IS NULL AND t.external_provider IS NULL
+   AND t.completed_at IS NOT NULL AND NOT EXISTS (SELECT FROM journal_entries j WHERE j.transaction_id=t.id)
+   AND w.points_balance=t.amount+(SELECT coalesce(sum(credit_amount-debit_amount),0) FROM journal_entries
+       WHERE account_name='points_wallet_'||t.user_id::text)
+   FOR UPDATE OF t,w
+ )
+ INSERT INTO journal_entries(transaction_id,account_name,debit_amount,credit_amount,created_at)
+ SELECT id,'points_liability',amount,0,completed_at FROM opening UNION ALL
+ SELECT id,'points_wallet_'||user_id::text,0,amount,completed_at FROM opening;
+`;
+
 export const MONITOR_DDL = `
  CREATE TABLE IF NOT EXISTS preview_backup_runs (
    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -31,7 +50,7 @@ export const MONITOR_DDL = `
  ), gaps AS (
    SELECT abs(sum(cash))+abs(sum(locked)) AS diff FROM balances GROUP BY owner
  ), journals AS (
-   SELECT t.id FROM transactions t LEFT JOIN journal_entries j ON j.transaction_id=t.id
+   SELECT t.id,t.type IN ('points_in','points_spend') AS points FROM transactions t LEFT JOIN journal_entries j ON j.transaction_id=t.id
    WHERE t.status='success' GROUP BY t.id
    HAVING count(j.id)=0 OR sum(j.debit_amount)<>sum(j.credit_amount)
  ), spikes AS (
@@ -46,11 +65,12 @@ export const MONITOR_DDL = `
  SELECT (SELECT coalesce(sum(flagged),0) FROM recent) AS flagged,
    (SELECT count(*) FROM recent WHERE flagged>=5) AS bursts,
    (SELECT count(*) FROM survey_responses WHERE status='pending_review' AND submitted_at<now()-interval '30 minutes') AS overdue,
-   (SELECT count(*) FROM journals) AS unbalanced,(SELECT coalesce(sum(diff),0) FROM gaps) AS difference,
+   (SELECT count(*) FROM journals WHERE NOT points) AS unbalanced,(SELECT coalesce(sum(diff),0) FROM gaps) AS difference,
    (SELECT count(*) FROM inconsistent) AS inconsistent,(SELECT count(*) FROM spikes) AS spikes,
    (SELECT count(*) FROM recovery_jobs WHERE state='manual') AS manual,
    (SELECT count(*) FROM recovery_jobs WHERE state IN ('running','ready') AND due_at<now()-interval '15 minutes') AS late,
-   (SELECT count(*) FROM recovery_jobs WHERE state IN ('running','ready')) AS outstanding;
+   (SELECT count(*) FROM recovery_jobs WHERE state IN ('running','ready')) AS outstanding,
+   (SELECT count(*) FROM journals WHERE points) AS point_gaps;
  CREATE OR REPLACE VIEW preview_issues AS
    WITH latest AS (SELECT * FROM preview_backup_runs ORDER BY finished_at DESC,id DESC LIMIT 1), signals AS MATERIALIZED (SELECT * FROM preview_signals)
    SELECT 'backup' AS code, '備份或還原驗證失敗，請查閱備份主機的執行紀錄。' AS message
@@ -67,6 +87,7 @@ export const MONITOR_DDL = `
    UNION ALL SELECT 'submissions','同一問卷 1 小時內至少 5 份高風險或退件，請核對填答品質。' FROM signals WHERE bursts>0
    UNION ALL SELECT 'pending','有填答待審超過 30 分鐘，請檢查人工複核佇列。' FROM signals WHERE overdue>0
    UNION ALL SELECT 'books','問幣逐戶餘額或交易分錄有差異，請到對帳頁核對。' FROM signals WHERE unbalanced>0 OR difference>0
+   UNION ALL SELECT 'points','積分交易缺少分錄或借貸不平衡，請核對積分交易紀錄。' FROM signals WHERE point_gaps>0
    UNION ALL SELECT 'tickets','企業券的使用狀態、店家或核銷時間有異常，請查核核銷紀錄。' FROM signals WHERE inconsistent>0
    UNION ALL SELECT 'volume','同一門市 5 分鐘內至少 10 筆核銷，請確認門市人流與核銷紀錄。' FROM signals WHERE spikes>0;
  GRANT SELECT ON preview_issues,preview_incidents TO postgres;

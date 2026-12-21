@@ -21,6 +21,7 @@ type Signals = {
   overdue: number;
   difference: number;
   unbalanced: number;
+  point_gaps?: number;
   spikes: number;
   inconsistent: number;
   outstanding: number;
@@ -181,6 +182,7 @@ function PreviewMonitor({ status }: { status: Monitoring }) {
           )}
         </div>
       )}
+      {!!x?.point_gaps && <p className="mt-3 text-sm text-amber-900">積分分錄異常 {fmt(x.point_gaps)} 筆</p>}
       {warning && (
         <ul
           role="alert"
