@@ -12,6 +12,11 @@ const config: Config = {
     extend: {
       colors: {
         paper: {
+          // Section colours fall back to the original sage for shared controls.
+          accent: "rgb(var(--paper-accent, 65 89 52) / <alpha-value>)",
+          deep: "rgb(var(--paper-deep, 38 58 29) / <alpha-value>)",
+          tint: "rgb(var(--paper-tint, 240 243 232) / <alpha-value>)",
+          foil: "rgb(var(--paper-foil, 225 232 207) / <alpha-value>)",
           canvas: "#fdfaf6", ink: "#291c14", muted: "#695b50", line: "#dacfc2", edge: "#ad9c8d",
           brown: "#482914", clay: "#854426", peach: "#fae6d6", sand: "#f3ece3",
           forest: "#263a1d", sage: "#415934", leaf: "#e1e8cf", mist: "#f0f3e8",

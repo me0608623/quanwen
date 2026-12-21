@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" fill="none" stroke="#a56316" stroke-width=".8">
+  <defs>
+    <ellipse id="loop" rx="103" ry="53"/>
+    <g id="fan">
+      <use href="#loop"/>
+      <use href="#loop" transform="rotate(6)"/>
+      <use href="#loop" transform="rotate(12)"/>
+      <use href="#loop" transform="rotate(18)"/>
+      <use href="#loop" transform="rotate(24)"/>
+    </g>
+    <g id="stamp">
+      <circle r="111"/><circle r="107"/><circle r="46"/>
+      <use href="#fan"/>
+      <use href="#fan" transform="rotate(30)"/>
+      <use href="#fan" transform="rotate(60)"/>
+      <use href="#fan" transform="rotate(90)"/>
+      <use href="#fan" transform="rotate(120)"/>
+      <use href="#fan" transform="rotate(150)"/>
+    </g>
+  </defs>
+  <use href="#stamp" x="75" y="138"/>
+  <use href="#stamp" x="255" y="-8"/>
+</svg>

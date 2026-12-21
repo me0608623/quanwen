@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" fill="none" stroke="#9c573a" stroke-width=".8">
+  <defs>
+    <g id="leaves">
+      <path d="M-20 120Q58 8 385 1M-20 127Q96 22 385 1M-20 134Q138 36 385 1M-20 141Q179 49 385 1"/>
+    </g>
+  </defs>
+  <use href="#leaves" y="-64"/>
+  <use href="#leaves" y="-34"/>
+  <use href="#leaves"/>
+  <use href="#leaves" y="38"/>
+  <use href="#leaves" y="82"/>
+  <path d="M-10 84Q188 161 362 32" stroke-width="1.4"/>
+</svg>

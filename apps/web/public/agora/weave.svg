@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" fill="none" stroke="#956495" stroke-width=".8">
+  <defs>
+    <g id="ribbons">
+      <path d="M-15 22C168 203 214-81 380 63M-15 18C162 188 218-71 380 68M-15 14C157 172 222-61 380 73M-15 10C152 157 226-51 380 78M-15 6C148 142 230-41 380 83M-15 2C144 127 234-31 380 88"/>
+    </g>
+  </defs>
+  <use href="#ribbons"/>
+  <use href="#ribbons" transform="translate(0 125) scale(1 -1)" stroke="#ba6980"/>
+  <use href="#ribbons" y="-69"/>
+  <use href="#ribbons" y="75"/>
+</svg>

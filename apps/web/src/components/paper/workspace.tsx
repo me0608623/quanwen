@@ -3,16 +3,18 @@ import { ListChecks, Search } from 'lucide-react';
 import s from './workspace.module.css';
 
 export function PaperPage({
+  paper,
   title,
   description,
   children,
 }: {
+  paper: 'dashboard' | 'tasks' | 'mutual' | 'shop';
   title: string;
   description: string;
   children: ReactNode;
 }) {
   return (
-    <main className={s.page}>
+    <main className={s.page} data-paper={paper}>
       <header className={s.banner}>
         <h1>{title}</h1>
         <p>{description}</p>

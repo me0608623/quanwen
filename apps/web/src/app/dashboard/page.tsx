@@ -124,7 +124,7 @@ export default function DashboardPage() {
   };
 
   return (
-    <PaperPage title="我的問卷" description="管理你發布的問卷，追蹤回收進度">
+    <PaperPage paper="dashboard" title="我的問卷" description="管理你發布的問卷，追蹤回收進度">
       <InviteLink pendingOnly />
       <div className={p.toolbar}>
         <DashboardNav />
@@ -192,20 +192,20 @@ export default function DashboardPage() {
       {/* Empty state */}
       {!isLoading && !isError && surveys.length === 0 && (
         <div className="rounded-xl border-2 border-dashed border-paper-line px-4 py-12 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-paper-sage/10">
-            <InlineIcon icon={ClipboardList} size={28} className="text-paper-sage" />
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-paper-accent/10">
+            <InlineIcon icon={ClipboardList} size={28} className="text-paper-accent" />
           </div>
           <p className="text-paper-muted mb-4">還沒有任何問卷</p>
           <div className="flex flex-wrap items-center justify-center gap-3">
             <Link
               href="/dashboard/surveys/new"
-              className="rounded-md bg-paper-sage px-4 py-2 text-sm font-semibold text-white hover:bg-paper-forest"
+              className="rounded-md bg-paper-accent px-4 py-2 text-sm font-semibold text-white hover:bg-paper-deep"
           >
               建立第一份問卷
             </Link>
             <Link
               href="/dashboard/surveys/import"
-              className="rounded-md border border-paper-sage/40 px-4 py-2 text-sm font-semibold text-paper-sage hover:bg-paper-sage/5"
+              className="rounded-md border border-paper-accent/40 px-4 py-2 text-sm font-semibold text-paper-accent hover:bg-paper-accent/5"
           >
               或匯入現有問卷
             </Link>
@@ -403,8 +403,8 @@ function AssistantCard() {
       {data && !isLoading && !isFetching && (
         <div className="relative space-y-4">
           {/* Primary action card */}
-          <div className="rounded-lg bg-white p-4 shadow-sm border border-paper-sage/15">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-paper-sage mb-1">
+          <div className="rounded-lg bg-white p-4 shadow-sm border border-paper-accent/15">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-paper-accent mb-1">
               <ListChecks aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 建議下一步
             </p>
             <p className="text-base font-bold text-paper-ink">{data.primaryAction.label}</p>
@@ -412,7 +412,7 @@ function AssistantCard() {
             {data.primaryAction.surveyId && data.primaryAction.surveyTitle && (
               <Link
                 href={`/dashboard/surveys/${data.primaryAction.surveyId}`}
-                className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-paper-sage hover:underline"
+                className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-paper-accent hover:underline"
               >
                 前往「{data.primaryAction.surveyTitle}」 →
               </Link>
@@ -428,7 +428,7 @@ function AssistantCard() {
                 </p>
                 <ul className="space-y-1">
                   {data.insights.map((it, i) => (
-                    <li key={i} className="border-l-2 border-paper-sage bg-paper-sage/[0.05] pl-2 py-1 text-xs text-paper-ink rounded-r">
+                    <li key={i} className="border-l-2 border-paper-accent bg-paper-accent/[0.05] pl-2 py-1 text-xs text-paper-ink rounded-r">
                       {it}
                     </li>
                   ))}
@@ -447,7 +447,7 @@ function AssistantCard() {
                       className={`border-l-2 pl-2 py-1 text-xs text-paper-ink rounded-r ${
                         a.severity === 'warning'
                           ? 'border-paper-edge bg-paper-peach/60'
-                          : 'border-paper-edge bg-paper-mist/60'
+                          : 'border-paper-edge bg-paper-tint/60'
                       }`}
                     >
                       {a.message}

@@ -114,7 +114,7 @@ export function Navbar() {
 
   return (
     <>
-      <nav aria-label="主要導覽" className={isAdmin ? "sticky top-0 z-50 border-b border-border bg-background/90 backdrop-blur-sm" : p.nav}>
+      <nav aria-label="主要導覽" data-paper={pathname.slice(1)} className={isAdmin ? "sticky top-0 z-50 border-b border-border bg-background/90 backdrop-blur-sm" : p.nav}>
         <div className={isAdmin ? "mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3" : p.navBar}>
           {/* Logo */}
           {isAdmin ? <Link href={homeHref} className="shrink-0 text-base font-bold tracking-tight">

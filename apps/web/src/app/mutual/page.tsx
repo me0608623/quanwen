@@ -57,7 +57,7 @@ function formatRelative(at: string | null | undefined): string {
 
 function MutualShell({ children }: { children: React.ReactNode }) {
   return (
-    <PaperPage title="互惠問卷" description="互相填寫問卷，雙方都通過品質審核後即可查看彼此的回答。">
+    <PaperPage paper="mutual" title="互惠問卷" description="互相填寫問卷，雙方都通過品質審核後即可查看彼此的回答。">
       {children}
     </PaperPage>
   );
@@ -205,7 +205,7 @@ export default function MutualPage() {
           <button
             type="submit"
             disabled={matchByCode.isPending || !matchCode.trim()}
-            className={p.green}
+            className={p.primary}
           >
             {matchByCode.isPending ? '配對中...' : '指定填寫'}
           </button>
@@ -284,7 +284,7 @@ function RulesModal() {
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[60] bg-paper-ink/40" />
-        <Dialog.Content className={`${p.dialog} fixed left-1/2 top-1/2 z-[61] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 p-6`}>
+        <Dialog.Content data-paper="mutual" className={`${p.dialog} fixed left-1/2 top-1/2 z-[61] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 p-6`}>
           <div className="flex items-start justify-between gap-4">
             <div>
               <Dialog.Title className="text-lg font-bold">互惠問卷規則</Dialog.Title>
@@ -339,7 +339,7 @@ function PairCard({ pair }: { pair: MutualPair }) {
           </div>
 
           {otherAlreadyFilledMine && (
-            <div className="mt-3 rounded-md border border-paper-sage/30 bg-paper-forest/10 px-3 py-2 text-xs font-medium text-paper-sage">
+            <div className="mt-3 rounded-md border border-paper-accent/30 bg-paper-deep/10 px-3 py-2 text-xs font-medium text-paper-accent">
               對方已填寫完畢，請盡快填寫對方的問卷後獲得對方問卷答案。
             </div>
           )}
@@ -365,7 +365,7 @@ function PairCard({ pair }: { pair: MutualPair }) {
           {canFill && (
             <Link
               href={`/mutual/${pair.id}`}
-              className="rounded-md bg-paper-forest px-3 py-1.5 text-xs font-bold text-white hover:bg-paper-forest/90"
+              className="rounded-md bg-paper-deep px-3 py-1.5 text-xs font-bold text-white hover:bg-paper-deep/90"
             >
               去填寫 →
             </Link>
@@ -373,7 +373,7 @@ function PairCard({ pair }: { pair: MutualPair }) {
           {canView && (
             <Link
               href={`/mutual/${pair.id}`}
-              className="rounded-md border border-paper-edge bg-paper-mist px-3 py-1.5 text-xs font-bold text-paper-forest hover:bg-paper-leaf"
+              className="rounded-md border border-paper-edge bg-paper-tint px-3 py-1.5 text-xs font-bold text-paper-deep hover:bg-paper-foil"
             >
               查看填答
             </Link>
@@ -425,7 +425,7 @@ function PoolCard({
           type="button"
           onClick={onSelect}
           disabled={isPending}
-          className={p.green}
+          className={p.primary}
         >
           選擇並填寫
         </button>
@@ -437,7 +437,7 @@ function PoolCard({
 function EmptyState() {
   return (
     <div className="mt-6 border-t border-paper-line py-6 text-center">
-      <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-paper-forest/10 text-2xl">
+      <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-paper-deep/10 text-2xl">
         <InlineIcon icon={Handshake} size={26} />
       </div>
       <h2 className="mb-2 text-base font-bold">還沒有互惠配對</h2>
@@ -446,7 +446,7 @@ function EmptyState() {
       </p>
       <Link
         href="/dashboard/surveys/new"
-        className="inline-block rounded-md bg-paper-forest px-4 py-2 text-sm font-semibold text-white hover:bg-paper-forest/90"
+        className="inline-block rounded-md bg-paper-deep px-4 py-2 text-sm font-semibold text-white hover:bg-paper-deep/90"
       >
         建立互惠問卷
       </Link>

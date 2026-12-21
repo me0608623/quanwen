@@ -1,3 +1,46 @@
+/* Inset each row of the 1774 × 887 sheet by a few pixels so fractional
+   viewport sizes never expose the adjacent artwork. Tickets reuse the rows. */
+:is(.page, .nav, .dialog, .ticket)[data-paper='dashboard'] {
+  --row: .6%;
+  --stock: #fbe8db;
+  --ink: #4a251c;
+  --paper-accent: 146 68 40;
+  --paper-deep: 110 49 27;
+  --paper-tint: 249 234 222;
+  --paper-foil: 236 198 175;
+  --engraving: url('/agora/folio.svg');
+}
+:is(.page, .nav, .dialog, .ticket)[data-paper='tasks'] {
+  --row: 33.5%;
+  --stock: #f4f1df;
+  --ink: #293d30;
+  --paper-accent: 58 94 72;
+  --paper-deep: 37 72 52;
+  --paper-tint: 234 242 230;
+  --paper-foil: 199 218 191;
+  --engraving: url('/agora/ginkgo.svg');
+}
+:is(.page, .nav, .dialog, .ticket)[data-paper='mutual'] {
+  --row: 66.25%;
+  --stock: #f7e9e9;
+  --ink: #442e47;
+  --paper-accent: 111 72 115;
+  --paper-deep: 82 52 90;
+  --paper-tint: 244 237 246;
+  --paper-foil: 222 200 224;
+  --engraving: url('/agora/weave.svg');
+}
+:is(.page, .nav, .dialog, .ticket)[data-paper='shop'] {
+  --row: 99.2%;
+  --stock: #ffedcf;
+  --ink: #492c11;
+  --paper-accent: 137 83 17;
+  --paper-deep: 104 57 13;
+  --paper-tint: 255 244 219;
+  --paper-foil: 236 207 148;
+  --engraving: url('/agora/rosette.svg');
+}
+
 .page, .nav, .dialog {
   @apply text-paper-ink bg-paper-canvas;
   font-family: 'Noto Serif TC', 'Songti TC', 'PMingLiU', 'Noto Serif CJK TC', serif;
@@ -10,10 +53,11 @@
   flex-shrink: 0;
 }
 :is(.page, .nav, .dialog) :is(a, button, summary, input, select, textarea):focus-visible {
-  @apply outline outline-2 outline-offset-2 outline-paper-sage;
+  @apply outline outline-2 outline-offset-2 outline-paper-accent;
 }
 .page {
   min-height: calc(100svh - 72px);
+  color: var(--ink);
 }
 .banner {
   display: grid;
@@ -23,7 +67,8 @@
   padding: 24px 10% 28px;
   gap: .5rem;
   min-height: clamp(150px,12vw,200px);
-  background: #f7ebdf url('/agora/margin.webp') center / 100% 100% no-repeat;
+  color: var(--ink);
+  background: var(--stock) url('/agora/paper-atlas.webp') center var(--row) / 100% 416% no-repeat;
 }
 .banner h1 {
   font-size: clamp(2.35rem,3.85vw,4rem);
@@ -66,7 +111,7 @@
   align-self: stretch;
 }
 .tabs a, .subnav a, .taskTabs button {
-  @apply text-paper-ink;
+  color: var(--ink, #291c14);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -84,7 +129,7 @@
   margin: 0;
 }
 .tabs a:is(:hover,[aria-current]), .subnav a:is(:hover,[aria-current]), .taskTabs button:is(:hover,[aria-selected='true']) {
-  @apply text-paper-forest border-paper-sage;
+  @apply text-paper-deep border-paper-accent;
 }
 .wallet {
   @apply hidden md:flex border-l border-paper-line;
@@ -93,14 +138,14 @@
   padding: 6px 0 6px clamp(14px,2vw,32px);
   white-space: nowrap;
 }
-.wallet:hover { @apply text-paper-sage; }
+.wallet:hover { @apply text-paper-accent; }
 .drawer {
   @apply lg:hidden border-t border-paper-line bg-paper-canvas px-4 py-3 shadow-lg;
   max-height: calc(100dvh - 64px);
   overflow-y: auto;
 }
 .drawer :is(a,button) { min-height: 44px; }
-.drawer a[aria-current] { @apply bg-paper-leaf text-paper-forest; }
+.drawer a[aria-current] { @apply bg-paper-foil text-paper-deep; }
 
 .toolbar, .actions, .subnav, .filters, .buttons, .tools {
   display: flex;
@@ -112,7 +157,7 @@
 .subnav { gap: 1.5rem; }
 .subnav a { padding-inline: .6em; font-size: clamp(1rem,1.45vw,1.45rem); }
 .subnav a[aria-current] { font-weight: 700; }
-.button, .primary, .green, .buttons :is(a,button) {
+.button, .primary, .buttons :is(a,button) {
   @apply border border-paper-edge text-paper-brown rounded-md;
   display: inline-flex;
   align-items: center;
@@ -127,21 +172,20 @@
   line-height: 1.5;
   transition: background-color .2s, border-color .2s;
 }
-.button:hover, .buttons :is(a,button):hover { @apply bg-paper-sand border-paper-brown; }
-.primary, .green { @apply text-white bg-paper-brown border-paper-brown; }
-.green { @apply bg-paper-forest border-paper-forest; }
-.primary:hover { @apply bg-paper-clay; }
-.green:hover { @apply bg-paper-sage; }
+.button:hover, .buttons :is(a,button):hover { @apply bg-paper-tint border-paper-accent; }
+.primary { @apply text-white bg-paper-deep border-paper-deep; }
+.primary:hover { @apply bg-paper-accent; }
+.button, .buttons :is(a,button) { color: var(--ink); }
 .page button:disabled { cursor: not-allowed; }
 .buttons { gap: .45rem; }
 .buttons :is(a,button) { font-size: clamp(.84rem,1vw,1rem); min-height: 38px; padding: .42em .78em; }
-.buttons a:first-child { @apply border-paper-sage text-paper-sage; }
-.buttons a:first-child:hover { @apply bg-paper-mist; }
+.buttons a:first-child { @apply border-paper-accent text-paper-accent; }
+.buttons a:first-child:hover { @apply bg-paper-tint; }
 .buttons button[data-delete] { @apply text-red-800 border-transparent; }
 .buttons button[data-delete]:hover { @apply bg-red-50; }
 
 .metrics {
-  @apply border-y border-paper-line;
+  @apply border-y border-paper-foil;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
@@ -153,17 +197,17 @@
   font-variant-numeric: tabular-nums;
 }
 .metrics > div { padding: 0 8px; }
-.metrics > div + div { @apply border-l border-paper-line; }
+.metrics > div + div { @apply border-l border-paper-foil; }
 .metrics strong {
   font-size: clamp(2rem,2.9vw,3rem);
   line-height: 1.35;
 }
-.metrics > div:nth-child(even) strong { @apply text-paper-sage; }
+.metrics > div:nth-child(even) strong { @apply text-paper-accent; }
 .metrics span { margin-left: 4px; font-size: .8rem; }
 .metrics small { display: block; font-size: .78rem; }
 .metrics :is(span,small) { @apply text-paper-muted; font-weight: 500; }
 .assistant {
-  @apply bg-paper-mist text-paper-forest rounded-lg;
+  @apply bg-paper-tint text-paper-deep rounded-lg;
   padding: .9rem clamp(14px,1.6vw,26px);
   margin-bottom: 1.5rem;
 }
@@ -181,12 +225,12 @@
   white-space: nowrap;
 }
 .assistantHead p {
-  @apply border-l border-paper-sage/40;
+  @apply border-l border-paper-accent/40;
   padding-left: clamp(12px,2vw,30px);
   font-size: clamp(.9rem,1.15vw,1.15rem);
 }
-.assistantHead button { @apply text-paper-forest border-paper-sage; margin-left: auto; min-height: 44px; padding-inline: 1.4em; }
-.assistantHead button:hover { @apply bg-paper-leaf; }
+.assistantHead button { @apply bg-paper-tint text-paper-deep border-paper-accent; margin-left: auto; min-height: 44px; padding-inline: 1.4em; }
+.assistantHead button:hover { @apply bg-paper-foil; }
 .assistant > * + * { margin-top: 1rem; }
 
 .filters { gap: clamp(10px,1.2vw,20px); padding-bottom: 1.2rem; }
@@ -213,7 +257,7 @@
 .meta span, .progress span { display: inline-flex; align-items: center; gap: .38rem; }
 .progress { margin-top: .35rem; font-size: .86rem; }
 .track { @apply h-2 rounded-full bg-paper-sand overflow-hidden; width: clamp(84px,12vw,200px); }
-.track div { @apply h-full rounded-full bg-paper-sage; }
+.track div { @apply h-full rounded-full bg-paper-accent; }
 
 .taskTabs {
   @apply flex overflow-x-auto border-b border-paper-line;
@@ -225,28 +269,31 @@
 .taskTabs button:focus-visible { outline-offset: -3px; }
 .taskTabs button[aria-selected='true'] { font-weight: 700; }
 .taskTabs span {
-  @apply bg-paper-leaf text-paper-forest rounded-full;
+  @apply bg-paper-foil text-paper-deep rounded-full;
   padding: 2px 7px;
   font: 600 .78rem/1.3 var(--font-sans-latin), sans-serif;
 }
 .tools { margin-bottom: 1.3rem; gap: 8px 1.5rem; }
 .tools > div { @apply m-0 text-paper-muted; }
 .tools > a, .tools > details, .tools > div button {
-  @apply bg-transparent text-paper-sage border-none m-0 p-0 font-semibold;
+  @apply bg-transparent text-paper-accent border-none m-0 p-0 font-semibold;
   font-size: .91rem;
 }
-.tools summary { @apply text-paper-sage py-2; }
-.tools > details[open] { @apply bg-paper-mist p-4; flex-basis: 100%; }
+.tools summary { @apply text-paper-accent py-2; }
+.tools > a:hover, .tools > div button:hover, .tools summary:hover {
+  @apply bg-paper-tint text-paper-deep;
+}
+.tools > details[open] { @apply bg-paper-tint p-4; flex-basis: 100%; }
 .tasks { display: grid; gap: 1.1rem; grid-template-columns: repeat(2,minmax(0,1fr)); }
 .tasks > :not(.task) { grid-column: 1/-1; }
 .task {
   @apply block rounded-lg overflow-hidden bg-white border border-paper-line;
   transition: border-color .2s;
 }
-.task:hover { @apply border-paper-sage; }
+.task:hover { @apply border-paper-accent; }
 .taskTitle { font-size: 1.23rem; line-height: 1.5; font-weight: 700; overflow-wrap: anywhere; }
-.poolNote { @apply text-paper-sage; display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
-.codeBox { @apply rounded-lg bg-paper-mist text-paper-forest; padding: 1.5rem; }
+.poolNote { @apply text-paper-accent; display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
+.codeBox { @apply rounded-lg bg-paper-tint text-paper-deep; padding: 1.5rem; }
 .codeBox h2, .section h2 { font-weight: 700; font-size: 1.3rem; margin-bottom: .35rem; }
 .codeBox p, .section > div > p { @apply text-paper-muted text-sm; line-height: 1.7; }
 .codeForm { display: flex; gap: .6rem; margin-top: 1rem; }
@@ -275,9 +322,17 @@
 @media (max-width: 740px) {
   .content { width: auto; padding: 16px 16px 50px; }
   .navBar { width: auto; padding: 0 8px 0 16px; }
-  .banner { min-height: 133px; padding: 18px 8% 23px; gap: 5px; }
+  .banner {
+    min-height: 133px;
+    padding: 18px 8% 23px;
+    gap: 5px;
+    background-image:
+      linear-gradient(90deg, transparent 4%, var(--stock) 25% 75%, transparent 96%),
+      url('/agora/paper-atlas.webp');
+    background-size: 100% 100%, 100% 416%;
+  }
   .banner h1 { font-size: clamp(1.75rem,8vw,2.3rem); }
-  .banner p { font-size: .9rem; line-height: 1.65; letter-spacing: .025em; }
+  .banner p { max-width: min(23em, 68vw); font-size: .9rem; line-height: 1.65; letter-spacing: .025em; }
   .metrics { font-size: .85rem; padding: .72rem 0; }
   .metrics strong { font-size: clamp(1.4rem,6vw,2rem); }
   .metrics span { font-size: .66rem; }
@@ -287,7 +342,7 @@
   .assistant { margin-bottom: 1rem; }
   .assistantHead { display: grid; grid-template-columns: 1fr auto; gap: .45rem .75rem; }
   .assistantHead p { border: none; padding: 0; font-size: .83rem; grid-column: 1/-1; grid-row: 2; }
-  .button, .primary, .green, .buttons :is(a,button) { padding: .5rem .72rem; font-size: .86rem; min-height: 44px; }
+  .button, .primary, .buttons :is(a,button) { padding: .5rem .72rem; font-size: .86rem; min-height: 44px; }
   .buttons { gap: .4rem; }
   .buttons :is(a,button) { padding-inline: .5rem; }
   .actions { flex: 1 1 100%; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -307,4 +362,53 @@
   .codeForm { flex-direction: column; }
   .codeForm input { flex: auto; }
   .section { margin-top: 1.5rem; }
+}
+
+/* The faint engraving ends before the copy. It is never a hit target. */
+.assistantHead, .codeBox, .payment[aria-pressed='true'] {
+  position: relative;
+  isolation: isolate;
+}
+.assistantHead::before, .codeBox::before, .payment[aria-pressed='true']::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset: 0 0 0 auto;
+  width: min(42%, 360px);
+  background: var(--engraving) right center / cover no-repeat;
+  mask-image: linear-gradient(90deg, transparent, black 52%);
+  opacity: .28;
+}
+.assistantHead::before {
+  inset: -.9rem 10% -.9rem auto;
+  mask-image: linear-gradient(90deg, transparent, black 35% 72%, transparent);
+}
+.payment[aria-pressed='true']::before { opacity: .24; border-radius: inherit; }
+.codeBox::before { border-radius: inherit; }
+.ticket {
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  min-height: 106px;
+  color: var(--ink);
+  border-left: 5px solid rgb(var(--paper-accent));
+  background: var(--stock) url('/agora/paper-atlas.webp') 75% var(--row) / 185% 416% no-repeat;
+}
+.ticket > :last-child {
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--stock) 82%, transparent) 5%, transparent 74%);
+}
+.ticket::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--engraving) left center / auto 110% no-repeat;
+  mask-image: linear-gradient(90deg, black, transparent 56%);
+  opacity: .18;
+}
+@media (max-width: 740px) {
+  .assistantHead::before { inset-inline-end: 0; width: 60%; opacity: .14; }
+  .codeBox::before { height: 40%; opacity: .17; }
+  .payment[aria-pressed='true']::before { opacity: .14; }
 }

@@ -147,7 +147,7 @@ function TasksContent() {
   });
 
   return (
-    <PaperPage title="填問卷賺獎勵" description="挑選適合你的問卷，認真填答可獲得問幣、優惠券或抽獎機會。">
+    <PaperPage paper="tasks" title="填問卷賺獎勵" description="挑選適合你的問卷，認真填答可獲得問幣、優惠券或抽獎機會。">
       {/* 申訴 modal */}
       {appealTarget && (
         <div

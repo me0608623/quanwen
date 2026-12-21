@@ -1,31 +1,29 @@
 import { Coffee, Package, ShoppingBag, Store, Ticket } from 'lucide-react';
+import p from '@/components/paper/workspace.module.css';
 import { brands, type CatalogEntry } from './catalog-search';
 
-const sage = { panel: 'bg-paper-mist bg-right-top text-paper-forest', stripe: 'bg-paper-sage', trim: 'bg-paper-edge' };
-const peach = { panel: 'bg-paper-peach bg-left-top text-paper-brown', stripe: 'bg-paper-clay', trim: 'bg-paper-edge' };
-const themes = {
-  voucher_711: { ...peach, Icon: Store },
-  voucher_familymart: { ...sage, Icon: Store },
-  voucher_starbucks: { ...sage, Icon: Coffee },
-  pchome: { ...peach, Icon: ShoppingBag },
-  voucher_general: { ...sage, Icon: Ticket },
-  merchandise: { ...peach, Icon: Package },
+const icons = {
+  voucher_711: Store,
+  voucher_familymart: Store,
+  voucher_starbucks: Coffee,
+  pchome: ShoppingBag,
+  voucher_general: Ticket,
+  merchandise: Package,
 };
 
 export function CatalogTicket({ entry }: { entry: CatalogEntry }) {
   const { item, brand } = entry;
-  const { Icon, panel, stripe, trim } = themes[brand];
+  const Icon = icons[brand];
   // Split out a denomination only when the merchant names it. A drink or
   // physical item with an internal face value is not a stored-value voucher.
   const denomination = item.faceValue > 0 && item.category !== 'merchandise'
     ? new RegExp(`(?:^|\\s)${item.faceValue}(?=\\s|$|元)元?`) : null;
   const title = denomination ? item.name.replace(denomination, '').trim() : item.name;
   const hasFace = title !== item.name && title.length > 0;
+  // Group denominations by stock, while keeping the printed amount as the label.
+  const paper = !hasFace ? 'mutual' : item.faceValue >= 200 ? 'shop' : item.faceValue >= 100 ? 'tasks' : 'dashboard';
   return (
-    <div className={`relative flex min-h-[106px] items-stretch overflow-hidden bg-[url('/agora/paper.webp')] bg-[length:200%_145%] ${panel}`}>
-      <div aria-hidden="true" className={`flex w-1.5 shrink-0 flex-col ${stripe}`}>
-        <span className={`mt-auto h-[28%] ${trim}`} />
-      </div>
+    <div className={p.ticket} data-paper={paper}>
       <div className="flex min-w-0 flex-1 flex-col justify-center gap-2 px-4 py-4">
         <p className="flex items-center gap-1.5 text-xs font-medium">
           {hasFace && <Icon aria-hidden="true" size={16} strokeWidth={1.8} />}{brands[brand].type}
