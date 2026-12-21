@@ -1,5 +1,6 @@
 'use client';
 
+import { useHydrated } from '@/hooks/use-hydrated';
 import { useMe } from '@/hooks/use-auth';
 import { TesterPass } from '@/components/promotions/pilot-passes';
 import { InviteLink } from '@/components/growth/common';
@@ -12,7 +13,9 @@ import { extractApiError } from '@/lib/extract-error';
 import { QualityBreakdownDetail } from './quality-breakdown-detail';
 import { PromotionSlot } from '@/components/promotions/promotion-card';
 
-import { Clock3, Lightbulb, Link2, ListChecks, SearchX, Store, Target, Ticket, UsersRound, X, Zap } from 'lucide-react';
+import p from '@/components/paper/workspace.module.css';
+import { PaperPage, AssistantHeader, Metric, SurveySearch } from '@/components/paper/workspace';
+import { Clock3, Lightbulb, Link2, SearchX, Store, Target, Ticket, UsersRound, X, Zap } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { reputationRights } from '@/lib/reputation';
 import Link from 'next/link';
@@ -33,7 +36,7 @@ import { estimateFillMinutes } from '@/lib/fill-time';
 import { toCsv } from '@/lib/to-csv';
 import { lotteryWinnerActions } from '@/lib/lottery-result-actions';
 
-const TAB = { available: '可填問卷', drafts: '未完成問卷', history: '填答紀錄', lottery: '抽獎回饋', brand: '企業品牌問卷' } as const;
+const TAB = { available: '一般問卷', drafts: '未完成問卷', history: '填答紀錄', lottery: '抽獎回饋', brand: '企業品牌問卷' } as const;
 type TabKey = keyof typeof TAB;
 const TAB_KEYS = ['available', 'drafts', 'history', 'lottery', 'brand'] as const satisfies readonly TabKey[];
 
@@ -64,6 +67,7 @@ export default function TasksPage() {
 
 function TasksContent() {
   const { data: viewer } = useMe();
+  const hydrated = useHydrated();
   const params = useSearchParams();
   const drafts = useUnfinished(false);
   const { data: earnings } = useEarningsSummary();
@@ -130,7 +134,7 @@ function TasksContent() {
 
   // 篩選 + 排序（不可變副本；recommended = 後端原序）
   const kw = query.trim().toLowerCase();
-  // 企業品牌問卷獨立分頁(淡金色);可填問卷列表排除品牌問卷避免重複
+  // 總數包含一般與企業問卷，兩個分頁各自計數。
   const { regular, brandSurveys, catCounts } = groupTasks(surveys);
   const displayedSurveys = regular
     .filter((s) => !category || s.category === category)
@@ -143,7 +147,7 @@ function TasksContent() {
   });
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-8">
+    <PaperPage title="填問卷賺獎勵" description="挑選適合你的問卷，認真填答可獲得問幣、優惠券或抽獎機會。">
       {/* 申訴 modal */}
       {appealTarget && (
         <div
@@ -152,30 +156,30 @@ function TasksContent() {
         >
           <div
             role="dialog" aria-labelledby="appeal-title" aria-modal="true"
-            className="max-h-[90dvh] w-full max-w-md overflow-auto rounded-xl border border-border bg-background p-6 shadow-xl"
+            className="max-h-[90dvh] w-full max-w-md overflow-auto rounded-xl border border-paper-line bg-background p-6 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 id="appeal-title" className="text-base font-semibold mb-1">申訴填答審核結果</h3>
-            <p className="text-sm text-muted-foreground mb-3 truncate">{appealTarget.surveyTitle}</p>
-            <p className="mb-3 rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+            <p className="text-sm text-paper-muted mb-3 truncate">{appealTarget.surveyTitle}</p>
+            <p className="mb-3 rounded-md bg-paper-sand/50 px-3 py-2 text-xs text-paper-muted">
               請說明作答情況與你認為誤判的原因，避免填入個資。每筆填答僅能申訴一次，複核結果會顯示在填答紀錄。
             </p>
             <textarea
-              className="h-28 w-full resize-none rounded-md border border-border bg-background px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-primary"
+              className="h-28 w-full resize-none rounded-md border border-paper-line bg-background px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-paper-sage"
               aria-label="申訴理由"
               maxLength={2000}
               placeholder="申訴理由（至少 5 字）"
               value={appealReason}
               onChange={(e) => setAppealReason(e.target.value)}
             />
-            <p className="text-right text-xs text-muted-foreground">{appealReason.trim().length} / 2000</p>
+            <p className="text-right text-xs text-paper-muted">{appealReason.trim().length} / 2000</p>
             {createAppeal.error ? (
               <p role="alert" className="mt-2 text-sm text-destructive">{extractApiError(createAppeal.error, '申訴送出失敗，請稍後再試')}</p>
             ) : null}
             <div className="mt-4 flex justify-end gap-2">
               <button
                 onClick={() => { if (!createAppeal.isPending) setAppealTarget(null); }}
-                className="rounded-md border border-border px-4 py-2 text-sm hover:bg-muted"
+                className="rounded-md border border-paper-line px-4 py-2 text-sm hover:bg-paper-sand"
               >
                 取消
               </button>
@@ -187,7 +191,7 @@ function TasksContent() {
                   )
                 }
                 disabled={appealReason.trim().length < 5 || createAppeal.isPending}
-                className="rounded-md bg-[#126b8a] px-4 py-2 text-sm font-medium text-white hover:bg-[#0f5d78] disabled:opacity-50"
+                className="rounded-md bg-paper-sage px-4 py-2 text-sm font-medium text-white hover:bg-paper-forest disabled:opacity-50"
               >
                 {createAppeal.isPending ? '送出中…' : '送出申訴'}
               </button>
@@ -196,43 +200,35 @@ function TasksContent() {
         </div>
       )}
 
-      {/* Header */}
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold">填問卷賺獎勵</h1>
-        <p className="text-sm text-muted-foreground mt-1">挑選符合你條件的問卷，認真填答可獲得問幣、優惠券或抽獎資格</p>
-        {respondentProfile && <Link href="/profile" className="mt-2 block text-sm font-medium text-teal-800">
+      <div className={p.tools}>
+        {respondentProfile && <Link href="/profile" className="flex items-center">
           信譽 {respondentProfile.reputationScore} 分 · {reputationRights(respondentProfile.reputationScore)}
         </Link>}
-        <Nearby />
+        {hydrated && <Nearby />}
         <InviteLink />
-        {viewer?.role === 'respondent' && <TesterPass key={viewer.id} />}
+        {hydrated && viewer?.role === 'respondent' && <TesterPass key={viewer.id} />}
       </div>
 
       {tab !== 'drafts' && drafts.items.length > 0 && (
-        <button type="button" className="mb-5 flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-left text-sm font-medium text-[#10647e]"
+        <button type="button" className="mb-5 flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-paper-leaf bg-paper-mist px-4 py-3 text-left text-sm font-medium text-paper-forest"
           onClick={() => setTab('drafts')}>
           <span>有 {drafts.items.length} 份未完成問卷
-            {drafts.urgent > 0 && <span className="ml-2 font-semibold text-amber-800">{drafts.urgent} 份即將到期</span>}
+            {drafts.urgent > 0 && <span className="ml-2 font-semibold text-paper-brown">{drafts.urgent} 份即將到期</span>}
           </span>
           <span>查看草稿 →</span>
         </button>
       )}
 
       {tab !== 'drafts' && <>
-      {/* AI 助手 */}
-      <AssistantPanel />
-
-      {/* KPI cards */}
-      <div className="mb-6 grid gap-3 sm:grid-cols-3">
-        <Kpi
-          label="可接案"
+      <div className={p.metrics}>
+        <Metric
+          label="可填總數"
           value={availableCount}
           suffix="份"
           extra={availableCount > 0 ? `固定獎勵 ${wenCoins(potentialReward)}` : '完善資料以接收更多'}
-          accent="blue"
         />
-        <Kpi label="已完成" value={completedCount} suffix="份" accent="green" />
-        <Kpi
+        <Metric label="已完成" value={completedCount} suffix="份" />
+        <Metric
           label="累計收益"
           value={earnedReward}
           suffix="問幣"
@@ -240,13 +236,14 @@ function TasksContent() {
         />
       </div>
 
+      <AssistantPanel />
       </>}
 
       {/* Tabs — horizontally scrollable on mobile to prevent overflow */}
       <div
         role="tablist"
         aria-label="任務頁籤"
-        className="flex gap-0 border-b border-border mb-6 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
+        className={p.taskTabs}
         style={{ WebkitOverflowScrolling: 'touch' }}
       >
         {(Object.entries(TAB) as [TabKey, string][]).map(([key, label]) => (
@@ -260,34 +257,24 @@ function TasksContent() {
             tabIndex={tab === key ? 0 : -1}
             onClick={() => setTab(key)}
             onKeyDown={handleTabKeyDown}
-            className={[
-              'shrink-0 px-4 py-2.5 text-sm font-medium transition-colors -mb-px border-b-2 whitespace-nowrap',
-              key === 'brand'
-                ? tab === key
-                  ? 'border-[#C9A227] text-[#A07D14] bg-gradient-to-b from-[#FBF3DC]/80 to-transparent rounded-t-md'
-                  : 'border-transparent text-[#B8962E] hover:text-[#A07D14] hover:bg-[#FBF3DC]/50 rounded-t-md'
-                : tab === key
-                  ? 'border-[#126b8a] text-[#126b8a]'
-                  : 'border-transparent text-muted-foreground hover:text-foreground',
-            ].join(' ')}
           >
-            {key === 'brand' && <span className="mr-1"><InlineIcon icon={Store} size={15} /></span>}
+            {key === 'brand' && <InlineIcon icon={Store} size={15} />}
             {label}
             {key === 'drafts' && drafts.items.length > 0 && (
-              <span className="ml-1.5 rounded-full bg-sky-100 px-2 py-1 text-xs font-semibold text-[#126b8a]">{drafts.items.length}</span>
+              <span>{drafts.items.length}</span>
             )}
             {key === 'available' && regular.length > 0 && (
-              <span className="ml-1.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#126b8a]/10 px-1.5 text-[10px] font-semibold text-[#126b8a]">
+              <span>
                 {regular.length}
               </span>
             )}
             {key === 'lottery' && lotteryResults.length > 0 && (
-              <span className="ml-1.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-amber-100 px-1.5 text-[10px] font-semibold text-amber-800">
+              <span>
                 {lotteryResults.length}
               </span>
             )}
             {key === 'brand' && brandSurveys.length > 0 && (
-              <span className="ml-1.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#F3E3AC] px-1.5 text-[10px] font-semibold text-[#8A6D0B]">
+              <span>
                 {brandSurveys.length}
               </span>
             )}
@@ -303,14 +290,14 @@ function TasksContent() {
 
       {/* 個資完整度提示（available tab、未完善、未關閉時） */}
       {tab === 'available' && respondentProfile && !nudgeDismissed && profileCompleteness(respondentProfile).percent < 100 && (
-        <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-[#126b8a]/30 bg-[#126b8a]/5 px-4 py-2.5">
-          <p className="min-w-0 flex-1 text-xs leading-relaxed text-[#126b8a]">
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-paper-sage/30 bg-paper-sage/5 px-4 py-2.5">
+          <p className="min-w-0 flex-1 text-xs leading-relaxed text-paper-sage">
             完善個人資料（目前 {profileCompleteness(respondentProfile).percent}%）可被媒合到更多問卷。
             <Link href="/profile/edit" className="ml-1 font-semibold underline">去完善 →</Link>
           </p>
           <button
             onClick={() => setNudgeDismissed(true)}
-            className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
+            className="shrink-0 text-xs text-paper-muted hover:text-paper-ink"
             aria-label="關閉提示"
           >
             <InlineIcon icon={X} size={15} />
@@ -318,29 +305,15 @@ function TasksContent() {
         </div>
       )}
 
-      {/* Search (only on available tab) */}
       {tab === 'available' && (
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="搜尋問卷標題…"
-          aria-label="搜尋問卷標題"
-          className="mb-3 w-full max-w-sm rounded-md border border-input bg-background px-3 py-2 text-[16px]"
-        />
-      )}
-
-      {/* Category filter (only on available tab) */}
-      {tab === 'available' && (
-        <div className="mb-4 flex items-center gap-2">
-          <label className="text-xs font-semibold text-muted-foreground">分類:</label>
+        <div className={p.filters}>
+          <SurveySearch query={query} onChange={setQuery} />
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value as SurveyCategory | '')}
             aria-label="篩選問卷分類"
-            className="rounded-md border border-input bg-background px-2 py-1 text-xs"
           >
-            <option value="">全部 ({regular.length})</option>
+            <option value="">全部分類 ({regular.length})</option>
             {(Object.keys(SURVEY_CATEGORY_LABELS) as SurveyCategory[]).map((k) => {
               const n = catCounts[k] ?? 0;
               return (
@@ -356,18 +329,15 @@ function TasksContent() {
           {category && (
             <button
               onClick={() => setCategory('')}
-              className="text-xs text-muted-foreground hover:text-foreground"
+              className="text-xs text-paper-muted hover:text-paper-ink"
             >
               清除
             </button>
           )}
-          <span className="ml-auto" />
-          <label className="text-xs font-semibold text-muted-foreground">排序:</label>
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
             aria-label="排序方式"
-            className="rounded-md border border-input bg-background px-2 py-1 text-xs"
           >
             <option value="recommended">推薦</option>
             <option value="reward">獎勵高 → 低</option>
@@ -376,11 +346,8 @@ function TasksContent() {
           <button
             type="button"
             onClick={() => setUrgentOnly((v) => !v)}
-            className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
-              urgentOnly
-                ? 'border-orange-300 bg-orange-100 text-orange-700'
-                : 'border-input bg-background text-muted-foreground hover:bg-muted'
-            }`}
+            aria-pressed={urgentOnly}
+            className={urgentOnly ? p.primary : p.button}
           >
             <InlineIcon icon={Zap} /> 只看加急
           </button>
@@ -393,7 +360,7 @@ function TasksContent() {
                 setQuery('');
                 setSortBy('recommended');
               }}
-              className="text-xs text-muted-foreground underline hover:text-foreground"
+              className="text-xs text-paper-muted underline hover:text-paper-ink"
             >
               清除篩選
             </button>
@@ -403,14 +370,14 @@ function TasksContent() {
 
       {/* Available surveys */}
       {tab === 'available' && (
-        <div role="tabpanel" id="tasks-panel-available" aria-labelledby="tasks-tab-available" className="space-y-3">
+        <div role="tabpanel" id="tasks-panel-available" aria-labelledby="tasks-tab-available" className={p.tasks}>
           {surveysLoading && (
             <div className="space-y-3" aria-hidden>
               {[0, 1, 2].map((i) => (
-                <div key={i} className="animate-pulse rounded-xl border border-border bg-background p-4">
-                  <div className="h-3 w-20 rounded bg-muted" />
-                  <div className="mt-2 h-4 w-3/4 rounded bg-muted" />
-                  <div className="mt-2 h-3 w-28 rounded bg-muted" />
+                <div key={i} className="animate-pulse rounded-xl border border-paper-line bg-background p-4">
+                  <div className="h-3 w-20 rounded bg-paper-sand" />
+                  <div className="mt-2 h-4 w-3/4 rounded bg-paper-sand" />
+                  <div className="mt-2 h-3 w-28 rounded bg-paper-sand" />
                 </div>
               ))}
             </div>
@@ -429,24 +396,24 @@ function TasksContent() {
           )}
 
           {!surveysLoading && !surveysError && regular.length === 0 && (
-            <div className="rounded-xl border-2 border-dashed border-border p-12 text-center">
-              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#126b8a]/10">
-                <InlineIcon icon={SearchX} size={24} className="text-[#126b8a]" />
+            <div className="rounded-xl border-2 border-dashed border-paper-line p-12 text-center">
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-paper-sage/10">
+                <InlineIcon icon={SearchX} size={24} className="text-paper-sage" />
               </div>
               {brandSurveys.length > 0 ? (
-                <button type="button" onClick={() => setTab('brand')} className="min-h-11 font-semibold text-[#126b8a] hover:underline">
+                <button type="button" onClick={() => setTab('brand')} className="min-h-11 font-semibold text-paper-sage hover:underline">
                   查看 {brandSurveys.length} 份可填的企業品牌問卷 →
                 </button>
-              ) : <p className="text-muted-foreground">目前沒有符合條件的問卷</p>}
-              <p className="text-xs text-muted-foreground mt-1">完善個人資料可接收到更多問卷推薦</p>
-              <Link href="/profile/edit" className="mt-4 inline-block text-sm font-semibold text-[#126b8a] hover:underline">
+              ) : <p className="text-paper-muted">目前沒有符合條件的問卷</p>}
+              <p className="text-xs text-paper-muted mt-1">完善個人資料可接收到更多問卷推薦</p>
+              <Link href="/profile/edit" className="mt-4 inline-block text-sm font-semibold text-paper-sage hover:underline">
                 編輯個人資料 →
               </Link>
             </div>
           )}
 
           {!surveysLoading && !surveysError && regular.length > 0 && displayedSurveys.length === 0 && (
-            <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+            <p className="rounded-xl border border-dashed border-paper-line p-6 text-center text-sm text-paper-muted">
               沒有符合目前篩選 / 搜尋的問卷。
             </p>
           )}
@@ -455,7 +422,7 @@ function TasksContent() {
             <Fragment key={s.id}>
             <Link
               href={`/tasks/${s.id}`}
-              className="block rounded-xl border border-border bg-background overflow-hidden transition-all hover:-translate-y-0.5 hover:border-[#126b8a]/40 hover:shadow-md"
+              className={p.task}
             >
               {/* QUA-279: Cover image as card background */}
               {s.coverImageUrl ? (
@@ -478,31 +445,31 @@ function TasksContent() {
               ) : null}
               <div className="p-4">
                 {sortBy==='recommended' && !!s.recommendation?.reasons.length &&
-                  <p className="mb-2 text-xs font-semibold leading-5 text-teal-800">推薦給你 · {s.recommendation.reasons.join('、')}</p>}
+                  <p className="mb-2 text-xs font-semibold leading-5 text-paper-forest">推薦給你 · {s.recommendation.reasons.join('、')}</p>}
                 {!s.coverImageUrl && (
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         {s.category && (
-                          <span className="rounded-full bg-slate-100 text-slate-700 px-2 py-0.5 text-[10px] font-medium">
+                          <span className="rounded-full bg-paper-line text-paper-ink px-2 py-0.5 text-[10px] font-medium">
                             {SURVEY_CATEGORY_LABELS[s.category as SurveyCategory] ?? s.category}
                           </span>
                         )}
-                        <p className="font-semibold truncate">{s.title}</p>
+                        <p className={p.taskTitle}>{s.title}</p>
                       </div>
                     </div>
-                    <div className="shrink-0 text-right">
-                      <span className="text-base font-extrabold text-[#126b8a]">{rewardLabel(s)}</span>
-                      <p className="text-[10px] uppercase tracking-wide text-muted-foreground mt-0.5">獎勵</p>
+                    <div className="max-w-[42%] shrink-0 break-words text-right">
+                      <span className="text-base font-extrabold text-paper-sage">{rewardLabel(s)}</span>
+                      <p className="text-[10px] uppercase tracking-wide text-paper-muted mt-0.5">獎勵</p>
                     </div>
                   </div>
                 )}
                 {s.description && (
-                  <p className={`text-sm text-muted-foreground mt-1 line-clamp-2 ${s.coverImageUrl ? 'pl-0' : ''}`}>
+                  <p className={`text-sm text-paper-muted mt-1 line-clamp-2 ${s.coverImageUrl ? 'pl-0' : ''}`}>
                     {s.description}
                   </p>
                 )}
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2.5 text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2.5 text-xs text-paper-muted">
                   <span className="inline-flex items-center gap-1">
                     <InlineIcon icon={UsersRound} size={14} />
                     {s.completedCount}/{s.targetCount} 份
@@ -514,26 +481,26 @@ function TasksContent() {
                     </span>
                   )}
                   {s.externalUrl && (
-                    <span className="rounded bg-sky-100 px-1.5 py-0.5 font-medium text-sky-700"><InlineIcon icon={Link2} /> 外部問卷</span>
+                    <span className="rounded bg-paper-leaf px-1.5 py-0.5 font-medium text-paper-forest"><InlineIcon icon={Link2} /> 外部問卷</span>
                   )}
                   {s.expiresAt && (
                     <span>截止 {new Date(s.expiresAt).toLocaleDateString('zh-TW')}</span>
                   )}
                   {s.isAnonymous && (
-                    <span className="rounded bg-muted px-1.5 py-0.5">匿名</span>
+                    <span className="rounded bg-paper-sand px-1.5 py-0.5">匿名</span>
                   )}
                   {s.deadlineTier && s.deadlineTier !== 'standard' && (
-                    <span className="rounded bg-orange-100 px-1.5 py-0.5 font-medium text-orange-700"><InlineIcon icon={Zap} /> 加急</span>
+                    <span className="rounded bg-paper-peach px-1.5 py-0.5 font-medium text-paper-brown"><InlineIcon icon={Zap} /> 加急</span>
                   )}
                   {s.publishedAt && drafts.now - new Date(s.publishedAt).getTime() < 86400000 && (
-                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-medium text-emerald-700">新</span>
+                    <span className="rounded bg-paper-leaf px-1.5 py-0.5 font-medium text-paper-forest">新</span>
                   )}
                   {s.targetCount > 0 && s.completedCount / s.targetCount >= 0.8 && (
                     <span className="rounded bg-rose-100 px-1.5 py-0.5 font-medium text-rose-700">即將額滿</span>
                   )}
                 </div>
                 {s.rewardMode === 'lottery' && (
-                  <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
+                  <div className="mt-2 rounded-md border border-paper-peach bg-paper-peach px-2 py-1.5 text-xs text-paper-brown">
                     <p className="font-bold">抽獎回饋：{s.lotteryPrize ?? '獎品'}</p>
                     <p className="mt-0.5 font-semibold">
                       {lotteryDisclosure(s)}。{s.lotteryCoinAmount ? '獎池已預留，可查驗抽獎結果。' : '有效填答者會收到資格與開獎結果通知，平台追蹤建立者履約。'}
@@ -542,7 +509,7 @@ function TasksContent() {
                 )}
                 {s.coverImageUrl && (
                   <div className="flex justify-end mt-2">
-                    <span className="text-base font-extrabold text-[#126b8a]">{rewardLabel(s)}</span>
+                    <span className="text-base font-extrabold text-paper-sage">{rewardLabel(s)}</span>
                   </div>
                 )}
               </div>
@@ -556,7 +523,7 @@ function TasksContent() {
             <button
               type="button"
               onClick={() => setAvailableLimit((n) => n + PAGE_SIZE)}
-              className="w-full rounded-xl border border-dashed border-border py-3 text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
+              className="w-full rounded-xl border border-dashed border-paper-line py-3 text-sm font-medium text-paper-muted hover:bg-paper-sand transition-colors"
             >
               載入更多（還有 {displayedSurveys.length - availableLimit} 份）
             </button>
@@ -568,31 +535,31 @@ function TasksContent() {
       {tab === 'brand' && (
         <div role="tabpanel" id="tasks-panel-brand" aria-labelledby="tasks-tab-brand" className="space-y-3">
           {/* 金色主打橫幅 */}
-          <div className="relative overflow-hidden rounded-xl border border-[#E5CF8C] bg-gradient-to-br from-[#FBF3DC] via-[#F8ECC8] to-[#F3E3AC] p-5">
-            <div className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full bg-[#C9A227]/15 blur-2xl" />
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#A07D14]">企業品牌問卷專區</p>
-            <h2 className="mt-1.5 text-xl font-bold text-[#6B5408]"><InlineIcon icon={Zap} /> 填品牌問卷，領優惠券</h2>
-            <p className="mt-1.5 text-sm text-[#8A6D0B]">
+          <div className="relative overflow-hidden rounded-xl border border-paper-line bg-gradient-to-br from-paper-sand via-paper-peach to-paper-peach p-5">
+            <div className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full bg-paper-clay/15 blur-2xl" />
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-paper-clay">企業品牌問卷專區</p>
+            <h2 className="mt-1.5 text-xl font-bold text-paper-clay"><InlineIcon icon={Zap} /> 填品牌問卷，領優惠券</h2>
+            <p className="mt-1.5 text-sm text-paper-clay">
               這裡是企業品牌投放問卷的專屬空間。完成品牌問卷並通過品質審核，
               即可獲得該品牌提供的優惠券，自動存入你的「優惠券夾」。
             </p>
-            <Link href="/wallet?tab=coupons" className="mt-3 inline-block text-sm font-semibold text-[#A07D14] underline hover:text-[#6B5408]">
+            <Link href="/wallet?tab=coupons" className="mt-3 inline-block text-sm font-semibold text-paper-clay underline hover:text-paper-clay">
               查看我的優惠券夾 →
             </Link>
           </div>
 
           {surveysLoading && (
-            <div className="animate-pulse rounded-xl border border-[#E5CF8C] bg-[#FBF3DC]/50 p-4">
-              <div className="h-4 w-3/4 rounded bg-[#F3E3AC]" />
-              <div className="mt-2 h-3 w-28 rounded bg-[#F3E3AC]" />
+            <div className="animate-pulse rounded-xl border border-paper-line bg-paper-sand/50 p-4">
+              <div className="h-4 w-3/4 rounded bg-paper-peach" />
+              <div className="mt-2 h-3 w-28 rounded bg-paper-peach" />
             </div>
           )}
 
           {!surveysLoading && brandSurveys.length === 0 && (
-            <div className="rounded-xl border-2 border-dashed border-[#E5CF8C] bg-[#FBF3DC]/30 p-12 text-center">
+            <div className="rounded-xl border-2 border-dashed border-paper-line bg-paper-sand/30 p-12 text-center">
               <InlineIcon icon={Store} size={30} />
-              <p className="mt-2 font-semibold text-[#8A6D0B]">目前還沒有進行中的品牌問卷</p>
-              <p className="mt-1 text-xs text-[#A07D14]">品牌活動上線時會出現在這裡，記得常回來看看</p>
+              <p className="mt-2 font-semibold text-paper-clay">目前還沒有進行中的品牌問卷</p>
+              <p className="mt-1 text-xs text-paper-clay">品牌活動上線時會出現在這裡，記得常回來看看</p>
             </div>
           )}
 
@@ -600,40 +567,40 @@ function TasksContent() {
             <Link
               key={s.id}
               href={`/tasks/${s.id}`}
-              className="block overflow-hidden rounded-xl border border-[#E5CF8C] bg-gradient-to-br from-[#FFFDF6] to-[#FBF3DC] transition-all hover:-translate-y-0.5 hover:border-[#C9A227]/60 hover:shadow-md"
+              className="block overflow-hidden rounded-xl border border-paper-line bg-gradient-to-br from-paper-canvas to-paper-sand transition-all hover:-translate-y-0.5 hover:border-paper-clay/60 hover:shadow-md"
             >
               <div className="p-4">
                 {!!s.recommendation?.reasons.length && (
-                  <p className="mb-2 text-xs font-semibold leading-5 text-[#785B08]">
+                  <p className="mb-2 text-xs font-semibold leading-5 text-paper-clay">
                     推薦給你 · {s.recommendation.reasons.join('、')}
                   </p>
                 )}
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-[#F3E3AC] px-2 py-0.5 text-[10px] font-semibold text-[#8A6D0B]">
+                      <span className="rounded-full bg-paper-peach px-2 py-0.5 text-[10px] font-semibold text-paper-clay">
                         <InlineIcon icon={Store} size={15} /> {s.couponBrand ?? '品牌活動'}
                       </span>
-                      <span className="rounded bg-[#C9A227]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#A07D14]">
+                      <span className="rounded bg-paper-clay/10 px-1.5 py-0.5 text-[10px] font-medium text-paper-clay">
                         <InlineIcon icon={Clock3} size={14} /> 約 {s.estimatedMinutes ?? estimateFillMinutes(s.questionCount ?? 0)} 分鐘
                       </span>
                     </div>
-                    <p className="mt-1.5 truncate font-semibold text-[#5C470A]">{s.title}</p>
+                    <p className="mt-1.5 truncate font-semibold text-paper-clay">{s.title}</p>
                     {s.description && (
-                      <p className="mt-1 line-clamp-2 text-sm text-[#8A6D0B]">{s.description}</p>
+                      <p className="mt-1 line-clamp-2 text-sm text-paper-clay">{s.description}</p>
                     )}
                   </div>
                   <div className="max-w-[45%] shrink-0 break-words text-right">
-                    <span className="text-sm font-bold text-[#785B08]"><InlineIcon icon={Ticket} /> {s.couponTitle}</span>
+                    <span className="text-sm font-bold text-paper-clay"><InlineIcon icon={Ticket} /> {s.couponTitle}</span>
                     {s.rewardPoints > 0 && <p className="text-sm font-semibold">另得 {wenCoins(s.rewardPoints)}</p>}
-                    <p className="mt-1 text-xs text-[#785B08]">審核通過後發放</p>
-                    {s.couponExpiresAt && <p className="text-xs text-[#785B08]">有效至 {formatDate(s.couponExpiresAt)}</p>}
+                    <p className="mt-1 text-xs text-paper-clay">審核通過後發放</p>
+                    {s.couponExpiresAt && <p className="text-xs text-paper-clay">有效至 {formatDate(s.couponExpiresAt)}</p>}
                   </div>
                 </div>
-                <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#A07D14]">
+                <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-paper-clay">
                   <span>{s.completedCount}/{s.targetCount} 份</span>
                   {s.expiresAt && <span>截止 {new Date(s.expiresAt).toLocaleDateString('zh-TW')}</span>}
-                  {s.isAnonymous && <span className="rounded bg-[#F3E3AC]/70 px-1.5 py-0.5">匿名</span>}
+                  {s.isAnonymous && <span className="rounded bg-paper-peach/70 px-1.5 py-0.5">匿名</span>}
                 </div>
               </div>
             </Link>
@@ -648,16 +615,16 @@ function TasksContent() {
             {appeals.isError && <span role="alert">無法取得申訴進度，請重試。</span>}
             <button type="button" disabled={appeals.isFetching || historyLoading}
               onClick={() => { void refetchHistory(); void appeals.refetch(); }}
-              className="min-h-11 rounded-lg border border-border px-3 hover:bg-muted disabled:opacity-60">
+              className="min-h-11 rounded-lg border border-paper-line px-3 hover:bg-paper-sand disabled:opacity-60">
               {appeals.isFetching ? '更新中…' : '更新審核進度'}
             </button>
           </div>
           {historyLoading && (
             <div className="space-y-3" aria-hidden>
               {[0, 1].map((i) => (
-                <div key={i} className="animate-pulse rounded-xl border border-border bg-background p-4">
-                  <div className="h-4 w-1/2 rounded bg-muted" />
-                  <div className="mt-2 h-3 w-24 rounded bg-muted" />
+                <div key={i} className="animate-pulse rounded-xl border border-paper-line bg-background p-4">
+                  <div className="h-4 w-1/2 rounded bg-paper-sand" />
+                  <div className="mt-2 h-3 w-24 rounded bg-paper-sand" />
                 </div>
               ))}
             </div>
@@ -677,7 +644,7 @@ function TasksContent() {
           )}
 
           {!historyLoading && !historyError && history.length === 0 && (
-            <p className="text-sm text-muted-foreground text-center py-12">尚無填答紀錄</p>
+            <p className="text-sm text-paper-muted text-center py-12">尚無填答紀錄</p>
           )}
 
           {history.length > 0 && (
@@ -701,7 +668,7 @@ function TasksContent() {
                   a.click();
                   URL.revokeObjectURL(url);
                 }}
-                className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted"
+                className="rounded-md border border-paper-line px-3 py-1.5 text-xs font-medium text-paper-muted hover:bg-paper-sand"
               >
                 匯出 CSV
               </button>
@@ -709,10 +676,10 @@ function TasksContent() {
           )}
 
           {history.slice(0, historyLimit).map((r) => (
-            <div key={r.responseId} className="rounded-xl border border-border bg-background p-4 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+            <div key={r.responseId} className="rounded-xl border border-paper-line bg-background p-4 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
               <div className="flex-1 min-w-0">
                 <p className="font-medium truncate">{r.surveyTitle}</p>
-                <p className="text-xs text-muted-foreground mt-1">
+                <p className="text-xs text-paper-muted mt-1">
                   {r.submittedAt
                     ? new Date(r.submittedAt).toLocaleString('zh-TW')
                     : ''}
@@ -724,8 +691,8 @@ function TasksContent() {
                       r.qualityBreakdown?.status === 'rejected'
                         ? 'bg-red-50 text-red-600'
                         : r.qualityBreakdown?.status === 'suspicious'
-                          ? 'bg-amber-50 text-amber-700'
-                          : 'bg-emerald-50 text-emerald-700',
+                          ? 'bg-paper-peach text-paper-brown'
+                          : 'bg-paper-mist text-paper-forest',
                     ].join(' ')}
                     title="品質審核分數"
                   >
@@ -740,7 +707,7 @@ function TasksContent() {
                     <button
                       type="button"
                       onClick={() => setBreakdownOpen(breakdownOpen === r.responseId ? null : r.responseId)}
-                      className="text-[11px] font-medium text-[#126b8a] underline-offset-2 hover:underline"
+                      className="text-[11px] font-medium text-paper-sage underline-offset-2 hover:underline"
                     >
                       {breakdownOpen === r.responseId ? '收合扣分明細' : '查看扣分明細'}
                     </button>
@@ -750,10 +717,10 @@ function TasksContent() {
                   <QualityBreakdownDetail breakdown={r.qualityBreakdown} hasAppeal={byResponse.has(r.responseId)} status={r.status} statusLabel={STATUS_LABELS[r.status] ?? r.status} />
                 )}
                 {r.isBrandSurvey && ['submitted','rewarded'].includes(r.status) &&
-                  <Link className="mt-2 inline-flex min-h-11 items-center text-xs font-semibold text-teal-800 underline" href={'/tasks/'+r.surveyId}>查看品牌問卷回饋與聯絡邀請</Link>}
+                  <Link className="mt-2 inline-flex min-h-11 items-center text-xs font-semibold text-paper-forest underline" href={'/tasks/'+r.surveyId}>查看品牌問卷回饋與聯絡邀請</Link>}
                 {r.ticket && <TicketLink id={r.surveyId} ticket={r.ticket}/>}
                 {r.rewardMode === 'lottery' && ['submitted', 'rewarded'].includes(r.status) && (
-                  <p className="mt-1 text-xs font-semibold text-amber-800">
+                  <p className="mt-1 text-xs font-semibold text-paper-brown">
                     {r.lotteryDrawnAt
                       ? '已開獎，請至「抽獎回饋」查看結果'
                       : `已取得抽獎資格，等待開獎通知 · ${lotteryDisclosure(r)}`}
@@ -763,15 +730,15 @@ function TasksContent() {
               <div className="order-first flex min-w-0 flex-wrap items-center justify-between gap-x-2 sm:order-last sm:block sm:max-w-[40%] sm:text-right [overflow-wrap:anywhere]">
                 <span className={[
                   'inline-block rounded-full px-2.5 py-0.5 text-xs font-medium',
-                  r.rewardStatus === 'paid' || (!r.rewardStatus && r.status === 'rewarded') ? 'bg-green-100 text-green-700' :
-                  r.status === 'submitted' ? 'bg-blue-100 text-blue-700' :
+                  r.rewardStatus === 'paid' || (!r.rewardStatus && r.status === 'rewarded') ? 'bg-paper-leaf text-paper-forest' :
+                  r.status === 'submitted' ? 'bg-paper-leaf text-paper-forest' :
                   r.status === 'rejected' ? 'bg-red-100 text-red-700' :
-                  'bg-muted text-muted-foreground',
+                  'bg-paper-sand text-paper-muted',
                 ].join(' ')}>
                   {r.rewardStatus === 'paid' ? '問幣已入帳' : r.rewardStatus === 'pending' ? '問幣待入帳'
                     : r.rewardStatus === 'held' ? '歷史獎勵核對中' : r.rewardStatus === 'review' ? '審核中' : STATUS_LABELS[r.status] ?? r.status}
                 </span>
-                <p className="text-sm font-bold mt-1.5 text-[#126b8a]">{rewardLabel(r)}</p>
+                <p className="text-sm font-bold mt-1.5 text-paper-sage">{rewardLabel(r)}</p>
               </div>
             </div>
           ))}
@@ -780,7 +747,7 @@ function TasksContent() {
             <button
               type="button"
               onClick={() => setHistoryLimit((n) => n + PAGE_SIZE)}
-              className="w-full rounded-xl border border-dashed border-border py-3 text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
+              className="w-full rounded-xl border border-dashed border-paper-line py-3 text-sm font-medium text-paper-muted hover:bg-paper-sand transition-colors"
             >
               載入更多（還有 {history.length - historyLimit} 筆）
             </button>
@@ -793,30 +760,30 @@ function TasksContent() {
           {lotteryResultsLoading && (
             <div className="space-y-3" aria-hidden>
               {[0, 1].map((i) => (
-                <div key={i} className="animate-pulse rounded-xl border border-border bg-background p-4">
-                  <div className="h-4 w-2/5 rounded bg-muted" />
-                  <div className="mt-2 h-3 w-32 rounded bg-muted" />
+                <div key={i} className="animate-pulse rounded-xl border border-paper-line bg-background p-4">
+                  <div className="h-4 w-2/5 rounded bg-paper-sand" />
+                  <div className="mt-2 h-3 w-32 rounded bg-paper-sand" />
                 </div>
               ))}
             </div>
           )}
           {!lotteryResultsLoading && lotteryResults.length === 0 && (
-            <p className="rounded-xl border-2 border-dashed border-border py-12 text-center text-sm text-muted-foreground">尚無抽獎結果紀錄</p>
+            <p className="rounded-xl border-2 border-dashed border-paper-line py-12 text-center text-sm text-paper-muted">尚無抽獎結果紀錄</p>
           )}
           {lotteryResults.map((result) => <LotteryResultCard key={result.id} result={result} />)}
         </div>
       )}
-    </main>
+    </PaperPage>
   );
 }
 
 function LotteryResultCard({ result }: { result: LotteryResult }) {
   if (result.isWinner) return <LotteryWinningCard winning={result} />;
   return (
-    <section className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-      <h2 className="font-semibold text-slate-900">{result.surveyTitle}</h2>
-      <p className="mt-1 text-sm text-slate-600">本次未抽中「{result.prize}」，感謝你的參與。</p>
-      {result.drawnAt && <p className="mt-2 text-xs text-slate-500">開獎時間：{new Date(result.drawnAt).toLocaleString('zh-TW')}</p>}
+    <section className="rounded-xl border border-paper-line bg-paper-sand p-4">
+      <h2 className="font-semibold text-paper-ink">{result.surveyTitle}</h2>
+      <p className="mt-1 text-sm text-paper-muted">本次未抽中「{result.prize}」，感謝你的參與。</p>
+      {result.drawnAt && <p className="mt-2 text-xs text-paper-muted">開獎時間：{new Date(result.drawnAt).toLocaleString('zh-TW')}</p>}
       <LotteryAuditBadge result={result} />
     </section>
   );
@@ -827,23 +794,23 @@ function LotteryWinningCard({ winning }: { winning: LotteryResult }) {
   const confirm = useConfirmLotteryReceipt();
   const report = useReportLotteryIssue();
   const { canConfirm, canReport, fulfillmentOverdue } = lotteryWinnerActions(winning);
-  if(winning.lotteryCoinAmount) return <section className="rounded-xl border border-teal-200 bg-teal-50 p-4">
+  if(winning.lotteryCoinAmount) return <section className="rounded-xl border border-paper-leaf bg-paper-mist p-4">
     <h2 className="font-semibold">{winning.surveyTitle}</h2>
-    <p className="mt-1 text-sm font-bold text-teal-900">恭喜中獎，{winning.lotteryCoinAmount} 問幣已入帳</p>
+    <p className="mt-1 text-sm font-bold text-paper-forest">恭喜中獎，{winning.lotteryCoinAmount} 問幣已入帳</p>
     <LotteryAuditBadge result={winning}/>
   </section>;
 
   return (
-    <section className="rounded-xl border border-amber-200 bg-amber-50/60 p-4">
-      <h2 className="font-semibold text-slate-900">{winning.surveyTitle}</h2>
-      <p className="mt-1 text-sm font-bold text-amber-800">中獎獎品：{winning.prize}</p>
+    <section className="rounded-xl border border-paper-peach bg-paper-peach/60 p-4">
+      <h2 className="font-semibold text-paper-ink">{winning.surveyTitle}</h2>
+      <p className="mt-1 text-sm font-bold text-paper-brown">中獎獎品：{winning.prize}</p>
       {winning.fulfillmentNote ? (
-        <p className="mt-3 whitespace-pre-wrap rounded-lg bg-white p-3 text-sm text-slate-700">兌獎說明：{winning.fulfillmentNote}</p>
+        <p className="mt-3 whitespace-pre-wrap rounded-lg bg-white p-3 text-sm text-paper-ink">兌獎說明：{winning.fulfillmentNote}</p>
       ) : (
-        <p className="mt-3 text-xs text-slate-600">等待問卷建立者送出兌獎方式。平台會追蹤履約狀態。</p>
+        <p className="mt-3 text-xs text-paper-muted">等待問卷建立者送出兌獎方式。平台會追蹤履約狀態。</p>
       )}
       {winning.fulfillmentDueAt && !winning.platformVerifiedAt && (
-        <p className={`mt-3 text-xs font-semibold ${fulfillmentOverdue ? 'text-red-700' : 'text-slate-600'}`}>
+        <p className={`mt-3 text-xs font-semibold ${fulfillmentOverdue ? 'text-red-700' : 'text-paper-muted'}`}>
           建立者履約期限：{new Date(winning.fulfillmentDueAt).toLocaleString('zh-TW')}
           {fulfillmentOverdue ? '，目前已逾期，可向平台回報。' : '。'}
         </p>
@@ -855,7 +822,7 @@ function LotteryWinningCard({ winning }: { winning: LotteryResult }) {
               type="button"
               disabled={confirm.isPending}
               onClick={() => confirm.mutate(winning.id)}
-              className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              className="rounded-lg bg-paper-forest px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
             >
               我已收到獎品
             </button>
@@ -866,7 +833,7 @@ function LotteryWinningCard({ winning }: { winning: LotteryResult }) {
                 value={issueNote}
                 onChange={(event) => setIssueNote(event.target.value)}
                 placeholder="若尚未收到獎品，請說明問題，平台會介入協助。"
-                className="min-h-20 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-sm"
+                className="min-h-20 w-full rounded-lg border border-paper-peach bg-white px-3 py-2 text-sm"
               />
               <button
                 type="button"
@@ -880,10 +847,10 @@ function LotteryWinningCard({ winning }: { winning: LotteryResult }) {
           )}
         </div>
       )}
-      {winning.recipientStatus === 'received' && <p className="mt-3 text-xs font-semibold text-emerald-700">已確認收到獎品，等待平台完成核驗。</p>}
+      {winning.recipientStatus === 'received' && <p className="mt-3 text-xs font-semibold text-paper-forest">已確認收到獎品，等待平台完成核驗。</p>}
       {winning.recipientStatus === 'issue_reported' && <p className="mt-3 text-xs font-semibold text-red-700">已回報平台介入處理：{winning.recipientIssueNote}</p>}
       {winning.platformInterventionNote && (
-        <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-800">
+        <div className="mt-3 rounded-lg border border-paper-leaf bg-paper-mist p-3 text-xs text-paper-forest">
           <p className="font-semibold">平台客服處理歷程</p>
           <div className="mt-2 space-y-2">
             {(winning.platformInterventionHistory?.length
@@ -892,20 +859,20 @@ function LotteryWinningCard({ winning }: { winning: LotteryResult }) {
             ).map((entry, index) => (
               <p key={`${entry.intervenedAt}-${index}`} className="whitespace-pre-wrap rounded-md bg-white/70 p-2 font-semibold">
                 {entry.note}
-                {entry.intervenedAt && <span className="mt-1 block font-normal text-sky-700">{new Date(entry.intervenedAt).toLocaleString('zh-TW')}</span>}
+                {entry.intervenedAt && <span className="mt-1 block font-normal text-paper-forest">{new Date(entry.intervenedAt).toLocaleString('zh-TW')}</span>}
               </p>
             ))}
           </div>
         </div>
       )}
-      {winning.platformVerifiedAt && <p className="mt-2 text-xs font-semibold text-emerald-800">平台已核驗完成。</p>}
+      {winning.platformVerifiedAt && <p className="mt-2 text-xs font-semibold text-paper-forest">平台已核驗完成。</p>}
       <LotteryAuditBadge result={winning} />
     </section>
   );
 }
 
 function TicketLink({id,ticket}:{id:string;ticket:string}) {
-  return <div className="mt-2 max-w-full space-y-2 text-xs text-teal-800">
+  return <div className="mt-2 max-w-full space-y-2 text-xs text-paper-forest">
     <p className="break-all">我的匿名序號 <code className="select-all">{ticket}</code></p>
     <Link className="inline-block py-2 font-semibold underline" href={'/lottery/'+id}>核對問幣獎池與中獎結果</Link>
   </div>;
@@ -915,7 +882,7 @@ function LotteryAuditBadge({ result }: { result: LotteryResult }) {
   if(result.ticket) return <TicketLink id={result.surveyId} ticket={result.ticket}/>;
   if (result.drawAuditVerified === null) return null;
   return (
-    <p className={`mt-3 rounded-lg px-3 py-2 text-xs font-semibold ${result.drawAuditVerified ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700'}`}>
+    <p className={`mt-3 rounded-lg px-3 py-2 text-xs font-semibold ${result.drawAuditVerified ? 'bg-paper-mist text-paper-forest' : 'bg-red-50 text-red-700'}`}>
       平台抽獎公平性核對：{result.drawAuditVerified ? '通過' : '異常，請聯絡客服'} · {result.participantCount} 位有效參與者
     </p>
   );
@@ -928,38 +895,18 @@ function AssistantPanel() {
   const { data, isLoading, isFetching, error, refetch } = useRespondentAssistant(enabled);
 
   return (
-    <section className="mb-6 relative overflow-hidden rounded-xl border border-[#126b8a]/30 bg-gradient-to-br from-[#0F2A5C]/[0.03] via-[#126b8a]/[0.05] to-[#8B5CF6]/[0.04] p-5">
-      <div className="pointer-events-none absolute -right-16 -top-16 h-32 w-32 rounded-full bg-[#126b8a]/10 blur-2xl" />
-
-      <div className="relative flex items-start justify-between gap-3 mb-3">
-        <div className="flex items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-[#126b8a] to-[#8B5CF6] text-white">
-            <InlineIcon icon={ListChecks} size={18} />
-          </div>
-          <div>
-            <h2 className="text-base font-bold text-slate-900">AI 推薦</h2>
-            <p className="text-[11px] text-slate-500">為你挑出最適合的問卷</p>
-          </div>
-        </div>
-        <button
-          onClick={() => (enabled ? refetch() : setEnabled(true))}
-          disabled={isLoading || isFetching}
-          className="rounded-md bg-[#126b8a] px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#0f5d78] disabled:opacity-60 disabled:hover:translate-y-0"
-        >
-          {isLoading || isFetching ? '分析中…' : enabled ? '重新生成' : '取得推薦'}
-        </button>
-      </div>
-
-      {!enabled && !data && (
-        <p className="relative text-sm text-slate-600">
-          點擊「取得推薦」由 AI 根據你的興趣與紀錄挑出最適合你的問卷
-        </p>
-      )}
-
+    <section className={p.assistant}>
+      <AssistantHeader
+        title="AI 推薦"
+        description="依據興趣和填答紀錄，推薦適合你的問卷。"
+        action={enabled ? '重新生成' : '取得推薦'}
+        busy={isLoading || isFetching}
+        onRequest={() => (enabled ? refetch() : setEnabled(true))}
+      />
       {(isLoading || isFetching) && (
         <div className="relative space-y-2">
           {[1, 2, 3].map((i) => (
-            <div key={i} className="h-3 animate-pulse rounded bg-slate-200" style={{ width: `${100 - i * 8}%` }} />
+            <div key={i} className="h-3 animate-pulse rounded bg-paper-line" style={{ width: `${100 - i * 8}%` }} />
           ))}
         </div>
       )}
@@ -971,23 +918,23 @@ function AssistantPanel() {
       {data && !isLoading && !isFetching && (
         <div className="relative space-y-4">
           {data.topPick && (
-            <div className="rounded-lg bg-white p-4 shadow-sm border border-[#126b8a]/15">
+            <div className="rounded-lg bg-white p-4 shadow-sm border border-paper-sage/15">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex-1 min-w-0">
-                  <p className="text-[10px] font-semibold uppercase tracking-wide text-[#126b8a] mb-1">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-paper-sage mb-1">
                     <InlineIcon icon={Target} /> 最適合你的問卷
                   </p>
-                  <p className="text-base font-bold text-slate-900">{data.topPick.title}</p>
-                  <p className="text-sm text-slate-700 mt-1 leading-relaxed">{data.topPick.reason}</p>
+                  <p className="text-base font-bold text-paper-ink">{data.topPick.title}</p>
+                  <p className="text-sm text-paper-ink mt-1 leading-relaxed">{data.topPick.reason}</p>
                 </div>
                 <div className="shrink-0 text-right">
-                  <span className="text-2xl font-extrabold text-[#126b8a]">{wenCoins(data.topPick.reward)}</span>
-                  <p className="text-[10px] uppercase tracking-wide text-slate-400">獎勵</p>
+                  <span className="text-2xl font-extrabold text-paper-sage">{wenCoins(data.topPick.reward)}</span>
+                  <p className="text-[10px] uppercase tracking-wide text-paper-muted">獎勵</p>
                 </div>
               </div>
               <Link
                 href={`/tasks/${data.topPick.surveyId}`}
-                className="mt-3 inline-flex items-center gap-1 rounded-md bg-[#126b8a] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0f5d78]"
+                className="mt-3 inline-flex items-center gap-1 rounded-md bg-paper-sage px-3 py-1.5 text-xs font-bold text-white hover:bg-paper-forest"
               >
                 立即填寫 →
               </Link>
@@ -995,9 +942,9 @@ function AssistantPanel() {
           )}
 
           {!data.topPick && (
-            <div className="rounded-lg bg-white p-4 border border-dashed border-slate-300 text-center">
-              <p className="text-sm text-slate-600">目前沒有符合你的新問卷</p>
-              <Link href="/profile/edit" className="mt-2 inline-block text-xs font-semibold text-[#126b8a] hover:underline">
+            <div className="rounded-lg bg-white p-4 border border-dashed border-paper-edge text-center">
+              <p className="text-sm text-paper-muted">目前沒有符合你的新問卷</p>
+              <Link href="/profile/edit" className="mt-2 inline-block text-xs font-semibold text-paper-sage hover:underline">
                 完善個人資料以接收更多推薦 →
               </Link>
             </div>
@@ -1013,12 +960,12 @@ function AssistantPanel() {
           {/* Tips */}
           {data.tips.length > 0 && (
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-paper-muted mb-1.5">
                 <InlineIcon icon={Lightbulb} /> 賺更多的技巧
               </p>
               <ul className="space-y-1">
                 {data.tips.map((t, i) => (
-                  <li key={i} className="border-l-2 border-amber-400 bg-amber-50/50 pl-2 py-1 text-xs text-slate-700 rounded-r">
+                  <li key={i} className="border-l-2 border-paper-edge bg-paper-peach/50 pl-2 py-1 text-xs text-paper-ink rounded-r">
                     {t}
                   </li>
                 ))}
@@ -1026,7 +973,7 @@ function AssistantPanel() {
             </div>
           )}
 
-          <p className="text-[10px] text-slate-400 text-right">
+          <p className="text-[10px] text-paper-muted text-right">
             生成於 {new Date(data.generatedAt).toLocaleString('zh-TW')}
           </p>
         </div>
@@ -1043,42 +990,14 @@ function EarnStat({ label, value, prefix, suffix, hint }: {
   hint?: string;
 }) {
   return (
-    <div className="rounded-lg bg-white/80 p-2.5 border border-[#126b8a]/10">
-      <p className="text-[10px] uppercase tracking-wide text-slate-400">{label}</p>
-      <p className="mt-0.5 text-base font-bold text-slate-800">
-        {prefix && <span className="text-xs font-normal text-slate-400 mr-0.5">{prefix}</span>}
+    <div className="rounded-lg bg-white/80 p-2.5 border border-paper-sage/10">
+      <p className="text-[10px] uppercase tracking-wide text-paper-muted">{label}</p>
+      <p className="mt-0.5 text-base font-bold text-paper-ink">
+        {prefix && <span className="text-xs font-normal text-paper-muted mr-0.5">{prefix}</span>}
         {value}
-        {suffix && <span className="ml-0.5 text-xs font-normal text-slate-400">{suffix}</span>}
+        {suffix && <span className="ml-0.5 text-xs font-normal text-paper-muted">{suffix}</span>}
       </p>
-      {hint && <p className="text-[9px] text-slate-400">{hint}</p>}
-    </div>
-  );
-}
-
-function Kpi({
-  label, value, prefix, suffix, extra, accent = 'default',
-}: {
-  label: string;
-  value: number;
-  prefix?: string;
-  suffix?: string;
-  extra?: string;
-  accent?: 'default' | 'blue' | 'green';
-}) {
-  const accentClass = {
-    default: 'text-foreground',
-    blue: 'text-[#126b8a]',
-    green: 'text-green-600',
-  }[accent];
-  return (
-    <div className="rounded-xl border border-border bg-background p-4">
-      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className={`mt-1.5 text-2xl font-bold ${accentClass}`}>
-        {prefix && <span className="text-sm font-normal text-muted-foreground mr-0.5">{prefix}</span>}
-        {value}
-        {suffix && <span className="ml-0.5 text-sm font-normal text-muted-foreground">{suffix}</span>}
-      </p>
-      {extra && <p className="mt-0.5 text-xs text-muted-foreground">{extra}</p>}
+      {hint && <p className="text-[9px] text-paper-muted">{hint}</p>}
     </div>
   );
 }

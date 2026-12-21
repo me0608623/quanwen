@@ -11,6 +11,11 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        paper: {
+          canvas: "#fdfaf6", ink: "#291c14", muted: "#695b50", line: "#dacfc2", edge: "#ad9c8d",
+          brown: "#482914", clay: "#854426", peach: "#fae6d6", sand: "#f3ece3",
+          forest: "#263a1d", sage: "#415934", leaf: "#e1e8cf", mist: "#f0f3e8",
+        },
         // shadcn / app 既有語意色（app navbar、dashboard、globals @apply 依賴，勿刪）
         primary: { DEFAULT: "#2563eb", foreground: "#ffffff" },
         secondary: { DEFAULT: "#f1f5f9", foreground: "#0f172a" },

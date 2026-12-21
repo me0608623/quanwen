@@ -1,9 +1,9 @@
 import Link from 'next/link';
 import s from './agora.module.css';
 
-export function Wordmark() {
+export function Wordmark({ href = "/", className = "" }: { href?: string; className?: string } = {}) {
   return (
-    <Link href="/" className={s.wordmark} aria-label="券問 QuanWen 首頁">
+    <Link href={href} className={`${s.wordmark} ${className}`} aria-label={href === "/" ? "券問 QuanWen 首頁" : "券問 QuanWen"}>
       <svg viewBox="0 0 42 39" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
         <path d="M1.5 1.5h31v26h-31z" />
         <path d="M33 7h7.5v25h-6l2 5-10-5H14v-4" />

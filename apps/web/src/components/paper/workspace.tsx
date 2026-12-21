@@ -1,0 +1,86 @@
+import type { ReactNode } from 'react';
+import { ListChecks, Search } from 'lucide-react';
+import s from './workspace.module.css';
+
+export function PaperPage({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <main className={s.page}>
+      <header className={s.banner}>
+        <h1>{title}</h1>
+        <p>{description}</p>
+      </header>
+      <div className={s.content}>{children}</div>
+    </main>
+  );
+}
+
+export function Metric({
+  label,
+  value,
+  suffix,
+  extra,
+}: {
+  label: string;
+  value: string | number;
+  suffix?: string;
+  extra?: string;
+}) {
+  return (
+    <div>
+      <p>{label}</p>
+      <strong>{typeof value === 'number' ? value.toLocaleString('zh-TW') : value}</strong>
+      {suffix && <span>{suffix}</span>}
+      {extra && <small>{extra}</small>}
+    </div>
+  );
+}
+
+export function AssistantHeader({
+  title,
+  description,
+  action,
+  busy,
+  onRequest,
+}: {
+  title: string;
+  description: string;
+  action: string;
+  busy: boolean;
+  onRequest: () => void;
+}) {
+  return (
+    <div className={s.assistantHead}>
+      <h2>
+        <ListChecks aria-hidden size={23} />
+        {title}
+      </h2>
+      <p>{description}</p>
+      <button type="button" disabled={busy} onClick={onRequest} className={s.button}>
+        {busy ? '分析中…' : action}
+      </button>
+    </div>
+  );
+}
+
+export function SurveySearch({ query, onChange }: { query: string; onChange: (value: string) => void }) {
+  return (
+    <label className={s.search}>
+      <Search size={19} aria-hidden />
+      <input
+        type="search"
+        aria-label="搜尋問卷標題"
+        placeholder="搜尋問卷標題…"
+        value={query}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}

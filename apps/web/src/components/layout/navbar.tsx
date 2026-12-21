@@ -1,5 +1,7 @@
 'use client';
 
+import p from '@/components/paper/workspace.module.css';
+import { Wordmark } from '@/components/marketing/agora-marks';
 import { wenCoins } from '@/lib/rewards';
 import {
   Bell,
@@ -42,7 +44,7 @@ function Avatar({ src, name }: { src: string | null | undefined; name: string })
   }
   const initials = name.slice(0, 2).toUpperCase();
   return (
-    <div className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/15 text-xs font-semibold text-blue-800 ring-1 ring-border">
+    <div className="flex h-7 w-7 items-center justify-center rounded-full bg-paper-leaf text-xs font-semibold text-paper-forest ring-1 ring-paper-line">
       {initials}
     </div>
   );
@@ -86,7 +88,7 @@ export function Navbar() {
   // Show a thin skeleton bar while the user query is in flight
   if (isLoading) {
     return (
-      <div className="sticky top-0 z-50 h-[53px] border-b border-border bg-background/80 backdrop-blur-sm animate-pulse" />
+      <div className="sticky top-0 z-50 h-[60px] lg:h-[70px] border-b border-paper-line bg-paper-canvas backdrop-blur-sm animate-pulse" />
     );
   }
 
@@ -112,26 +114,27 @@ export function Navbar() {
 
   return (
     <>
-      <nav aria-label="主要導覽" className="sticky top-0 z-50 border-b border-border bg-background/90 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+      <nav aria-label="主要導覽" className={isAdmin ? "sticky top-0 z-50 border-b border-border bg-background/90 backdrop-blur-sm" : p.nav}>
+        <div className={isAdmin ? "mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3" : p.navBar}>
           {/* Logo */}
-          <Link href={homeHref} className="shrink-0 text-base font-bold tracking-tight">
+          {isAdmin ? <Link href={homeHref} className="shrink-0 text-base font-bold tracking-tight">
             券問 <span className="text-primary">QuanWen</span>
-          </Link>
+          </Link> : <Wordmark href={homeHref} className={p.brand} />}
 
           {/* Desktop primary tabs */}
-          <div className="hidden lg:flex flex-1 items-center justify-center gap-1">
+          <div className={isAdmin ? "hidden lg:flex flex-1 items-center justify-center gap-1" : p.tabs}>
             {tabs.map((tab) => {
               const count = badgeFor(tab.href);
               return (
                 <Link
                   key={tab.href}
+                  aria-current={isActive(tab.matches) ? "page" : undefined}
                   href={tab.href}
-                  className={[
+                  className={!isAdmin ? undefined : [
                     'relative whitespace-nowrap rounded-md px-2 py-1.5 text-sm xl:px-3 transition-colors',
                     isActive(tab.matches)
-                      ? 'bg-primary/10 text-primary font-semibold'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-muted',
+                      ? 'bg-paper-leaf text-paper-forest font-semibold'
+                      : 'text-paper-muted hover:text-foreground hover:bg-paper-sand',
                   ].join(' ')}
                 >
                   {'icon' in tab && <tab.icon aria-hidden="true" size={16} strokeWidth={1.8} className="mr-1.5 inline-block align-text-bottom" />}{tab.label}
@@ -151,10 +154,9 @@ export function Navbar() {
             {!isAdmin && (
               <Link
                 href="/wallet"
-                className="hidden md:flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-3 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                className={p.wallet}
               >
-                <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                錢包 {wallet ? wenCoins(wallet.cashBalance) : '—'}
+                <Wallet aria-hidden size={19} /><span className="sr-only">錢包</span> {wallet ? wenCoins(wallet.cashBalance) : '—'}
               </Link>
             )}
 
@@ -162,9 +164,9 @@ export function Navbar() {
             <Link
               href="/notifications"
               aria-label={(unread?.count ?? 0) > 0 ? `通知（${unread?.count} 則未讀）` : '通知'}
-              className="relative rounded-md p-3 hover:bg-muted"
+              className="relative rounded-md p-3 hover:bg-paper-sand"
             >
-              <InlineIcon icon={Bell} size={20} className="text-muted-foreground" />
+              <InlineIcon icon={Bell} size={20} className="text-paper-muted" />
               {(unread?.count ?? 0) > 0 && (
                 <span className="absolute -top-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-destructive text-[10px] font-bold text-white">
                   {unread!.count > 9 ? '9+' : unread!.count}
@@ -176,13 +178,13 @@ export function Navbar() {
             <div className="hidden lg:block relative">
               <button
                 onClick={() => setMenuOpen((v) => !v)}
-                className="flex items-center gap-1.5 rounded-full hover:bg-muted px-1 py-1"
+                className="flex items-center gap-1.5 rounded-full hover:bg-paper-sand px-1 py-1"
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 aria-label="帳號選單"
               >
                 <Avatar src={me.avatarUrl} name={me.displayName} />
-                <InlineIcon icon={ChevronDown} size={14} className="text-muted-foreground" />
+                <InlineIcon icon={ChevronDown} size={14} className="text-paper-muted" />
               </button>
               {menuOpen && (
                 <>
@@ -196,16 +198,16 @@ export function Navbar() {
                   <div className="absolute right-0 z-20 mt-2 w-52 rounded-lg border border-border bg-background shadow-lg overflow-hidden">
                     <div className="px-3 py-2 border-b border-border">
                       <p className="text-sm font-medium truncate">{me.displayName}</p>
-                      <p className="text-xs text-muted-foreground truncate">{me.email}</p>
+                      <p className="text-xs text-paper-muted truncate">{me.email}</p>
                     </div>
-                    <Link href="/profile" onClick={() => setMenuOpen(false)} className="block px-3 py-2 text-sm hover:bg-muted"><UserRound aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 個人資料</Link>
-                    <Link href="/guide" onClick={() => setMenuOpen(false)} className="block px-3 py-2 text-sm hover:bg-muted"><BookOpen aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 使用說明</Link>
-                    <Link href="/wallet" onClick={() => setMenuOpen(false)} className="block px-3 py-2 text-sm hover:bg-muted"><Wallet aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 錢包</Link>
-                    <Link href="/settings/accounts" onClick={() => setMenuOpen(false)} className="block px-3 py-2 text-sm hover:bg-muted"><Settings aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 帳號設定</Link>
-                    <Link href="/settings/security" onClick={() => setMenuOpen(false)} className="block px-3 py-2 text-sm hover:bg-muted"><LockKeyhole aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 安全</Link>
+                    <Link href="/profile" onClick={() => setMenuOpen(false)} className="block px-3 py-2 text-sm hover:bg-paper-sand"><UserRound aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 個人資料</Link>
+                    <Link href="/guide" onClick={() => setMenuOpen(false)} className="block px-3 py-2 text-sm hover:bg-paper-sand"><BookOpen aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 使用說明</Link>
+                    <Link href="/wallet" onClick={() => setMenuOpen(false)} className="block px-3 py-2 text-sm hover:bg-paper-sand"><Wallet aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 錢包</Link>
+                    <Link href="/settings/accounts" onClick={() => setMenuOpen(false)} className="block px-3 py-2 text-sm hover:bg-paper-sand"><Settings aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 帳號設定</Link>
+                    <Link href="/settings/security" onClick={() => setMenuOpen(false)} className="block px-3 py-2 text-sm hover:bg-paper-sand"><LockKeyhole aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 安全</Link>
                     <button
                       onClick={() => { setMenuOpen(false); logout(); }}
-                      className="block w-full text-left px-3 py-2 text-sm text-destructive hover:bg-muted border-t border-border"
+                      className="block w-full text-left px-3 py-2 text-sm text-destructive hover:bg-paper-sand border-t border-border"
                     >
                       登出
                     </button>
@@ -217,7 +219,7 @@ export function Navbar() {
             {/* Mobile: hamburger */}
             <button
               onClick={() => setMobileOpen((v) => !v)}
-              className="lg:hidden rounded-md p-3 hover:bg-muted"
+              className="lg:hidden rounded-md p-3 hover:bg-paper-sand"
               aria-expanded={mobileOpen}
               aria-label={mobileOpen ? '關閉選單' : '開啟選單'}
             >
@@ -232,13 +234,13 @@ export function Navbar() {
 
         {/* Mobile drawer */}
         {mobileOpen && (
-          <div className="lg:hidden border-t border-border bg-background px-4 py-3 space-y-1">
+          <div className={isAdmin ? "lg:hidden border-t border-border bg-background px-4 py-3 space-y-1" : p.drawer}>
             <div className="flex items-center gap-2 pb-2 mb-1 border-b border-border">
               <Avatar src={me.avatarUrl} name={me.displayName} />
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium truncate">{me.displayName}</p>
                 {!isAdmin && (
-                  <p className="text-xs text-muted-foreground">錢包 {wallet ? wenCoins(wallet.cashBalance) : '—'}</p>
+                  <p className="text-xs text-paper-muted">錢包 {wallet ? wenCoins(wallet.cashBalance) : '—'}</p>
                 )}
               </div>
             </div>
@@ -248,13 +250,14 @@ export function Navbar() {
               return (
                 <Link
                   key={tab.href}
+                  aria-current={isActive(tab.matches) ? "page" : undefined}
                   href={tab.href}
                   onClick={() => setMobileOpen(false)}
                   className={[
                     'flex items-center justify-between rounded-md px-3 py-2 text-sm transition-colors',
                     isActive(tab.matches)
-                      ? 'bg-primary/10 text-primary font-semibold'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-muted',
+                      ? 'bg-paper-leaf text-paper-forest font-semibold'
+                      : 'text-paper-muted hover:text-foreground hover:bg-paper-sand',
                   ].join(' ')}
                 >
                   <span>{'icon' in tab && <tab.icon aria-hidden="true" size={16} strokeWidth={1.8} className="mr-1.5 inline-block align-text-bottom" />}{tab.label}</span>
@@ -269,20 +272,20 @@ export function Navbar() {
 
             {/* 使用說明已含在 USER_TABS 迴圈內，這裡不再重複列出 */}
             {!isAdmin && (
-              <Link href="/wallet" onClick={() => setMobileOpen(false)} className="block rounded-md px-3 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-muted">
+              <Link href="/wallet" onClick={() => setMobileOpen(false)} className="block rounded-md px-3 py-2 text-sm text-paper-muted hover:text-foreground hover:bg-paper-sand">
                 <Wallet aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 錢包
               </Link>
             )}
-            <Link href="/profile" onClick={() => setMobileOpen(false)} className="block rounded-md px-3 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-muted">
+            <Link href="/profile" onClick={() => setMobileOpen(false)} className="block rounded-md px-3 py-2 text-sm text-paper-muted hover:text-foreground hover:bg-paper-sand">
               <UserRound aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 個人資料
             </Link>
-            <Link href="/settings/accounts" onClick={() => setMobileOpen(false)} className="block rounded-md px-3 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-muted">
+            <Link href="/settings/accounts" onClick={() => setMobileOpen(false)} className="block rounded-md px-3 py-2 text-sm text-paper-muted hover:text-foreground hover:bg-paper-sand">
               <Settings aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 帳號設定
             </Link>
 
             <button
               onClick={() => { setMobileOpen(false); logout(); }}
-              className="w-full text-left rounded-md px-3 py-2 text-sm text-destructive hover:bg-muted"
+              className="w-full text-left rounded-md px-3 py-2 text-sm text-destructive hover:bg-paper-sand"
             >
               登出
             </button>

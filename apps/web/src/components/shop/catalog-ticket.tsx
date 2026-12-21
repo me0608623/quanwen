@@ -1,25 +1,15 @@
 import { Coffee, Package, ShoppingBag, Store, Ticket } from 'lucide-react';
 import { brands, type CatalogEntry } from './catalog-search';
 
+const sage = { panel: 'bg-paper-mist bg-right-top text-paper-forest', stripe: 'bg-paper-sage', trim: 'bg-paper-edge' };
+const peach = { panel: 'bg-paper-peach bg-left-top text-paper-brown', stripe: 'bg-paper-clay', trim: 'bg-paper-edge' };
 const themes = {
-  voucher_711: {
-    panel: 'bg-[#e8f5ed] text-[#11593e]', stripe: 'bg-[#167652]', trim: 'bg-[#ee8c33]', Icon: Store,
-  },
-  voucher_familymart: {
-    panel: 'bg-[#e8f3ff] text-[#194e8d]', stripe: 'bg-[#1473bb]', trim: 'bg-[#24a66c]', Icon: Store,
-  },
-  voucher_starbucks: {
-    panel: 'bg-[#e1f2ed] text-[#075348]', stripe: 'bg-[#11604c]', trim: 'bg-[#b5985c]', Icon: Coffee,
-  },
-  pchome: {
-    panel: 'bg-[#fff0eb] text-[#993f2d]', stripe: 'bg-[#c54b31]', trim: 'bg-[#263954]', Icon: ShoppingBag,
-  },
-  voucher_general: {
-    panel: 'bg-[#f0effc] text-[#57469a]', stripe: 'bg-[#6254b1]', trim: 'bg-[#b8aaf5]', Icon: Ticket,
-  },
-  merchandise: {
-    panel: 'bg-[#fbf0da] text-[#7b4613]', stripe: 'bg-[#af6617]', trim: 'bg-[#e4b85e]', Icon: Package,
-  },
+  voucher_711: { ...peach, Icon: Store },
+  voucher_familymart: { ...sage, Icon: Store },
+  voucher_starbucks: { ...sage, Icon: Coffee },
+  pchome: { ...peach, Icon: ShoppingBag },
+  voucher_general: { ...sage, Icon: Ticket },
+  merchandise: { ...peach, Icon: Package },
 };
 
 export function CatalogTicket({ entry }: { entry: CatalogEntry }) {
@@ -32,7 +22,7 @@ export function CatalogTicket({ entry }: { entry: CatalogEntry }) {
   const title = denomination ? item.name.replace(denomination, '').trim() : item.name;
   const hasFace = title !== item.name && title.length > 0;
   return (
-    <div className={`relative flex min-h-[106px] items-stretch overflow-hidden ${panel}`}>
+    <div className={`relative flex min-h-[106px] items-stretch overflow-hidden bg-[url('/agora/paper.webp')] bg-[length:200%_145%] ${panel}`}>
       <div aria-hidden="true" className={`flex w-1.5 shrink-0 flex-col ${stripe}`}>
         <span className={`mt-auto h-[28%] ${trim}`} />
       </div>
@@ -44,7 +34,7 @@ export function CatalogTicket({ entry }: { entry: CatalogEntry }) {
           {hasFace ? title : item.name}
         </h2>
       </div>
-      <div aria-hidden="true" className="relative flex w-[29%] min-w-20 max-w-28 shrink-0 flex-col items-center justify-center gap-1 border-l border-dashed border-slate-500/30 px-1.5">
+      <div aria-hidden="true" className="relative flex w-[29%] min-w-20 max-w-28 shrink-0 flex-col items-center justify-center gap-1 border-l border-dashed border-paper-edge/60 px-1.5">
         <span className="absolute -left-1.5 -top-1.5 h-3 w-3 rounded-full bg-white" />
         {hasFace ? <>
           <span className="text-[11px] font-medium tracking-widest">面額</span>

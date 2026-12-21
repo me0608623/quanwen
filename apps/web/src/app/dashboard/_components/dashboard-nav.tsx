@@ -1,5 +1,6 @@
 'use client';
 
+import s from '@/components/paper/workspace.module.css';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { LayoutList, UserCircle2 } from 'lucide-react';
@@ -18,25 +19,45 @@ export function DashboardNav() {
   if (!showNav) return null;
 
   return (
-    <nav aria-label="儀表板分頁" className="mb-6 flex gap-1 border-b border-border">
+    <nav
+      aria-label="儀表板分頁"
+      className={pathname === '/dashboard' ? s.subnav : 'mb-6 flex gap-1 border-b border-border'}
+    >
       {DASHBOARD_NAV.map((item) => {
         const Icon = item.icon;
         return (
           <Link
             key={item.href}
+            aria-current={pathname === item.href ? 'page' : undefined}
             href={item.href}
-            className={[
-              'inline-flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors',
-              pathname === item.href
-                ? 'border-primary text-primary'
-                : 'border-transparent text-muted-foreground hover:text-foreground',
-            ].join(' ')}
+            className={
+              pathname === '/dashboard'
+                ? undefined
+                : [
+                    'inline-flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors',
+                    pathname === item.href
+                      ? 'border-primary text-primary'
+                      : 'border-transparent text-muted-foreground hover:text-foreground',
+                  ].join(' ')
+            }
           >
-            <Icon className="h-4 w-4" />
+            {pathname !== '/dashboard' && <Icon className="h-4 w-4" />}
             <span>{item.label}</span>
           </Link>
         );
       })}
     </nav>
+  );
+}
+
+// The overview places the same tabs in its full-width page toolbar.
+export function DashboardFrame({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  if (pathname === '/dashboard') return children;
+  return (
+    <div className="mx-auto max-w-5xl has-[[data-survey-workspace]]:max-w-[1480px] px-4 py-8">
+      <DashboardNav />
+      {children}
+    </div>
   );
 }
