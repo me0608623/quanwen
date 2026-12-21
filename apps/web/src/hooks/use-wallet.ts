@@ -20,7 +20,7 @@ export interface WalletTransaction {
   amount: number;
   status: string;
   note: string | null;
-  metadata?: { direction?: 'increase' | 'decrease' } | null;
+  metadata?: { direction?: 'increase' | 'decrease'; event?: string; settled?: boolean } | null;
   relatedSurveyId: string | null;
   relatedResponseId: string | null;
   createdAt: string;

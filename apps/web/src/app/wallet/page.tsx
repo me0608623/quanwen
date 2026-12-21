@@ -14,6 +14,7 @@ import { rewardNote, wenCoins } from '@/lib/rewards';
 import { formatDate, formatDateTime } from '@/lib/datetime';
 import { EarningsChart } from '@/components/wallet/earnings-chart';
 import { TicketList, ticketState, useTicketClock } from '@/components/wallet/ticket-list';
+import { transactionView } from './transaction-view';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { useTabsKeyboard } from '@/hooks/use-tabs-keyboard';
 
@@ -44,12 +45,6 @@ const TX_STATUS_COLORS: Record<string, string> = {
   failed: 'text-red-600',
   cancelled: 'text-slate-500',
 };
-
-function credited(tx: WalletTransaction) {
-  if (tx.externalProvider === 'ecpay_stage_refund') return false;
-  if (tx.type === 'admin_adjustment') return tx.metadata?.direction === 'increase';
-  return ['deposit', 'reward_in', 'refund', 'points_in'].includes(tx.type);
-}
 
 function PointsCard() {
   const { data: summary, isLoading } = usePointsSummary();
@@ -103,9 +98,8 @@ function TxList({ txns }: { txns: WalletTransaction[] }) {
       </div>
     );
   }
-  const shown = txns.filter(
-    (t) => filter === 'all' || (filter === 'credit' ? credited(t) : !credited(t)),
-  );
+  const shown = txns.map(tx => ({ tx, view: transactionView(tx) }))
+    .filter(({ view }) => filter === 'all' || view.flow === filter);
   return (
     <div className="space-y-2">
       <div className="flex gap-1">
@@ -128,22 +122,22 @@ function TxList({ txns }: { txns: WalletTransaction[] }) {
           沒有符合的交易
         </p>
       ) : (
-        shown.map((tx) => (
+        shown.map(({ tx, view }) => (
         <div key={tx.id} className="flex items-center justify-between rounded-lg border border-border bg-card px-4 py-3">
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium">{TX_TYPE_LABELS[tx.type] ?? tx.type}</p>
-            {tx.note && <p className="truncate text-xs text-muted-foreground">{rewardNote(tx.note)}</p>}
+            <p className="text-sm font-medium">{view.label ?? TX_TYPE_LABELS[tx.type] ?? tx.type}</p>
+            {tx.note && <p className="break-words text-xs text-muted-foreground">{rewardNote(tx.note)}</p>}
             <p className="mt-0.5 text-xs text-muted-foreground">{formatDateTime(tx.createdAt)}</p>
           </div>
           <div className="ml-4 shrink-0 text-right">
-            <p className={cn('text-sm font-semibold tabular-nums', credited(tx) ? 'text-green-700' : 'text-foreground')}>
-              {credited(tx) ? '+' : '-'}
+            <p className={cn('text-sm font-semibold tabular-nums', view.flow === 'credit' ? 'text-green-700' : 'text-foreground')}>
+              {view.flow === 'detail' ? '' : view.flow === 'credit' ? '+' : '-'}
               {tx.type === 'points_in' || tx.type === 'points_spend'
                 ? `${tx.amount.toLocaleString()} 積分`
                 : wenCoins(tx.amount)}
             </p>
-            <p className={cn('text-xs', TX_STATUS_COLORS[tx.status] ?? 'text-muted-foreground')}>
-              {TX_STATUS_LABELS[tx.status] ?? tx.status}
+            <p className={cn('text-xs', (view.detail ? undefined : TX_STATUS_COLORS[tx.status]) ?? 'text-muted-foreground')}>
+              {view.detail ?? TX_STATUS_LABELS[tx.status] ?? tx.status}
             </p>
           </div>
         </div>
