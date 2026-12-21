@@ -22,6 +22,7 @@ export async function pilotReport(db: DbExecutor, owner?: string) {
         'publishedAt',s.published_at,'expiresAt',s.expires_at,'couponUntil',s.coupon_expires_at,
         'coupon',s.coupon_title,'reward',s.reward_points,'tier',s.deadline_tier,
         'brand',s.is_brand_survey AND s.reward_mode='fixed' AND s.type='standard' AND s.external_url IS NULL,
+        'quick',coalesce(s.updated_at=p.template_version AND s.status='draft' AND NOT s.ai_review_enabled AND s.scheduled_publish_at IS NULL,false),
         'questions',(SELECT count(*) FROM survey_questions q WHERE q.survey_id=s.id),
         'restricted',EXISTS(SELECT FROM jsonb_each(CASE WHEN jsonb_typeof(s.audience_criteria)='object'
           THEN s.audience_criteria ELSE '{}'::jsonb END) item

@@ -1,5 +1,6 @@
 'use client';
 
+import { IssuePass } from './pilot-passes';
 import Link from 'next/link';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -9,15 +10,49 @@ import { api } from '@/lib/api';
 import { formatDateTime, taipeiDateKey } from '@/lib/datetime';
 import { field } from './enterprise';
 import { box, primary, secondary, IntentLog, PilotMetrics, usePilotAction } from './pilot-common';
-import { choices, inviteLabel, pilotPath, stages, type Choice, type FormInfo, type Pilot } from './pilot-model';
+import {
+  choices,
+  inviteLabel,
+  pilotPath,
+  stages,
+  type Choice,
+  type FormInfo,
+  type Pilot,
+} from './pilot-model';
 
-type Account = { pilot: Pilot | null; options: Pick<FormInfo, 'id' | 'title' | 'status'>[] };
+type Account = {
+  feeRate?: number;
+  pilot: Pilot | null;
+  options: Pick<FormInfo, 'id' | 'title' | 'status'>[];
+};
 
-function ChooseSurvey({ id, options }: { id: string; options: Account['options'] }) {
+function ChooseSurvey({
+  id,
+  options,
+  feeRate,
+}: {
+  feeRate?: number;
+  id: string;
+  options: Account['options'];
+}) {
   const [chosen, setChosen] = useState('');
   const [coupon, setCoupon] = useState('');
   const [target, setTarget] = useState('20');
   const [reward, setReward] = useState('10');
+  const [validity, setValidity] = useState(35);
+  const estimate =
+    typeof feeRate === 'number' &&
+    feeRate >= 0 &&
+    target &&
+    reward &&
+    Number.isInteger(+target) &&
+    +target > 0 &&
+    +target <= 100 &&
+    Number.isInteger(+reward) &&
+    +reward >= 0 &&
+    +reward <= 100
+      ? { quantity: +target, unit: +reward, fee: Math.ceil(+reward * feeRate) }
+      : null;
   const { post, busy, notice } = usePilotAction();
   return (
     <form
@@ -28,7 +63,12 @@ function ChooseSurvey({ id, options }: { id: string; options: Account['options']
           id + '/survey',
           chosen
             ? { surveyId: chosen }
-            : { coupon: coupon.trim(), target: Number(target), reward: Number(reward) },
+            : {
+                coupon: coupon.trim(),
+                target: Number(target),
+                reward: Number(reward),
+                validity,
+              },
           '已設定追蹤問卷。',
         );
       }}
@@ -52,8 +92,7 @@ function ChooseSurvey({ id, options }: { id: string; options: Account['options']
       {!chosen ? (
         <>
           <p className="leading-6 text-slate-600">
-            含整體體驗、商品、服務、再次光顧與改善建議。優惠券預設 35 天到期，可在編輯器調整。草稿預設關閉 AI
-            掃描。
+            含整體體驗、商品、服務、再次光顧與改善建議。草稿預設關閉 AI 掃描。
           </p>
           <label className="block">
             到店優惠內容
@@ -67,6 +106,21 @@ function ChooseSurvey({ id, options }: { id: string; options: Account['options']
               value={coupon}
               onChange={(e) => setCoupon(e.target.value)}
             />
+          </label>
+          <label className="block">
+            優惠券效期
+            <select
+              className={field}
+              aria-label="優惠券效期"
+              value={validity}
+              onChange={(e) => setValidity(Number(e.target.value))}
+            >
+              {[21, 35, 60].map((days) => (
+                <option key={days} value={days}>
+                  建立草稿起 {days} 天
+                </option>
+              ))}
+            </select>
           </label>
           <div className="grid grid-cols-2 gap-3">
             <label className="min-w-0">
@@ -96,6 +150,17 @@ function ChooseSurvey({ id, options }: { id: string; options: Account['options']
               />
             </label>
           </div>
+          {estimate && (
+            <div role="status" className="space-y-1 rounded-lg bg-teal-50 p-3 text-teal-950">
+              <p className="font-semibold">
+                預計預留 {estimate.quantity * (estimate.unit + estimate.fee)} 問幣
+              </p>
+              <p>
+                每份 {estimate.unit} 問幣 + 手續費 {estimate.fee} 問幣，合計 {estimate.quantity} 份
+              </p>
+              <p>最多發出 {estimate.quantity} 張券，店家提供的優惠成本另計。</p>
+            </div>
+          )}
           <p className="text-xs leading-5 text-slate-600">
             草稿不扣款，也不會自動發布。發布前請確認受眾與含手續費預算。
           </p>
@@ -112,6 +177,7 @@ function ChooseSurvey({ id, options }: { id: string; options: Account['options']
 }
 
 function BeforeLaunch({ form, id }: { form: FormInfo; id: string }) {
+  const [confirmed, setConfirmed] = useState<number>();
   const budget = useBudgetCheck(form.id, form.status === 'draft');
   const { busy, post, notice } = usePilotAction();
   return (
@@ -137,18 +203,68 @@ function BeforeLaunch({ form, id }: { form: FormInfo; id: string }) {
         {budget.isError && <li>暫時無法核對預算，請至編輯器確認。</li>}
       </ul>
       <p className="text-slate-600">
-        封閉邀請只限制參與店家。{form.restricted ? '請核對目前的填答受眾條件。' : '這份問卷尚未限制填答受眾。'}
-        如需小範圍測試，請先到「受眾鎖定」設定條件，再確認發布。
+        上架後僅限持有專屬邀請碼的填答帳號。
+        {form.restricted ? '填答者也必須符合你設定的受眾條件。' : '轉傳網址無法加入。'}
       </p>
+      {form.quick &&
+        form.brand &&
+        form.coupon &&
+        form.couponUntil &&
+        budget.data?.sufficient &&
+        !budget.isError && (
+          <div className="space-y-3 rounded-xl border border-teal-200 bg-teal-50 p-3">
+            <details>
+              <summary className="cursor-pointer font-semibold">核對五題範本</summary>
+              <ol className="list-decimal space-y-1 pl-5">
+                <li>你對這次到店體驗的整體評價如何？</li>
+                <li>你對商品品質滿意嗎？</li>
+                <li>你對門市服務滿意嗎？</li>
+                <li>你願意再次光顧嗎？</li>
+                <li>最希望我們改善什麼？請勿填寫個人資料。（選填）</li>
+              </ol>
+            </details>
+            <p>
+              採用原始範本，未啟用 AI 掃描。
+              {form.reward > 0 ? '收件 14 天或額滿截止。' : '請在收件完成後手動結案。'}
+            </p>
+            <label className="flex items-start gap-2">
+              <input
+                className="mt-1 h-5 w-5 shrink-0"
+                type="checkbox"
+                checked={confirmed === budget.data.requiredAmount}
+                onChange={(e) => setConfirmed(e.target.checked ? budget.data?.requiredAmount : undefined)}
+              />
+              我已確認題目與優惠，同意預留 {budget.data.requiredAmount} 問幣
+            </label>
+            <button
+              type="button"
+              className={primary + ' w-full'}
+              disabled={busy || budget.isFetching || confirmed !== budget.data.requiredAmount}
+              onClick={() => {
+                post(
+                  id + '/launch',
+                  { surveyId: form.id, budget: confirmed },
+                  '已封閉上架，可邀請指定帳號試填。',
+                );
+                setConfirmed(undefined);
+              }}
+            >
+              確認封閉上架
+            </button>
+          </div>
+        )}
       <div className="flex flex-wrap gap-2">
-        <Link className={primary} href={'/dashboard/surveys/' + form.id}>
+        <Link className={secondary} href={'/dashboard/surveys/' + form.id}>
           編輯與確認發布
         </Link>
         <button
           type="button"
           className={secondary}
           disabled={busy}
-          onClick={() => post(id + '/unlink', { surveyId: form.id }, '已解除追蹤，保留原問卷。')}
+          onClick={() => {
+            if (window.confirm('解除後將保留草稿，但不再限制為封閉試填。確定解除？'))
+              post(id + '/unlink', { surveyId: form.id }, '已解除追蹤，保留原問卷。');
+          }}
         >
           解除追蹤
         </button>
@@ -302,9 +418,9 @@ export function PilotShop({ id }: { id: string }) {
         </>
       ) : p.state === 'accepted' ? (
         !s ? (
-          <ChooseSurvey id={p.id} options={query.data?.options ?? []} />
+          <ChooseSurvey id={p.id} feeRate={query.data?.feeRate} options={query.data?.options ?? []} />
         ) : !s.tracked ? (
-          <BeforeLaunch form={s} id={p.id} />
+          <BeforeLaunch key={s.id} form={s} id={p.id} />
         ) : (
           <>
             <p className="break-words text-base font-semibold">
@@ -316,6 +432,7 @@ export function PilotShop({ id }: { id: string }) {
                 {s.expiresAt ? ' · 截止 ' + formatDateTime(s.expiresAt) : ''}
               </p>
             )}
+            {s.status === 'published' && <IssuePass id={p.id} key={p.id} />}
             <PilotMetrics p={p} />
             <div className="flex flex-wrap gap-2">
               <Link className={secondary} href={'/dashboard/surveys/' + s.id + '/stats'}>

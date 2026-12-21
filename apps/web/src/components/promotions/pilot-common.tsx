@@ -19,7 +19,7 @@ export function usePilotAction() {
     retry: false,
     onSuccess: async () => {
       await Promise.all(
-        ['merchant-pilot', 'surveys', 'notifications'].map((k) => cache.invalidateQueries({ queryKey: [k] })),
+        ['merchant-pilot', 'surveys', 'notifications', 'wallet'].map((k) => cache.invalidateQueries({ queryKey: [k] })),
       );
     },
   });

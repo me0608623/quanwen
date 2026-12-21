@@ -1,3 +1,4 @@
+import { pilotVisible } from './pilot-access';
 import { recommend } from '../growth/recommendations';
 import { lotteryTicket } from '../wallet/lottery-pool';
 import { matchAudience, rewardFloor, type AudienceCriteria } from '../profile/eligibility';
@@ -219,7 +220,7 @@ export class ResponsesService {
       })
       .from(surveys)
       .leftJoin(questionCountSq, sql`${surveys.id} = ${questionCountSq.surveyId}`)
-      .where(whereClause)
+      .where(and(whereClause, pilotVisible(respondentId)))
       .orderBy(desc(surveys.rewardPoints), desc(surveys.publishedAt));
 
     // 已有填答紀錄的問卷 id。包含待審、退件與已發獎，避免列表顯示後提交才撞 unique constraint。
@@ -269,7 +270,7 @@ export class ResponsesService {
     const rows = await this.db
       .select()
       .from(surveys)
-      .where(and(eq(surveys.id, surveyId), inArray(surveys.status, ['published', 'closed'])))
+      .where(and(eq(surveys.id, surveyId), inArray(surveys.status, ['published', 'closed']), pilotVisible(respondentId)))
       .limit(1);
 
     const survey = rows[0];
@@ -456,7 +457,7 @@ export class ResponsesService {
   private async saveResponse(surveyId: string, respondentId: string, dto: SubmitResponseDto, timerSubject: string, position?: Position) {
     const [{ survey, surveyQRows, logicRuleRows, options }] = await Promise.all([
       this.submissionForm(surveyId),
-      this.assertCanSubmit(surveyId, respondentId),
+      this.assertCanSubmit(surveyId, respondentId, timerSubject),
     ]);
     if (survey.expiresAt && survey.expiresAt <= new Date()) throw new BadRequestException('問卷已截止，不再開放填答');
     await this.assertAudience(survey.audienceCriteria, timerSubject.startsWith('public:') ? undefined : respondentId, position, survey.externalUrl ? 0 : survey.rewardPoints);
@@ -647,12 +648,12 @@ export class ResponsesService {
             status: sql`CASE WHEN ${surveys.completedCount} + 1 >= ${surveys.targetCount}
               THEN 'closed'::survey_status ELSE ${surveys.status} END`,
           })
-          .where(and(eq(surveys.id, surveyId), canReceive))
+          .where(and(eq(surveys.id, surveyId), canReceive, pilotVisible(timerSubject)))
           .returning({ id: surveys.id });
         if (!quota) throw new BadRequestException('此問卷已達配額或不再開放填答');
       } else {
         const [open] = await tx.select({ id: surveys.id }).from(surveys)
-          .where(and(eq(surveys.id, surveyId), canReceive)).for('share');
+          .where(and(eq(surveys.id, surveyId), canReceive, pilotVisible(timerSubject))).for('share');
         if (!open) throw new BadRequestException('此問卷已達配額或不再開放填答');
       }
       return inserted.id;
@@ -709,9 +710,10 @@ export class ResponsesService {
     const [survey] = await this.db
       .select({ rewardMode: surveys.rewardMode })
       .from(surveys)
-      .where(eq(surveys.id, surveyId))
+      .where(and(eq(surveys.id, surveyId), pilotVisible()))
       .limit(1);
-    if (survey?.rewardMode === 'lottery') {
+    if (!survey) throw new NotFoundException('問卷不存在或尚未上架');
+    if (survey.rewardMode === 'lottery') {
       throw new BadRequestException('抽獎問卷請登入後填答，以便接收開獎通知');
     }
     const raw = (anonToken ?? '').trim();
@@ -1415,15 +1417,17 @@ export class ResponsesService {
   }
 
   // ─── Phase 5.5：停權檢查（過期會自動清除）─────────────────────────────────
-  private async assertCanSubmit(surveyId: string, respondentId: string) {
+  private async assertCanSubmit(surveyId: string, respondentId: string, subject: string) {
     // One preflight round trip. Repeat the aggregate under the account lock at commit.
     const { rows: [profile] } = await this.db.execute<{
       id: string | null; until: Date | string | null; reason: string | null;
-      receipt: boolean; hour: number; day: number;
+      allowed: boolean; receipt: boolean; hour: number; day: number;
     }>(sql`SELECT p.id,p.suspended_until AS until,p.suspended_reason AS reason,limits.*,
+      ${pilotVisible(subject,sql`${surveyId}::uuid`)} AS allowed,
       EXISTS(SELECT FROM survey_responses WHERE respondent_id=${respondentId} AND survey_id=${surveyId}) AS receipt
       FROM (${this.submissionCounts(respondentId)}) limits
       LEFT JOIN respondent_profiles p ON p.user_id=${respondentId}`);
+    if (profile.allowed === false) throw new NotFoundException('問卷不存在或尚未上架');
     if (profile.receipt) throw new ConflictException('您已填寫過此問卷');
     if (!profile.id || !profile.until) return this.assertRate(profile);
     const now = new Date();

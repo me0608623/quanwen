@@ -1,3 +1,4 @@
+import { pilotVisible } from './pilot-access';
 import { areaSchema, readPosition, type Position } from '../profile/area';
 import {
   BadRequestException, Body, Controller, ForbiddenException, Get, Inject, Injectable,
@@ -54,7 +55,7 @@ export class PromotionsService {
 
   private async checkSurvey(ownerId: string, id: string) {
     const [s] = await this.db.select().from(surveys).where(and(
-      eq(surveys.id, id), eq(surveys.surveyorId, ownerId), eq(surveys.type, 'standard'), eq(surveys.status, 'published'),
+      eq(surveys.id, id), eq(surveys.surveyorId, ownerId), eq(surveys.type, 'standard'), eq(surveys.status, 'published'), pilotVisible(),
     ));
     if (!s || (s.expiresAt && s.expiresAt <= new Date()) || s.completedCount >= s.targetCount) {
       throw new BadRequestException('只能推廣自己已上架且仍可填答的標準問卷。');
@@ -164,7 +165,7 @@ export class PromotionsService {
         if (ad.surveyId) {
           const [open] = await tx.select({ id: surveys.id }).from(surveys)
             .leftJoin(surveyResponses, and(eq(surveyResponses.surveyId, surveys.id), eq(surveyResponses.respondentId, viewerId)))
-            .where(and(eq(surveys.id, ad.surveyId), eq(surveys.status, 'published'),
+            .where(and(eq(surveys.id, ad.surveyId), eq(surveys.status, 'published'), pilotVisible(),
               lt(surveys.completedCount, surveys.targetCount), or(isNull(surveys.expiresAt), gt(surveys.expiresAt, now)),
               isNull(surveyResponses.id)));
           if (!open) return { recorded: false };

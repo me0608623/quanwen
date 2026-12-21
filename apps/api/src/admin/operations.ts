@@ -1,3 +1,4 @@
+import { pilotVisible } from '../responses/pilot-access';
 import { monitorStatus } from '../deployment/preview-monitor';
 import { operatingMargin } from './operating-margin';
 import { Controller, Get, Header, Inject, Query, UseGuards } from '@nestjs/common';
@@ -27,11 +28,11 @@ export async function operations(db: AppDb, days: number, now = new Date()) {
       AND role<>'admin' AND email NOT LIKE '%@guest.quanwen.local'
     UNION ALL
     SELECT (published_at AT TIME ZONE 'Asia/Taipei')::date,0,1,0,0,0
-      FROM surveys,window_range WHERE published_at BETWEEN since AND until
+      FROM surveys,window_range WHERE published_at BETWEEN since AND until AND ${pilotVisible(null,sql`surveys.id`)}
     UNION ALL
     SELECT (submitted_at AT TIME ZONE 'Asia/Taipei')::date,0,0,1,CASE WHEN ${acceptedResponse} THEN 1 ELSE 0 END,
       CASE WHEN status='pending_review' OR (status='submitted' AND NOT coalesce(${acceptedResponse},false)) THEN 1 ELSE 0 END
-    FROM survey_responses,window_range WHERE status<>'in_progress' AND submitted_at BETWEEN since AND until
+    FROM survey_responses,window_range WHERE status<>'in_progress' AND submitted_at BETWEEN since AND until AND ${pilotVisible(null,sql`survey_responses.survey_id`)}
   ), daily AS (
     SELECT d::date::text AS day,coalesce(sum(joined),0) AS joined,coalesce(sum(published),0) AS published,
       coalesce(sum(submitted),0) AS submitted,coalesce(sum(valid),0) AS valid,coalesce(sum(pending),0) AS pending
@@ -53,14 +54,14 @@ export async function operations(db: AppDb, days: number, now = new Date()) {
     FROM merchant_campaigns m JOIN promotion_enterprises e ON e.id=m.enterprise_id
     JOIN user_coupons c ON c.survey_id=m.survey_id
     LEFT JOIN coupon_redemptions cr ON cr.coupon_id=c.id,window_range
-    WHERE c.acquired_at BETWEEN since AND until
+    WHERE c.acquired_at BETWEEN since AND until AND ${pilotVisible(null,sql`m.survey_id`)}
     GROUP BY e.id,e.name ORDER BY count(cr.coupon_id)::numeric/count(c.id) DESC,issued DESC,e.id LIMIT 10
   ), pace AS (
     SELECT s.id,s.title,s.target_count AS target,s.expires_at AS deadline,count(r.id) AS valid,
        round(100*extract(epoch FROM until-s.published_at) / nullif(extract(epoch FROM s.expires_at-s.published_at),0)) AS elapsed
     FROM surveys s LEFT JOIN (SELECT id,survey_id FROM survey_responses WHERE ${acceptedResponse}) r
      ON r.survey_id=s.id CROSS JOIN window_range
-    WHERE s.status='published' AND s.external_url IS NULL AND s.expires_at>until AND s.published_at<until
+    WHERE s.status='published' AND s.external_url IS NULL AND s.expires_at>until AND s.published_at<until AND ${pilotVisible(null,sql`s.id`)}
     GROUP BY s.id,until HAVING count(r.id)<s.target_count*extract(epoch FROM until-s.published_at)/
      nullif(extract(epoch FROM s.expires_at-s.published_at),0)
     ORDER BY s.expires_at,s.id LIMIT 10

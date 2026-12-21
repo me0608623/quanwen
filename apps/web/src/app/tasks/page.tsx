@@ -1,5 +1,7 @@
 'use client';
 
+import { useMe } from '@/hooks/use-auth';
+import { TesterPass } from '@/components/promotions/pilot-passes';
 import { InviteLink } from '@/components/growth/common';
 import { wenCoins } from '@/lib/rewards';
 import { UnfinishedList } from '@/components/unfinished-list';
@@ -61,6 +63,7 @@ export default function TasksPage() {
 }
 
 function TasksContent() {
+  const { data: viewer } = useMe();
   const params = useSearchParams();
   const drafts = useUnfinished(false);
   const { data: earnings } = useEarningsSummary();
@@ -202,6 +205,7 @@ function TasksContent() {
         </Link>}
         <Nearby />
         <InviteLink />
+        {viewer?.role === 'respondent' && <TesterPass key={viewer.id} />}
       </div>
 
       {tab !== 'drafts' && drafts.items.length > 0 && (

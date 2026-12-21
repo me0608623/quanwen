@@ -1,3 +1,4 @@
+import { pilotVisible } from './pilot-access';
 import { Injectable, Inject, Logger } from '@nestjs/common';
 import { eq, sql, and, desc } from 'drizzle-orm';
 import { DB } from '../db';
@@ -62,7 +63,7 @@ export class RespondentAssistantService {
       .from(surveys)
       .where(
         and(
-          eq(surveys.status, 'published'),
+          eq(surveys.status, 'published'), pilotVisible(),
           sql`${surveys.id} NOT IN (
             SELECT survey_id FROM survey_responses WHERE respondent_id = ${respondentId}
           )`,

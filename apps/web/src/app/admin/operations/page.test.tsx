@@ -25,7 +25,23 @@ it('does not fetch operations for publishers', () => {
 it('renders real denominators and switches days without carrying totals forward', async () => {
   const day = { day: '2026-10-09', submitted: 4, pending: 1, valid: 2, published: 1, joined: 8 };
   const data = {
-    monitor: { checkedAt: '2026-10-09T16:35:00Z', tables: 59, issues: ['背景任務逾期'] },
+    monitor: {
+      signals: {
+        flagged: 7,
+        bursts: 1,
+        overdue: 0,
+        difference: 2,
+        unbalanced: 1,
+        spikes: 0,
+        inconsistent: 0,
+        outstanding: 5,
+        manual: 1,
+        late: 1,
+      },
+      checkedAt: '2026-10-09T16:35:00Z',
+      tables: 59,
+      issues: ['背景任務逾期'],
+    },
     since: day.day,
     until: day.day,
     daily: [day],
@@ -46,6 +62,10 @@ it('renders real denominators and switches days without carrying totals forward'
     .mockResolvedValueOnce({ data })
     .mockResolvedValueOnce({ data: { ...data, daily: [{ ...day, valid: 3 }] } });
   show('admin');
+  expect(await screen.findByText('逐戶差額 2 問幣')).toBeTruthy();
+  expect(screen.getByText('高風險或退件 7 份')).toBeTruthy();
+  expect(screen.getByText('紀錄異常 0 張')).toBeTruthy();
+  expect(screen.getByText('逾期 1 件 · 待人工 1 件')).toBeTruthy();
   await screen.findByText('50.0%');
   expect(screen.getByText(/最近還原驗證.*10\/10.*00:35.*59 張資料表/)).toBeTruthy();
   expect(screen.getByRole('alert').textContent).toContain('背景任務逾期');

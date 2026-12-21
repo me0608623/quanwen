@@ -42,6 +42,7 @@ export type FormInfo = {
   expiresAt: string | null;
   tier: string;
   restricted: boolean;
+  quick?: boolean;
 };
 export type Pilot = {
   id: string;

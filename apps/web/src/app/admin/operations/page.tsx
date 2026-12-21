@@ -15,7 +15,25 @@ type Day = {
   pending: number;
 };
 import { FinanceReport, type Finance } from './finance';
-type Monitoring = { checkedAt: string | null; tables: number | null; issues: string[] };
+type Signals = {
+  flagged: number;
+  bursts: number;
+  overdue: number;
+  difference: number;
+  unbalanced: number;
+  spikes: number;
+  inconsistent: number;
+  outstanding: number;
+  manual: number;
+  late: number;
+};
+type Monitoring = {
+  signals?: Signals;
+  observedAt?: string;
+  checkedAt: string | null;
+  tables: number | null;
+  issues: string[];
+};
 type Report = {
   monitor?: Monitoring;
   finance: Finance;
@@ -58,6 +76,39 @@ function Amount({ name, value }: { name: string; value: string }) {
 }
 function PreviewMonitor({ status }: { status: Monitoring }) {
   const warning = status.issues.length > 0;
+  const x = status.signals;
+  const panels = x
+    ? [
+        {
+          name: '交卷品質',
+          href: '/admin/responses',
+          value: '高風險或退件 ' + fmt(x.flagged) + ' 份',
+          detail: '近 1 小時 · 集中異常 ' + fmt(x.bursts) + ' 卷 · 逾時待審 ' + fmt(x.overdue) + ' 份',
+          warn: x.bursts + x.overdue > 0,
+        },
+        {
+          name: '問幣對帳',
+          href: '/admin/reconciliation',
+          value: '逐戶差額 ' + fmt(x.difference) + ' 問幣',
+          detail: '缺少或不平衡分錄 ' + fmt(x.unbalanced) + ' 筆',
+          warn: x.difference + x.unbalanced > 0,
+        },
+        {
+          name: '門市核銷',
+          href: '/admin/enterprises',
+          value: '紀錄異常 ' + fmt(x.inconsistent) + ' 張',
+          detail: '近 5 分鐘大量核銷 ' + fmt(x.spikes) + ' 間門市',
+          warn: x.inconsistent + x.spikes > 0,
+        },
+        {
+          name: '背景任務',
+          href: '/admin/reconciliation',
+          value: '處理中或排程中 ' + fmt(x.outstanding) + ' 件',
+          detail: '逾期 ' + fmt(x.late) + ' 件 · 待人工 ' + fmt(x.manual) + ' 件',
+          warn: x.manual + x.late > 0,
+        },
+      ]
+    : [];
   const verified =
     status.checkedAt &&
     new Date(status.checkedAt).toLocaleString('zh-TW', {
@@ -83,6 +134,53 @@ function PreviewMonitor({ status }: { status: Monitoring }) {
           {verified ? `最近還原驗證 ${verified} · ${status.tables} 張資料表` : '尚未完成首次還原驗證'}
         </p>
       </div>
+      {x && (
+        <div className="mt-3 space-y-3">
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {panels.map((panel) => (
+              <Link
+                key={panel.name}
+                href={panel.href}
+                className={
+                  'rounded-xl border p-3 hover:underline ' +
+                  (panel.warn
+                    ? 'border-amber-300 bg-amber-50 text-amber-950'
+                    : 'border-slate-200 bg-slate-50')
+                }
+              >
+                <h3 className="text-xs font-semibold">
+                  {panel.name}
+                  {panel.warn ? ' · 請核對' : ''} ↗
+                </h3>
+                <p className="my-1 text-sm font-semibold tabular-nums">{panel.value}</p>
+                <p className="text-xs leading-5">{panel.detail}</p>
+              </Link>
+            ))}
+          </div>
+          <details className="text-xs leading-5 text-slate-600">
+            <summary className="cursor-pointer py-1">查看監控門檻與統計範圍</summary>
+            <p>
+              同卷 1 小時內至少 5 份高風險（防弊分數達 80）或退件、待審超過 30 分鐘，或同門市 5 分鐘核銷至少
+              10 張時提醒人工確認，不會自動拒絕填答。
+            </p>
+            <p>
+              另檢查核銷店家、時間和券狀態、每筆交易分錄與逐戶可用及鎖定餘額。背景任務逾期 15
+              分鐘、備份失敗或超過 26 小時未驗證時提醒。
+            </p>
+            <p>監控與帳務涵蓋整個測試站。一般問卷發布、交卷、進度與店家排名排除封閉試填。</p>
+          </details>
+          {status.observedAt && (
+            <p className="text-xs text-slate-600">
+              監控更新於{' '}
+              {new Date(status.observedAt).toLocaleTimeString('zh-TW', {
+                timeZone: 'Asia/Taipei',
+                hour12: false,
+              })}{' '}
+              · 本頁開啟時每分鐘更新
+            </p>
+          )}
+        </div>
+      )}
       {warning && (
         <ul
           role="alert"
@@ -249,6 +347,7 @@ export default function OperationsPage() {
     queryFn: async () => (await api.get('/admin/operations', { params: { days } })).data,
     enabled: me?.role === 'admin',
     retry: 1,
+    refetchInterval: 60000,
   });
   if (!me || me.role !== 'admin')
     return <p className="p-6">{isError || me ? '限管理員查看。' : '確認權限中…'}</p>;

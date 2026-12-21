@@ -8,6 +8,7 @@ import {
   Param,
   Query,
   Res,
+  Header,
   Headers,
   UseGuards,
   Req,
@@ -56,6 +57,7 @@ export class TasksController {
 
   /** GET /tasks?category=... — 可填問卷列表（依受眾媒合 + optional category 篩選） */
   @Get()
+  @Header('Cache-Control','private, no-store')
   getAvailable(@Req() req: Request, @Query('category') category?: string) {
     const user = req.user as AuthenticatedUser;
     return this.responsesService.getRecommendedSurveys(user.id, category, readPosition(req.get('x-qw-position')));
@@ -153,6 +155,7 @@ export class TasksController {
 
   /** GET /tasks/:id — 公開問卷詳情（含題目） */
   @Get(':id')
+  @Header('Cache-Control','private, no-store')
   getPublic(@Param('id') id: string, @Req() req: Request) {
     const user = req.user as AuthenticatedUser | undefined;
     return this.responsesService.getPublicSurvey(id, user?.id, undefined, readPosition(req.get('x-qw-position')));
@@ -196,6 +199,7 @@ export class PublicTasksController {
   }
 
   @Get(':id')
+  @Header('Cache-Control','private, no-store')
   getPublic(
     @Param('id') id: string,
     @Headers('x-anon-token') anonToken: string | undefined,

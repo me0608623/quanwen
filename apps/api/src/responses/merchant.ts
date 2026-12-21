@@ -1,3 +1,4 @@
+import { pilotVisible } from './pilot-access';
 import { Body, ConflictException, Controller, Get, Inject, NotFoundException, Post, Req, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { sql } from 'drizzle-orm';
@@ -66,7 +67,7 @@ export class MerchantController {
             AND p.survey_id=m.survey_id),0) AS cost
         FROM merchant_campaigns m JOIN surveys s ON s.id=m.survey_id
         JOIN promotion_enterprises e ON e.id=m.enterprise_id
-        WHERE e.owner_id=${owner} AND e.status='approved'
+        WHERE e.owner_id=${owner} AND e.status='approved' AND ${pilotVisible(null,sql`m.survey_id`)}
       ), tickets AS (
         SELECT m.*,c.id,c.user_id,r.redeemed_at,r.store,r.visit,
           row_number() OVER (PARTITION BY m.survey_id ORDER BY c.id) AS seq

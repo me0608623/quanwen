@@ -1,3 +1,7 @@
+import { WalletService } from '../wallet/wallet.service';
+import { SystemConfigService } from '../system-config/system-config.service';
+import { publishContract } from '../surveys/publish-contract';
+import { and, eq } from 'drizzle-orm';
 import {
   BadRequestException,
   Body,
@@ -33,6 +37,7 @@ export const selection = z.union([
       coupon: z.string().trim().min(2).max(80),
       target: z.number().int().min(1).max(100),
       reward: z.number().int().min(0).max(100),
+      validity: z.union([z.literal(21), z.literal(35), z.literal(60)]).optional(),
     })
     .strict(),
 ]);
@@ -45,6 +50,12 @@ export const feedback = z
   })
   .strict()
   .refine((v) => v.choice !== 'no' || !v.followOn, '暫不續購時不安排聯絡');
+const launch = z
+  .object({
+    surveyId: z.string().uuid(),
+    budget: z.number().int().nonnegative(),
+  })
+  .strict();
 const contact = z.object({ revision: z.number().int().positive() }).strict();
 
 function check(user: Publisher, admin = false) {
@@ -56,7 +67,11 @@ function check(user: Publisher, admin = false) {
 @Controller('promotions/pilot')
 @UseGuards(JwtAuthGuard)
 export class PilotController {
-  constructor(@Inject(DB) private readonly db: AppDb) {}
+  constructor(
+    @Inject(DB) private readonly db: AppDb,
+    @Inject(WalletService) private readonly wallet: WalletService,
+    @Inject(SystemConfigService) private readonly config: SystemConfigService,
+  ) {}
 
   @Get('admin')
   @Header('Cache-Control', 'private, no-store')
@@ -74,13 +89,12 @@ export class PilotController {
     const { rows } = await this.db.execute(sql`SELECT s.id,s.title,s.status FROM surveys s
       JOIN merchant_pilots p ON p.id=${pilot.id}
       JOIN promotion_enterprises e ON e.id=p.enterprise_id AND e.owner_id=s.surveyor_id AND e.status='approved'
-      LEFT JOIN merchant_campaigns m ON m.survey_id=s.id AND m.enterprise_id=e.id
       WHERE s.surveyor_id=${owner} AND s.is_brand_survey AND s.type='standard'
         AND s.external_url IS NULL AND s.reward_mode='fixed'
-        AND (s.status='draft' OR (m.survey_id IS NOT NULL AND s.published_at>=p.accepted_at))
+        AND s.status='draft' AND s.published_at IS NULL
         AND NOT EXISTS (SELECT FROM merchant_pilots other WHERE other.survey_id=s.id)
       ORDER BY s.created_at DESC`);
-    return { pilot, options: rows };
+    return { pilot, options: rows, feeRate: this.config.getPlatformFeeRate() };
   }
 
   @Post('invite')
@@ -129,7 +143,12 @@ export class PilotController {
   ) {
     const admin = input.action === 'cancel' || input.action === 'end';
     check(user, admin);
-    const next = { accept: 'accepted', decline: 'declined', cancel: 'cancelled', end: 'ended' }[input.action];
+    const next = {
+      accept: 'accepted',
+      decline: 'declined',
+      cancel: 'cancelled',
+      end: 'ended',
+    }[input.action];
     const { rows } = await this.db.execute(sql`UPDATE merchant_pilots p SET state=${next},changed_at=now(),
       accepted_at=CASE WHEN ${next}='accepted' THEN now() ELSE accepted_at END
       FROM promotion_enterprises e WHERE e.id=p.enterprise_id AND e.status='approved' AND p.id=${id}
@@ -165,13 +184,12 @@ export class PilotController {
           rows: [allowed],
         } = await tx.execute(sql`SELECT s.id FROM surveys s
           JOIN merchant_pilots p ON p.id=${id}
-          LEFT JOIN merchant_campaigns m ON m.survey_id=s.id AND m.enterprise_id=p.enterprise_id
           WHERE s.id=${input.surveyId} AND s.surveyor_id=${owner} AND s.is_brand_survey
             AND s.type='standard' AND s.external_url IS NULL AND s.reward_mode='fixed'
-            AND (s.status='draft' OR (m.survey_id IS NOT NULL AND s.published_at>=p.accepted_at))
+            AND s.status='draft' AND s.published_at IS NULL
             AND NOT EXISTS(SELECT FROM merchant_pilots other WHERE other.survey_id=s.id)
           FOR UPDATE OF s`);
-        if (!allowed) throw new BadRequestException('請選擇自己的品牌草稿，或加入後上架的品牌問卷');
+        if (!allowed) throw new BadRequestException('請選擇自己從未上架的品牌草稿');
         surveyId = input.surveyId;
       } else {
         const [form] = await tx
@@ -185,7 +203,7 @@ export class PilotController {
             isBrandSurvey: true,
             couponTitle: input.coupon,
             aiReviewEnabled: false,
-            couponExpiresAt: new Date(Date.now() + 35 * 86400000),
+            couponExpiresAt: new Date(Date.now() + (input.validity ?? 35) * 86400000),
             targetCount: input.target,
             baseRewardPoints: input.reward,
             rewardPoints: input.reward,
@@ -208,8 +226,59 @@ export class PilotController {
           })),
         );
       }
-      await tx.execute(sql`UPDATE merchant_pilots SET survey_id=${surveyId},changed_at=now() WHERE id=${id}`);
+      await tx.execute(sql`UPDATE merchant_pilots SET survey_id=${surveyId},changed_at=now(),
+        template_version=CASE WHEN ${'surveyId' in input} THEN NULL ELSE (SELECT updated_at FROM surveys WHERE id=${surveyId}) END WHERE id=${id}`);
       return { surveyId };
+    });
+  }
+
+  // Fast path only for an unchanged five-question template. An old confirmation
+  // cannot launch an unlinked, edited, scheduled or differently priced draft.
+  @Post(':id/launch')
+  async launch(
+    @Req() { user }: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(launch)) input: z.infer<typeof launch>,
+  ) {
+    const owner = check(user);
+    return this.db.transaction(async (tx) => {
+      const {
+        rows: [link],
+      } =
+        await tx.execute(sql`SELECT p.id FROM merchant_pilots p JOIN promotion_enterprises e ON e.id=p.enterprise_id
+        WHERE p.id=${id} AND p.state='accepted' AND p.survey_id=${input.surveyId} AND p.template_version IS NOT NULL
+          AND e.owner_id=${owner} AND e.status='approved' FOR UPDATE OF p FOR SHARE OF e`);
+      if (!link) throw new ConflictException('請更新試營運資料');
+      const [form] = await tx
+        .select()
+        .from(surveys)
+        .where(
+          and(
+            eq(surveys.id, input.surveyId),
+            eq(surveys.surveyorId, owner),
+            eq(surveys.status, 'draft'),
+            sql`updated_at=(SELECT template_version FROM merchant_pilots WHERE id=${id})`,
+            sql`(SELECT count(*) FROM survey_questions WHERE survey_id=${input.surveyId})=5`,
+          ),
+        )
+        .for('update');
+      if (
+        !form ||
+        !form.isBrandSurvey ||
+        form.aiReviewEnabled ||
+        form.scheduledPublishAt ||
+        form.deadlineTier !== 'standard' ||
+        form.publishedAt ||
+        form.lotteryCoinAmount ||
+        form.rewardMode !== 'fixed'
+      )
+        throw new ConflictException('草稿已變更，請到編輯器確認發布');
+      const cost =
+        (form.rewardPoints + Math.ceil(form.rewardPoints * this.config.getPlatformFeeRate())) *
+        form.targetCount;
+      if (cost !== input.budget) throw new ConflictException('預算已變更，請更新後重新確認');
+      await publishContract(tx, form, this.wallet);
+      return { surveyId: form.id };
     });
   }
 
@@ -217,7 +286,8 @@ export class PilotController {
   async unlink(
     @Req() { user }: Request,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body(new ZodValidationPipe(z.object({ surveyId: z.string().uuid() }).strict())) input: { surveyId: string },
+    @Body(new ZodValidationPipe(z.object({ surveyId: z.string().uuid() }).strict()))
+    input: { surveyId: string },
   ) {
     const owner = check(user);
     return this.db.transaction(async (tx) => {
@@ -229,7 +299,9 @@ export class PilotController {
           AND NOT EXISTS(SELECT FROM merchant_campaigns m WHERE m.survey_id=s.id AND m.enterprise_id=e.id)
         FOR UPDATE OF p,s`);
       if (!rows.length) throw new ConflictException('已上架的品牌問卷無法解除追蹤');
-      await tx.execute(sql`UPDATE merchant_pilots SET survey_id=NULL,changed_at=now() WHERE id=${id}`);
+      await tx.execute(
+        sql`UPDATE merchant_pilots SET survey_id=NULL,template_version=NULL,changed_at=now() WHERE id=${id}`,
+      );
       return { unlinked: true };
     });
   }
@@ -271,7 +343,8 @@ export class PilotController {
     return this.db.transaction(async (tx) => {
       // Serialize with edits, then read the latest answer in a fresh statement.
       await tx.execute(sql`SELECT id FROM merchant_pilots WHERE id=${id} FOR UPDATE`);
-      const { rows } = await tx.execute(sql`UPDATE pilot_intents i SET contacted_at=now(),contacted_by=${user.id}
+      const { rows } =
+        await tx.execute(sql`UPDATE pilot_intents i SET contacted_at=now(),contacted_by=${user.id}
       FROM merchant_pilots p JOIN promotion_enterprises e ON e.id=p.enterprise_id
       WHERE p.id=${id} AND i.pilot_id=p.id AND e.owner_id<>${user.id} AND e.status='approved'
         AND p.state='accepted' AND i.follow_on<=(now() AT TIME ZONE 'Asia/Taipei')::date AND i.contacted_at IS NULL

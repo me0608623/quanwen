@@ -70,11 +70,11 @@ export function Merchant({ id }: {id:string}) {
   function change(value:string) {
     setCode(value.trim().toUpperCase()); setInfo(undefined); setMessage('');
   }
-  async function check(redeem:boolean) {
-    if (busy || !valid.test(code)) return;
+  async function check(redeem:boolean, ticket=code) {
+    if (busy || !valid.test(ticket)) return;
     setBusy(true); setMessage('');
     try {
-      if (!redeem) setInfo((await api.post(base+'/inspect',{code})).data);
+      if (!redeem) setInfo((await api.post(base+'/inspect',{code:ticket})).data);
       else if (info && store.trim()) {
         await api.post(base+'/redeem',{code,store:store.trim(),visit});
         change(''); setVisit('unknown'); setMessage('已核銷「'+info.title+'」 · '+store.trim());
@@ -91,14 +91,15 @@ export function Merchant({ id }: {id:string}) {
       <button type="button" className="flex min-h-11 items-center gap-1 text-teal-800" onClick={() => void stats.refetch()}><RefreshCw size={16}/>更新</button></div>
     <div className="grid gap-5 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
       <fieldset disabled={busy} className="min-w-0 space-y-3">
-        <label className="block">顧客券碼<input aria-label="顧客券碼" value={code} autoComplete="off" className={field+' font-mono'} onChange={e => change(e.target.value)} placeholder="QW- 開頭的專屬券碼"/></label>
+        <label className="block">顧客券碼<input aria-label="顧客券碼" value={code} autoComplete="off" autoCapitalize="characters" enterKeyHint="go" onKeyDown={e=>{if(e.key==='Enter'&&!info){e.preventDefault();void check(false)}}} className={field+' font-mono'} onChange={e => change(e.target.value)} placeholder="QW- 開頭的專屬券碼"/></label>
         <label className={action+' relative w-full cursor-pointer border focus-within:ring-2'}><Camera size={17}/>拍攝或選取 QR Code
           <input aria-label="拍攝或選取 QR Code" className="sr-only" type="file" accept="image/*" capture="environment" onChange={async e => {
             const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
             setBusy(true); change('');
-            try { change(await scan(file)); } catch { setMessage('無法讀取券碼，請重拍或手動輸入。'); }
+            try { const ticket=await scan(file); change(ticket); await check(false,ticket); } catch { setMessage('無法讀取券碼，請重拍或手動輸入。'); }
             finally { setBusy(false); }
           }}/></label>
+        {code && <button type="button" className={action+' w-full border'} onClick={()=>change('')}>清除並換下一張</button>}
         {!info && <button type="button" className={action+' w-full bg-teal-800 text-white'} disabled={!valid.test(code)} onClick={() => void check(false)}>查驗券碼</button>}
         {info && <div className="space-y-3 rounded-lg border p-3">
           <p className="break-all font-semibold">{info.title}</p>{info.expiresAt && <p>有效至 {formatDateTime(info.expiresAt)}</p>}
@@ -111,7 +112,8 @@ export function Merchant({ id }: {id:string}) {
         </div>}
         {message && <p role="status" className="break-all rounded-lg bg-slate-100 p-3">{message}</p>}
       </fieldset>
-      {stats.isError ? <p role="alert">報表載入失敗，請重新更新。</p> : stats.data ? <Performance report={stats.data}/> : <p>正在整理核銷資料…</p>}
+      <div className="min-w-0 space-y-2"><h3 className="font-medium">一般活動成效</h3><p className="text-xs text-slate-600">封閉試填的核銷另列於試營運報表。</p>
+      {stats.isError ? <p role="alert">報表載入失敗，請重新更新。</p> : stats.data ? <Performance report={stats.data}/> : <p>正在整理核銷資料…</p>}</div>
     </div>
   </section>;
 }

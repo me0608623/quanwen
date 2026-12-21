@@ -10,6 +10,11 @@ const { FULL_SCHEMA_DDL } = require('../src/test-helpers/pglite-ddl');
 const { PREVIEW_WALLET_DDL } = require('../src/db/preview-wallet');
 const { COMMERCE_DDL } = require('../src/db/preview-commerce');
 const { GROWTH_DDL } = require('../src/db/preview-growth');
+const { fork } = require('node:child_process');
+const { once } = require('node:events');
+const { FILL_DRAFTS_DDL } = require('../src/db/fill-drafts');
+const { PilotPasses } = require('../src/responses/pilot-passes');
+const { FillDraftStore } = require('../src/responses/fill-draft.store');
 const { WorkQueue, WORK_QUEUE_DDL } = require('../src/db/work-queue');
 const { MerchantController } = require('../src/responses/merchant');
 const { ResponsesService } = require('../src/responses/responses.service');
@@ -26,7 +31,7 @@ assert.equal(process.env.NODE_ENV, 'test');
 const count = Number(process.argv[2] ?? 50);
 assert(Number.isInteger(count) && count >= 10 && count <= 500);
 const mode = process.argv[3] ?? 'duplicate';
-assert(['duplicate', 'unique', 'replicas'].includes(mode));
+assert(['duplicate', 'unique', 'replicas', 'pilot', 'interruption'].includes(mode));
 const pool = new Pool({
   host,
   user: 'qw_local',
@@ -69,35 +74,79 @@ async function run() {
   const [id] = await rows(
     "SELECT current_user='qw_local' AND inet_server_addr() IS NULL AND to_regclass('users') IS NULL AS fresh",
   );
-  assert(id.fresh);
-  await pool.query(FULL_SCHEMA_DDL + PREVIEW_WALLET_DDL + COMMERCE_DDL + GROWTH_DDL + WORK_QUEUE_DDL);
+  const child = mode === 'interruption';
+  const pilot = child || mode === 'pilot';
+  if (child) {
+    assert(process.send && !id.fresh);
+    assert((await rows("SELECT current_user='qw_local' AND inet_server_addr() IS NULL AS safe"))[0].safe);
+  } else {
+    assert(id.fresh);
+    await pool.query(
+      FULL_SCHEMA_DDL + PREVIEW_WALLET_DDL + COMMERCE_DDL + GROWTH_DDL + WORK_QUEUE_DDL + FILL_DRAFTS_DDL,
+    );
+  }
   const notices = { create: async () => {}, sendRespondentThankYou: async () => {} };
   const wallet = new WalletService(db, notices, {}, {}, {}, { getPlatformFeeRate: () => 0.1 });
   const jobs = new WorkQueue(db);
-  const makeService = () => new ResponsesService(
-    db,
-    new AntiCheatService(),
-    wallet,
-    new CouponsService(db),
-    notices,
-    {
-      audit: async () => ({
-        behaviorScore: 95,
-        llmScore: null,
-        signalScores: {},
-        flags: [],
-        finalScore: 95,
-        status: 'passed',
-      }),
-    },
-    { adjust: async () => {} },
-    { grantChance: async () => {} },
-    new CryptoService(),
-    undefined,
-    jobs,
-  );
+  const makeService = () =>
+    new ResponsesService(
+      db,
+      new AntiCheatService(),
+      wallet,
+      new CouponsService(db),
+      notices,
+      {
+        audit: async () => ({
+          behaviorScore: 95,
+          llmScore: null,
+          signalScores: {},
+          flags: [],
+          finalScore: 95,
+          status: 'passed',
+        }),
+      },
+      { adjust: async () => {} },
+      { grantChance: async () => {} },
+      new CryptoService(),
+      undefined,
+      jobs,
+      pilot ? new FillDraftStore(db, new CryptoService()) : undefined,
+    );
   const service = makeService();
-  const other = mode === 'replicas' ? makeService() : service;
+  const other = mode === 'replicas' || pilot ? makeService() : service;
+  if (child) {
+    const [form] = await rows('SELECT id FROM surveys');
+    const [q] = await rows('SELECT id FROM survey_questions');
+    const members = await rows("SELECT id FROM users WHERE role='respondent' ORDER BY email LIMIT 2");
+    // A committed submission loses its acknowledgement. An unrelated draft
+    // has a committed version followed by an uncommitted write on disconnect.
+    service.drainAudits = async () => {};
+    for (const [i, u] of members.entries()) {
+      const { recoveryId: scope } = await service.getPublicSurvey(form.id, u.id);
+      const revision = require('node:crypto').randomUUID();
+      const save = {
+        op: 'save',
+        scope,
+        revision,
+        base: null,
+        snapshot: { answers: { [q.id]: 4 }, startedAt: new Date().toISOString() },
+      };
+      await service.fillDraft(form.id, save, u.id);
+      assert.equal((await service.fillDraft(form.id, save, u.id)).revision, revision);
+      if (!i)
+        await service.submitResponse(form.id, u.id, {
+          draft: { scope, revision },
+          fingerprintId: randomBytes(14).toString('hex'),
+          answers: [{ questionId: q.id, ratingValue: 4 }],
+        });
+    }
+    assert(await jobs.claim('audit'));
+    const conn = await pool.connect();
+    await conn.query('BEGIN');
+    assert.equal((await conn.query('DELETE FROM fill_drafts')).rowCount, 1);
+    // Deliberate unclean exit, only in this disposable child process.
+    process.exit(0);
+  }
   const [owner, ...people] = await db
     .insert(schema.users)
     .values(
@@ -136,6 +185,7 @@ async function run() {
       rewardPoints: 10,
       isBrandSurvey: true,
       couponTitle: 'test',
+      couponExpiresAt: new Date(Date.now() + 86400000),
       couponBrand: 'load',
     })
     .returning();
@@ -148,6 +198,65 @@ async function run() {
     .values({ surveyId: form.id, type: 'rating', title: 'rate', sortOrder: 0, isRequired: true })
     .returning();
   await wallet.mockDeposit(owner.id, 11 * count);
+  let acknowledged;
+  if (pilot) {
+    const {
+      rows: [link],
+    } = await pool.query(
+      "INSERT INTO merchant_pilots(enterprise_id,state,survey_id,accepted_at) VALUES ($1,'accepted',$2,now()) RETURNING id",
+      [company.id, form.id],
+    );
+    const passes = new PilotPasses(db);
+    assert.equal(
+      await metric(
+        'bind and race invitations',
+        people.flatMap((u) => {
+          let ready;
+          return Array.from({ length: 2 }, () => async () => {
+            ready ??= passes
+              .identity({ user: u })
+              .then((alias) => passes.issue({ user: owner }, link.id, alias));
+            const { code } = await ready;
+            await passes.claim({ user: u }, { code });
+          });
+        }),
+        true,
+      ),
+      count,
+    );
+    const worker = fork(__filename, [String(count), 'interruption']);
+    assert.deepEqual(await once(worker, 'exit'), [0, null]);
+    const [first, second] = await rows("SELECT id FROM users WHERE role='respondent' ORDER BY email LIMIT 2");
+    assert((await other.getPublicSurvey(form.id, first.id)).alreadySubmitted);
+    const { recoveryId: scope } = await other.getPublicSurvey(form.id, second.id);
+    const saved = await other.fillDraft(form.id, { op: 'read', scope }, second.id);
+    assert.equal(saved.snapshot.answers[q.id], 4);
+    await assert.rejects(
+      other.fillDraft(
+        form.id,
+        { op: 'save', scope, base: null, revision: require('node:crypto').randomUUID(), snapshot: null },
+        second.id,
+      ),
+      { status: 412 },
+    );
+    assert.equal(
+      (
+        await pool.query(
+          "UPDATE recovery_jobs SET due_at=now()-interval '1 minute' WHERE kind='audit' AND state='running'",
+        )
+      ).rowCount,
+      1,
+    );
+    acknowledged = first.id;
+    console.log(
+      JSON.stringify({
+        restart: true,
+        lostAckRecovered: true,
+        draftRecovered: true,
+        staleUpdateBlocked: true,
+      }),
+    );
+  }
   const requests = people.map((u, i) => {
     const fingerprintId = randomBytes(14).toString('hex');
     return (instance) =>
@@ -157,9 +266,13 @@ async function run() {
       });
   });
   const start = performance.now();
-  const first = requests.map(send => () => send(service));
-  const retries = mode === 'unique' ? [] : requests.map(send => () => send(other));
-  assert.equal(await metric('submit', [...first, ...retries], true), retries.length);
+  const first = requests.map((send) => () => send(service));
+  const retries = mode === 'unique' ? [] : requests.map((send) => () => send(other));
+  assert.equal(
+    await metric('submit', [...first, ...retries], true),
+    retries.length + Number(Boolean(acknowledged)),
+  );
+  assert.equal((await rows('SELECT count(*)::int AS n FROM fill_drafts'))[0].n, 0);
   assert.equal(+(await rows('SELECT count(*) n FROM response_answers'))[0].n, count);
   const until = Date.now() + Math.max(90000, count * 400);
   while (Date.now() < until) {

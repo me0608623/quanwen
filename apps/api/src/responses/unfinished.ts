@@ -1,3 +1,4 @@
+import { pilotVisible } from './pilot-access';
 import { createHash } from 'node:crypto';
 import { and, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -69,7 +70,7 @@ export async function listUnfinished(db: DbExecutor, crypto: CryptoService, subj
   const active = await db.select({
     id: surveys.id, title: surveys.title, estimatedMinutes: surveys.estimatedMinutes,
     expiresAt: surveys.expiresAt, autoCloseAt: surveys.autoCloseAt,
-  }).from(surveys).where(and(inArray(surveys.id, ids), canReceive, isNull(surveys.externalUrl)));
+  }).from(surveys).where(and(inArray(surveys.id, ids), pilotVisible(subject), canReceive, isNull(surveys.externalUrl)));
   if (!active.length) return [];
   const open = active.map(s => s.id);
   // An unsynced local edit can outlive a submission from another device.

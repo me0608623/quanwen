@@ -17,8 +17,42 @@ export const MONITOR_DDL = `
  CREATE TABLE IF NOT EXISTS preview_incidents (
    code text PRIMARY KEY, opened_at timestamptz NOT NULL DEFAULT now()
  );
+ CREATE OR REPLACE VIEW preview_signals AS
+ WITH recent AS (
+   SELECT survey_id, count(*) FILTER (WHERE anti_cheat_score>=80 OR status='rejected') AS flagged
+   FROM survey_responses WHERE submitted_at>now()-interval '1 hour' AND status<>'in_progress' GROUP BY survey_id
+ ), balances AS (
+   SELECT user_id::text AS owner,cash_balance AS cash,locked_cash AS locked FROM wallets
+   UNION ALL SELECT substr(account_name,8),debit_amount-credit_amount,0
+     FROM journal_entries WHERE left(account_name,7)='wallet_'
+   UNION ALL SELECT t.user_id::text,0,j.debit_amount-j.credit_amount
+     FROM journal_entries j JOIN transactions t ON t.id=j.transaction_id
+     WHERE j.account_name IN ('survey_escrow','stage_refund_hold')
+ ), gaps AS (
+   SELECT abs(sum(cash))+abs(sum(locked)) AS diff FROM balances GROUP BY owner
+ ), journals AS (
+   SELECT t.id FROM transactions t LEFT JOIN journal_entries j ON j.transaction_id=t.id
+   WHERE t.status='success' GROUP BY t.id
+   HAVING count(j.id)=0 OR sum(j.debit_amount)<>sum(j.credit_amount)
+ ), spikes AS (
+   SELECT enterprise_id,store FROM coupon_redemptions
+   WHERE redeemed_at>now()-interval '5 minutes' GROUP BY enterprise_id,store HAVING count(*)>=10
+ ), inconsistent AS (
+   SELECT c.id FROM user_coupons c JOIN merchant_campaigns m ON m.survey_id=c.survey_id
+   LEFT JOIN coupon_redemptions r ON r.coupon_id=c.id
+   WHERE c.code ~ '^QW-[A-F0-9]{20}$' AND ((c.status='used')<>(r.coupon_id IS NOT NULL)
+     OR r.enterprise_id<>m.enterprise_id OR r.redeemed_at<c.acquired_at OR r.redeemed_at>=c.expires_at)
+ )
+ SELECT (SELECT coalesce(sum(flagged),0) FROM recent) AS flagged,
+   (SELECT count(*) FROM recent WHERE flagged>=5) AS bursts,
+   (SELECT count(*) FROM survey_responses WHERE status='pending_review' AND submitted_at<now()-interval '30 minutes') AS overdue,
+   (SELECT count(*) FROM journals) AS unbalanced,(SELECT coalesce(sum(diff),0) FROM gaps) AS difference,
+   (SELECT count(*) FROM inconsistent) AS inconsistent,(SELECT count(*) FROM spikes) AS spikes,
+   (SELECT count(*) FROM recovery_jobs WHERE state='manual') AS manual,
+   (SELECT count(*) FROM recovery_jobs WHERE state IN ('running','ready') AND due_at<now()-interval '15 minutes') AS late,
+   (SELECT count(*) FROM recovery_jobs WHERE state IN ('running','ready')) AS outstanding;
  CREATE OR REPLACE VIEW preview_issues AS
-   WITH latest AS (SELECT * FROM preview_backup_runs ORDER BY finished_at DESC,id DESC LIMIT 1)
+   WITH latest AS (SELECT * FROM preview_backup_runs ORDER BY finished_at DESC,id DESC LIMIT 1), signals AS MATERIALIZED (SELECT * FROM preview_signals)
    SELECT 'backup' AS code, '備份或還原驗證失敗，請查閱備份主機的執行紀錄。' AS message
      FROM latest WHERE ok IS FALSE
    UNION ALL SELECT 'backup','超過 26 小時沒有成功驗證的備份，請檢查排程與備份主機。'
@@ -29,7 +63,12 @@ export const MONITOR_DDL = `
      WHERE EXISTS (SELECT FROM recovery_jobs WHERE state IN ('running','ready') AND due_at<now()-interval '15 minutes')
    UNION ALL SELECT 'refund','測試退款已等待超過 30 分鐘，請先核對綠界狀態，避免重複操作。'
      WHERE EXISTS (SELECT FROM transactions WHERE external_provider='ecpay_stage_refund' AND status='processing'
-       AND created_at<now()-interval '30 minutes');
+       AND created_at<now()-interval '30 minutes')
+   UNION ALL SELECT 'submissions','同一問卷 1 小時內至少 5 份高風險或退件，請核對填答品質。' FROM signals WHERE bursts>0
+   UNION ALL SELECT 'pending','有填答待審超過 30 分鐘，請檢查人工複核佇列。' FROM signals WHERE overdue>0
+   UNION ALL SELECT 'books','問幣逐戶餘額或交易分錄有差異，請到對帳頁核對。' FROM signals WHERE unbalanced>0 OR difference>0
+   UNION ALL SELECT 'tickets','企業券的使用狀態、店家或核銷時間有異常，請查核核銷紀錄。' FROM signals WHERE inconsistent>0
+   UNION ALL SELECT 'volume','同一門市 5 分鐘內至少 10 筆核銷，請確認門市人流與核銷紀錄。' FROM signals WHERE spikes>0;
  GRANT SELECT ON preview_issues,preview_incidents TO postgres;
 `;
 
@@ -48,6 +87,8 @@ export async function monitorPreview(db: AppDb) {
 }
 export async function monitorStatus(db: AppDb) {
   const result = await db.execute(sql`SELECT json_build_object(
+  'signals',(SELECT row_to_json(signals) FROM preview_signals signals),
+  'observedAt',now(),
   'checkedAt',(SELECT max(finished_at) FROM preview_backup_runs WHERE ok IS TRUE),
   'tables',(SELECT tables_checked FROM preview_backup_runs WHERE ok IS TRUE ORDER BY finished_at DESC,id DESC LIMIT 1),
   'issues',coalesce((SELECT json_agg(message ORDER BY code) FROM preview_issues),'[]'::json)
