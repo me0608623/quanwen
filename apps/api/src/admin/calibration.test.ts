@@ -33,8 +33,63 @@ describe('隔離校準', () => {
         { verdict: 'rejected', label: 'invalid' },
         { verdict: 'passed', label: 'uncertain' },
       ]),
-    ).toEqual({ valid: 1, invalid: 4, falseReject: 1, falsePass: 2, caught: 1, manual: 1 });
+    ).toEqual({
+      valid: 1,
+      invalid: 4,
+      falseReject: 1,
+      falsePass: 2,
+      caught: 1,
+      manual: 1,
+    });
   });
+  it('拒絕格式錯誤的批次，隔離舊版，冷啟動後只重試尚未成功的批次', async () => {
+    const pg = new PGlite();
+    vi.stubEnv('USE_PG_MEM', 'true');
+    try {
+      await pg.exec(
+        `CREATE TABLE users(id uuid primary key);
+        CREATE TABLE recovery_jobs(kind text,state text,due_at timestamptz default now());
+        CREATE TABLE survey_responses(id int,quality_breakdown jsonb,submitted_at timestamptz);
+        CREATE TABLE response_appeals(response_id int,status text);
+        ` + CALIBRATION_DDL,
+      );
+      const makeService = () => new Calibration(drizzle(pg) as never, { jsonChat } as never);
+      const jsonChat = vi.fn().mockResolvedValue({ results: [[1, 'A', 90]] });
+      await makeService().runNext();
+      const [system, payload, opts] = jsonChat.mock.calls[0];
+      expect(system).not.toMatch(/evidence|recommendation|sincerity_score/);
+      expect(payload.split('\n')).toHaveLength(21);
+      expect(payload).not.toMatch(/label|reviewer/);
+      expect(opts.promptVersion).toContain('batch2');
+      expect(opts.maxRetries).toBe(0);
+      const pending = await makeService().report();
+      expect(pending.models[0].reference.valid).toBe(0);
+      await pg.query("INSERT INTO calibration_batches VALUES('old', $1,0,1,now(),$2::jsonb)", [
+        opts.model,
+        JSON.stringify(decodeBatch(validBatch)),
+      ]);
+      expect((await makeService().report()).models[0].reference.valid).toBe(0);
+      // All other batches have exhausted their attempts. An active lease must still be respected.
+      await pg.query(
+        `INSERT INTO calibration_batches SELECT $1,m,b,3,now(),null FROM unnest(ARRAY['glm-4.7-flash','glm-4.5-flash']) as m CROSS JOIN generate_series(0,14) as b ON CONFLICT DO NOTHING`,
+        [opts.promptVersion],
+      );
+      await makeService().runNext();
+      expect(jsonChat).toHaveBeenCalledTimes(1);
+      await pg.exec('UPDATE calibration_batches SET retry_at=now()');
+      jsonChat.mockResolvedValue(validBatch);
+      await makeService().runNext();
+      await makeService().runNext();
+      expect(jsonChat).toHaveBeenCalledTimes(2);
+      expect(jsonChat.mock.calls[1]).toEqual(jsonChat.mock.calls[0]);
+      const done = await makeService().report();
+      expect(done.models[0].reference.valid).toBe(10);
+      expect(done.models[0].exhausted).toBe(14);
+    } finally {
+      vi.unstubAllEnvs();
+      await pg.close();
+    }
+  }, 120000);
   it('實際與模擬分開，同批只處理一次，暫停與複核期間不當作判定', async () => {
     const pg = new PGlite();
     vi.stubEnv('USE_PG_MEM', 'true');
@@ -57,10 +112,19 @@ describe('隔離校準', () => {
       await Promise.all([service.runNext(), service.runNext()]);
       const result = await service.report();
       expect(result.models.map((m) => m.reference.valid + m.reference.invalid)).toEqual([20, 20]);
-      expect(result.real[0]).toMatchObject({ valid: 1, invalid: 1, falseReject: 1, caught: 1 });
+      expect(result.real[0]).toMatchObject({
+        valid: 1,
+        invalid: 1,
+        falseReject: 1,
+        caught: 1,
+      });
       expect(JSON.stringify(result)).not.toContain(user);
       expect(result.next).not.toHaveProperty('label');
-      const label = { revision, sample: result.next!.sample, label: 'valid' } as const;
+      const label = {
+        revision,
+        sample: result.next!.sample,
+        label: 'valid',
+      } as const;
       expect((await service.annotate(user, label)).labeled).toBe(1);
       await expect(service.annotate(user, label)).rejects.toThrow(/完成標註/);
       expect((await service.report()).models[0].human.valid).toBe(1);
