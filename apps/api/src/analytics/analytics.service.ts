@@ -4,7 +4,7 @@ import { BadRequestException, ForbiddenException, Injectable, Inject, Logger, No
 import { DB, type AppDb } from '../db';
 import { eq, and, inArray, sql, isNotNull } from 'drizzle-orm';
 import { surveys, surveyQuestions, questionOptions, surveyResponses, responseAnswers } from '../db/schema';
-import { welchTTest, oneWayAnova, multipleLinearRegression } from './stats-math';
+import { displayProbability, welchTTest, oneWayAnova, multipleLinearRegression } from './stats-math';
 
 /**
  * Analytics Service — 進階問卷統計分析
@@ -301,6 +301,7 @@ export class AnalyticsService {
       .where(
         and(
           eq(responseAnswers.surveyId, surveyId),
+          eq(surveyResponses.surveyId, surveyId),
           eq(responseAnswers.questionId, questionId),
           inArray(surveyResponses.status, ['submitted', 'rewarded']),
           isNotNull(responseAnswers.ratingValue),
@@ -574,13 +575,13 @@ export class AnalyticsService {
     const mapA = new Map<string, string>();
     for (const a of answersA) {
       const ids = a.selectedOptionIds as string[] | null;
-      if (ids && ids.length > 0) mapA.set(a.responseId, ids[0]);
+      if (Array.isArray(ids) && ids.length === 1) mapA.set(a.responseId, ids[0]);
     }
 
     const mapB = new Map<string, string>();
     for (const a of answersB) {
       const ids = a.selectedOptionIds as string[] | null;
-      if (ids && ids.length > 0) mapB.set(a.responseId, ids[0]);
+      if (Array.isArray(ids) && ids.length === 1) mapB.set(a.responseId, ids[0]);
     }
 
     // Build cross-tab matrix
@@ -618,8 +619,9 @@ export class AnalyticsService {
         }
       }
 
-      const k = Math.min(labelsA.length, labelsB.length);
-      cramersV = Math.round(Math.sqrt(chi2 / (total * (k - 1))) * 1000) / 1000;
+      // Keep all labels for display but only occupied categories determine the dimension.
+      const k = Math.min(rowSums.filter(n => n > 0).length, colSums.filter(n => n > 0).length);
+      if (k > 1) cramersV = Math.round(Math.sqrt(chi2 / (total * (k - 1))) * 1000) / 1000;
     }
 
     return {
@@ -727,6 +729,8 @@ export class AnalyticsService {
       JOIN survey_responses sr ON a.response_id = sr.id
       JOIN response_answers b ON a.response_id = b.response_id
       WHERE a.survey_id = ${surveyId}
+        AND b.survey_id = ${surveyId}
+        AND sr.survey_id = ${surveyId}
         AND a.question_id = ${questionAId}
         AND b.question_id = ${questionBId}
         AND sr.status IN ('submitted', 'rewarded')
@@ -800,6 +804,7 @@ export class AnalyticsService {
       }>;
       choiceProfiles: Record<string, {
         questionTitle: string;
+        answeredCount: number;
         topOptions: { label: string; pct: number }[];
       }>;
     }[];
@@ -832,19 +837,26 @@ export class AnalyticsService {
 
     // 選擇題選項（one-hot 維度）
     const choiceQIds = choiceQuestions.map((q) => q.id);
-    const choiceOptions = choiceQIds.length > 0
+    const persistedOptions = choiceQIds.length > 0
       ? await this.db
           .select()
           .from(questionOptions)
           .where(inArray(questionOptions.questionId, choiceQIds))
           .orderBy(questionOptions.questionId, questionOptions.sortOrder)
       : [];
+    // The keys "yes" and "no" are reused across questions. Keep their dimensions independent.
+    const optionKey = (questionId: string, optionId: string) => questionId + ':' + optionId;
+    const choiceOptions = choiceQuestions.flatMap(q =>
+      (questionConfig(q.config).variant === 'yes_no'
+        ? SYNTHETIC_YES_NO_OPTIONS : persistedOptions.filter(o => o.questionId === q.id))
+        .map(o => ({ questionId: q.id, id: optionKey(q.id, o.id), label: o.label })));
+    const rankedIds = new Set(choiceQuestions.filter(q => questionConfig(q.config).variant === 'ranking').map(q=>q.id));
+    const observed = new Map(choiceQuestions.map(q=>[q.id, new Set<string>()]));
     // optionId -> one-hot 維度索引（接在評分維度之後）
     const optionDimIndex = new Map<string, number>();
     for (const opt of choiceOptions) {
       optionDimIndex.set(opt.id, ratingQuestions.length + optionDimIndex.size);
     }
-    const optionById = new Map(choiceOptions.map((o) => [o.id, o]));
 
     const qIds = ratingQuestions.map((q: { id: string }) => q.id);
     const allQIds = [...qIds, ...choiceQIds];
@@ -911,10 +923,11 @@ export class AnalyticsService {
       // 選擇題：one-hot
       const selected = Array.isArray(a.selectedOptionIds) ? (a.selectedOptionIds as string[]) : [];
       if (selected.length === 0) continue;
-      const v = ensureVector(a.responseId);
-      for (const optId of selected) {
-        const dimIdx = optionDimIndex.get(optId);
-        if (dimIdx !== undefined) v[dimIdx] = 1;
+      for (const optId of rankedIds.has(a.questionId) ? selected.slice(0,1) : selected) {
+        const dimIdx = optionDimIndex.get(optionKey(a.questionId,optId));
+        if (dimIdx === undefined) continue;
+        observed.get(a.questionId)!.add(a.responseId);
+        ensureVector(a.responseId)[dimIdx] = 1;
       }
     }
 
@@ -942,10 +955,14 @@ export class AnalyticsService {
     // K-means (simple, k iterations max 20)
     const actualK = Math.min(k, responseIds.length);
     const centroids: number[][] = [];
-    // 初始化：均匀选取
-    const step = Math.floor(matrix.length / actualK);
-    for (let i = 0; i < actualK; i++) {
-      centroids.push([...matrix[i * step]]);
+    // Avoid identical starting centroids when many people gave the same answers.
+    const distinct = new Set<string>();
+    for (const row of matrix) {
+      const key = row.join(',');
+      if (distinct.has(key)) continue;
+      distinct.add(key);
+      centroids.push([...row]);
+      if (centroids.length === actualK) break;
     }
 
     let assignments = new Array(matrix.length).fill(0);
@@ -980,9 +997,11 @@ export class AnalyticsService {
 
     // 全體各選項選取率（用於找出各群「最有區辨力」的選項當標籤）
     const overallOptionPct = new Map<string, number>();
-    for (const [optId, dimIdx] of optionDimIndex) {
+    for (const opt of choiceOptions) {
+      const dimIdx = optionDimIndex.get(opt.id)!;
       const sum = matrix.reduce((s: number, row: number[]) => s + row[dimIdx], 0);
-      overallOptionPct.set(optId, matrix.length > 0 ? sum / matrix.length : 0);
+      const n = observed.get(opt.questionId)!.size;
+      overallOptionPct.set(opt.id, n ? sum / n : 0);
     }
 
     // Build result
@@ -1020,23 +1039,25 @@ export class AnalyticsService {
       // 各群選項輪廓：每個選擇題列出本群選取率最高的前 2 個選項
       const choiceProfiles: Record<string, {
         questionTitle: string;
+        answeredCount: number;
         topOptions: { label: string; pct: number }[];
       }> = {};
       let distinctiveLabel: string | null = null;
       let distinctiveLift = 0;
       for (const q of choiceQuestions) {
+        const answeredCount = members.filter(id=>observed.get(q.id)!.has(id)).length;
+        if (!answeredCount) continue;
         const opts = choiceOptions.filter((o) => o.questionId === q.id);
         const ranked = opts
           .map((o) => {
             const dimIdx = optionDimIndex.get(o.id)!;
-            const pct = memberRows.length > 0
-              ? memberRows.reduce((s: number, row: number[]) => s + row[dimIdx], 0) / memberRows.length
-              : 0;
+            const pct = memberRows.reduce((s: number, row: number[]) => s + row[dimIdx], 0) / answeredCount;
             return { label: maskIdentifiers(o.label), pct: Math.round(pct * 1000) / 1000, lift: pct - (overallOptionPct.get(o.id) ?? 0) };
           })
           .sort((a, b) => b.pct - a.pct);
         choiceProfiles[q.id] = {
-          questionTitle: maskIdentifiers(q.title),
+          questionTitle: maskIdentifiers(q.title) + (rankedIds.has(q.id) ? '（第一名）' : ''),
+          answeredCount,
           topOptions: ranked.slice(0, 2).map(({ label, pct }) => ({ label, pct })),
         };
         // 區辨力 = 本群選取率 − 全體選取率，取最大者當群標籤
@@ -1068,7 +1089,7 @@ export class AnalyticsService {
     });
 
     return {
-      segments: segments.sort((a, b) => b.count - a.count),
+      segments: segments.filter(s=>s.count>0).sort((a, b) => b.count - a.count),
       totalRespondents: responseIds.length,
       normalizedToCommonScale: true,
     };
@@ -1121,7 +1142,7 @@ export class AnalyticsService {
     const valuesByOption = new Map<string, number[]>();
     for (const g of groupAnswers) {
       const ids = g.selectedOptionIds as string[] | null;
-      if (!ids || ids.length === 0) continue;
+      if (!Array.isArray(ids) || ids.length !== 1) continue;
       const value = ratingByResponse.get(g.responseId);
       if (value === undefined) continue;
       const optId = ids[0];
@@ -1166,8 +1187,8 @@ export class AnalyticsService {
         ...base,
         test: { type: 't', statistic: result.t, df1: result.df, df2: null, p: result.p, effectSize: null, effectSizeLabel: null },
         interpretation: significant
-          ? `兩組平均差異達統計顯著（t=${result.t}, p=${result.p}）：「${groups[0].label}」平均 ${groups[0].mean}，「${groups[1].label}」平均 ${groups[1].mean}。`
-          : `兩組平均差異未達統計顯著（t=${result.t}, p=${result.p}），尚不能斷定有差異。`,
+          ? `兩組平均差異達統計顯著（t=${result.t}, ${displayProbability(result.p)}）：「${groups[0].label}」平均 ${groups[0].mean}，「${groups[1].label}」平均 ${groups[1].mean}。`
+          : `兩組平均差異未達統計顯著（t=${result.t}, ${displayProbability(result.p)}），尚不能斷定有差異。`,
       };
     }
 
@@ -1178,8 +1199,8 @@ export class AnalyticsService {
       ...base,
       test: { type: 'anova', statistic: result.f, df1: result.df1, df2: result.df2, p: result.p, effectSize: result.etaSquared, effectSizeLabel: 'η²' },
       interpretation: significant
-        ? `${groups.length} 組之間平均至少有一組顯著不同（F=${result.f}, p=${result.p}，η²=${result.etaSquared}）。`
-        : `${groups.length} 組之間平均差異未達統計顯著（F=${result.f}, p=${result.p}）。`,
+        ? `${groups.length} 組之間平均至少有一組顯著不同（F=${result.f}, ${displayProbability(result.p)}，η²=${result.etaSquared}）。`
+        : `${groups.length} 組之間平均差異未達統計顯著（F=${result.f}, ${displayProbability(result.p)}）。`,
     };
   }
 
@@ -1240,7 +1261,11 @@ export class AnalyticsService {
         rSquared: null,
         adjustedRSquared: null,
         n: y.length,
-        interpretation: `完整配對樣本不足（目前 ${y.length} 筆，需大於自變數數 + 1），暫時無法估計迴歸。`,
+        interpretation: y.length > uniqueIndependents.length + 1
+          ? y.every(value => value === y[0])
+            ? '應變數的回答都相同，無法估計解釋力。'
+            : '自變數缺乏變異或完全共線，請改選其他題目。'
+          : `完整配對樣本不足（目前 ${y.length} 筆，需大於自變數數 + 1），暫時無法估計迴歸。`,
       };
     }
 
@@ -1267,7 +1292,7 @@ export class AnalyticsService {
       interpretation:
         `模型解釋了應變數約 ${Math.round(result.rSquared * 100)}% 的變異（R²=${result.rSquared}，調整後 ${result.adjustedRSquared}），整體解釋力${fitLabel}。` +
         (sigPredictors.length > 0
-          ? `顯著預測變數：${sigPredictors.map((p) => `「${p.title}」(β=${p.standardizedBeta}, p=${p.p})`).join('、')}。`
+          ? `顯著預測變數：${sigPredictors.map((p) => `「${p.title}」(β=${p.standardizedBeta}, ${displayProbability(p.p!)})`).join('、')}。`
           : '目前沒有達統計顯著的預測變數，建議增加樣本或檢視題目。'),
     };
   }
@@ -1315,6 +1340,7 @@ export class AnalyticsService {
       .where(
         and(
           eq(responseAnswers.surveyId, surveyId),
+          eq(surveyResponses.surveyId, surveyId),
           inArray(responseAnswers.questionId, qIds),
           inArray(surveyResponses.status, ['submitted', 'rewarded']),
           isNotNull(responseAnswers.ratingValue),

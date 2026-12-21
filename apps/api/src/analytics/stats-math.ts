@@ -97,6 +97,14 @@ function sampleVariance(values: number[], m = mean(values)): number {
   return values.reduce((sum, v) => sum + (v - m) ** 2, 0) / (values.length - 1);
 }
 
+// Round only for display. In particular, 0.049975 and 0.050025 are on opposite sides of alpha.
+export function displayProbability(p: number): string {
+  if (p < 0.0001) return 'p < 0.0001';
+  if (p < 0.05 && p >= 0.04995) return '0.0499 < p < 0.05';
+  if (p > 0.05 && p < 0.05005) return '0.05 < p < 0.0501';
+  return 'p = ' + Number(p.toFixed(4));
+}
+
 function round(value: number, digits = 3): number {
   const factor = 10 ** digits;
   return Math.round(value * factor) / factor;
@@ -122,7 +130,7 @@ export function welchTTest(a: number[], b: number[]): WelchTTestResult | null {
   const df =
     seSq ** 2 /
     ((va / a.length) ** 2 / (a.length - 1) + (vb / b.length) ** 2 / (b.length - 1));
-  return { t: round(t), df: round(df, 2), p: round(tDistTwoTailedP(t, df), 4), meanDiff: round(ma - mb) };
+  return { t: round(t), df: round(df, 2), p: tDistTwoTailedP(t, df), meanDiff: round(ma - mb) };
 }
 
 export interface AnovaResult {
@@ -158,7 +166,7 @@ export function oneWayAnova(groups: number[][]): AnovaResult | null {
     f: round(f),
     df1,
     df2,
-    p: round(fDistRightTailP(f, df1, df2), 4),
+    p: fDistRightTailP(f, df1, df2),
     etaSquared: round(etaSquared),
   };
 }
@@ -213,7 +221,8 @@ export function multipleLinearRegression(xRows: number[][], y: number[]): Regres
   const n = xRows.length;
   if (n === 0 || n !== y.length) return null;
   const p = xRows[0].length;
-  if (p === 0 || n <= p + 1) return null;
+  if (p === 0 || n <= p + 1 || y.every(value => value === y[0])) return null;
+  if (!y.every(Number.isFinite) || xRows.some(row => row.length !== p || !row.every(Number.isFinite))) return null;
 
   // 設計矩陣 X（含截距）：n×(p+1)
   const X = xRows.map((row) => [1, ...row]);
@@ -244,7 +253,10 @@ export function multipleLinearRegression(xRows: number[][], y: number[]): Regres
     sse += (y[i] - pred) ** 2;
     sst += (y[i] - yMean) ** 2;
   }
-  const rSquared = sst === 0 ? 0 : 1 - sse / sst;
+  if (sst === 0) return null;
+  // An exact linear fit has no residual variance for t tests. Do not report floating-point noise as evidence.
+  if (sse < Number.EPSILON ** 2 * 1e6 * sst) sse = 0;
+  const rSquared = 1 - sse / sst;
   const adjustedRSquared = 1 - ((1 - rSquared) * (n - 1)) / (n - p - 1);
 
   // 係數標準誤、t、p
@@ -255,7 +267,7 @@ export function multipleLinearRegression(xRows: number[][], y: number[]): Regres
   const coefficients: RegressionCoefficient[] = beta.map((b, j) => {
     const se = Math.sqrt(Math.max(0, sigmaSq * inv[j][j]));
     const tStat = se > 0 ? b / se : null;
-    const pVal = tStat === null ? null : round(tDistTwoTailedP(tStat, dfResid), 4);
+    const pVal = tStat === null ? null : tDistTwoTailedP(tStat, dfResid);
     if (j === 0) {
       return { index: null, coefficient: round(b), standardizedBeta: null, tStat: tStat === null ? null : round(tStat), p: pVal };
     }

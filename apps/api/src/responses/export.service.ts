@@ -19,7 +19,7 @@ import {
   type PivotQuestion,
   type OptionLabelMap,
 } from '../surveys/export/response-pivoter';
-import { matrixStats } from './matrix-stats';
+import { questionSummary } from './question-summary';
 import { meetsQualityMinimum, qualityDistributionFor } from './quality-distribution';
 import { redactPii } from '../surveys/analysis/anonymizer';
 import { isBlankTextAnswer, privateField, redactExportAnswer } from './redact-export-answer';
@@ -648,7 +648,7 @@ export class ExportService {
       .from(surveyResponses)
       .where(and(eq(surveyResponses.surveyId, surveyId), inArray(surveyResponses.status, ['submitted', 'rewarded'])));
     const respIds = responses.map((r) => r.id);
-    const answers = respIds.length > 0 ? await this.db.select().from(responseAnswers).where(inArray(responseAnswers.responseId, respIds)) : [];
+    const answers = respIds.length > 0 ? await this.db.select().from(responseAnswers).where(and(eq(responseAnswers.surveyId, surveyId), inArray(responseAnswers.responseId, respIds))) : [];
     const answersByQuestion = this.groupAnswersByQuestion(answers);
     const optionsByQuestion = this.groupOptionsByQuestion(opts);
 
@@ -661,28 +661,10 @@ export class ExportService {
       const config = typeof q.config === 'object' && q.config !== null && !Array.isArray(q.config)
         ? q.config as Record<string, unknown>
         : {};
-      const statOptions = q.type === 'single_choice' && config.variant === 'yes_no'
-        ? SYNTHETIC_YES_NO_OPTIONS
-        : qOptions;
-      const optionCounts = statOptions.map((o) => {
-        let count = 0;
-        for (const answer of qAnswers) {
-          if (Array.isArray(answer.selectedOptionIds) && (config.variant === 'ranking'
-            ? answer.selectedOptionIds[0] === o.id : answer.selectedOptionIds.includes(o.id))) {
-            count += 1;
-          }
-        }
-        return { id: o.id, label: redactPii(o.label), count };
-      });
-      const ratingValues = qAnswers.filter((a) => a.ratingValue != null).map((a) => a.ratingValue!);
-      const avgRating = ratingValues.length > 0 ? ratingValues.reduce((s, v) => s + v, 0) / ratingValues.length : null;
-      const responseCount = q.type === 'rating'
-        ? ratingValues.length
-        : q.type === 'single_choice' || q.type === 'multiple_choice'
-          ? qAnswers.filter((answer) => Array.isArray(answer.selectedOptionIds) && answer.selectedOptionIds.length > 0).length
-          : q.type === 'matrix'
-            ? matrixStats(config, qAnswers).totalAnswers
-            : qAnswers.filter((answer) => typeof answer.textAnswer === 'string' && answer.textAnswer.trim().length > 0).length;
+      const summary = questionSummary(q, qAnswers, qOptions);
+      const optionCounts = summary.optionCounts?.map(({optionId,label,count}) => ({id:optionId,label,count})) ?? [];
+      const avgRating = summary.averageRating ?? null;
+      const responseCount = summary.totalAnswers;
       return {
         questionId: q.id,
         type: q.type,

@@ -1,0 +1,32 @@
+import { test, expect } from '@playwright/test';
+import { login } from './helpers/auth';
+
+test.skip(process.env.QW_TRUST_FIXTURES !== '1', '使用本機隔離資料庫的外送範例');
+for (const width of [1366, 390]) {
+  test.describe('統計驗算 ' + width, () => {
+    test.use({ viewport: { width, height: 844 }, isMobile: width === 390, hasTouch: width === 390 });
+    test('統計頁與固定答卷的分母、複選比率、描述統計一致', async ({ page, baseURL }) => {
+      expect(baseURL).toMatch(/^http:\/\/127\.0\.0\.63:3460$/);
+      await login(page, 'surveyor');
+      await page.goto('/dashboard/surveys/33333333-3333-4333-8333-333333333301/stats#questions');
+      const questions = page.locator('#questions');
+      // Five complete cases, one partial case with a rating, one rejected submission.
+      await expect(questions.getByText(/共 6 份有效答卷/)).toBeVisible();
+      const multiple = questions.locator('section').filter({ hasText: '您經常使用的外送平台' });
+      await expect(multiple).toContainText('5 人回答 · 1 份未作答 · 作答率 83.3%');
+      await expect(multiple.getByRole('listitem').filter({ hasText: 'Uber Eats' })).toContainText(
+        '3 人 · 60%',
+      );
+      await expect(multiple.getByRole('listitem').filter({ hasText: 'Lalamove' })).toContainText(
+        '2 人 · 40%',
+      );
+      // [4,5,3,4,2,4], population SD = sqrt(8/9).
+      const rating = questions.locator('section').filter({ hasText: '您對外送品質的整體滿意度' });
+      await expect(rating).toContainText('6 人回答 · 0 份未作答 · 作答率 100%');
+      for (const label of ['平均數3.67', '中位數4', '標準差0.94', '眾數4'])
+        await expect(rating).toContainText(label);
+      await multiple.scrollIntoViewIfNeeded();
+      expect(await questions.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    });
+  });
+}

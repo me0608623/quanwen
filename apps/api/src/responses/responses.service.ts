@@ -11,9 +11,8 @@ import { Cron } from '@nestjs/schedule';
 import { WorkQueue, type Job } from '../db/work-queue';
 import { guestResponse } from '../wallet/reward-eligibility';
 import { canReceive, releaseQuota } from './quota';
-import { matrixStats } from './matrix-stats';
+import { questionSummary } from './question-summary';
 import { reportQuestionLabel } from './export.service';
-import { scaleBounds } from '../surveys/scale';
 import { respondentRules } from './editor-skip';
 import { respondentConfig } from '../surveys/respondent-config';
 import { qualityQuestionIds, validateSubmission } from './validate-submission';
@@ -1494,6 +1493,7 @@ export class ResponsesService {
       .where(
         and(
           eq(surveyResponses.surveyId, surveyId),
+          eq(responseAnswers.surveyId, surveyId),
           // 已 submit + 已 reward 都應該算進統計（rewarded 是 submitted 的後續狀態）
           inArray(surveyResponses.status, ['submitted', 'rewarded']),
         ),
@@ -1518,67 +1518,17 @@ export class ResponsesService {
             )
         : [];
 
-    // 逐題彙整統計
-    const questionStats = questions.map((q) => {
-      const qAnswers = answers.filter((a) => a.questionId === q.id);
-      const qOptions = options.filter((o) => o.questionId === q.id).sort((a, b) => a.sortOrder - b.sortOrder);
-
-      if (q.type === 'matrix') {
-        return { questionId: q.id, title: redactPii(q.title), type: q.type, ...matrixStats(q.config, qAnswers) };
-      }
-      if (q.type === 'single_choice' || q.type === 'multiple_choice') {
-        const answeredChoices = qAnswers.filter((answer) => {
-          const ids = answer.selectedOptionIds as string[] | null;
-          return ids?.length;
-        });
-        const config = typeof q.config === 'object' && q.config !== null && !Array.isArray(q.config)
-          ? q.config as Record<string, unknown>
-          : {};
-        const statOptions = q.type === 'single_choice' && config.variant === 'yes_no'
-          ? YES_NO_OPTIONS
-          : qOptions;
-        const optionCounts = statOptions.map((o) => ({
-          optionId: o.id,
-          label: redactPii(o.label),
-          count: qAnswers.filter((a) => {
-            const ids = a.selectedOptionIds as string[] | null;
-            return config.variant === 'ranking' ? ids?.[0] === o.id : ids?.includes(o.id) ?? false;
-          }).length,
-        }));
-        return { questionId: q.id, title: redactPii(q.title), type: q.type, variant: config.variant, totalAnswers: answeredChoices.length, optionCounts };
-      }
-
-      if (q.type === 'rating') {
-        const ratings = qAnswers.map((a) => a.ratingValue).filter((v): v is number => v !== null);
-        const avg = ratings.length > 0 ? ratings.reduce((s, v) => s + v, 0) / ratings.length : null;
-        const config = typeof q.config === 'object' && q.config !== null && !Array.isArray(q.config)
-          ? q.config as Record<string, unknown>
-          : {};
-        const { min: ratingMin, max: ratingMax, step } = scaleBounds(config);
-        const buckets: { value: number; count: number }[] = [];
-        for (let v = ratingMin; v <= ratingMax; v += step) {
-          buckets.push({ value: v, count: ratings.filter((r) => r === v).length });
-        }
-        return {
-          questionId: q.id,
-          title: redactPii(q.title),
-          type: q.type,
-          variant: config.variant,
-          totalAnswers: ratings.length,
-          averageRating: avg,
-          ratingMin,
-          ratingMax,
-          ratingBuckets: buckets,
-        };
-      }
-
-      // text（個資加密題：以佔位字串遮蔽，不向問卷方揭露密文/明文）
-      const texts = qAnswers
-        .map((a) => a.textAnswer)
-        .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-        .map(value => redactExportAnswer(value, q));
-      return { questionId: q.id, title: redactPii(q.title), type: q.type, totalAnswers: texts.length, sampleTexts: texts.slice(0, 20) };
-    });
+    const grouped = new Map<string, typeof answers>();
+    for (const answer of answers) {
+      const group = grouped.get(answer.questionId);
+      if (group) group.push(answer);
+      else grouped.set(answer.questionId, [answer]);
+    }
+    const questionStats = questions.map(q => ({
+      questionId: q.id, type: q.type, title: redactPii(q.title),
+      typeLabel: reportQuestionLabel(q.type, (q.config ?? {}) as Record<string, unknown>),
+      ...questionSummary(q, grouped.get(q.id) ?? [], options.filter(o => o.questionId === q.id)),
+    }));
 
     // Phase 3: 品質分布（從 quality_score 統計 passed/suspicious/rejected）
     const qualityRows = await this.db

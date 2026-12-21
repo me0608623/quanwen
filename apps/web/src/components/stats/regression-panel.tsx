@@ -1,4 +1,5 @@
 'use client';
+import { probability } from './stat-format';
 
 import { ChartLine, MessageSquareText } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
@@ -142,7 +143,7 @@ export function RegressionSection({
                       <td className="py-2 text-right">{p.standardizedBeta ?? '—'}</td>
                       <td className="py-2 text-right text-muted-foreground">{p.tStat ?? '—'}</td>
                       <td className={`py-2 text-right ${p.p !== null && p.p < 0.05 ? 'font-semibold text-emerald-700' : 'text-muted-foreground'}`}>
-                        {p.p ?? '—'}
+                        {p.p === null ? '—' : probability(p.p)}
                       </td>
                     </tr>
                   ))}

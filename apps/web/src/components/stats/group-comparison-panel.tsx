@@ -1,4 +1,5 @@
 'use client';
+import { probability } from './stat-format';
 
 import { modelSwitchNote, MODEL_NAMES } from '@/lib/survey-models';
 
@@ -132,7 +133,7 @@ export function GroupComparisonSection({
                 自由度 {data.test.df1}{data.test.df2 !== null ? ` / ${data.test.df2}` : ''}
               </span>
               <span className={data.test.p < 0.05 ? 'font-semibold text-emerald-700' : 'text-muted-foreground'}>
-                p = {data.test.p}{data.test.p < 0.05 ? '（顯著）' : '（未達顯著）'}
+                {probability(data.test.p)}{data.test.p < 0.05 ? '（顯著）' : '（未達顯著）'}
               </span>
               {data.test.effectSize !== null && (
                 <span className="text-muted-foreground">{data.test.effectSizeLabel} = {data.test.effectSize}</span>

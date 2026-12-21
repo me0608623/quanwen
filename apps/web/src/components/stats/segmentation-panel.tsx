@@ -136,7 +136,7 @@ export function SegmentationSection({ surveyId, questionStats }: { surveyId: str
                   <ul className="space-y-1.5 border-t border-border pt-2">
                     {Object.values(seg.choiceProfiles).map((p, j) => (
                       <li key={j} className="text-xs">
-                        <p className="text-muted-foreground truncate">{p.questionTitle}</p>
+                        <p className="text-muted-foreground truncate">{p.questionTitle}{p.answeredCount != null && ' · ' + p.answeredCount + ' 人回答'}</p>
                         <p className="mt-0.5 flex flex-wrap gap-1">
                           {p.topOptions.map((o, m) => (
                             <span key={m} className="rounded bg-muted px-1.5 py-0.5 font-medium">

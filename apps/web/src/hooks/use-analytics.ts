@@ -151,6 +151,7 @@ export interface SegmentationResult {
     }>;
     choiceProfiles: Record<string, {
       questionTitle: string;
+      answeredCount?: number;
       topOptions: { label: string; pct: number }[];
     }>;
   }[];

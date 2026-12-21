@@ -47,7 +47,9 @@ import { extractApiError } from '@/lib/extract-error';
 import { formatDateTime } from '@/lib/datetime';
 import { useAppToast } from '@/components/ui/app-toast';
 import { BatchAnalysisModal } from '@/components/stats/batch-analysis-modal';
-import { OptionBarChart, QualityDonut, RatingDistribution } from '@/components/stats/charts';
+import { NumberSummary, ChoiceSummary, type Descriptive } from '@/components/stats/question-summary';
+import { percentage } from '@/components/stats/stat-format';
+import { QualityDonut, RatingDistribution } from '@/components/stats/charts';
 import { TrendLineChart } from '@/components/stats/trend-chart';
 import { CrossTabSection } from '@/components/stats/cross-tab-panel';
 import { NpsSection } from '@/components/stats/nps-gauge';
@@ -65,6 +67,8 @@ interface QuestionStat {
   title: string;
   type: string;
   variant?: string;
+  typeLabel?: string;
+  descriptive?: Descriptive | null;
   totalAnswers: number;
   optionCounts?: OptionCount[];
   multiple?: boolean;
@@ -420,7 +424,7 @@ export default function SurveyStatsPage() {
     ? stats.qualityDistribution.total - stats.qualityDistribution.unaudited
     : 0;
   const chartQuestions = stats.questionStats.filter((q) =>
-    q.optionCounts?.length || q.matrixRows?.length || q.averageRating !== undefined,
+    q.optionCounts?.length || q.matrixRows?.length || q.averageRating !== undefined || q.descriptive,
   ).length;
 
   return (
@@ -699,21 +703,24 @@ export default function SurveyStatsPage() {
           <p className="text-sm text-muted-foreground">尚無題目可統計。請先在問卷中加入題目並收集填答。</p>
         </div>
       )}
+      {stats.questionStats.length>0 && <p className="text-sm leading-6 text-slate-600">
+        共 {stats.totalResponses} 份有效答卷，只計入已提交或已領獎的答卷。待複核及退件只列入品質分布。未作答包含跳題及留白，不列入該題比例與平均。
+      </p>}
       {stats.questionStats.map((q, i) => (
-        <section key={q.questionId} className="rounded-lg border border-border p-5 space-y-3">
+        <section key={q.questionId} className="min-w-0 rounded-lg border border-border p-4 space-y-3 sm:p-5">
           <div>
-            <p className="text-xs text-muted-foreground">Q{i + 1} · {QUESTION_TYPE_LABELS[q.variant ?? ''] ?? QUESTION_TYPE_LABELS[q.type] ?? q.type}</p>
-            <p className="font-medium mt-0.5">{q.title}</p>
-            <p className="text-xs text-muted-foreground">{q.totalAnswers} 人回答</p>
+            <p className="text-xs text-muted-foreground">Q{i + 1} · {q.typeLabel ?? QUESTION_TYPE_LABELS[q.variant ?? ''] ?? QUESTION_TYPE_LABELS[q.type] ?? q.type}</p>
+            <p className="font-medium mt-0.5 break-words">{q.title}</p>
+            <p className="text-xs text-muted-foreground mt-1">{q.totalAnswers} 人回答 · {Math.max(0,stats.totalResponses-q.totalAnswers)} 份未作答 · 作答率 {percentage(q.totalAnswers,stats.totalResponses)}</p>
           </div>
 
           {q.totalAnswers === 0 && (
             <p className="text-sm italic text-muted-foreground">尚無回答資料</p>
           )}
 
-          {/* 單選 / 多選 — Phase V: recharts BarChart */}
+          {q.descriptive && <NumberSummary summary={q.descriptive} />}
           {q.optionCounts && q.optionCounts.length > 0 && (
-            <OptionBarChart data={q.optionCounts} totalAnswers={q.totalAnswers} />
+            <ChoiceSummary data={q.optionCounts} answered={q.totalAnswers} multiple={q.type==='multiple_choice' && q.variant!=='ranking'} />
           )}
 
           {q.matrixRows && q.matrixRows.length > 0 && (
@@ -725,11 +732,11 @@ export default function SurveyStatsPage() {
                 <div className="space-y-1.5 rounded-lg bg-slate-50 p-3" key={idx}>
                   <h4 className="break-words text-sm font-semibold">{row.label} · {row.answered} 人</h4>
                   {row.cells.map((cell, j) => {
-                    const percent = row.answered ? Math.round(cell.count * 100 / row.answered) : null;
+                    const percent = row.answered ? cell.count * 100 / row.answered : 0;
                     return <div key={j} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-3 text-xs">
                       <span className="break-words">{cell.label}</span>
                       <span aria-hidden className="h-2 overflow-hidden rounded-full bg-slate-200"><span className="block h-full rounded-full bg-[#126b8a]" style={{ width: (percent ?? 0) + '%' }} /></span>
-                      <span className="tabular-nums">{cell.count} 人 · {percent === null ? '—' : percent + '%'}</span>
+                      <span className="tabular-nums">{cell.count} 人 · {percentage(cell.count,row.answered)}</span>
                     </div>;
                   })}
                 </div>
@@ -738,7 +745,7 @@ export default function SurveyStatsPage() {
           )}
 
           {/* 評分 */}
-          {q.averageRating !== undefined && (
+          {!q.descriptive && q.averageRating !== undefined && q.totalAnswers > 0 && (
             <div className="flex items-baseline gap-2">
               <p className="text-3xl font-bold">
                 {q.averageRating != null ? q.averageRating.toFixed(1) : '—'}
@@ -746,7 +753,7 @@ export default function SurveyStatsPage() {
               <span className="text-sm text-muted-foreground">平均分（滿 {q.ratingMax ?? 5} 分）</span>
             </div>
           )}
-          {q.ratingBuckets && q.ratingBuckets.length > 0 && (
+          {q.ratingBuckets && q.ratingBuckets.length > 0 && q.totalAnswers > 0 && (
             <RatingDistribution buckets={q.ratingBuckets} />
           )}
 
@@ -760,7 +767,7 @@ export default function SurveyStatsPage() {
                   </li>
                 ))}
               </ul>
-              {(q.type === 'text' || q.type === 'number' || q.type === 'numeric') && (
+              {q.type === 'text' && (!q.typeLabel || ['簡答','長答'].includes(q.typeLabel)) && (
                 <SentimentPanel surveyId={id} questionId={q.questionId} />
               )}
             </>

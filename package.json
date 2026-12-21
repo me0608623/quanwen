@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "test:statistics": "pnpm --filter api exec vitest run --maxWorkers=2 --testTimeout=90000 --hookTimeout=120000 statistics-golden analytics/stats-math analytics/scale-reliability responses/quality-distribution && pnpm --filter web exec vitest run statistics-golden cross-tab-panel",
     "preview:qualify": "node scripts/preview-gate.mjs qualify",
     "dev": "pnpm --parallel --filter './apps/*' dev",
     "build": "pnpm --filter './packages/*' build && pnpm --filter './apps/*' build",

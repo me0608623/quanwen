@@ -132,7 +132,7 @@ describe('隔離校準', () => {
       await service.runNext();
       const external = (await service.report()).models.find((m) => m.model === 'or-glm-5.3-free');
       expect(external?.reference.valid).toBe(10);
-      expect(jsonChat.mock.calls.at(-1)?.[2]).toMatchObject({
+      expect(jsonChat.mock.calls[jsonChat.mock.calls.length-1]?.[2]).toMatchObject({
         model: 'or-glm-5.3-free', promptKey: 'quality_audit.screen_comparison', cache: false,
       });
     } finally {
