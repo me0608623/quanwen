@@ -10,6 +10,7 @@ import { estimateFillMinutes } from '@/lib/fill-time';
 import { requestResume } from '@/lib/draft-storage';
 import { timeLeft } from '@/components/unfinished-list';
 import { wenCoins } from '@/lib/rewards';
+import { usePickEvents } from './use-pick-events';
 import styles from './task-picks.module.css';
 
 // History, background refetches and prerenders are not task-list visits.
@@ -113,7 +114,8 @@ export function TaskPicks({ member, tasks, drafts, now }: Props) {
   const active = skipped.filter(item => item.until > now);
   const hidden = new Set(active.map(item => item.id));
   const candidates = shortlist(tasks, drafts, limit, now);
-  const picks = candidates.filter(item => !hidden.has(item.id));
+  const picks = candidates.filter(item => !hidden.has(item.id))
+    .sort((a,b)=>(a.recommendation?.pick?.order ?? Infinity)-(b.recommendation?.pick?.order ?? Infinity));
   const saveSkips = (items: Skip[]) => {
     setSelected('');
     setSkipped(items);
@@ -121,9 +123,16 @@ export function TaskPicks({ member, tasks, drafts, now }: Props) {
   };
   const index = Math.max(0, picks.findIndex(s => s.id === selected));
   const task = picks[index];
+  const slot = task?.recommendation?.pick;
+  const { card, click } = usePickEvents(task?.id,slot?.ticket);
+  const reason = slot && {
+    personal:'', urgent:'即將截止或仍需更多回覆', new:'近三天新上架',
+    discovery:'探索不同類別', random:'隨機探索',
+  }[slot.source];
   const minutes = task && duration(task);
   const reasons = task?.recommendation?.reasons.slice(0, 2) ?? [];
   if (limit && task) reasons.unshift('符合你選的填答時間');
+  if (reason) reasons.unshift(reason);
   if (!limit && !task && !active.length) return null;
   const change = (value: number) => {
     setSelected('');
@@ -139,7 +148,7 @@ export function TaskPicks({ member, tasks, drafts, now }: Props) {
         </select>
       </label>
     </div>
-    {task ? <div className={styles.pick}>
+    {task ? <div ref={card} className={styles.pick}>
       <div aria-live="polite" aria-atomic="true" className="min-w-0">
         <h3>{task.title}</h3>
         <div className={styles.meta}>
@@ -148,7 +157,7 @@ export function TaskPicks({ member, tasks, drafts, now }: Props) {
             {task.rewardMode === 'lottery' ? '抽獎機會' : task.rewardPoints > 0 ? wenCoins(task.rewardPoints) : '無問幣獎勵'}
           </span>
         </div>
-        <p>{reasons.length ? reasons.join(' · ') : limit ? '符合你選的填答時間' :
+        <p>{reasons.length ? reasons.slice(0,2).join(' · ') : limit ? '符合你選的填答時間' :
           minutes && minutes <= 3 ? '短問卷，適合利用零碎時間' : '符合目前的填答資格'}</p>
       </div>
       <div className={styles.actions}>
@@ -158,7 +167,7 @@ export function TaskPicks({ member, tasks, drafts, now }: Props) {
         <button type="button" onClick={() => saveSkips([...active.slice(-99), { id: task.id, until: Date.now() + skipPeriod }])}>
           略過一天
         </button>
-        <Link className={styles.go} href={'/tasks/'+task.id} prefetch={false} aria-label={'開始填答「'+task.title+'」'}>
+        <Link className={styles.go} href={'/tasks/'+task.id} onClick={click} prefetch={false} aria-label={'開始填答「'+task.title+'」'}>
           開始填答 <ArrowRight aria-hidden size={17}/>
         </Link>
       </div>

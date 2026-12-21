@@ -1,3 +1,4 @@
+import { Impression } from '../growth/allocation';
 import { TaskJourney, stageFor } from '../growth/task-journey';
 import { districts } from '../profile/districts';
 import { readPosition } from '../profile/area';
@@ -65,10 +66,17 @@ export class TasksController {
     return this.responsesService.getRecommendedSurveys(user.id, category, readPosition(req.get('x-qw-position')));
   }
 
-  /** GET /tasks/lottery-winnings — 自己的中獎與履約案件 */
+  @Post('recommendations')
+  @HttpCode(204)
+  @Throttle({ short:{ttl:1000,limit:12}, medium:{ttl:60000,limit:120} })
+  picked(@Req() req: Request, @Body(new ZodValidationPipe(Impression)) input: z.infer<typeof Impression>) {
+    return this.journey.picked(req.user as AuthenticatedUser, input);
+  }
+
   @Get('districts')
   districts() { return districts; }
 
+  /** GET /tasks/lottery-winnings — 自己的中獎與履約案件 */
   @Get('lottery-winnings')
   getMyLotteryWinnings(@Req() req: Request) {
     const user = req.user as AuthenticatedUser;
@@ -183,6 +191,12 @@ export class TasksController {
     return saved;
   }
 
+  @Get(':id/receipt')
+  @Header('Cache-Control', 'private, no-store')
+  receipt(@Param('id', ParseUUIDPipe) id: string, @Req() req: Request) {
+    return this.responsesService.receipt(id, (req.user as AuthenticatedUser).id);
+  }
+
   /** POST /tasks/:id/submit — 提交填答 */
   @Post(':id/submit')
   @HttpCode(HttpStatus.CREATED)
@@ -202,6 +216,14 @@ const ANON_TOKEN_MAX_LENGTH = 256;
 @Controller('public/tasks')
 export class PublicTasksController {
   constructor(private readonly responsesService: ResponsesService, private readonly lottery: SurveyLotteryService) {}
+
+  @Get(':id/receipt')
+  @Header('Cache-Control', 'private, no-store')
+  @Throttle({ short: { ttl: 1000, limit: 3 }, medium: { ttl: 60_000, limit: 30 } })
+  receipt(@Param('id', ParseUUIDPipe) id: string, @Headers('x-anon-token') token?: string) {
+    if (!token || token.length > ANON_TOKEN_MAX_LENGTH) throw new ForbiddenException();
+    return this.responsesService.receipt(id, undefined, token.trim());
+  }
 
   @Get(':id/lottery-proof')
   proof(@Param('id', ParseUUIDPipe) id:string) { return this.lottery.proof(id); }

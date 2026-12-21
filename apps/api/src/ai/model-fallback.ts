@@ -1,3 +1,4 @@
+import { runtime } from '../common/runtime-signals';
 import { Logger } from '@nestjs/common';
 import { ZaiError, type ZaiClient } from '../ai-audit/zai.client';
 import { type SurveyModel } from './survey-models';
@@ -25,9 +26,21 @@ function recoverable(error: unknown): error is ZaiError {
 export async function withModelFallback<M extends string, T>(
   client: ZaiClient,
   requested: M,
-  run: (options: Attempt) => Promise<T>,
+  invoke: (options: Attempt) => Promise<T>,
   budgetMs = 105_000,
 ): Promise<ModelResult<M, T>> {
+  async function run(options: Attempt) {
+    const fallback = options.model !== requested;
+    try {
+      const value = await invoke(options);
+      runtime.attempt(options.model, 'ok', fallback);
+      return value;
+    } catch (error) {
+      runtime.attempt(options.model, error instanceof ZaiError && error.status === 429 ? 'limited'
+        : error instanceof ZaiError && error.kind === 'timeout' ? 'timeout' : 'failed', fallback);
+      throw error;
+    }
+  }
   if (requested !== primary) {
     const value = await run(requested === backup
       ? { model: requested, totalTimeoutMs: budgetMs }

@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import { runtime } from './common/runtime-signals';
+import { checkAfterBoot } from './admin/runtime-health';
 import { config } from 'dotenv';
 import { resolve } from 'path';
 // 從 monorepo root 載入 .env
@@ -207,6 +209,7 @@ async function bootstrap() {
     if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'private, no-store');
     const startedAt = Date.now();
     res.on('finish', () => {
+      if (req.path.startsWith('/api/') && req.method !== 'OPTIONS') runtime.response(Date.now() - startedAt, res.statusCode);
       console.log(JSON.stringify(requestAudit(req, res.statusCode, Date.now() - startedAt, requestId)));
     });
 
@@ -276,6 +279,10 @@ async function bootstrap() {
 
   const port = process.env.PORT ?? 3001;
   await app.listen(port);
+  if (process.env.QUANWEN_PREVIEW === '1') {
+    const { DB } = await import('./db');
+    checkAfterBoot(app.get(DB));
+  }
   console.log(`🚀 API running on http://localhost:${port}/api/v1`);
 }
 

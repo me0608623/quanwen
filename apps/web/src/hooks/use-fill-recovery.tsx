@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { formatDateTime } from '@/lib/datetime';
+import { formatDateTime, TAIPEI_TZ } from '@/lib/datetime';
 import { isQuestionAnswered, type QuestionnaireModel } from '@/lib/question-progress';
 import type { PublicSurvey } from './use-responses';
 import { FillSync, type DraftVersion, type FillSnapshot } from '@/lib/fill-sync';
@@ -220,7 +220,7 @@ function CloudNotice({ sync, view, guest, id, offline, restore }: {
   return (
     <section className="space-y-2 rounded-lg border border-[#dedccb] bg-[#f4f4ea] px-4 py-2 text-[#39472c]">
       {view.peerUpdated && <div role="status" className="flex flex-wrap items-center justify-between gap-2">
-        <span>其他分頁的填答進度已變更，送出前請先確認。</span>
+        <span>其他分頁或裝置的填答進度已變更，送出前請先確認。</span>
         <button type="button" className={secondary} disabled={offline || status === 'saving'} onClick={sync.review}>
           檢查最新進度
         </button>
@@ -229,6 +229,17 @@ function CloudNotice({ sync, view, guest, id, offline, restore }: {
         <>
           <h2 className="text-base font-semibold">{conflict ? '其他分頁或裝置已更新草稿' : '要繼續上次的填答嗎？'}</h2>
           <p>{conflict ? '請選擇要保留的版本。所選版本會取代另一份草稿。' : '繼續填答可復原答案和頁碼。重新填寫會清除這份草稿。'}</p>
+          {conflict && view.comparison && <div className="grid gap-2 sm:grid-cols-2">
+            {(['remote','local'] as const).map(key => {
+              const progress = view.comparison?.[key];
+              const time = key === 'local' ? new Date(view.comparison!.localTime).toISOString() : view.updatedAt;
+              return <div key={key} className="rounded-lg border border-stone-200 bg-white p-3">
+                <strong>{key === 'remote' ? '雲端' : '此裝置'}</strong>
+                <p>{progress ? '已答 ' + progress.answered + ' / ' + progress.total + ' 題' : '無進度紀錄'}</p>
+                {time && <p className="text-xs">{new Date(time).toLocaleString('zh-TW', { timeZone: TAIPEI_TZ, dateStyle: 'short', timeStyle: 'medium', hour12: false })}</p>}
+              </div>;
+            })}
+          </div>}
           <div className="flex flex-wrap gap-2">
             <button type="button" className={primary} onClick={() => restore(sync.choose(conflict ? 'remote' : 'local'))}>
               {conflict ? '使用雲端版本' : '繼續填答'}

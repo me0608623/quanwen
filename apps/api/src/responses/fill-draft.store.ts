@@ -97,7 +97,9 @@ export class FillDraftStore {
     const owner = hash(subject);
     await this.lock(tx, id, owner);
     const { rows: [last] } = await tx.execute(sql`DELETE FROM fill_drafts
-      WHERE survey_id=${id} AND owner_hash=${owner} RETURNING scope,revision,expires_at > now() AS live`);
+      WHERE survey_id=${id} AND owner_hash=${owner} RETURNING scope,revision,payload IS NOT NULL AS filled,expires_at > now() AS live`);
+    // Legacy clients must not erase a newer live draft by omitting the version.
+    if (!expected && last?.live && last.filled) stale();
     if (last && !subject.startsWith('public:')) await clearDraftNotice(tx, subject, id);
     if (expected) {
       const actual = last?.live && last.scope === expected.scope ? last.revision : null;

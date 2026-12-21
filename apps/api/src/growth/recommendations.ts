@@ -1,3 +1,4 @@
+import { allocate } from './allocation';
 import { sql } from 'drizzle-orm';
 import type { AppDb } from '../db';
 import { rewardFloor, type AudienceCriteria } from '../profile/eligibility';
@@ -89,15 +90,23 @@ export async function recommend<T extends Candidate>(db: AppDb, user: string, ca
     ORDER BY j.last_seen DESC, j.survey_id LIMIT 20
   )` : sql`ARRAY[]::text[]`;
   // Personal signals and candidate eligibility are independent reads.
-  const [tasks, { rows: [signals] }] = await Promise.all([candidates, db.execute<Signals>(sql`SELECT p.region,p.district,p.reputation_score AS reputation,
+  const totals = pilotEnabled() ? db.execute<{id:string;hits:number}>(sql`
+    SELECT survey_id AS id, count(*)::int AS hits FROM task_recommendations
+    WHERE seen_at >= now()-interval '7 days' GROUP BY survey_id`).catch(() => ({rows:[]}))
+    : Promise.resolve({rows:[]});
+  const [tasks, counts, { rows: [signals] }] = await Promise.all([candidates, totals, db.execute<Signals>(sql`SELECT p.region,p.district,p.reputation_score AS reputation,
     ${viewed} AS viewed,
     ARRAY(SELECT tag_id::text FROM respondent_tags WHERE respondent_profile_id=p.id) AS tags,
     ARRAY(SELECT s.category::text FROM survey_responses JOIN surveys s ON s.id=survey_responses.survey_id
       WHERE respondent_id=p.user_id AND s.category IS NOT NULL AND ${acceptedResponse}
       ORDER BY submitted_at DESC, s.id LIMIT 30) AS recent
     FROM respondent_profiles p WHERE p.user_id=${user}`)]);
-  return rankEligible(
+  const sorted = rankEligible(
     tasks,
     signals ?? { tags: [], region: null, district: null, reputation: 60, recent: [] },
   );
+  if (!pilotEnabled()) return sorted;
+  const picks = allocate(sorted,user,new Set([...(signals?.recent ?? []),...(signals?.viewed ?? [])]),
+    new Map(counts.rows.map(r=>[r.id,r.hits])));
+  return sorted.map(t=>({...t, recommendation:{...t.recommendation,pick:picks.get(t.id)}}));
 }

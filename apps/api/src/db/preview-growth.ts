@@ -15,6 +15,17 @@ CREATE TABLE IF NOT EXISTS task_journeys (
 );
 CREATE INDEX IF NOT EXISTS task_journeys_recent ON task_journeys(member_id,last_seen DESC);
 CREATE INDEX IF NOT EXISTS task_journeys_opened ON task_journeys(opened_at);
+-- A daily funnel per member and task. Only timestamps and allocation flags.
+CREATE TABLE IF NOT EXISTS task_recommendations (
+  member_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  survey_id uuid NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
+  day date NOT NULL, source text NOT NULL CHECK(source IN ('personal','urgent','new','discovery','random')),
+  fresh boolean NOT NULL, low boolean NOT NULL,
+  placed_at timestamptz NOT NULL DEFAULT now(), seen_at timestamptz, clicked_at timestamptz, started_at timestamptz,
+  PRIMARY KEY(member_id,survey_id,day)
+);
+CREATE INDEX IF NOT EXISTS task_picks_seen ON task_recommendations(seen_at,survey_id) WHERE seen_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS task_picks_day ON task_recommendations(day);
 CREATE TABLE IF NOT EXISTS referral_codes (
   user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   code varchar(16) NOT NULL UNIQUE, created_at timestamptz NOT NULL DEFAULT now()

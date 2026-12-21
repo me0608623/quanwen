@@ -30,6 +30,7 @@ type View = SaveTimes & {
   hasAnswers: boolean;
   code?: string;
   peerUpdated?: boolean;
+  comparison?: { local?: FillSnapshot['progress']; remote?: FillSnapshot['progress']; localTime: number };
 };
 const day = 24 * 60 * 60 * 1000;
 
@@ -134,7 +135,8 @@ export class FillSync {
       this.persist();
     }
     void this.read();
-    window.addEventListener('online', this.retry);
+    window.addEventListener('online', this.resume);
+    window.addEventListener('pageshow', this.pageshow);
     window.addEventListener('offline', this.offline);
     window.addEventListener('storage', this.onStorage);
     window.addEventListener('pagehide', this.leave);
@@ -144,7 +146,8 @@ export class FillSync {
       this.active = false;
       ++this.epoch;
       clearTimeout(this.delay);
-      window.removeEventListener('online', this.retry);
+      window.removeEventListener('online', this.resume);
+      window.removeEventListener('pageshow', this.pageshow);
       window.removeEventListener('offline', this.offline);
       window.removeEventListener('storage', this.onStorage);
       window.removeEventListener('pagehide', this.leave);
@@ -164,7 +167,9 @@ export class FillSync {
       if (local?.revision === remote.revision) this.ack(local);
       else if (local && local.base !== remote.revision) {
         if (local.previous !== remote.revision) {
-          this.update({ phase: 'conflict', status: 'ready', code: undefined });
+          this.update({ phase: 'conflict', status: 'ready', code: undefined, comparison: {
+            local: local.snapshot?.progress, remote: remote.snapshot?.progress, localTime: local.time,
+          } });
           return;
         }
         this.rebase(local, remote.revision);
@@ -320,7 +325,31 @@ export class FillSync {
     else void this.flush();
   };
 
-  private hide = () => { if (document.hidden) void this.flush(); };
+  private probing = false;
+  private pageshow = (e: PageTransitionEvent) => { if (e.persisted) void this.resume(); };
+  private hide = () => { if (document.hidden) void this.flush(); else void this.resume(); };
+
+  // On return from another device, a restored browser tab or lost connection,
+  // compare versions. Never inject a different copy into an active editor.
+  private resume = async () => {
+    if (!this.active || !navigator.onLine || this.probing || this.sending) return;
+    if (this.pending || this.state.status === 'readingFailed') return this.retry();
+    if (this.state.phase !== 'editing' && this.state.phase !== 'choose') return;
+    const epoch = this.epoch;
+    const base = this.remote.revision;
+    this.probing = true;
+    try {
+      const latest = await this.request<Remote>('read');
+      if (!this.active || epoch !== this.epoch) return;
+      if (latest.submitted === true) return this.finish(false);
+      if (base !== this.remote.revision || this.pending || this.sending) return;
+      if (latest.revision !== base) this.update({ peerUpdated: true, code: undefined });
+    } catch (error) {
+      if (this.active && epoch === this.epoch && isStale(error)) this.update({ phase: 'changed' });
+    } finally {
+      this.probing = false;
+    }
+  };
   private leave = () => {
     const edit = this.pending;
     if (!edit || !navigator.onLine || this.state.phase !== 'editing' || !this.ownsPending()) return;
@@ -360,6 +389,7 @@ export class FillSync {
   async beforeSubmit(): Promise<DraftVersion | null> {
     await this.flush();
     if (!this.active || this.pending || !navigator.onLine || this.state.phase !== 'editing') return null;
+    if (this.state.status === 'readingFailed') { this.retry(); return null; }
     if (this.state.peerUpdated || pendingFor(this.scope)) {
       this.review();
       return null;

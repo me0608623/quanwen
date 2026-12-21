@@ -103,7 +103,14 @@ it('isolates drafts, rejects stale edits and redeems a guest code once without c
     const answers = [{ questionId: q.id, textAnswer: '建議' }];
     await expect(service.submitPublicResponse(id, { answers, draft: { scope: guestScope, revision: null } }, alias))
       .rejects.toMatchObject({ status: 412 });
+    await expect(service.submitPublicResponse(id, { answers }, alias)).rejects.toMatchObject({ status: 412 });
+    expect(await service.receipt(id, undefined, token)).toEqual({ submitted: false });
     await service.submitPublicResponse(id, { answers, draft: { scope: guestScope, revision: save.revision } }, alias);
+    expect(await service.receipt(id, undefined, token)).toEqual({ submitted: true });
+    expect(await service.receipt(id, undefined, alias)).toEqual({ submitted: true });
+    expect(await service.receipt(id, undefined, second)).toEqual({ submitted: false });
+    expect(await service.receipt(id, member.id)).toEqual({ submitted: false });
+    await expect(service.receipt(id)).rejects.toMatchObject({ status: 403 });
     await expect(service.submitPublicResponse(id, { answers }, token)).rejects.toMatchObject({ status: 409 });
     expect(await service.fillDraft(id, guestSave, undefined, token)).toMatchObject({ submitted: true });
     expect(await drafts.run(guest, 'public:' + token, guestSave)).toMatchObject({ submitted: true });

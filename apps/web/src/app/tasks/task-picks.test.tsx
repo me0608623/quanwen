@@ -104,3 +104,33 @@ it('skips loading the renderer on metered or slow links and cancels idle work on
   unmount();
   expect(cancel).toHaveBeenCalledWith(19);
 });
+
+it('counts a card only after it stays half visible and attributes the clicked allocation', () => {
+  vi.useFakeTimers();
+  post.mockClear();
+  let observe!: (rows: {intersectionRatio:number}[])=>void;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(cb:typeof observe){observe=cb;}
+    observe() {}
+    disconnect() {}
+  });
+  try {
+    const recommendation: AvailableSurvey['recommendation'] = {
+      score:1,reasons:[],pick:{order:0,source:'new',ticket:'fixture'},
+    };
+    render(<TaskPicks member="a" now={Date.now()} tasks={[task('A'),task('B',{recommendation})]} drafts={[]}/>);
+    expect(screen.getByText('近三天新上架')).toBeTruthy();
+    observe([{intersectionRatio:1}]);
+    vi.advanceTimersByTime(999);
+    observe([{intersectionRatio:0}]);
+    vi.advanceTimersByTime(1000);
+    expect(post).toHaveBeenCalledTimes(1);
+    observe([{intersectionRatio:.5}]);
+    vi.advanceTimersByTime(1000);
+    expect(post.mock.calls[1][1]).toEqual({id:'B',event:'seen',ticket:'fixture'});
+    const link = screen.getByRole('link');
+    link.addEventListener('click',e=>e.preventDefault());
+    fireEvent.click(link);
+    expect(post.mock.calls[2][1]).toEqual({id:'B',event:'clicked',ticket:'fixture'});
+  } finally { vi.useRealTimers(); }
+});

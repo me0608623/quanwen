@@ -259,3 +259,26 @@ it.each([true, false])('retains the prior base when reopening without the cloud,
   expect(localStorage.getItem(key)).toBeNull();
   expect(post).toHaveBeenCalledTimes(2);
 });
+
+it('checks a returning tab for another device and never replaces the editor on its own', async () => {
+  const remote = { data: { snapshot, revision: 'phone' } };
+  post.mockResolvedValueOnce(empty).mockResolvedValueOnce(remote).mockResolvedValueOnce(remote);
+  const sync = open();
+  await ready(sync);
+  window.dispatchEvent(new Event('online'));
+  await vi.waitFor(() => expect(sync.view().peerUpdated).toBe(true));
+  expect(sync.view().phase).toBe('editing');
+  expect(await sync.beforeSubmit()).toBeNull();
+  await ready(sync,'choose');
+  expect(sync.choose('remote')).toEqual(snapshot);
+  expect(post.mock.calls.every(([,request])=>(request as {op:string}).op==='read')).toBe(true);
+});
+
+it('resolves a lost submission acknowledgement when a clean tab reconnects', async () => {
+  post.mockResolvedValueOnce(empty).mockResolvedValueOnce({data:{submitted:true}});
+  const sync = open();
+  await ready(sync);
+  window.dispatchEvent(new Event('online'));
+  await ready(sync,'submitted');
+  expect(post).toHaveBeenCalledTimes(2);
+});

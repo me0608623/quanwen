@@ -208,3 +208,22 @@ it.each([200, 409, 500])('only removes a recommended task on confirmed receipt (
   form.unmount();
   client.clear();
 });
+
+it('automatically recovers a lost cloud acknowledgement through a read-only receipt probe', async () => {
+  const {client,open} = guestForm();
+  vi.mocked(api.get).mockResolvedValueOnce({data:{alreadySubmitted:false,recoveryId:'current'}})
+    .mockResolvedValueOnce({data:{submitted:true}});
+  vi.mocked(api.post).mockRejectedValueOnce(new Error('lost after commit'));
+  const form = open('guest-one');
+  await waitFor(() => expect(form.result.current.survey.data?.alreadySubmitted).toBe(false));
+  await act(async () => {
+    await expect(form.result.current.submit.mutateAsync({answers:[],draft:{scope:'current',revision:null}}))
+      .resolves.toMatchObject({alreadySubmitted:true});
+  });
+  expect(api.get).toHaveBeenLastCalledWith('/public/tasks/example/receipt',expect.objectContaining({
+    headers:{'x-anon-token':'guest-one'},
+  }));
+  expect(api.post).toHaveBeenCalledOnce();
+  form.unmount();
+  client.clear();
+});

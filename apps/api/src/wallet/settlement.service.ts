@@ -29,6 +29,8 @@ export class SettlementService implements OnApplicationBootstrap {
     if (!this.jobs.enabled || this.active) return;
     this.active = true;
     try {
+      const reclaimed = await this.jobs.releaseExpired();
+      if (reclaimed) this.logger.warn('Requeued expired jobs: ' + reclaimed);
       // One run per Taipei calendar day, including catch-up after downtime.
       await this.db.execute(sql`INSERT INTO recovery_jobs(kind, ref)
         VALUES ('reconcile', (now() AT TIME ZONE 'Asia/Taipei')::date::text) ON CONFLICT DO NOTHING`);
@@ -51,7 +53,7 @@ export class SettlementService implements OnApplicationBootstrap {
           const report = await this.reconciliation.runDaily();
           await this.jobs.finish(daily, report.invariants.some(i => !i.pass) ? 'mismatch' : 'balanced');
         } catch {
-          await this.jobs.finish(daily, 'unavailable', 300);
+          await this.jobs.finish(daily, 'unavailable', Math.min(3600, 60 * 2 ** Math.min(6, daily.attempts - 1)));
           this.logger.error('Automatic reconciliation deferred');
         }
       }

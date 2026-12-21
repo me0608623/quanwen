@@ -5,12 +5,15 @@ import { useEffect, useMemo, useRef } from 'react';
 import { SubmissionBusyError, SurveyChangedError } from '@/lib/extract-error';
 import { clearFillDraft, FILL_PREFIX } from '@/lib/draft-storage';
 import { api } from '@/lib/api';
+import { getToken } from '@/lib/token';
 import type { SurveyTheme } from '@/hooks/use-surveys';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface AvailableSurvey {
-  recommendation?:{score:number;reasons:string[]};
+  recommendation?:{score:number;reasons:string[];pick?:{
+    order:number; source:'personal'|'urgent'|'new'|'discovery'|'random'; ticket:string;
+  }};
   id: string;
   title: string;
   description?: string;
@@ -327,6 +330,8 @@ function useAnswerSender(surveyId: string, recoveryId?: string, anonToken?: stri
   const config = guest ? { headers: { 'x-anon-token': anonToken } } : {};
 
   const send = async (input: Submission) => {
+    const owner = guest ? undefined : getToken();
+    const controller = lookup.current;
     if (uncertain.current) {
       // Do not replace the original timer or treat a failed lookup as a duplicate.
       const signal = lookup.current?.signal;
@@ -353,6 +358,19 @@ function useAnswerSender(surveyId: string, recoveryId?: string, anonToken?: stri
     } catch (err) {
       const status = (err as { response?: { status?: number } })?.response?.status;
       uncertain.current = !status || status === 408 || status >= 500;
+      // Probe a lost acknowledgement without starting a timer, opening another
+      // task journey or sending any of the answer payload again.
+      const current = () => controller && controller === lookup.current &&
+        !controller.signal.aborted && (guest || owner === getToken());
+      if (uncertain.current && input.draft && current() && navigator.onLine) {
+        const receipt = await api.get<{ submitted: boolean }>(path + '/receipt', {
+          ...config, signal: controller?.signal, timeout: 6000,
+        }).catch(() => undefined);
+        if (current() && receipt?.data?.submitted === true) {
+          uncertain.current = false;
+          return { alreadySubmitted: true, flagged: false, message: '' };
+        }
+      }
       throw err;
     }
   };

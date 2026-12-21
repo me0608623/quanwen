@@ -1,0 +1,47 @@
+import { expect, it, vi } from 'vitest';
+import { PGlite } from '@electric-sql/pglite';
+import { drizzle } from 'drizzle-orm/pglite';
+import { RuntimeSignals } from '../common/runtime-signals';
+import { WorkQueue, WORK_QUEUE_DDL } from '../db/work-queue';
+import type { AppDb } from '../db';
+import { runtimeHealth, deploymentCheck } from './runtime-health';
+
+it('bounds the window and stores no raw model identifiers', () => {
+  const signals = new RuntimeSignals();
+  for (let i = 1; i <= 100; i++) signals.response(i, i < 99 ? 200 : 503, 100);
+  signals.attempt('private', 'limited', false, 100);
+  signals.attempt('glm-4.5-flash', 'ok', true, 100);
+  expect(signals.snapshot(101)).toMatchObject({p95:95, errors:2, limited:1, failures:1, rescued:1});
+  expect(JSON.stringify(signals.snapshot(101))).not.toContain('private');
+  expect(signals.snapshot(900100)).toMatchObject({requests:0,p95:null,attempts:0});
+});
+
+it('releases only expired work, fences the old worker and checks the matching web build', async () => {
+  vi.stubEnv('USE_PG_MEM','true');
+  const pg = new PGlite();
+  try {
+    await pg.exec(WORK_QUEUE_DDL + `
+      CREATE TABLE surveys(id uuid); CREATE TABLE survey_responses(status text); CREATE TABLE fill_drafts(revision uuid);
+      INSERT INTO recovery_jobs(kind,ref,state) VALUES('audit','locked','manual');`);
+    const db = drizzle(pg) as unknown as AppDb;
+    const queue = new WorkQueue(db);
+    await queue.enqueue(db, 'reward','one');
+    const abandoned = (await queue.claim('reward'))!;
+    expect(await queue.releaseExpired()).toBe(0);
+    await pg.exec("UPDATE recovery_jobs SET due_at=now()-interval '1 second' WHERE kind='reward'");
+    expect(await queue.releaseExpired()).toBe(1);
+    const active = (await queue.claim('reward'))!;
+    await queue.finish(abandoned,'stale');
+    await queue.finish(active,'recovered');
+    const state = await runtimeHealth(db);
+    expect(state.jobs).toContainEqual(expect.objectContaining({kind:'reward',recovered:1}));
+    expect(state.jobs).toContainEqual(expect.objectContaining({kind:'audit',manual:1}));
+    const get = vi.fn(async (url:string) => url.endsWith('/preview-status')
+      ? Response.json({database:'supabase',commit:'new',webCommit:'new'}) : new Response('探索問卷'));
+    vi.stubGlobal('fetch', get);
+    expect(await deploymentCheck(db,'old')).toBe(false);
+    expect(await deploymentCheck(db,'new')).toBe(true);
+    await pg.exec('DROP TABLE recovery_jobs');
+    expect((await runtimeHealth(db)).jobs).toBeNull();
+  } finally { await pg.close(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+});

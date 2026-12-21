@@ -709,6 +709,23 @@ export class ResponsesService {
     return this.submitResponse(surveyId, respondentId, dto, 'public:' + token);
   }
 
+  // A lost response may be checked even if the last slot closed the survey.
+  // No new guest, timer, journey, answer, title or reward information is created.
+  async receipt(id: string, member?: string, guest?: string) {
+    let respondent = member;
+    if (!respondent) {
+      if (!guest || !this.drafts?.enabled) throw new ForbiddenException();
+      const token = this.drafts.guest(id, guest);
+      if (!this.drafts.validGuest(token)) throw new ForbiddenException();
+      respondent = await this.resolveAnonymousRespondentReadOnly(token);
+    }
+    if (!respondent) return { submitted: false };
+    const result = await this.db.execute(sql`SELECT 1 FROM survey_responses r
+      WHERE r.survey_id=${id}::uuid AND r.respondent_id=${respondent}::uuid
+      AND r.status<>'in_progress' AND ${pilotVisible(member, sql`r.survey_id`)} LIMIT 1`);
+    return { submitted: result.rows.length === 1 };
+  }
+
   private async resolveAnonymousRespondentReadOnly(token: string): Promise<string | undefined> {
     const digest = createHash('sha256').update(token).digest('hex');
     const email = `anon+${digest.slice(0, 24)}@guest.quanwen.local`;

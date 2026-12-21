@@ -78,3 +78,34 @@ it('never queries a non-preview database', async () => {
   await expect(journeyReport(db, 7)).rejects.toThrow();
   expect(execute).not.toHaveBeenCalled();
 });
+
+it('attributes one actual exposure, verified start and accepted receipt, rejecting replay for a different member', async () => {
+  vi.stubEnv('USE_PG_MEM','true');
+  const { allocate, recordPick } = await import('../growth/allocation');
+  const { recommendationReport } = await import('./recommendation-report');
+  const [s] = await db.insert(schema.surveys).values({title:'本週新上架',status:'published',type:'standard',
+    publishedAt:new Date(Date.now()-3600000),surveyorId:owner.id,targetCount:1,completedCount:1}).returning();
+  const pick = allocate([{...s,completedCount:0}],member.id,new Set(),new Map()).get(s.id)!;
+  const event = {id:s.id,ticket:pick.ticket,event:'placed' as const};
+  await recordPick(db,member,{...event,ticket:pick.ticket+'x'});
+  await recordPick(db,{...member,id:owner.id},event);
+  const total = async () => ((await recommendationReport(db,7)).groups as {source:string}[]).find(g=>g.source==='total');
+  expect(await total()).toMatchObject({placed:0,seen:0});
+  await recordPick(db,member,event);
+  expect(await total()).toMatchObject({placed:1,seen:0});
+  await recordPick(db,member,{...event,event:'clicked'});
+  await recordPick(db,member,{...event,event:'seen'});
+  await recordPick(db,member,{...event,event:'clicked'});
+  await service.record(member,s.id,0);
+  expect(await total()).toMatchObject({clicked:1,started:0});
+  await service.record(member,s.id,1);
+  // A later open must not move a verified start out of its 24-hour window.
+  await service.record(member,s.id,0,new Date(Date.now()+90000000));
+  expect(await total()).toMatchObject({placed:1,seen:1,clicked:1,started:1,sent:0,low:1,fresh:1});
+  await db.insert(schema.surveyResponses).values({surveyId:s.id,respondentId:member.id,status:'rewarded',submittedAt:new Date()});
+  await db.execute(sql`INSERT INTO task_recommendations (member_id,survey_id,day,source,fresh,low,placed_at,seen_at,clicked_at)
+    SELECT member_id,survey_id,day-1,source,fresh,low,placed_at-interval '4 hours',seen_at-interval '4 hours',
+      clicked_at-interval '4 hours' FROM task_recommendations WHERE survey_id=${s.id}`);
+  expect(await total()).toMatchObject({clicked:2,started:1,sent:1,valid:1});
+  expect(await recommendationReport(db,7)).toMatchObject({hours:1,filled:1});
+});
