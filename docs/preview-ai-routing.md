@@ -28,3 +28,19 @@
 - 「運行效能」排除快取，回應成功率以服務回傳結果的次數除以請求次數。平均和 P95 耗時只採成功請求。限流次數使用新版本紀錄的 HTTP 429。成功回應仍可能無法通過題型或結構驗證。
 - 「審核準確度」使用同一組 300 筆合成案例，每個模型分成 15 批，每批 20 筆，失敗最多共嘗試 3 次。背景工作會優先讓實際審核執行。每個模型獨立記錄，評測失敗不會借用其他模型的結果。測試會消耗供應商配額。
 - 自動判定準確率只計有明確標籤且由模型直接判定的案例。比較時同時看自動判定占比、有效樣本數、正常誤退及異常漏判。沒有樣本時不推算準確率。合成標籤、人工盲標與近期真人複核結果分開顯示。
+
+## 在本機驗證供應商
+
+在獨立測試目錄使用 Node 22 和專案指定的 pnpm。執行 `pnpm --filter api build` 後，以下檢查直接使用編譯後的程式，不啟動網站，不連線資料庫。
+
+- `node scripts/check-preview-ai.mjs` 只列出目前環境的模型與設定狀態，不送出請求。它不會自動讀取 Render 或 .env，`configured` 只表示本機設定齊全。
+- `node --test scripts/check-preview-ai.test.mjs` 使用假金鑰與模擬回覆，檢查路由限制、個別金鑰、固定答案和錯誤處理。預覽分支的 GitHub Actions 會在編譯與網站測試通過後執行。
+- 如要實測，請先在本機測試環境安全注入上表的個別測試憑證及旗標。請勿把金鑰當作指令參數。每次只選一個供應商執行以下指令，會消耗該帳戶的一次推論額度。
+
+```sh
+QUANWEN_PREVIEW=1 node scripts/check-preview-ai.mjs --live cloudflare
+QUANWEN_PREVIEW=1 node scripts/check-preview-ai.mjs --live openrouter
+QUANWEN_PREVIEW=1 node scripts/check-preview-ai.mjs --live nvidia
+```
+
+實測只送出評測題庫的前 20 筆合成案例，標準答案留在本機。程式不重試、不切換供應商，也不寫入後台分數。缺少設定、限流、連線失敗或回覆不完整都會回傳非零結束碼。成功代表收到格式正確的整批結果，`correct / decided` 是該批自動判定的準確率，`decided` 為零時不能計算。完整比較請以後台 300 筆評測和有效樣本數為準。
