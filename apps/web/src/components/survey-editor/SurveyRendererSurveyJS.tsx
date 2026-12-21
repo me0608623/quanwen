@@ -376,9 +376,31 @@ export function SurveyRendererSurveyJS({
           color: #94a3b8;
           transition: color 200ms ease, transform 200ms ease;
         }
+        /* Empty endpoint captions still consume two flex gaps in SurveyJS. */
+        .surveyjs-wrapper .sd-rating fieldset > .sd-rating__item-text:empty {
+          display: none;
+        }
+        @media (max-width: 480px) {
+          .surveyjs-wrapper .sd-question:has(.sd-rating) {
+            padding-inline: 12px;
+          }
+          .surveyjs-wrapper .sd-rating fieldset {
+            column-gap: 4px;
+          }
+          .surveyjs-wrapper .sd-rating .sd-rating__item--fixed-size {
+            /* Five equal touch targets with four gaps, even on narrow screens. */
+            width: min(48px, calc((100% - 16px) / 5));
+            min-width: 0;
+            height: 44px;
+          }
+        }
         .surveyjs-wrapper .sd-rating__item:hover {
           color: #475569;
-          transform: scale(1.15);
+        }
+        @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+          .surveyjs-wrapper .sd-rating__item:hover {
+            transform: scale(1.08);
+          }
         }
         .surveyjs-wrapper .sd-rating__item--selected {
           color: var(--qw-accent);
@@ -414,14 +436,7 @@ export function SurveyRendererSurveyJS({
           .surveyjs-wrapper .sd-btn,
           .surveyjs-wrapper .sd-progress__bar,
           .surveyjs-wrapper .sd-item,
-          .surveyjs-wrapper .sd-rating fieldset {
-          min-width: 0;
-          flex-wrap: wrap;
-          gap: 6px;
-        }
-        .surveyjs-wrapper .sd-rating__item {
-          min-width: 44px;
-          min-height: 44px;
+          .surveyjs-wrapper .sd-rating__item {
             transition: none;
           }
           .surveyjs-wrapper .sd-question:focus-within,

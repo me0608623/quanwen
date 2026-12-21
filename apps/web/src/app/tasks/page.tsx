@@ -4,6 +4,7 @@ import { InviteLink } from '@/components/growth/common';
 import { wenCoins } from '@/lib/rewards';
 import { UnfinishedList } from '@/components/unfinished-list';
 import { useUnfinished } from '@/hooks/use-unfinished';
+import { groupTasks } from './group-tasks';
 import { AppealStatus } from './appeal-status';
 import { extractApiError } from '@/lib/extract-error';
 import { QualityBreakdownDetail } from './quality-breakdown-detail';
@@ -14,7 +15,7 @@ import { InlineIcon } from '@/components/icons/inline-icon';
 import { reputationRights } from '@/lib/reputation';
 import Link from 'next/link';
 import { Nearby } from '@/components/forms/geo';
-import { useAvailableSurveys, useConfirmLotteryReceipt, useCreateAppeal, useLotteryResults, useMyAppeals, useMyResponses, useReportLotteryIssue, useRespondentAssistant, useTaskCategoryCounts, type LotteryResult, type LotteryWinning, type MyResponseRecord } from '@/hooks/use-responses';
+import { useAvailableSurveys, useConfirmLotteryReceipt, useCreateAppeal, useLotteryResults, useMyAppeals, useMyResponses, useReportLotteryIssue, useRespondentAssistant, type LotteryResult, type LotteryWinning, type MyResponseRecord } from '@/hooks/use-responses';
 import { SURVEY_CATEGORY_LABELS, type SurveyCategory } from '@/hooks/use-surveys';
 import { useSearchParams } from 'next/navigation';
 import { useEarningsSummary } from '@/hooks/use-wallet';
@@ -80,8 +81,7 @@ function TasksContent() {
   const [historyLimit, setHistoryLimit] = useState(PAGE_SIZE);
   const { data: myProfile } = useMyProfile();
   const respondentProfile = isRespondentProfile(myProfile) ? myProfile : null;
-  const { data: surveys = [], isLoading: surveysLoading, isError: surveysError, refetch: refetchSurveys } = useAvailableSurveys(category || undefined);
-  const { data: catCounts = {} } = useTaskCategoryCounts();
+  const { data: surveys = [], isLoading: surveysLoading, isError: surveysError, refetch: refetchSurveys } = useAvailableSurveys();
   const { data: history = [], isLoading: historyLoading, isError: historyError, refetch: refetchHistory } = useMyResponses();
   const { data: lotteryResults = [], isLoading: lotteryResultsLoading } = useLotteryResults();
   const appeals = useMyAppeals();
@@ -128,9 +128,9 @@ function TasksContent() {
   // 篩選 + 排序（不可變副本；recommended = 後端原序）
   const kw = query.trim().toLowerCase();
   // 企業品牌問卷獨立分頁(淡金色);可填問卷列表排除品牌問卷避免重複
-  const brandSurveys = surveys.filter((s) => s.isBrandSurvey && s.couponTitle);
-  const displayedSurveys = surveys
-    .filter((s) => !s.isBrandSurvey)
+  const { regular, brandSurveys, catCounts } = groupTasks(surveys);
+  const displayedSurveys = regular
+    .filter((s) => !category || s.category === category)
     .filter((s) => !urgentOnly || (s.deadlineTier && s.deadlineTier !== 'standard'))
     .filter((s) => !kw || s.title.toLowerCase().includes(kw))
     .sort((a, b) => {
@@ -272,9 +272,9 @@ function TasksContent() {
             {key === 'drafts' && drafts.items.length > 0 && (
               <span className="ml-1.5 rounded-full bg-sky-100 px-2 py-1 text-xs font-semibold text-[#126b8a]">{drafts.items.length}</span>
             )}
-            {key === 'available' && availableCount > 0 && (
+            {key === 'available' && regular.length > 0 && (
               <span className="ml-1.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#126b8a]/10 px-1.5 text-[10px] font-semibold text-[#126b8a]">
-                {availableCount}
+                {regular.length}
               </span>
             )}
             {key === 'lottery' && lotteryResults.length > 0 && (
@@ -336,7 +336,7 @@ function TasksContent() {
             aria-label="篩選問卷分類"
             className="rounded-md border border-input bg-background px-2 py-1 text-xs"
           >
-            <option value="">全部 ({Object.values(catCounts).reduce((a, b) => a + b, 0)})</option>
+            <option value="">全部 ({regular.length})</option>
             {(Object.keys(SURVEY_CATEGORY_LABELS) as SurveyCategory[]).map((k) => {
               const n = catCounts[k] ?? 0;
               return (
@@ -424,12 +424,16 @@ function TasksContent() {
             </div>
           )}
 
-          {!surveysLoading && !surveysError && surveys.length === 0 && (
+          {!surveysLoading && !surveysError && regular.length === 0 && (
             <div className="rounded-xl border-2 border-dashed border-border p-12 text-center">
               <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#126b8a]/10">
                 <InlineIcon icon={SearchX} size={24} className="text-[#126b8a]" />
               </div>
-              <p className="text-muted-foreground">目前沒有符合條件的問卷</p>
+              {brandSurveys.length > 0 ? (
+                <button type="button" onClick={() => setTab('brand')} className="min-h-11 font-semibold text-[#126b8a] hover:underline">
+                  查看 {brandSurveys.length} 份可填的企業品牌問卷 →
+                </button>
+              ) : <p className="text-muted-foreground">目前沒有符合條件的問卷</p>}
               <p className="text-xs text-muted-foreground mt-1">完善個人資料可接收到更多問卷推薦</p>
               <Link href="/profile/edit" className="mt-4 inline-block text-sm font-semibold text-[#126b8a] hover:underline">
                 編輯個人資料 →
@@ -437,7 +441,7 @@ function TasksContent() {
             </div>
           )}
 
-          {!surveysLoading && !surveysError && surveys.length > 0 && displayedSurveys.length === 0 && (
+          {!surveysLoading && !surveysError && regular.length > 0 && displayedSurveys.length === 0 && (
             <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
               沒有符合目前篩選 / 搜尋的問卷。
             </p>
@@ -542,7 +546,7 @@ function TasksContent() {
             {index === Math.min(3, displayedSurveys.length) - 1 && <PromotionSlot placement="list" />}
             </Fragment>
           ))}
-          {!surveysLoading && !surveysError && surveys.length === 0 && <PromotionSlot placement="list" />}
+          {!surveysLoading && !surveysError && regular.length === 0 && <PromotionSlot placement="list" />}
 
           {availableLimit < displayedSurveys.length && (
             <button
