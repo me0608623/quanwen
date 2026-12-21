@@ -1,4 +1,5 @@
-import { withModelFallback } from '../ai/model-fallback';
+import { CF, OR, type FreeResultModel } from '../ai/provider-catalog';
+import { routeFree, withModelFallback } from '../ai/model-fallback';
 import { redactPayload, isContactField } from '../common/pii';
 import { Injectable, Logger } from '@nestjs/common';
 import { DEFAULT_SURVEY_MODEL, type SurveyModel } from '../ai/survey-models';
@@ -35,7 +36,7 @@ function reportClaimFilter(stats: SurveyStatsInput) {
 export type ReportType = 'simple' | 'detailed';
 
 export interface SurveyInsights {
-  model?: SurveyModel;
+  model?: FreeResultModel;
   requestedModel?: SurveyModel;
   fallbackReason?: 'low_sample' | 'unavailable';
   reportType: ReportType;
@@ -170,14 +171,18 @@ export class AiInsightsService {
         'concerns (string array), recommendations (string array)。';
 
     try {
-      const { value: parsed, ...source } = await withModelFallback(this.zai, model, async options => {
+      const { value: parsed, ...source } = await routeFree(this.zai, model, 'analysis', async options => {
+        const aggregate = options.model === CF || options.model === OR;
+        const safePrompt = aggregate ? this.buildPrompt({
+          ...stats, questionStats: stats.questionStats.map(q => ({ ...q, sampleTexts: [] })),
+        }, reportType) : prompt;
         const raw = await this.zai.chat(
           [
             { role: 'system', content: system },
-            { role: 'user', content: prompt },
+            { role: 'user', content: safePrompt },
           ],
           // Only cache validated reports below. Never replay malformed JSON on retry.
-          { ...options, promptKey: 'survey-insights', temperature: 0.3, maxTokens: detailed ? 14000 : 8000, jsonMode: true, cache: false },
+          { ...options, promptKey: aggregate ? 'survey-insights-aggregate' : 'survey-insights', temperature: 0.3, maxTokens: detailed ? 14000 : 8000, jsonMode: true, cache: false },
         );
         try {
           const result = redactPayload(this.parseJson(raw));
@@ -252,7 +257,7 @@ export class AiInsightsService {
     analysisLabel: string,
     surveyTitle: string,
     result: unknown,
-  ): Promise<{ interpretation: string; caveats: string[]; generatedAt: string; model?: SurveyModel; requestedModel?: SurveyModel; unavailable?: boolean }> {
+  ): Promise<{ interpretation: string; caveats: string[]; generatedAt: string; model?: FreeResultModel; requestedModel?: SurveyModel; unavailable?: boolean }> {
     const fallback = (note: string) => ({
       unavailable: true,
       interpretation: note,
@@ -275,7 +280,7 @@ export class AiInsightsService {
         '',
         '請用白話解讀這個結果，並列出解讀時該注意的限制。p < 0.05 視為統計顯著。',
       ].join('\n');
-      const { value: r, ...source } = await withModelFallback(this.zai, DEFAULT_SURVEY_MODEL, async options => {
+      const { value: r, ...source } = await routeFree(this.zai, DEFAULT_SURVEY_MODEL, 'analysis', async options => {
         // A valid JSON envelope can still be missing a usable answer. Do not cache
         // that response or let it prevent the other free model from trying.
         const data = await this.zai.jsonChat<{ interpretation?: unknown; caveats?: unknown }>(system, prompt, {

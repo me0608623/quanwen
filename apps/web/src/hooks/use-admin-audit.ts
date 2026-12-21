@@ -72,8 +72,15 @@ export interface AiUsageResponse {
     estCostUsd: number;
     estCostTwd: number;
   };
+  providers: Array<{ provider: string; model: string; mode: 'preferred' | 'free' | 'evaluation' | 'local' | 'paid-disabled'; ready: boolean }>;
   byModel: Array<{
     model: string;
+    live: number;
+    ok: number;
+    limited: number;
+    timeouts: number;
+    avgMs: number | null;
+    p95Ms: number | null;
     calls: number;
     totalTokens: number;
     estCostUsd: number;

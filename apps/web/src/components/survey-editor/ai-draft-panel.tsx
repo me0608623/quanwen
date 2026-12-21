@@ -3,7 +3,7 @@
 import { Check, FilePenLine, Minus, Plus, RefreshCw } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
-import { FREE_MODEL_HINT, modelSwitchNote, DEFAULT_SURVEY_MODEL, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
+import { FREE_MODEL_HINT, modelSwitchNote, MODEL_NAMES, type ResultModel, DEFAULT_SURVEY_MODEL, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
 import { useState } from 'react';
 import {
   useAiDraft,
@@ -49,7 +49,7 @@ const DEFAULT_TYPE_COUNT = 3;
 
 export function AiDraftPanel({ onApply, preset, onClose }: AiDraftPanelProps) {
   const [model, setModel] = useState<SurveyModel>(DEFAULT_SURVEY_MODEL);
-  const [questionModels, setQuestionModels] = useState<Record<number, { model: SurveyModel; requestedModel?: SurveyModel }>>({});
+  const [questionModels, setQuestionModels] = useState<Record<number, { model: ResultModel; requestedModel?: SurveyModel }>>({});
   const [topic, setTopic] = useState(preset?.topic ?? '');
   const [purpose, setPurpose] = useState(preset?.purpose ?? '');
   const [questionCount, setQuestionCount] = useState(preset?.questionCount ?? 8);
@@ -368,7 +368,7 @@ export function AiDraftPanel({ onApply, preset, onClose }: AiDraftPanelProps) {
                 <div>
                   <p className="text-sm font-semibold text-slate-900">{draft.title}</p>
                   {draft.requestedModel && <p role="status" className="text-xs leading-5 text-teal-800">{modelSwitchNote(draft)}</p>}
-                  <p className="text-xs text-slate-500">草稿由 {SURVEY_MODELS[draft.model]} 生成</p>
+                  <p className="text-xs text-slate-500">草稿由 {MODEL_NAMES[draft.model]} 生成</p>
                   {draft.description && (
                     <p className="text-xs text-slate-500">{draft.description}</p>
                   )}
@@ -405,7 +405,7 @@ export function AiDraftPanel({ onApply, preset, onClose }: AiDraftPanelProps) {
                           {i + 1}. {q.title}
                         </p>
                         {questionModels[i] && (
-                          <p className="text-[11px] text-slate-500">{modelSwitchNote(questionModels[i])}已用 {SURVEY_MODELS[questionModels[i].model]} 換題</p>
+                          <p className="text-[11px] text-slate-500">{modelSwitchNote(questionModels[i])}已用 {MODEL_NAMES[questionModels[i].model]} 換題</p>
                         )}
                         {q.options && q.options.length > 0 && (
                           <p className="mt-0.5 truncate text-[10px] text-slate-400">

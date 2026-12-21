@@ -98,7 +98,7 @@ const TOOLS = [
   { href: '/admin/users', label: '使用者管理' },
   { href: '/admin/transactions', label: '交易稽核' },
   { href: '/admin/reconciliation', label: '對帳' },
-  { href: '/admin/ai-usage', label: 'AI 成本' },
+  { href: '/admin/ai-usage', label: 'AI 模型比較' },
   { href: '/admin/mutual', label: '互惠配對' },
   { href: '/admin/import-appeals', label: '匯入申訴' },
 ];

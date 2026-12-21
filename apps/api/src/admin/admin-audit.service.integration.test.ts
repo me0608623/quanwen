@@ -153,6 +153,10 @@ describe('AdminAuditService (integration)', () => {
       expect(glm).toMatchObject({ calls: 2, totalTokens: 2_000_000 });
       expect(glm!.estCostUsd).toBeCloseTo(5.8, 2);
       expect(flash!.estCostUsd).toBe(0);
+      expect(flash).toMatchObject({ live: 0, ok: 0, avgMs: null, p95Ms: null });
+      expect(glm).toMatchObject({ live: 2, ok: 1, timeouts: 1, limited: 0, avgMs: 1200, p95Ms: 1200 });
+      expect(result.providers).toContainEqual(expect.objectContaining({ model: 'deepseek-flash', ready: false }));
+      expect(result.providers).toContainEqual(expect.objectContaining({ model: 'local-checks', ready: true }));
     });
 
     it('computes per-promptKey error rate and latency', async () => {

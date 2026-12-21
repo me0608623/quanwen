@@ -13,7 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { DEFAULT_SURVEY_MODEL, reportSlot } from './survey-models';
+import { DEFAULT_SURVEY_MODEL, reportSlot, SurveyModelSchema } from './survey-models';
 import { z } from 'zod';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
@@ -129,7 +129,7 @@ export class AiController {
       result.fallbackReason ? undefined : this.aiUsageService.incrementTokenUsage(
         userId, AiUsageService.estimateTokens(JSON.stringify(dto)),
       ),
-      shouldSave ? this.aiReportStore.save(dto.surveyId, reportSlot(dto.reportType, result.model ?? model), result) : undefined,
+      shouldSave ? this.aiReportStore.save(dto.surveyId, reportSlot(dto.reportType, SurveyModelSchema.safeParse(result.model).data ?? model), result) : undefined,
     ]);
     if (usageResult.status === 'rejected') {
       this.logger.error('incrementUsage failed (non-fatal)', usageResult.reason);

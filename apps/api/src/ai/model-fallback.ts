@@ -1,3 +1,4 @@
+import { CF, OR, providerConfig, type FreeResultModel } from './provider-catalog';
 import { runtime } from '../common/runtime-signals';
 import { Logger } from '@nestjs/common';
 import { ZaiError, type ZaiClient } from '../ai-audit/zai.client';
@@ -91,4 +92,58 @@ export async function withModelFallback<M extends string, T>(
     log.warn('GLM-4.5-Flash unavailable, trying recovered GLM-4.7-Flash once');
     return tryPrimary();
   }
+}
+
+type Plan = 'check' | 'author' | 'analysis';
+const cooldowns = new WeakMap<ZaiClient, Map<string, number>>();
+
+/** Only design and aggregate analysis use external providers. Never route individual verdicts here. */
+export async function routeFree<T>(
+  client: ZaiClient,
+  requested: SurveyModel,
+  plan: Plan,
+  invoke: (attempt: Attempt) => Promise<T>,
+): Promise<{ value: T; model: FreeResultModel; requestedModel?: SurveyModel }> {
+  const cloud = !!providerConfig(CF);
+  const router = !!providerConfig(OR);
+  if (!cloud && !router && plan !== 'check') return withModelFallback(client, requested, invoke);
+
+  const until = cooldowns.get(client) ?? new Map<string, number>();
+  cooldowns.set(client, until);
+  const now = Date.now();
+  const short = plan === 'check';
+  const deadline = now + (short ? 19_000 : 100_000);
+  const order: FreeResultModel[] = [requested];
+  if (cloud) order.push(CF);
+  if (requested === primary) order.push(backup);
+  if (router) order.push(OR);
+  const candidates = order.filter(m => (until.get(m) ?? 0) <= now &&
+    (m !== primary || (retryAt.get(client) ?? 0) <= now));
+  let last = new ZaiError('timeout', 'No provider available', 0);
+  for (const [index, model] of candidates.entries()) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    const left = candidates.length - index - 1;
+    const totalTimeoutMs = Math.min(short ? 8000 : 35_000, remaining - left * (short ? 3500 : 18000));
+    if (totalTimeoutMs <= 0) continue;
+    const fallback = model !== requested;
+    try {
+      const value = await invoke({ model, totalTimeoutMs, maxRetries: 0 });
+      runtime.attempt(model, 'ok', fallback);
+      return { value, model, ...(fallback && { requestedModel: requested }) };
+    } catch (err) {
+      if (!(err instanceof ZaiError)) throw err;
+      last = err;
+      const limited = err.status === 429;
+      const timedOut = err.kind === 'timeout';
+      runtime.attempt(model, limited ? 'limited' : timedOut ? 'timeout' : 'failed', fallback);
+      if (limited || timedOut || err.kind === 'http_401' || err.status === 402) {
+        const next = Date.now() + Math.max(45_000, err.retryAfterMs);
+        until.set(model, Math.max(next, until.get(model) ?? 0));
+      }
+      if (!limited && err.kind !== 'http_401' && err.status !== 402 && err.status !== 404 && !recoverable(err)) throw err;
+      log.warn('free_route ' + JSON.stringify({ plan, model, reason: err.status ?? err.kind }));
+    }
+  }
+  throw last;
 }

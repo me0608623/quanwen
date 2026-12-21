@@ -1,5 +1,6 @@
 'use client';
 
+import { modelSwitchNote, modelLabel } from '@/lib/survey-models';
 import { ClipboardCheck } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
@@ -52,6 +53,7 @@ export function AiImprovePanel({ surveyId }: { surveyId: string }) {
 
       {data && !isLoading && !isFetching && (
         <div className="relative space-y-4">
+          {data.model && <p className="text-xs text-teal-800">{modelSwitchNote(data) || modelLabel(data.model)}</p>}
           {/* Score header */}
           <div className="flex items-center gap-4 rounded-lg bg-white p-4 border border-[#126b8a]/15">
             <div className="text-center">

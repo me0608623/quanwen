@@ -201,3 +201,25 @@ it('prepares an editable five-question industry brief and waits for explicit gen
   }),expect.anything());
   expect(apply).not.toHaveBeenCalled();
 });
+
+it('loads local checks without changing the saved review model or auto-applying', async () => {
+  const client = new QueryClient();
+  const apply = vi.fn();
+  const change = vi.fn();
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { model: 'local-checks',
+    checks: [{ insertAfterIndex: 1, question: { type: 'single_choice', title: '活動通知', correctValue: '二樓',
+      kind: 'situational', options: [{label: '一樓'}, {label:'二樓'}] } }],
+  } });
+  render(<QueryClientProvider client={client}>
+    <AntiCheatPanel surveyId="example" model={m47} onModelChange={change} persistModel questions={[]} onApplyChecks={apply} />
+  </QueryClientProvider>);
+  click('本地題庫');
+  await screen.findByText(/未傳送至外部 AI/);
+  expect(api.get).toHaveBeenCalledWith('/surveys/example/ai-design/anti-cheat', expect.objectContaining({params:{source:'local'}}));
+  expect(change).not.toHaveBeenCalled();
+  expect(apply).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('checkbox'));
+  click(/套用選中的 1 題/);
+  expect(apply.mock.calls[0][0][0]).toMatchObject({isRequired:true,config:{correctValue:'二樓',isAttentionCheck:true}});
+  client.clear();
+});

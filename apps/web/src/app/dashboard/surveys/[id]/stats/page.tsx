@@ -34,7 +34,7 @@ import { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FREE_MODEL_HINT, modelSwitchNote, DEFAULT_SURVEY_MODEL, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
+import { FREE_MODEL_HINT, modelSwitchNote, MODEL_NAMES, DEFAULT_SURVEY_MODEL, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
 import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
 import { api } from '@/lib/api';
 import { getToken } from '@/lib/token';
@@ -1449,7 +1449,7 @@ function AiInsightsPanel({
   const error = generate.error;
   const busy = generate.isPending || savedLoading;
   const isLoading = generate.isPending;
-  const reportSource = data?.model ? `由 ${SURVEY_MODELS[data.model]} 生成` : '舊版報告未記錄模型';
+  const reportSource = data?.model ? `由 ${MODEL_NAMES[data.model]} 生成` : '舊版報告未記錄模型';
 
   return (
     <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
@@ -1497,7 +1497,7 @@ function AiInsightsPanel({
       <p className="mb-3 text-xs leading-5 text-slate-600">{FREE_MODEL_HINT}</p>
       {data?.requestedModel && (
         <p role="status" className="mb-3 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">
-          {modelSwitchNote(data)}{!temporary && '已存入 4.5 的報告清單。'}
+          {modelSwitchNote(data)}{!temporary && (data.model === 'glm-4.5-flash' ? '已存入 4.5 的報告清單。' : '僅提供彙總數據，已存入首選模型的報告清單。')}
         </p>
       )}
       {/* 簡單 / 詳細 報告切換 */}

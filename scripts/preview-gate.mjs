@@ -101,7 +101,7 @@ function run(mode) {
     ]);
   test(
     'api',
-    'deployment.acceptance ai-audit/prompts.test ai-audit/schemas.test ai-audit/review-question.test survey-models.integration preview-postgres.integration admin-mutual.integration mutual.integration quality-audit quality-verdict editor-skip submit-response.integration appeals.integration wallet-reward.integration reconciliation.integration coupons.service.integration point-shop.integration proof-image calibration',
+    'deployment.acceptance ai/free-routing.test ai-insights.service.test ai/ai.controller.test admin-audit.service.integration ai-audit/prompts.test ai-audit/schemas.test ai-audit/review-question.test survey-models.integration preview-postgres.integration admin-mutual.integration mutual.integration quality-audit quality-verdict editor-skip submit-response.integration appeals.integration wallet-reward.integration reconciliation.integration coupons.service.integration point-shop.integration proof-image calibration',
   );
   test(
     'web',

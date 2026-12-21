@@ -3,7 +3,7 @@
 import { CircleCheck, Flag, Info, ListPlus, Search, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
-import { FREE_MODEL_HINT, modelSwitchNote, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
+import { FREE_MODEL_HINT, modelSwitchNote, MODEL_NAMES, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
 import { MAX_SURVEY_QUESTIONS, reindexQuestions } from '@/lib/editor-order';
 import { useState } from 'react';
 import {
@@ -96,6 +96,12 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
       <div className="relative space-y-2 mb-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm font-semibold text-slate-700"><ListPlus aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> AI 加反作弊題</p>
+          <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={busy || remaining === 0}
+            onClick={() => { setSelected(new Set()); ac.mutate('local'); }}
+            className="min-h-10 rounded-md border border-[#126b8a]/40 bg-white px-3 text-xs font-semibold text-[#126b8a] disabled:opacity-60">
+            本地題庫
+          </button>
           <button
             type="button"
             onClick={() => { setSelected(new Set()); ac.mutate(model); }}
@@ -113,13 +119,15 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
               '生成檢核題'
             )}
           </button>
+          </div>
         </div>
+        <p className="text-xs leading-5 text-slate-600">本地題庫不呼叫外部 AI。雲端出題逾時或無法取得有效題目時，會自動改用題庫。</p>
 
         {(ac.isPending) && (
           <div className="space-y-1.5" aria-live="polite">
             <p className="flex items-center gap-1.5 text-xs text-amber-700">
               <Spinner className="h-3 w-3" />
-              AI 正在生成檢核題，請稍候…
+              {ac.variables === 'local' ? '正在讀取本地題庫…' : 'AI 正在生成檢核題，請稍候…'}
             </p>
             <div className="h-1 w-full overflow-hidden rounded-full bg-amber-100">
               <div className="q-progress-bar h-full w-1/3 rounded-full bg-amber-600" />
@@ -145,7 +153,7 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
           </div>
         )}
 
-        {ac.error && <p className="text-xs text-red-600">{SURVEY_MODELS[model]} 暫時無法生成，請稍後重試或切換模型</p>}
+        {ac.error && <p className="text-xs text-red-600">檢核題暫時無法取得，請確認已儲存並稍後重試。</p>}
 
         {ac.data?.note && (
           <p className="rounded bg-slate-100/80 px-3 py-2 text-xs text-slate-600">
@@ -155,8 +163,8 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
 
         {ac.data && ac.data.checks.length > 0 && (
           <div className="space-y-2">
-            {ac.data.requestedModel && <p role="status" className="text-xs leading-5 text-teal-800">{modelSwitchNote(ac.data)}</p>}
-            {ac.data.model && <p className="text-xs text-slate-500">檢核題由 {SURVEY_MODELS[ac.data.model]} 生成</p>}
+            {(ac.data.requestedModel || ac.data.model === 'local-checks') && <p role="status" className="text-xs leading-5 text-teal-800">{modelSwitchNote(ac.data)}</p>}
+            {ac.data.model && ac.data.model !== 'local-checks' && <p className="text-xs text-slate-500">檢核題由 {MODEL_NAMES[ac.data.model]} 生成</p>}
             {ac.data.checks.map((c, i) => (
               <label
                 key={i}
@@ -250,7 +258,7 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
         {pr.data && (
           <>
             {pr.data.requestedModel && <p role="status" className="text-xs leading-5 text-teal-800">{modelSwitchNote(pr.data)}</p>}
-            <p className="text-xs text-slate-500">預審由 {SURVEY_MODELS[pr.data.model]} 完成</p>
+            <p className="text-xs text-slate-500">預審由 {MODEL_NAMES[pr.data.model]} 完成</p>
             <PreReviewBlock result={pr.data} />
           </>
         )}

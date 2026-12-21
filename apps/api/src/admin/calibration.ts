@@ -18,6 +18,7 @@ import { DB, type AppDb } from '../db';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AdminGuard } from './admin.guard';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
+import { comparisonModels, COMPARISON } from '../ai/provider-catalog';
 import { ZaiClient } from '../ai-audit/zai.client';
 import { resolvePrompt, HOLISTIC_JUDGE } from '../ai-audit/prompts';
 import {
@@ -76,7 +77,7 @@ export class Calibration {
       process.env.RENDER_GIT_BRANCH !== 'codex/repair-local-surveys' ||
       process.env.RENDER_SERVICE_ID !== 'srv-dcigej4ipgvc7391fb30' ||
       !process.env.QW_TEST_PROJECT_REF ||
-      !process.env.ZAI_API_KEY
+      (!process.env.ZAI_API_KEY && !comparisonModels().length)
     )
       return;
     this.busy = true;
@@ -91,6 +92,9 @@ export class Calibration {
 
   async runNext() {
     // Prefer user traffic. A partial or malformed batch is never scored.
+    const models = [...(process.env.ZAI_API_KEY || process.env.USE_PG_MEM === 'true' ? engines : []), ...comparisonModels()];
+    if (!models.length) return;
+    const pool = sql.join(models.map(m => sql`(${m}::text)`), sql`,`);
     const [lease] = (
       await this.db.execute<{
         model: string;
@@ -98,7 +102,7 @@ export class Calibration {
         attempts: number;
       }>(sql`
       WITH candidate AS (
-        SELECT m.model, n.batch FROM (VALUES (${engines[0]}::text),(${engines[1]}::text)) m(model)
+        SELECT m.model, n.batch FROM (VALUES ${pool}) m(model)
         CROSS JOIN generate_series(0,${totalBatches - 1}::int) AS n(batch)
         LEFT JOIN calibration_batches b ON b.revision=${version} AND b.model=m.model AND b.batch=n.batch
         WHERE (b.attempts IS NULL OR (b.results IS NULL AND b.attempts<${maxAttempts} AND b.retry_at<=now()))
@@ -116,13 +120,13 @@ export class Calibration {
         await this.db.execute<{
           n: number;
         }>(sql`SELECT count(*)::int n FROM calibration_batches
-        WHERE revision=${version} AND (results IS NOT NULL OR attempts>=${maxAttempts})`)
+        WHERE revision=${version} AND model IN (VALUES ${pool}) AND (results IS NOT NULL OR attempts>=${maxAttempts})`)
       ).rows[0];
-      this.finished = stats.n === engines.length * totalBatches;
+      this.finished = stats.n === models.length * totalBatches;
       return;
     }
     const { model, batch, attempts } = lease;
-    if (!engines.some((x) => x === model)) throw Error();
+    if (!models.some((x) => x === model)) throw Error();
     let results: ReturnType<typeof decodeBatch>;
     try {
       const output = await this.zai.jsonChat<unknown>(
@@ -140,7 +144,7 @@ export class Calibration {
           cache: false,
           maxTokens: 640,
           totalTimeoutMs: 48000,
-          promptKey: 'quality_audit.screen_comparison',
+          promptKey: COMPARISON,
           promptVersion: version,
         },
       );
@@ -176,7 +180,8 @@ export class Calibration {
         sql`SELECT model,batch,results,attempts,retry_at<=now() AS expired FROM calibration_batches WHERE revision=${version}`,
       )
     ).rows;
-    const models = engines.map((model) => {
+    const available = new Set([...engines, ...comparisonModels(), ...batches.map(b => b.model)]);
+    const models = [...available].map((model) => {
       const own = batches.filter((b) => b.model === model);
       const reference: Observation[] = [],
         human: Observation[] = [];

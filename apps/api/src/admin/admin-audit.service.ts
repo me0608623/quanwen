@@ -1,3 +1,4 @@
+import { CF, OR, NV, LOCAL, providerStatus } from '../ai/provider-catalog';
 import { Injectable, Inject } from '@nestjs/common';
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -8,6 +9,10 @@ import { users, transactions, zaiCallLog } from '../db/schema';
 // ─── AI 成本估算 ────────────────────────────────────────────────────────────
 // Z.ai 牌價（USD / 1M tokens）。未知模型保守採 glm-5.1 價（寧可高估不低估）。
 const MODEL_PRICING_USD_PER_M: Record<string, { input: number; output: number }> = {
+  [CF]: { input: 0, output: 0 },
+  [OR]: { input: 0, output: 0 },
+  [NV]: { input: 0, output: 0 },
+  [LOCAL]: { input: 0, output: 0 },
   'glm-5.1': { input: 1.4, output: 4.4 },
   'glm-4.6': { input: 0.6, output: 2.2 },
   'glm-4.5-air': { input: 0.2, output: 1.1 },
@@ -112,6 +117,12 @@ export class AdminAuditService {
       this.db
         .select({
           model: zaiCallLog.model,
+          live: sql<number>`count(*) filter (where not cache_hit)::int`,
+          ok: sql<number>`count(*) filter (where not cache_hit and error_kind is null)::int`,
+          limited: sql<number>`count(*) filter (where finish_reason='rate_limit')::int`,
+          timeouts: sql<number>`count(*) filter (where error_kind='timeout')::int`,
+          avgMs: sql<number | null>`avg(latency_ms) filter (where not cache_hit and error_kind is null)::int`,
+          p95Ms: sql<number | null>`percentile_disc(0.95) within group (order by latency_ms) filter (where not cache_hit and error_kind is null)::int`,
           calls: sql<number>`count(*)::int`,
           promptTokens: sql<number>`coalesce(sum(${zaiCallLog.promptTokens}), 0)::int`,
           completionTokens: sql<number>`coalesce(sum(${zaiCallLog.completionTokens}), 0)::int`,
@@ -152,6 +163,7 @@ export class AdminAuditService {
 
     const byModel = byModelRows.map((r) => ({
       model: r.model,
+      live: r.live, ok: r.ok, limited: r.limited, timeouts: r.timeouts, avgMs: r.avgMs, p95Ms: r.p95Ms,
       calls: r.calls,
       totalTokens: r.totalTokens,
       estCostUsd: round4(estCostUsd(r.model, r.promptTokens, r.completionTokens)),
@@ -179,6 +191,7 @@ export class AdminAuditService {
 
     return {
       days,
+      providers: providerStatus(),
       totals: {
         ...totalsRaw,
         estCostUsd: round4(totalCostUsd),

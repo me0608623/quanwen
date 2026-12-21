@@ -20,6 +20,24 @@ for (const width of [1366, 390]) {
       isMobile: width === 390,
       hasTouch: width === 390,
     });
+    test('AI 模型比較與評測範圍', async ({ page }) => {
+      await login(page, 'admin');
+      await page.goto('/admin/ai-usage');
+      await expect(page.getByRole('heading', { name: '供應商與備援' })).toBeVisible();
+      for (const vendor of ['Cloudflare', 'OpenRouter', 'NVIDIA', 'DeepSeek', '券問本地題庫']) {
+        const card = page.getByRole('article').filter({ hasText: vendor });
+        await expect(card).toContainText(
+          vendor === 'DeepSeek' ? '已停用' : vendor === '券問本地題庫' ? '可使用' : '未啟用',
+        );
+      }
+      await shot(page, 'performance-' + width);
+      await page.getByRole('button', { name: '審核準確度' }).click();
+      await expect(page.getByRole('heading', { name: 'GLM-4.5-Flash', exact: true })).toBeVisible();
+      await expect(page.getByText(/相同的 300 個合成案例/)).toBeVisible();
+      await shot(page, 'accuracy-' + width);
+      await page.getByRole('button', { name: '運行效能' }).click();
+      await expect(page.getByRole('heading', { name: '供應商與備援' })).toBeVisible();
+    });
     test('待審鎖定與公開連結', async ({ page }) => {
       await login(page, 'surveyor');
       await page.goto('/mutual/' + prefix + '8803');
@@ -131,7 +149,7 @@ test('管理員複核互惠不得送入一般問卷重審佇列', async ({ page 
   await expect(pending.getByRole('button', { name: '重新審核', exact: true })).toHaveCount(0);
   await shot(page, 'manual-review');
   await page.getByRole('button', { name: /比較模型與盲評/ }).click();
-  await expect(page.getByText('glm-4.7-flash', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'GLM-4.7-Flash', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '不確定', exact: true }).click();
   await expect(page.getByText(/人工盲評 · 已標註 1 \/ 300/)).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });

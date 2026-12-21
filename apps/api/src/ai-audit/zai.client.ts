@@ -3,6 +3,7 @@ import { Injectable, Logger, InternalServerErrorException } from '@nestjs/common
 import { createHash } from 'crypto';
 import { zaiTelemetry } from './telemetry';
 import { DEFAULT_SURVEY_MODEL, SURVEY_MODELS } from '../ai/survey-models';
+import { CF, OR, NV, externalRoute } from '../ai/provider-catalog';
 import { RedisCache } from './redis-cache';
 
 // Decode JSON escapes before masking. Do not cache malformed JSON or include its contents in errors.
@@ -36,6 +37,7 @@ interface ZaiChatRequest {
 }
 
 interface ZaiChatResponse {
+  model?: string;
   id: string;
   choices: Array<{
     message: { role: string; content: string };
@@ -247,11 +249,15 @@ export class ZaiClient {
     } = {},
   ): Promise<string> {
     // 預設用便宜的 routineModel；關鍵審核呼叫端傳 model: this.zai.auditModel 維持高品質
-    const reqModel = process.env.QUANWEN_PREVIEW === '1'
+    const target = options.model ?? '';
+    const external = [CF, OR, NV].includes(target);
+    const route = external ? externalRoute(target, options.promptKey) : undefined;
+    if ((external && !route) || /^deepseek/i.test(target)) throw new ZaiError('http_401', 'Model unavailable', 0);
+    const reqModel = route ? target : process.env.QUANWEN_PREVIEW === '1'
       ? SURVEY_MODELS.find(model => model === options.model) ?? DEFAULT_SURVEY_MODEL
       : options.model ?? this.routineModel;
     const telemetryOptions = { promptKey: options.promptKey, promptVersion: options.promptVersion, model: reqModel };
-    if (!this.apiKey) {
+    if (!route && !this.apiKey) {
       const e = new ZaiError('http_401', 'ZAI_API_KEY 未設定', 0);
       this.recordErrorTelemetry(e, telemetryOptions);
       throw e;
@@ -260,7 +266,7 @@ export class ZaiClient {
     // Last line of defense for auxiliary callers. Never change the caller's data.
     messages = messages.map(message => ({ ...message, content: maskIdentifiers(message.content) }));
     // Cache lookup（caller 可用 cache:false 旁路）
-    const useCache = this.cacheEnabled && options.cache !== false;
+    const useCache = !route && this.cacheEnabled && options.cache !== false;
     const cacheK = useCache ? this.cacheKey(messages, { ...options, model: reqModel }) : null;
     if (cacheK) {
       // L1：in-memory（最快）
@@ -285,7 +291,7 @@ export class ZaiClient {
     }
 
     const body: ZaiChatRequest = {
-      model: reqModel,
+      model: route?.model ?? reqModel,
       messages,
       temperature: options.temperature ?? 0.3,
       max_tokens: options.maxTokens ?? 2048,
@@ -297,11 +303,12 @@ export class ZaiClient {
     const disableThinking = options.thinking
       ? options.thinking === 'disabled'
       : this.thinkingDisabled;
-    if (disableThinking) {
+    if (route) Object.assign(body, route.extra);
+    else if (disableThinking) {
       body.thinking = { type: 'disabled' };
     }
 
-    const retries = Math.min(options.maxRetries ?? this.maxRetries, this.maxRetries);
+    const retries = route ? 0 : Math.min(options.maxRetries ?? this.maxRetries, this.maxRetries);
     const startedAt = Date.now();
     const deadline = startedAt + (options.totalTimeoutMs ?? Infinity);
     let lastError: ZaiError | null = null;
@@ -315,12 +322,13 @@ export class ZaiClient {
       const timer = setTimeout(() => controller.abort(), timeoutMs);
 
       try {
-        const response = await fetch(`${this.baseUrl}/chat/completions`, {
+        const response = await fetch(route?.url ?? `${this.baseUrl}/chat/completions`, {
+          redirect: 'error',
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'Accept-Language': 'en-US,en',
-            Authorization: `Bearer ${this.apiKey}`,
+            Authorization: `Bearer ${route?.token ?? this.apiKey}`,
           },
           body: JSON.stringify(body),
           signal: controller.signal,
@@ -334,7 +342,7 @@ export class ZaiClient {
               : status >= 500
                 ? 'http_5xx'
                 : 'http_4xx';
-          const code = providerErrorCode(errorText);
+          const code = route ? undefined : providerErrorCode(errorText);
           const message = code ? `HTTP ${status} (Z.ai ${code})` : `HTTP ${status}`;
           if (status === 429) {
             const header = response.headers?.get('retry-after')?.trim();
@@ -347,7 +355,7 @@ export class ZaiClient {
 
           if (!err.retryable || attempt > retries) {
             this.logger.error(
-              `Z.ai ${message} (attempt ${attempt}/${retries + 1}, kind=${kind})`,
+              `AI ${reqModel} ${message} (attempt ${attempt}/${retries + 1}, kind=${kind})`,
             );
             throw err;
           }
@@ -356,9 +364,15 @@ export class ZaiClient {
         } else {
           const data = (await response.json()) as ZaiChatResponse;
           if (Date.now() >= deadline) throw new ZaiError('timeout', 'request deadline exceeded', attempt);
-          const choice = data.choices[0];
+          const choice = data?.choices?.[0];
+          if (route && (!choice || typeof choice.message?.content !== 'string' || !choice.message.content.trim() ||
+            (target === OR && data.model !== undefined && !/^z-ai\/glm-5\.3(?:-\d+)?(?::free)?$/.test(data.model)))) {
+            throw new ZaiError('parse', 'Unexpected provider response', attempt);
+          }
           const { text: content, cacheable } = safeCompletion(choice?.message?.content ?? '', !!options.jsonMode);
-          const finishReason = choice?.finish_reason ?? 'unknown';
+          const finishReason = route
+            ? (choice?.finish_reason === 'length' ? 'length' : 'stop')
+            : choice?.finish_reason ?? 'unknown';
           const telemetry: ZaiTelemetry = {
             model: reqModel,
             latencyMs: Date.now() - startedAt,
@@ -370,7 +384,7 @@ export class ZaiClient {
             promptKey: options.promptKey,
             promptVersion: options.promptVersion,
           };
-          this.logger.log(`zai.chat OK ${JSON.stringify(telemetry)}`);
+          this.logger.log(`${route ? 'ai' : 'zai'}.chat OK ${JSON.stringify(telemetry)}`);
           zaiTelemetry.record({
             ts: Date.now(),
             promptKey: options.promptKey,
@@ -385,7 +399,7 @@ export class ZaiClient {
             cacheHit: false,
           });
 
-          if (finishReason === 'length') {
+          if (!route && finishReason === 'length') {
             this.logger.warn(
               `Z.ai output truncated (finish_reason=length). Consider raising maxTokens. usage=${JSON.stringify(data.usage)}`,
             );
@@ -484,7 +498,7 @@ export class ZaiClient {
       completionTokens: 0,
       latencyMs,
       attempts: err.attempts,
-      finishReason: 'error',
+      finishReason: err.status === 429 ? 'rate_limit' : 'error',
       errorKind: err.kind,
       cacheHit: false,
     });

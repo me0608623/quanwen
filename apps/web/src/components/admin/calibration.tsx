@@ -1,6 +1,7 @@
 'use client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { modelLabel } from '@/lib/survey-models';
 import { api } from '@/lib/api';
 
 type Stats = {
@@ -32,12 +33,18 @@ const key = ['admin', 'calibration'];
 export function ratio(n: number, total: number) {
   return total ? ((100 * n) / total).toFixed(1) + '%（' + n + '/' + total + '）' : '樣本不足';
 }
+export function decisionAccuracy(s: Stats) {
+  const decided = s.valid + s.invalid - s.manual;
+  return ratio(decided - s.falseReject - s.falsePass, decided);
+}
 function Summary({ s }: { s: Stats }) {
   return s.valid + s.invalid === 0 ? (
     <p className="mt-2 text-muted-foreground">尚無可比較的判定</p>
   ) : (
     <dl className="mt-2 grid grid-cols-2 gap-3 text-xs tabular-nums">
       {Object.entries({
+        自動判定準確率: decisionAccuracy(s),
+        自動判定占比: ratio(s.valid + s.invalid - s.manual, s.valid + s.invalid),
         正常誤退: ratio(s.falseReject, s.valid),
         異常漏判: ratio(s.falsePass, s.invalid),
         異常攔截: ratio(s.caught, s.invalid),
@@ -51,8 +58,8 @@ function Summary({ s }: { s: Stats }) {
     </dl>
   );
 }
-export function CalibrationPanel() {
-  const [expanded, expand] = useState(false);
+export function CalibrationPanel({ initiallyOpen = false }: { initiallyOpen?: boolean } = {}) {
+  const [expanded, expand] = useState(initiallyOpen);
   const [source, select] = useState<'human' | 'reference'>('reference');
   const client = useQueryClient();
   const query = useQuery<Report>({
@@ -100,8 +107,8 @@ export function CalibrationPanel() {
           {data && (
             <div className="space-y-4">
               <p className="text-muted-foreground">
-                相同的 {data.total} 個合成案例，兩個模型各自評分。低於 80
-                分的證據信心交給人工，缺漏或逾時的批次不計分。這是批次比較，無法推算平台整體誤判率。
+                相同的 {data.total} 個合成案例，各模型獨立評分。低於 80
+                分的證據信心交給人工，缺漏或逾時的批次不計分。準確率只計有明確標籤且自動判定的案例。請一併比較樣本數及自動判定占比，批次結果無法推算平台整體誤判率。
               </p>
               <div className="flex flex-wrap gap-2">
                 {(['reference', 'human'] as const).map((v) => (
@@ -119,7 +126,7 @@ export function CalibrationPanel() {
               <div className="grid gap-3 sm:grid-cols-2">
                 {data.models.map((m) => (
                   <article key={m.model} className="min-w-0 rounded-lg bg-muted/60 p-3">
-                    <h3 className="font-semibold">{m.model}</h3>
+                    <h3 className="font-semibold">{modelLabel(m.model)}</h3>
                     <p className="mt-1 text-xs">
                       可比較 {m[source].valid + m[source].invalid} / {data.total} 筆
                       {m.exhausted > 0 ? ' · ' + m.exhausted + ' 批未取得完整結果' : ''}

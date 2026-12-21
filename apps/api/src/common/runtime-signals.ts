@@ -14,7 +14,7 @@ export class RuntimeSignals {
   }
 
   attempt(model: string, outcome: Outcome, backup: boolean, at = Date.now()) {
-    const name = ['glm-4.7-flash', 'glm-4.5-flash'].includes(model) ? model : 'other';
+    const name = ['glm-4.7-flash', 'glm-4.5-flash', 'cf-qwen3.8-27b', 'or-glm-5.3-free'].includes(model) ? model : 'other';
     this.ai.push({ at, model: name, outcome, backup });
     if (this.ai.length > 512) this.ai.shift();
   }

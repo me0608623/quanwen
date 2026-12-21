@@ -194,13 +194,14 @@ describe('survey model selection', () => {
   });
 
   it('protects the original draft and review against invalid responses', async () => {
-    jsonChat.mockResolvedValueOnce({ questions: [] }).mockResolvedValueOnce({})
+    jsonChat.mockReset().mockResolvedValueOnce({ questions: [] }).mockResolvedValueOnce({})
+      .mockResolvedValueOnce({}).mockResolvedValueOnce({})
       .mockResolvedValueOnce({ checks: [{ insertAfterIndex: 2, question: { title: '你最常做什麼？', correctValue: '閱讀' } }] })
       .mockResolvedValueOnce({ checks: [] })
       .mockResolvedValueOnce({});
     await expect(service.generateAiDraft(AiDraftSchema.parse({ topic }))).rejects.toThrow();
     await expect(service.regenerateQuestion(RegenerateQuestionSchema.parse({ topic, currentTitle: '原題' }))).rejects.toThrow();
-    await expect(service.suggestAttentionChecks(id, owner)).rejects.toThrow('格式不完整');
+    await expect(service.suggestAttentionChecks(id, owner)).resolves.toMatchObject({ model: 'local-checks' });
     await expect(service.preReview(id, owner)).rejects.toThrow();
     await expect(service.preReview(id, 'another-owner')).rejects.toThrow('無權');
   });
@@ -222,12 +223,14 @@ describe('survey model selection', () => {
     }
   });
 
-  it('returns a safe error after malformed outputs without changing the draft or looping', async () => {
+  it('uses local suggestions after malformed outputs without changing the draft or looping', async () => {
     jsonChat.mockReset().mockRejectedValueOnce(new ZaiError('parse', 'invalid JSON', 1))
       .mockResolvedValueOnce({ checks: [] });
-    await expect(service.suggestAttentionChecks(id, owner)).rejects.toMatchObject({
-      status: 503, message: expect.stringContaining('格式不完整'),
-    });
+    const result = await service.suggestAttentionChecks(id, owner);
+    expect(result).toMatchObject({ model: 'local-checks', requestedModel: 'glm-4.7-flash' });
+    const q = result.checks[0].question;
+    expect(q.title).toContain(q.correctValue);
+    expect(q.options.filter(o => o.label === q.correctValue)).toHaveLength(1);
     expect(jsonChat.mock.calls.map(c => c[2].model)).toEqual(SURVEY_MODELS);
     expect((await service.findOneDetailed(id, owner)).questions).toHaveLength(5);
   });
@@ -259,9 +262,24 @@ describe('survey model selection', () => {
     const item = result.checks[0].question;
     expect(item.correctValue).not.toBe('錯誤');
     expect(item.title).toContain(item.correctValue);
-    await expect(service.suggestAttentionChecks(id, owner, 'glm-4.5-flash')).rejects.toThrow('格式不完整');
+    await expect(service.suggestAttentionChecks(id, owner, 'glm-4.5-flash')).resolves.toMatchObject({ model: 'local-checks' });
     await expect(service.preReview(id, owner, 'glm-4.5-flash')).rejects.toThrow('模型忙碌');
     jsonChat.mockReset();
+  });
+
+  it('does not send explicit local checks to AI and enforces access and remaining slots', async () => {
+    jsonChat.mockReset();
+    await expect(service.suggestAttentionChecks(id, 'someone', 'glm-4.7-flash', 'local')).rejects.toThrow('無權');
+    for (const size of [4, 5, 20, 49, 50]) {
+      const s = await service.create(owner, CreateSurveySchema.parse({ title: topic,
+        questions: Array.from({ length: size }, (_, sortOrder) => ({ ...question, sortOrder })),
+      }));
+      const r = await service.suggestAttentionChecks(s.id, owner, 'glm-4.7-flash', 'local');
+      expect(r.checks).toHaveLength(size === 4 || size === 50 ? 0 : size === 20 ? 2 : 1);
+      expect(new Set(r.checks.map(x => x.insertAfterIndex)).size).toBe(r.checks.length);
+      expect(r).not.toHaveProperty('requestedModel');
+    }
+    expect(jsonChat).not.toHaveBeenCalled();
   });
 
   it('switches free models for each design operation without resending contact info', async () => {

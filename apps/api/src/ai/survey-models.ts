@@ -7,6 +7,8 @@ export const DEFAULT_SURVEY_MODEL = SURVEY_MODELS[0];
 export const SurveyModelSchema = z.enum(SURVEY_MODELS);
 export const DesignModelQuery = z.object({ model: SurveyModelSchema.default(DEFAULT_SURVEY_MODEL) });
 
+export const AttentionQuery = DesignModelQuery.extend({ source: z.enum(['auto', 'local']).default('auto') });
+
 // Existing surveys and platform-controlled reviews retain the server's audit model.
 export function reviewModel(survey: {
   type: string;

@@ -57,7 +57,8 @@ export default defineConfig({
       reuseExistingServer:false, timeout:120000,
       env:{ NODE_ENV:'test', PORT:'3461', USE_PG_MEM:'true', QUANWEN_PREVIEW:'',
         DATABASE_URL:'postgres://127.0.0.1:1/disabled', JWT_SECRET:'isolated-tests-use-a-disposable-jwt-key',
-        ZAI_API_KEY:'', REDIS_URL:'', SMTP_HOST:'', RESEND_API_KEY:'' },
+        ZAI_API_KEY:'', CLOUDFLARE_AI_API_TOKEN:'', OPENROUTER_API_KEY:'', NVIDIA_API_KEY:'',
+        REDIS_URL:'', SMTP_HOST:'', RESEND_API_KEY:'' },
     },
     {
       command:'pnpm exec next start -p 3460 -H 127.0.0.63',url:'http://127.0.0.63:3460',

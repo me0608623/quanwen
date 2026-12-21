@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { SurveyModel } from '@/lib/survey-models';
+import type { ResultModel, SurveyModel } from '@/lib/survey-models';
 import { api } from '@/lib/api';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -236,7 +236,7 @@ export type AdvancedAnalysisType =
 export interface StatisticsInterpretation {
   analysisType: AdvancedAnalysisType;
   chargedFeature: 'analyze_responses' | null;
-  model?: SurveyModel;
+  model?: ResultModel;
   requestedModel?: SurveyModel;
   unavailable?: boolean;
   result: unknown;

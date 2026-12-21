@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { SurveyModel } from '@/lib/survey-models';
+import { preferredSlot, type ResultModel, type SurveyModel } from '@/lib/survey-models';
 import { api } from '@/lib/api';
 
 // ─── AI Insights ──────────────────────────────────────────────────────────────
@@ -16,7 +16,7 @@ function insightKey(surveyId: string, options: InsightOptions) {
 
 export interface SurveyAiInsights {
   requestedModel?: SurveyModel;
-  model?: SurveyModel;
+  model?: ResultModel;
   fallbackReason?: 'low_sample' | 'unavailable';
   reportType: ReportType;
   summary: string;
@@ -96,7 +96,7 @@ export function useGenerateAiInsights(surveyId: string) {
     onSuccess: (data, options) => {
       queryClient.invalidateQueries({ queryKey: ['user', 'ai-usage'] });
       if (!data.persisted) return;
-      queryClient.setQueryData(insightKey(surveyId, { ...options, model: data.model ?? options.model }), {
+      queryClient.setQueryData(insightKey(surveyId, { ...options, model: preferredSlot(data.model, options.model) }), {
         report: data,
         generatedAt: data.generatedAt,
       });
@@ -300,7 +300,7 @@ export interface LotteryPlatformIntervention {
 
 export interface AiDraftResult {
   requestedModel?: SurveyModel;
-  model: SurveyModel;
+  model: ResultModel;
   title: string;
   description?: string;
   questions: SurveyQuestion[];
@@ -537,7 +537,7 @@ export function useAiDraft() {
 // Phase II.14: 單題重生
 export interface RegenerateQuestionResult {
   requestedModel?: SurveyModel;
-  model: SurveyModel;
+  model: ResultModel;
   question: SurveyQuestion;
   notes: string[];
 }
@@ -696,6 +696,8 @@ export function useQuestionSentiment(surveyId: string, questionId: string, enabl
 // ─── AI Improve Suggestion ──────────────────────────────────────────────────
 
 export interface SurveyImproveResult {
+  model?: ResultModel;
+  requestedModel?: SurveyModel;
   overallScore: number;
   strengths: string[];
   weaknesses: Array<{
@@ -740,17 +742,17 @@ export interface AttentionCheckSuggestion {
 
 export interface AntiCheatSuggestionResult {
   requestedModel?: SurveyModel;
-  model?: SurveyModel;
+  model?: ResultModel | 'local-checks';
   checks: AttentionCheckSuggestion[];
   note?: string;
 }
 
 export function useAntiCheatSuggestions(surveyId: string) {
   return useMutation({
-    mutationFn: async (model: SurveyModel) => {
+    mutationFn: async (model: SurveyModel | 'local') => {
       const { data } = await api.get<AntiCheatSuggestionResult>(
         `/surveys/${surveyId}/ai-design/anti-cheat`,
-        { params: { model }, timeout: 120_000 },
+        { params: model === 'local' ? { source: 'local' } : { model }, timeout: 30_000 },
       );
       return data;
     },
@@ -767,7 +769,7 @@ export interface PreReviewRedFlag {
 
 export interface PreReviewResult {
   requestedModel?: SurveyModel;
-  model: SurveyModel;
+  model: ResultModel;
   decision: 'approve' | 'approve_with_changes' | 'reject';
   score: number;
   redFlags: PreReviewRedFlag[];
