@@ -1,0 +1,658 @@
+.home {
+  --paper: #f6efe2;
+  --ivory: #fff6e5;
+  --ink: #132e37;
+  --gold: #926831;
+  --light-gold: #edc888;
+  --rule: #c8ae82;
+  --edge: clamp(20px, 4vw, 96px);
+  --bar: clamp(72px, 5.6vw, 88px);
+  --serif: 'Noto Serif TC', 'Songti TC', 'PMingLiU', 'Noto Serif CJK TC', serif;
+  --latin: 'Cormorant Garamond', Georgia, serif;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--serif);
+  font-weight: 500;
+  line-height: 1.65;
+  letter-spacing: 0.045em;
+}
+.home :is(section, td)[id] {
+  scroll-margin-top: var(--bar);
+}
+.home :is(a, button, summary):focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 5px;
+}
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--paper);
+  box-shadow: 0 1px 0 #61441824;
+}
+.bar,
+.actions,
+.nav,
+.wordmark,
+.footer,
+.footer nav,
+.cta,
+.title,
+.faq summary {
+  display: flex;
+  align-items: center;
+}
+.bar {
+  margin: auto;
+  min-height: var(--bar);
+  max-width: 2000px;
+  padding: 0 var(--edge);
+  justify-content: space-between;
+  gap: 24px;
+  font-size: clamp(1rem, 1.33vw, 1.35rem);
+  font-weight: 700;
+  white-space: nowrap;
+  letter-spacing: 0.1em;
+}
+.wordmark {
+  gap: 0.36em;
+  font-weight: 700;
+  font-size: clamp(1.55rem, 2.24vw, 2.38rem);
+  white-space: nowrap;
+  line-height: 1.1;
+}
+.wordmark svg {
+  width: 1.72em;
+  flex: none;
+  color: var(--gold);
+}
+.wordmark i {
+  font-family: var(--latin);
+  font-size: 1.08em;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.nav {
+  gap: clamp(24px, 3.35vw, 68px);
+}
+.actions {
+  gap: clamp(24px, 2vw, 40px);
+}
+.nav a,
+.actions a {
+  padding-block: 10px;
+}
+.actions a:last-child {
+  border: 1px solid currentColor;
+  padding: 8px 1.35em;
+}
+.nav a:hover,
+.actions a:first-child:hover,
+.faq summary:hover {
+  color: var(--gold);
+}
+.actions a:last-child:hover {
+  background: var(--ink);
+  color: var(--ivory);
+}
+.toggle,
+.mobileLink {
+  display: none;
+}
+
+/* Both panels show half of one continuous painting. Only the framing changes
+   when the panels stack, so the artwork never stretches. */
+.hero {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  position: relative;
+  isolation: isolate;
+}
+.panel {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-width: 0;
+  min-height: clamp(392px, 50vw, 1050px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-block: 5% 13%;
+  background: #f0dcca;
+  --action: var(--ink);
+  --on-action: var(--ivory);
+}
+.panel:nth-child(2) {
+  justify-content: flex-start;
+  color: var(--ivory);
+  background: #0e2c41;
+  --action: var(--paper);
+  --on-action: var(--ink);
+  --gold: var(--light-gold);
+}
+.panel::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 200%;
+  z-index: -1;
+  background: url('/agora/dialogue.webp') center center / cover no-repeat;
+  transform-origin: center right;
+}
+.panel:nth-child(2)::before {
+  inset: 0 0 0 auto;
+  transform-origin: center left;
+}
+.intro {
+  width: 58%;
+  text-align: center;
+  position: relative;
+  line-height: 1.3;
+}
+.laurel {
+  margin: 0 auto clamp(10px, 1.4vw, 26px);
+  width: clamp(52px, 6.35vw, 128px);
+  color: var(--gold);
+}
+.intro h2 {
+  font-size: clamp(1.8rem, 3.97vw, 5.2rem);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-indent: 0.06em;
+}
+.intro p {
+  margin: clamp(12px, 1.25vw, 26px) 0 clamp(18px, 2.1vw, 44px);
+  font-size: clamp(0.98rem, 1.63vw, 2.05rem);
+  font-weight: 600;
+  line-height: 1.68;
+  letter-spacing: 0.115em;
+}
+.cta {
+  width: max-content;
+  min-width: clamp(138px, 15.5vw, 340px);
+  min-height: 48px;
+  margin: auto;
+  padding: 0.64em 1.45em;
+  font-size: clamp(1rem, 1.48vw, 1.9rem);
+  font-weight: 700;
+  line-height: 1.35;
+  justify-content: center;
+  gap: 0.72em;
+  letter-spacing: 0.14em;
+  background: var(--action);
+  color: var(--on-action);
+}
+.cta svg {
+  width: 1.5em;
+  height: auto;
+}
+.home .cta:focus-visible {
+  outline-color: var(--action);
+}
+.hero::after {
+  position: absolute;
+  content: '';
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-50%);
+  background: #a68044;
+  pointer-events: none;
+}
+.compass {
+  width: clamp(44px, 3.5vw, 72px);
+  position: absolute;
+  z-index: 1;
+  top: 46%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  filter: drop-shadow(0 2px 3px #25180d4d);
+}
+.compass svg {
+  width: 100%;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .panel::before {
+    transition: transform 1.2s cubic-bezier(0.22, 0.65, 0.32, 1);
+  }
+  .panel:hover::before {
+    transform: scale(1.018);
+  }
+  .cta svg,
+  .faq summary svg,
+  .compass svg {
+    transition: transform 0.32s;
+  }
+  .cta:hover svg {
+    transform: translateX(5px);
+  }
+  .compass:hover svg {
+    transform: rotate(45deg);
+  }
+}
+.comparison,
+.faq {
+  width: min(84%, 1160px);
+  margin: auto;
+  padding-block: clamp(38px, 3.4vw, 68px);
+}
+.title {
+  justify-content: center;
+  gap: clamp(14px, 1.6vw, 26px);
+  margin-bottom: clamp(30px, 3.7vw, 64px);
+  font-size: clamp(1.8rem, 3vw, 3.05rem);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 1.4;
+  text-align: center;
+}
+.title::before,
+.title::after {
+  content: '';
+  flex: 1;
+  max-width: 180px;
+  height: 1px;
+  background: var(--gold);
+}
+.title span {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 1.8vw, 28px);
+}
+.title span::before,
+.title span::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--gold);
+  transform: rotate(45deg);
+  flex: none;
+}
+.comparison table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.comparison th {
+  font-weight: 700;
+  text-align: center;
+}
+.comparison thead th {
+  font-size: clamp(1.65rem, 2.65vw, 2.45rem);
+  letter-spacing: 0.16em;
+  padding-bottom: 0.45em;
+}
+.comparison thead th:nth-child(2) {
+  width: 11%;
+}
+.comparison tbody tr + tr td {
+  border-top: 1px solid var(--rule);
+}
+.comparison thead th:not(:nth-child(2)) {
+  border-bottom: 1px solid var(--rule);
+}
+.comparison tbody th {
+  font: 600 clamp(1.5rem, 2.7vw, 2.25rem)/1.5 var(--latin);
+  color: var(--gold);
+  background: linear-gradient(var(--rule), var(--rule)) center / 1px 100% no-repeat;
+}
+.comparison tbody th span {
+  display: block;
+  background: var(--paper);
+}
+.comparison td {
+  padding: clamp(22px, 2.3vw, 38px) 1.3vw;
+}
+.comparison strong {
+  font-size: clamp(1.3rem, 2vw, 1.85rem);
+  font-weight: 700;
+}
+.comparison p,
+.faq p,
+.exchange p {
+  font-size: clamp(1rem, 1.25vw, 1.21rem);
+  letter-spacing: 0.052em;
+  line-height: 1.85;
+  margin-top: 0.35em;
+  text-wrap: pretty;
+}
+.exchange {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3vw;
+  background: var(--ink) url('/agora/aegean.webp') left center / cover no-repeat;
+  color: var(--ivory);
+  padding: 5% 7% 11% 30%;
+  min-height: 29vw;
+  --action: var(--ivory);
+  --on-action: var(--ivory);
+}
+.exchange h2 {
+  font-size: clamp(1.6rem, 2.7vw, 3.1rem);
+  line-height: 1.5;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+.exchange p {
+  font-size: clamp(1rem, 1.4vw, 1.7rem);
+}
+.exchange .cta {
+  background: transparent;
+  border: 1px solid currentColor;
+  margin: 0;
+  flex-shrink: 0;
+}
+.exchange .cta:hover {
+  background: var(--ivory);
+  color: var(--ink);
+}
+.faq {
+  max-width: 1024px;
+}
+.faq .title {
+  margin-bottom: clamp(26px, 2.8vw, 44px);
+}
+.faq details {
+  border-top: 1px solid var(--rule);
+}
+.faq details:last-child {
+  border-bottom: 1px solid var(--rule);
+}
+.faq summary {
+  cursor: pointer;
+  justify-content: space-between;
+  gap: 20px;
+  list-style: none;
+  padding: 1.05em 0.45em;
+  font-weight: 700;
+  font-size: clamp(1.06rem, 1.44vw, 1.4rem);
+}
+.faq summary::-webkit-details-marker {
+  display: none;
+}
+.faq summary svg {
+  color: var(--gold);
+  flex: none;
+}
+.faq details[open] svg {
+  transform: rotate(45deg);
+}
+.faq p {
+  padding: 0 3em 1.5em 0.5em;
+  margin: 0;
+}
+.faq a {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.footer {
+  --gold: var(--light-gold);
+  background: var(--ink);
+  color: var(--paper);
+  padding: 2.6rem var(--edge);
+  justify-content: space-between;
+  gap: 2rem;
+}
+.footer .wordmark {
+  color: var(--gold);
+}
+.footer nav {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 760px;
+  gap: 0.65rem 1.65rem;
+  font-size: 0.94rem;
+}
+.footer nav a:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.35em;
+}
+
+@media (max-width: 997px) {
+  .home {
+    --bar: 68px;
+  }
+  .bar {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 14px;
+  }
+  .toggle {
+    display: grid;
+    place-items: center;
+    grid-column: 3;
+    grid-row: 1;
+    width: 44px;
+    height: 44px;
+    margin-right: -10px;
+  }
+  .actions {
+    grid-column: 2;
+    grid-row: 1;
+    gap: 18px;
+  }
+  .actions a:last-child {
+    padding: 7px 12px;
+  }
+  .nav {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    padding: 0.6rem var(--edge) 1rem;
+    background: var(--paper);
+    border-block: 1px solid var(--rule);
+    box-shadow: 0 12px 24px #17232c20;
+  }
+  .nav[data-open='true'],
+  .nav a {
+    display: block;
+  }
+  .nav a {
+    min-height: 46px;
+  }
+  .comparison,
+  .faq {
+    width: 90%;
+  }
+  .exchange {
+    padding: 6% 4% 11% 27%;
+    gap: 1.2rem;
+  }
+  .exchange p {
+    font-size: 0.95rem;
+    letter-spacing: 0.01em;
+  }
+  .exchange .cta {
+    min-width: 0;
+    padding: 0.7em 1em;
+  }
+  .footer {
+    align-items: flex-start;
+  }
+  .footer nav {
+    font-size: 0.89rem;
+  }
+}
+@media (max-width: 740px) {
+  .home {
+    --bar: 60px;
+    --edge: 18px;
+  }
+  .bar {
+    font-size: 0.91rem;
+    gap: 12px;
+    letter-spacing: 0.04em;
+  }
+  .actions {
+    gap: 13px;
+  }
+  .actions a:last-child {
+    padding: 5px 9px;
+  }
+  .wordmark {
+    font-size: 1.17rem;
+    gap: 0.28em;
+  }
+  .wordmark i {
+    font-size: 1em;
+  }
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .panel {
+    min-height: clamp(278px, 86vw, 430px);
+    padding-block: 4% 10%;
+  }
+  .panel::before {
+    background-position: center 44%;
+  }
+  .panel:nth-child(2)::before {
+    background-position: center top;
+  }
+  .intro {
+    width: 58%;
+  }
+  .intro h2 {
+    font-size: clamp(1.58rem, 8.2vw, 2.9rem);
+    letter-spacing: 0.035em;
+  }
+  .intro p {
+    font-size: clamp(0.925rem, 3.86vw, 1.25rem);
+    line-height: 1.57;
+    letter-spacing: 0.055em;
+    margin: 10px 0 16px;
+  }
+  .laurel {
+    width: clamp(45px, 13vw, 72px);
+    margin-bottom: 10px;
+  }
+  .cta {
+    min-height: 44px;
+    min-width: 0;
+    padding: 0.6em 1.1em;
+    font-size: clamp(0.98rem, 4vw, 1.2rem);
+    letter-spacing: 0.09em;
+    gap: 0.55em;
+  }
+  .hero::after {
+    width: 100%;
+    height: 2px;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .compass {
+    top: 50%;
+    width: 44px;
+    padding: 4px;
+  }
+  .title {
+    gap: 10px;
+    font-size: clamp(1.27rem, 5.8vw, 1.8rem);
+    letter-spacing: 0.04em;
+    margin-bottom: 26px;
+  }
+  .title span {
+    gap: 10px;
+  }
+  .title span::before,
+  .title span::after {
+    width: 6px;
+    height: 6px;
+  }
+  .comparison,
+  .faq {
+    padding-block: 36px;
+  }
+  .comparison thead th {
+    font-size: 1.35rem;
+  }
+  .comparison tbody th {
+    font-size: 1.35rem;
+  }
+  .comparison td {
+    vertical-align: top;
+    padding: 20px 0;
+  }
+  .comparison strong {
+    display: block;
+    line-height: 1.5;
+    font-size: clamp(1rem, 4.25vw, 1.24rem);
+    letter-spacing: 0.02em;
+  }
+  .comparison p {
+    font-size: 0.91rem;
+    line-height: 1.72;
+    letter-spacing: 0.01em;
+  }
+  .exchange {
+    display: block;
+    min-height: 0;
+    text-align: center;
+    padding: 38px 16px max(128px, 32vw);
+    background-color: #072e42;
+    background-image:
+      linear-gradient(to bottom, #072e42 0%, #072e42 45%, transparent 75%), url('/agora/aegean.webp');
+    background-size:
+      100% 100%,
+      auto max(52%, 45vw);
+    background-position: bottom left;
+  }
+  .exchange .cta {
+    margin: 20px auto 0;
+  }
+  .exchange h2 {
+    font-size: clamp(1.25rem, 5.9vw, 1.8rem);
+    letter-spacing: 0.025em;
+  }
+  .exchange p {
+    font-size: clamp(0.875rem, 3.7vw, 1.0625rem);
+    letter-spacing: 0;
+    margin-top: 12px;
+  }
+  .faq summary {
+    font-size: 1rem;
+    padding: 1em 0;
+    gap: 10px;
+  }
+  .faq p {
+    padding: 0 0.3rem 1.1em 0;
+    font-size: 0.95rem;
+  }
+  .footer {
+    flex-direction: column;
+    gap: 1.3rem;
+    padding: 32px var(--edge);
+  }
+  .footer nav {
+    justify-content: flex-start;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0;
+    width: 100%;
+  }
+  .footer nav a {
+    display: flex;
+    align-items: center;
+    min-height: 42px;
+  }
+}
+@media (max-width: 389px) {
+  .bar .wordmark i {
+    display: none;
+  }
+  .intro h2 {
+    font-size: 7.9vw;
+  }
+  .intro p {
+    letter-spacing: 0;
+  }
+  .exchange p br {
+    display: none;
+  }
+}

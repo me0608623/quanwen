@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-const footerColumns = [
+export const footerColumns = [
   {
     title: "產品",
     links: [
