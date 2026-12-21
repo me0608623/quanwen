@@ -15,6 +15,7 @@ interface Props {
   description?: string;
   coverImageUrl?: string;
   questions: SurveyQuestion[];
+  logicRules?: import('@/hooks/use-responses').PublicSurvey['logicRules'];
   theme?: SurveyTheme;
 }
 
@@ -28,7 +29,7 @@ export const SurveyPreviewPlayer = memo(function SurveyPreviewPlayer(props: Prop
   return <Preview key={draft} {...props} />;
 });
 
-function Preview({ title, description, coverImageUrl, questions, theme }: Props) {
+function Preview({ title, description, coverImageUrl, questions, logicRules, theme }: Props) {
   const [completed, setCompleted] = useState(false);
   if (!questions.length) return <p>請新增題目以查看預覽。</p>;
   if (completed) return <div className="space-y-3 p-4">
@@ -44,6 +45,6 @@ function Preview({ title, description, coverImageUrl, questions, theme }: Props)
   const cover = resolveAssetUrl(coverImageUrl);
   return <div className="min-w-0">
     {cover && <img src={cover} alt="問卷封面" className="max-h-56 w-full rounded-lg object-cover" />}
-    <Renderer survey={{ title, description, questions: fields, theme }} preview onSubmit={async () => setCompleted(true)} />
+    <Renderer survey={{ title, description, questions: fields, logicRules, theme }} preview onSubmit={async () => setCompleted(true)} />
   </div>;
 }

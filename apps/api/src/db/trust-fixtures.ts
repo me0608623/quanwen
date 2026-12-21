@@ -1,6 +1,31 @@
 // Synthetic participants for the disposable in-memory CI database only.
 export function trustFixtures(AA_ID: string, BB_ID: string) {
-  return `INSERT INTO surveys (id,surveyor_id,title,type,status,reward_points,target_count,published_at,external_url) VALUES ('88888888-8888-4888-8888-888888888101','${BB_ID}','閱讀偏好・甲卷','mutual','published',0,9999,now(),NULL);
+  const mixed = [2, 3, 4, 5, 6].map(index => {
+    const id = (part: number) => '88888888-8888-4888-8888-8888888890' + index + part;
+    // Fixed equivalent of the AI designer's room scenario for reproducible browser tests.
+    const situational = index >= 4;
+    const title = situational ? '活動通知：「公園導覽」將在二樓舉行。依照通知，活動在哪一層樓？' : '請在這一格輸入數字 2';
+    const config = JSON.stringify({
+      sectionBreak: {name:'體驗回饋'}, isAttentionCheck:true,
+      ...(situational ? {correctValue:'二樓',kind:'situational'} : {correctValue:'2',inputType:'short'}),
+    });
+    return `
+INSERT INTO surveys (id,surveyor_id,title,type,status,reward_points,target_count,published_at,estimated_minutes)
+ VALUES ('${id(0)}','${BB_ID}','公園散步習慣・分流 ${index}','standard','published',0,100,now(),5);
+INSERT INTO survey_questions(id,survey_id,type,title,sort_order,is_required,config) VALUES
+ ('${id(1)}','${id(0)}','single_choice','最近有到公園散步嗎？',0,true,'{"skipLogic":[{"selectedOptionLabel":"沒有散步","skipToQuestionIndex":2}]}'),
+ ('${id(2)}','${id(0)}','text','通常在哪裡散步？',10,false,'{"inputType":"short"}'),
+ ('${id(3)}','${id(0)}','${situational ? 'single_choice' : 'text'}','${title}',20,true,'${config}'),
+ ('${id(4)}','${id(0)}','text','期待公園增加哪些設施？',30,true,'{"inputType":"long"}');
+INSERT INTO question_options(id,question_id,label,sort_order) VALUES
+ ('${id(5)}','${id(1)}','有去散步',0), ('${id(6)}','${id(1)}','沒有散步',1);
+${situational ? `INSERT INTO question_options(question_id,label,sort_order) VALUES
+ ('${id(3)}','一樓',0), ('${id(3)}','二樓',1), ('${id(3)}','三樓',2), ('${id(3)}','四樓',3);` : ''}
+INSERT INTO survey_logic_rules(survey_id,trigger_question_id,condition,action,target_question_id)
+ VALUES ('${id(0)}','${id(2)}','is_empty','hide','${id(3)}');`;
+  }).join('\n');
+  return `${mixed}
+INSERT INTO surveys (id,surveyor_id,title,type,status,reward_points,target_count,published_at,external_url) VALUES ('88888888-8888-4888-8888-888888888101','${BB_ID}','閱讀偏好・甲卷','mutual','published',0,9999,now(),NULL);
 INSERT INTO survey_questions(survey_id,type,title,sort_order,is_required,config) VALUES
    ('88888888-8888-4888-8888-888888888101','text','請分享最近一次印象深刻的體驗',0,true,'{"inputType":"long"}');
 INSERT INTO surveys (id,surveyor_id,title,type,status,reward_points,target_count,published_at,external_url) VALUES ('88888888-8888-4888-8888-888888888201','${AA_ID}','閱讀偏好・乙卷','mutual','published',0,9999,now(),NULL);

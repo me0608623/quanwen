@@ -126,9 +126,9 @@ test('匿名直連仍不顯示互惠問卷內容', async ({ page }) => {
 test('管理員複核互惠不得送入一般問卷重審佇列', async ({ page }) => {
   await login(page, 'admin');
   await page.goto('/admin/responses');
-  await expect(page.getByText('候審範例・乙卷')).toBeVisible();
-  await expect(page.getByText('互惠配對', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '重新審核', exact: true })).toHaveCount(0);
+  const pending = page.getByRole('group', { name: '候審範例・乙卷', exact: true });
+  await expect(pending.getByText('互惠配對', { exact: true })).toBeVisible();
+  await expect(pending.getByRole('button', { name: '重新審核', exact: true })).toHaveCount(0);
   await shot(page, 'manual-review');
   await page.getByRole('button', { name: /比較模型與盲評/ }).click();
   await expect(page.getByText('glm-4.7-flash', { exact: true })).toBeVisible();
@@ -143,7 +143,7 @@ test('管理員複核互惠不得送入一般問卷重審佇列', async ({ page 
     (r) => r.url().endsWith('/' + prefix + '8903/approve') && r.request().method() === 'POST',
     { timeout: 12000 },
   );
-  await page.getByRole('button', { name: '核准有效' }).click({ timeout: 6000 });
+  await pending.getByRole('button', { name: '核准有效' }).click({ timeout: 6000 });
   expect((await approved).status()).toBe(200);
   await expect(page.getByText('候審範例・乙卷')).toHaveCount(0);
 });

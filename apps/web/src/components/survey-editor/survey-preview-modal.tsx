@@ -12,12 +12,13 @@ interface Props {
   description?: string;
   coverImageUrl?: string;
   questions: SurveyQuestion[];
+  logicRules?: import('@/hooks/use-responses').PublicSurvey['logicRules'];
   theme?: SurveyTheme;
   open: boolean;
   onClose: () => void;
 }
 
-export function SurveyPreviewModal({ title, description, coverImageUrl, questions, theme, open, onClose }: Props) {
+export function SurveyPreviewModal({ title, description, coverImageUrl, questions, logicRules, theme, open, onClose }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useEscapeKey(onClose, open);
   useLockBodyScroll(open);
@@ -43,7 +44,7 @@ export function SurveyPreviewModal({ title, description, coverImageUrl, question
             關閉
           </button>
         </div>
-        <SurveyPreviewPlayer title={title} description={description} coverImageUrl={coverImageUrl} questions={questions} theme={theme} />
+        <SurveyPreviewPlayer title={title} description={description} coverImageUrl={coverImageUrl} questions={questions} logicRules={logicRules} theme={theme} />
       </div>
     </div>
   );

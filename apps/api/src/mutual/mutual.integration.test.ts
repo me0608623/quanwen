@@ -151,6 +151,27 @@ describe('MutualService (integration)', () => {
 
   // ─── 測試 ───────────────────────────────────────────────────────────────
 
+  it('互惠回傳最少條件欄位，交卷只驗證依分流可見的必填檢核題', async () => {
+    const pairId = await enqueue(U1, await createMutualSurvey(U1, '甲卷'));
+    const surveyId = await createMutualSurvey(U2, '乙卷');
+    const first = await getQuestionId(surveyId);
+    await enqueue(U2, surveyId);
+    await service.matchWaitingPairs();
+    const [check] = await db.insert(schema.surveyQuestions).values({
+      surveyId, type: 'text', title: '請按指定作答', sortOrder: 1, isRequired: true,
+      config: {isAttentionCheck:true,correctValue:'internal-check-key'},
+    }).returning();
+    await db.insert(schema.surveyLogicRules).values({
+      surveyId, triggerQuestionId: first, targetQuestionId: check.id, action: 'show', condition: 'eq', value:'出現',
+    });
+    const {survey}=await service.getPairWithSurvey(pairId,U1);
+    expect(survey?.logicRules[0]).toMatchObject({triggerQuestionId:first,targetQuestionId:check.id,value:'出現'});
+    expect(JSON.stringify(survey)).not.toMatch(/internal-check-key|isAttentionCheck/);
+    await expect(service.submitMutualResponse(pairId,U1,[{questionId:first,textAnswer:'出現'}])).rejects.toThrow('尚有必填');
+    await expect(service.submitMutualResponse(pairId,U1,[{questionId:first,textAnswer:'略過'},{questionId:check.id,textAnswer:'過期'}])).rejects.toThrow('應被隱藏');
+    await expect(service.submitMutualResponse(pairId,U1,[{questionId:first,textAnswer:'略過'}])).resolves.toBeDefined();
+  });
+
   it('同類別的站內與外部問卷不能混配，改找可用同一方式解鎖的對手', async () => {
     const external = await createExternalSurvey(U1, '外部一');
     const internal = await createMutualSurvey(U2, '站內');

@@ -127,9 +127,12 @@ export function quanswenToSurveyJs(params: {
   title?: string;
   description?: string;
   questions: PublicQuestion[];
+  // Mixed forms are evaluated in one pass by buildFillModel. Do not run
+  // independent SurveyJS triggers before a legacy condition hides their source.
+  externalRouting?: boolean;
 }): SurveyJsModel {
   const elements = params.questions.map((q) => convertQuestion(q));
-  const skipEffects = collectSkipEffects(params.questions);
+  const skipEffects = collectSkipEffects(params.externalRouting ? [] : params.questions);
   const triggers = skipEffects.skipToEndExpressions.map((expression) => ({ type: 'complete' as const, expression }));
 
   for (const [targetIndex, hiddenExpressions] of skipEffects.hiddenByTargetIndex.entries()) {

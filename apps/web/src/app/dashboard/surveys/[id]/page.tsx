@@ -151,7 +151,7 @@ export default function SurveyDetailPage() {
     if (dirty && initialized) return; // don't overwrite unsaved edits
     setTitle(survey.title);
     setDescription(survey.description ?? '');
-    setQuestions(survey.questions);
+    setQuestions(survey.questions.map((q, sortOrder) => ({ ...q, sortOrder })));
     setMinutes(survey.estimatedMinutes?.toString() ?? '');
     setMinReputation(Number(survey.audienceCriteria?.minReputationScore ?? 0));
     setRewardPoints(survey.baseRewardPoints ?? survey.rewardPoints ?? 0);
@@ -1058,6 +1058,7 @@ export default function SurveyDetailPage() {
             description={description}
             coverImageUrl={coverImageUrl}
             questions={questions}
+            logicRules={survey.logicRules}
             theme={theme}
           />
         }
@@ -1072,6 +1073,7 @@ export default function SurveyDetailPage() {
         description={description}
         coverImageUrl={coverImageUrl}
         questions={questions}
+        logicRules={survey.logicRules}
         theme={theme}
         open={showPreview}
         onClose={() => setShowPreview(false)}

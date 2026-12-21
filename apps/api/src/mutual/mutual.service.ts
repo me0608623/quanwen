@@ -1,6 +1,7 @@
 import { sanitizeProof } from './proof-image';
 import { maskIdentifiers } from '../common/pii';
 import { isBlankTextAnswer, redactExportAnswer } from '../responses/redact-export-answer';
+import { respondentRules } from '../responses/editor-skip';
 import { validateSubmission } from '../responses/validate-submission';
 import { CryptoService, ENCRYPTED_ANSWER_PLACEHOLDER } from '../common/crypto.service';
 import { respondentConfig } from '../surveys/respondent-config';
@@ -24,6 +25,7 @@ import {
   mutualPairs,
   surveys,
   surveyQuestions,
+  surveyLogicRules,
   questionOptions,
   surveyResponses,
   responseAnswers,
@@ -530,7 +532,10 @@ export class MutualService {
           .orderBy(questionOptions.sortOrder)
       : [];
 
+    const logicRules = forRespondent ? await this.db.select().from(surveyLogicRules)
+      .where(eq(surveyLogicRules.surveyId, surveyId)).orderBy(surveyLogicRules.sortOrder) : [];
     return {
+      logicRules: respondentRules(logicRules),
       id: survey.id, title: survey.title, description: survey.description, externalUrl: survey.externalUrl,
       questions: questions.map((q) => ({
         ...q,
@@ -664,7 +669,8 @@ export class MutualService {
 
     const fields = await this.db.select().from(surveyQuestions).where(eq(surveyQuestions.surveyId, targetSurveyId));
     const { visibleAnswers } = await validateSubmission(this.db, fields, answers);
-    answers = await visibleAnswers();
+    const rules = await this.db.select().from(surveyLogicRules).where(eq(surveyLogicRules.surveyId, targetSurveyId));
+    answers = await visibleAnswers(rules);
     const encryptedIds = new Set(fields.filter(q => (q.config as { encrypted?: boolean })?.encrypted).map(q => q.id));
     if (encryptedIds.size && !this.crypto) throw new BadRequestException('個資加密服務未就緒');
 

@@ -20,7 +20,7 @@ import { parseHolisticJudge } from '../ai-audit/schemas';
 import { HOLISTIC_JUDGE, resolvePrompt } from '../ai-audit/prompts';
 import { validateAnswerFormat } from './answer-format';
 import { qualityQuestionIds } from './validate-submission';
-import { applyEditorSkips, applyLogicRules } from './editor-skip';
+import { applyEditorSkips } from './editor-skip';
 import { CryptoService, ENCRYPTED_ANSWER_PLACEHOLDER, looksEncryptedCipher } from '../common/crypto.service';
 import { AntiCheatService } from './anti-cheat.service';
 import type { AnswerDto } from './dto/submit-response.dto';
@@ -197,17 +197,14 @@ export class QualityAuditService {
 
     // Match submit-time editor visibility, including when re-auditing saved responses.
     const visible = new Set(data.questions.map(q => q.id));
-    if (survey.type === 'standard') {
-      const rules = await this.db.select().from(surveyLogicRules)
-        .where(eq(surveyLogicRules.surveyId, survey.id));
-      const encryptedTriggers = new Set(data.answers
-        .filter(a => looksEncryptedCipher(a.textAnswer)).map(a => a.questionId));
-      applyLogicRules(data.questions, data.answers, rules, visible, encryptedTriggers);
-    }
+    const rules = await this.db.select().from(surveyLogicRules).where(eq(surveyLogicRules.surveyId, survey.id));
+    const encryptedTriggers = new Set(data.answers
+      .filter(a => looksEncryptedCipher(a.textAnswer)).map(a => a.questionId));
     applyEditorSkips(data.questions, new Map(data.answers.map(a => [a.questionId, {
+      textAnswer: a.textAnswer,
       selectedOptionIds: Array.isArray(a.selectedOptionIds) ? a.selectedOptionIds : undefined,
       ratingValue: a.ratingValue ?? undefined,
-    }])), questionOpts, visible);
+    }])), questionOpts, visible, rules, encryptedTriggers);
     const scored = qualityQuestionIds(data.questions, visible, data.answers);
     if (!scored.size) return this.defaultBreakdown();
     // AI evidence must refer to the same numbers as the original survey and exports.

@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { inArray } from 'drizzle-orm';
 import type { AppDb } from '../db';
-import { questionOptions } from '../db/schema';
+import { questionOptions, type SurveyLogicRule } from '../db/schema';
 import { scaleBounds } from '../surveys/scale';
 import { hasMatrixSelection } from './matrix-stats';
 import { validateAnswerFormat } from './answer-format';
@@ -41,8 +41,7 @@ export function qualityQuestionIds(
     (q.isRequired || hasAnswerValue(q.type, byId.get(q.id)))).map(q => q.id));
 }
 
-// Standard and mutual forms share the same answer rules. The standard form can
-// additionally apply its legacy survey_logic_rules before checking visibility.
+// Both standard and mutual forms apply the two rule formats before required checks.
 export async function validateSubmission(db: AppDb, surveyQRows: Question[], answers: AnswerDto[],
   loadedOptions?: Array<Pick<typeof questionOptions.$inferSelect, 'id' | 'questionId' | 'label'>>) {
   // Validate that every submitted questionId belongs to this survey.
@@ -127,13 +126,13 @@ export async function validateSubmission(db: AppDb, surveyQRows: Question[], ans
 
   const answersByQuestionId = new Map(answers.map(answer => [answer.questionId, answer]));
   const visibleIds = new Set(validQuestionIds);
-  async function visibleAnswers() {
+  async function visibleAnswers(logicRules: SurveyLogicRule[] = []) {
     const labelSources = surveyQRows.filter(needsOptionLabels).map(q => q.id);
     const options = labelSources.length ? loadedOptions ?? await db
       .select({ id: questionOptions.id, questionId: questionOptions.questionId, label: questionOptions.label })
       .from(questionOptions)
       .where(inArray(questionOptions.questionId, labelSources)) : [];
-    applyEditorSkips(surveyQRows, answersByQuestionId, options, visibleIds);
+    applyEditorSkips(surveyQRows, answersByQuestionId, options, visibleIds, logicRules);
     if (answers.some(a => !visibleIds.has(a.questionId)
       && hasAnswerValue(questionsById.get(a.questionId)!.type, a))) {
       throw new BadRequestException('填答包含了依據跳題邏輯應被隱藏的題目');

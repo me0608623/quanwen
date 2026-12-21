@@ -21,7 +21,7 @@ export const LogicRuleSchema = z.object({
   triggerQuestionId: z.string().uuid(),
   condition: LogicConditionEnum,
   // 比對值。is_empty / is_not_empty 可省略；其餘條件必填
-  value: z.string().max(2000).optional(),
+  value: z.string().max(2000).nullish(),
   action: LogicActionEnum.default('show'),
   targetQuestionId: z.string().uuid(),
   sortOrder: z.number().int().min(0).default(0),

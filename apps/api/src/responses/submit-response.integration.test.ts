@@ -288,6 +288,14 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     expect((await service.getPublicSurvey(form.id, undefined, 'anon')).recoveryId).not.toBe(scope);
     await db.update(schema.surveyQuestions).set({ title: '點心' }).where(eq(schema.surveyQuestions.id, q.id));
     expect(await load()).not.toBe(scope);
+    const [target] = await db.insert(schema.surveyQuestions).values({
+      surveyId:form.id, type:'text', title:'補充',sortOrder:10,
+    }).returning();
+    const withoutRules = await load();
+    await db.insert(schema.surveyLogicRules).values({
+      surveyId:form.id,triggerQuestionId:q.id,targetQuestionId:target.id,condition:'is_empty',action:'hide',
+    });
+    expect(await load()).not.toBe(withoutRules);
     await db.update(schema.surveys).set({ externalUrl: 'https://example.com/form' }).where(eq(schema.surveys.id, form.id));
     await expect(service.submitResponse(form.id, RESPONDENT_ID, {
       answers: [{ questionId: q.id, textAnswer: '測試' }],
@@ -1017,6 +1025,49 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     await expect(service.submitResponse(surveyId, respondentId, {
       answers: [{ questionId, selectedOptionIds: [otherOptionId] }],
     })).rejects.toThrow('選項答案不屬於對應題目');
+  });
+
+  it.each([true, false])('mixed skip rules keep the destination required and accept its answer (answered: %s)', async answered => {
+    const [user] = await db.insert(schema.users).values({
+      email: `mixed-${answered}@test.local`, displayName: '測試', role: 'respondent',
+    }).returning();
+    const [survey] = await db.insert(schema.surveys).values({
+      surveyorId: SURVEYOR_ID, status: 'published', title: '混用跳題', targetCount: 5, rewardPoints: 0,
+    }).returning();
+    const surveyId = survey.id;
+    const [first, middle, last] = await db.insert(schema.surveyQuestions).values([
+      { surveyId, type: 'single_choice', title: '分流', sortOrder: 0, isRequired: true,
+        config: { variant: 'yes_no', skipLogic: [{ selectedOptionLabel: '否', skipToQuestionIndex: 2 }] } },
+      { surveyId, type: 'text', title: '跳過此題', sortOrder: 10, isRequired: false },
+      { surveyId, type: 'rating', title: '評分', sortOrder: 20, isRequired: true },
+    ]).returning();
+    await db.insert(schema.surveyLogicRules).values({
+      surveyId, triggerQuestionId: middle.id, targetQuestionId: last.id, action: 'hide', condition: 'is_empty',
+    });
+    const form = await service.getPublicSurvey(surveyId, user.id);
+    expect(form).toMatchObject({logicRules: [{ triggerQuestionId: middle.id, targetQuestionId: last.id, action: 'hide' }]});
+    await expect(service.submitResponse(surveyId, user.id, { answers: [
+      { questionId: first.id, selectedOptionIds: ['yes'] },
+      { questionId: last.id, ratingValue: 5 },
+    ] })).rejects.toThrow('應被隱藏');
+    const result = await service.submitResponse(surveyId, user.id, { answers: [
+      { questionId: first.id, selectedOptionIds: ['no'] },
+      ...(answered ? [{ questionId: last.id, ratingValue: 4 }] : []),
+    ] }).catch((error: unknown) => {
+      if (answered) throw error;
+      expect(error).toMatchObject({ message: '尚有必填題目未作答' });
+      return null;
+    });
+    // Wait for any accepted response to finish its background audit before closing PGlite.
+    if (!result) return;
+    const { responseId } = result;
+    await vi.waitFor(async () => {
+      const [row] = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.id, responseId));
+      expect(row.qualityScore).toBe(60);
+    }, { timeout: 5000 });
+    expect(answered).toBe(true);
+    const stored = await db.select().from(schema.responseAnswers).where(eq(schema.responseAnswers.responseId, responseId));
+    expect(stored.map(a => a.questionId).sort()).toEqual([first.id, last.id].sort());
   });
 
   it('ignores empty hidden answers while enforcing show rules', async () => {

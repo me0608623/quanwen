@@ -250,6 +250,7 @@ export interface Survey {
   createdAt: string;
   updatedAt: string;
   publishedAt?: string;
+  logicRules?: import('../../../../packages/shared-types/survey-routing').BranchRule[];
   questions: SurveyQuestion[];
 }
 

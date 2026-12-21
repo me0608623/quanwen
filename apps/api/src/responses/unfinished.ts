@@ -4,7 +4,8 @@ import { and, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { CryptoService } from '../common/crypto.service';
 import type { DbExecutor } from '../db';
-import { surveys, surveyQuestions, questionOptions } from '../db/schema';
+import { respondentRules } from './editor-skip';
+import { surveys, surveyQuestions, questionOptions, surveyLogicRules, type SurveyLogicRule } from '../db/schema';
 import { respondentConfig } from '../surveys/respondent-config';
 import { canReceive } from './quota';
 
@@ -26,11 +27,13 @@ const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 
 // The list and form must agree on the exact revision that can be restored.
 export function recoveryScope(survey: Pick<typeof surveys.$inferSelect, 'id' | 'title' | 'estimatedMinutes'>,
-  subject: string, questions: Question[], options: Option[]) {
+  subject: string, questions: Question[], options: Option[], rules: SurveyLogicRule[] = []) {
   return digest(JSON.stringify([
     survey.id, subject, survey.title, survey.estimatedMinutes,
     questions.map(q => ({ ...q, config: respondentConfig(q.config) })),
     [...options].sort((a, b) => a.id.localeCompare(b.id)),
+    // Preserve scopes for forms without legacy rules. Never restore across a branch edit.
+    ...(rules.length ? [respondentRules([...rules].sort((a,b) => a.id.localeCompare(b.id)))] : []),
   ]));
 }
 
@@ -88,13 +91,15 @@ export async function listUnfinished(db: DbExecutor, crypto: CryptoService, subj
     .orderBy(surveyQuestions.sortOrder);
   const options = await db.select().from(questionOptions)
     .where(inArray(questionOptions.questionId, questions.map(q => q.id)));
+  const rules = await db.select().from(surveyLogicRules).where(inArray(surveyLogicRules.surveyId, open));
   const now = Date.now();
   const day = 24 * 60 * 60 * 1000;
   return active.flatMap(s => {
     if (submitted.has(s.id)) return [];
     const fields = questions.filter(q => q.surveyId === s.id);
     const keys = new Set(fields.map(q => q.id));
-    const scope = recoveryScope(s, owner(s.id)!, fields, options.filter(o => keys.has(o.questionId)));
+    const scope = recoveryScope(s, owner(s.id)!, fields, options.filter(o => keys.has(o.questionId)),
+      rules.filter(r => r.surveyId === s.id));
     const row = cloud.get(s.id);
     const local = pending.find(p => p.id === s.id && p.scope === scope && p.time > now - day && p.time <= now + 60000);
     const unsynced = !!local && local.revision !== row?.revision;

@@ -229,7 +229,7 @@ function ResponseRow({
   const { data: ai, isLoading: aiLoading, error: aiError } = useResponseAiAnalysis(r.id, aiOpen);
 
   return (
-    <div className="rounded-xl border border-border bg-card p-4">
+    <div role="group" aria-label={r.surveyTitle} className="rounded-xl border border-border bg-card p-4">
       <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
         <div className="min-w-0 md:flex-1">
           <div className="flex flex-wrap items-center gap-2">

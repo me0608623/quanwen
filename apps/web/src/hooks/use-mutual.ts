@@ -125,6 +125,7 @@ export interface MutualPairDetail {
     title: string;
     description: string | null;
     externalUrl?: string | null;
+    logicRules?: import('./use-responses').PublicSurvey['logicRules'];
     questions: MutualQuestion[];
   } | null;
   unlocked: MutualUnlocked | null;

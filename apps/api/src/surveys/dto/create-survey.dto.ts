@@ -14,6 +14,8 @@ export const QuestionOptionSchema = z.object({
 });
 
 export const SurveyQuestionSchema = z.object({
+  // A reference within this draft, never an instruction to adopt a foreign primary key.
+  id: z.string().min(1).max(128).optional(),
   type: z.enum(['single_choice', 'multiple_choice', 'text', 'rating', 'matrix']),
   title: z.string().min(1).max(1000),
   // nullish：讀取 API 對未填欄位回傳 null，需可 round-trip 回存

@@ -33,3 +33,62 @@ it.each(questionTypes)('counts $key once, including after resume or clearing', e
   check(0);
   model.dispose();
 });
+
+import { buildFillModel } from './fill-model';
+import { extractAnswers } from './surveyjs-adapter';
+import type { PublicSurvey } from '@/hooks/use-responses';
+
+function mixedForm(action: 'show' | 'hide' | 'skip' = 'hide') {
+  const survey: Pick<PublicSurvey, 'title' | 'questions' | 'logicRules'> = {
+    title: '混合分支',
+    questions: [
+      { id: 'start', title: '分流', sortOrder: 0, type: 'single_choice', isRequired: true, options: [],
+        config: { variant: 'yes_no', skipLogic: [{ selectedOptionLabel: '否', skipToQuestionIndex: 2 }] } },
+      { id: 'optional', title: '說明', sortOrder: 10, type: 'text', isRequired: false, options: [],
+        config: { sectionBreak: { name: '補充' } } },
+      { id: 'check', title: '檢核', sortOrder: 20, type: 'text', isRequired: true, options: [],
+        config: { sectionBreak: { name: '確認' }, videoUrl: 'https://youtu.be/abcdefghijk' } },
+      { id: 'last', title: '最後', sortOrder: 30, type: 'text', isRequired: true, options: [],
+        config: { sectionBreak: { name: '結尾' } } },
+    ],
+    logicRules: [{ triggerQuestionId: 'optional', targetQuestionId: action === 'skip' ? 'last' : 'check',
+      action, condition: action === 'show' ? 'is_not_empty' : 'is_empty', value: null, sortOrder: 0 }],
+  };
+  return {survey, model: buildFillModel(survey)};
+}
+
+it.each(['hide', 'show', 'skip'] as const)('混合規則 %s，略過來源後保留必填目的題，清掉隱藏答案與空頁', action => {
+  const {survey, model} = mixedForm(action);
+  const ids = () => model.getAllQuestions(true).filter(q => q.getType() !== 'html').map(q => q.name);
+  model.setValue('start', true);
+  expect(ids()).toEqual(['start', 'optional', 'last']);
+  expect(model.visiblePages).toHaveLength(3);
+  model.setValue('optional', '已填');
+  expect(ids()).toEqual(['start', 'optional', 'check', 'last']);
+  model.setValue('check', '暫存');
+  model.setValue('optional', '');
+  expect(ids()).not.toContain('check');
+  expect(model.data).not.toHaveProperty('check');
+  model.setValue('start', false);
+  expect(ids()).toEqual(['start', 'check', 'last']);
+  expect(model.getProgressInfo()).toMatchObject({ requiredQuestionCount: 3, requiredAnsweredQuestionCount: 1 });
+  expect(model.visiblePages.map(p => p.name)).toEqual(['page1', 'section-check', 'section-last']);
+  model.restoreAnswers({start: false, optional: '不應還原', check:'2'}, 'section-check');
+  expect(model.currentPage.name).toBe('section-check');
+  expect(model.data).not.toHaveProperty('optional');
+  expect(extractAnswers(model.data, survey.questions.filter(q => ids().includes(q.id)))[1]).toEqual({ questionId: 'check', textAnswer: '2' });
+  model.restoreAnswers({start:true,check:'舊答案'}, 'section-check');
+  expect(model.data).not.toHaveProperty('check');
+  expect(model.currentPage.name).not.toBe('section-check');
+  expect(model.visiblePages).toHaveLength(3);
+});
+
+it('舊條件隱藏編輯器的跳至結尾來源，復原時不能連帶跳過後續必填', () => {
+  const {survey} = mixedForm();
+  survey.questions[1]={...survey.questions[1],type:'rating',config:{skipLogic:[{selectedRating:4,skipToEnd:true}]}};
+  survey.logicRules=[{triggerQuestionId:'start',targetQuestionId:'optional',condition:'eq',value:'yes',action:'hide',sortOrder:0}];
+  const model=buildFillModel(survey);
+  model.restoreAnswers({start:true,optional:5});
+  expect(model.getAllQuestions(true).filter(q=>q.getType()!=='html').map(q=>q.name)).toEqual(['start','check','last']);
+  expect(model.data).not.toHaveProperty('optional');
+});

@@ -5,18 +5,18 @@ import { useFillViewport } from '@/hooks/use-fill-viewport';
 import { useFillRecovery, type FillTimer } from '@/hooks/use-fill-recovery';
 import type { SurveyModel } from 'survey-core';
 import { FillProgress } from '@/components/feedback/fill-progress';
-import { QuestionnaireModel } from '@/lib/question-progress';
 import { Survey } from 'survey-react-ui';
 import './question-controls';
 import 'survey-core/survey-core.min.css';
 // QUA-141: load Traditional Chinese locale so navigation/validation strings display in zh-TW
 import 'survey-core/i18n/traditional-chinese';
-import { quanswenToSurveyJs, extractAnswers } from '@/lib/surveyjs-adapter';
+import { buildFillModel } from '@/lib/fill-model';
+import { extractAnswers } from '@/lib/surveyjs-adapter';
 import type { PublicSurvey, AnswerInput } from '@/hooks/use-responses';
 import { DEFAULT_ACCENT, DEFAULT_BACKGROUND, darkenHex, fontFamilyClass } from './survey-style-panel';
 
 export interface SurveyRendererSurveyJSProps {
-  survey: Pick<PublicSurvey, 'title' | 'description' | 'questions' | 'theme'> & Partial<Pick<PublicSurvey, 'id' | 'recoveryId' | 'startToken' | 'fillSync'>>;
+  survey: Pick<PublicSurvey, 'title' | 'description' | 'questions' | 'theme' | 'logicRules'> & Partial<Pick<PublicSurvey, 'id' | 'recoveryId' | 'startToken' | 'fillSync'>>;
   guestToken?: string;
   preview?: boolean;
   /** Resolve on success; reject (or throw) on failure so the form stays editable. */
@@ -57,11 +57,7 @@ export function SurveyRendererSurveyJS({
 
   // Build the SurveyJS model once from the QuanWen survey data
   const [model] = useState(() => {
-    const model = new QuestionnaireModel(quanswenToSurveyJs({
-      title: survey.title,
-      description: survey.description,
-      questions: survey.questions,
-    }));
+    const model = buildFillModel(survey);
     model.onValidateQuestion.add((_, event) => {
       const q = survey.questions.find(item => item.id === event.name);
       const matrix = q?.config?.matrix as { multiple?: boolean; rows?: string[] } | undefined;

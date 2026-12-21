@@ -196,6 +196,7 @@ export default function MutualFillPage() {
         onModelReady={setSurveyModel}
         survey={{
           title: survey.title,
+          logicRules: survey.logicRules,
           questions: survey.questions.map(q => ({ ...q, config: q.config ?? undefined, description: q.description ?? undefined })),
         }}
         submitting={submit.isPending}

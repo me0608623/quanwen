@@ -72,6 +72,64 @@ describe('survey model selection', () => {
     expect(jsonChat.mock.calls.map(args => args[2].model)).toEqual(Array(4).fill(model));
   });
 
+  it('keeps mixed branches attached to their own questions and options after AI insertion, moves and copies', async () => {
+    const src = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+    const dest = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+    const target = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3';
+    const draft = await service.create(owner, CreateSurveySchema.parse({
+      title: topic,
+      questions: [
+        { id: src, type: 'single_choice', title: '是否喝咖啡', sortOrder: 0,
+          options: [{ id: 'a', label: '有', sortOrder: 0 }, { id: 'b', label: '沒有', sortOrder: 1 }],
+          config: { skipLogic: [{ selectedOptionId: 'b', skipToQuestionIndex: 2 }] } },
+        { ...question, id: dest, title: '偏好口味', sortOrder: 1, isRequired: false },
+        { ...question, id: target, title: '用餐心得', sortOrder: 2 },
+        { ...question, title: '點餐方式', sortOrder: 3 },
+        { ...question, title: '服務', sortOrder: 4 },
+      ],
+      logicRules: [
+        { triggerQuestionId: src, condition: 'eq', value: 'a', action: 'show', targetQuestionId: dest },
+        { triggerQuestionId: dest, condition: 'is_empty', action: 'hide', targetQuestionId: target, sortOrder: 1 },
+      ],
+    }));
+    expect(draft.questions[0].id).not.toBe(src);
+    jsonChat.mockClear().mockResolvedValueOnce({ checks: [check] });
+    const { question: item } = (await service.suggestAttentionChecks(draft.id, owner)).checks[0];
+    const [first, second, third, fourth, fifth] = draft.questions;
+    const questions = [
+      { ...first, config: { skipLogic: [{ selectedOptionId: first.options[1].id, skipToQuestionIndex: 4 }] } },
+      second, { ...item, config: { isAttentionCheck: true, correctValue: item.correctValue, kind: item.kind } },
+      fifth, third, fourth,
+    ].map((q, sortOrder) => ({ ...q, sortOrder }));
+    const saved = await service.update(draft.id, owner, UpdateSurveySchema.parse({ questions }));
+    const copy = await service.duplicate(saved.id, owner);
+    expect(copy.questions[0].id).not.toBe(saved.questions[0].id);
+    for (const form of [saved, copy]) {
+      const [a, b, added, , c] = form.questions;
+      expect(form.logicRules).toMatchObject([
+        { triggerQuestionId: a.id, value: a.options[0].id, targetQuestionId: b.id },
+        { triggerQuestionId: b.id, value: null, targetQuestionId: c.id },
+      ]);
+      expect(a.config).toMatchObject({ skipLogic: [{selectedOptionId: a.options[1].id, skipToQuestionIndex: 4}] });
+      expect(added.config).toMatchObject({ isAttentionCheck: true, correctValue: item.correctValue });
+      const branch = (i: number) => service.evaluateLogicRules(form.id, { [a.id]: { selectedOptionIds: [a.options[i].id] } });
+      const skipped = await branch(1);
+      expect(skipped.visibleQuestionIds.has(c.id)).toBe(true);
+      expect(skipped.visibleQuestionIds.has(added.id)).toBe(false);
+      const empty = await branch(0);
+      expect(empty.visibleQuestionIds.has(c.id)).toBe(false);
+      expect(empty.visibleQuestionIds.has(added.id)).toBe(true);
+    }
+    const invalid = { ...saved.logicRules[0], targetQuestionId: copy.questions[2].id };
+    await expect(service.update(saved.id, owner, UpdateSurveySchema.parse({
+      title: '不應存入', questions: saved.questions, logicRules: [invalid],
+    }))).rejects.toThrow(/跳題/);
+    const retained = await service.findOneDetailed(saved.id, owner);
+    expect(retained.title).toBe(topic);
+    expect(retained.logicRules).toEqual(saved.logicRules);
+    expect((await service.update(saved.id, owner, { logicRules: [] })).logicRules).toEqual([]);
+  });
+
   it('accepts 50 questions and refuses a 51st without replacing the saved draft', async () => {
     const questions = Array.from({ length: 50 }, (_, sortOrder) => ({ ...question, sortOrder }));
     const dto = CreateSurveySchema.parse({ title: topic, questions });

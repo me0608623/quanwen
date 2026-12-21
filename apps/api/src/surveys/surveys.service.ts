@@ -1,3 +1,4 @@
+import { applyEditorSkips, needsOptionLabels } from '../responses/editor-skip';
 import { randomInt, randomUUID } from 'node:crypto';
 import {
   Injectable,
@@ -133,45 +134,10 @@ export class SurveysService {
       survey = inserted[0];
       if (dto.editorVersion) await attachNewHistory(tx, surveyorId, survey.id, dto.editorVersion);
 
-      if (dto.questions?.length) {
-        await this.replaceQuestionsInTx(tx, survey.id, dto.questions);
+      if (dto.questions?.length || dto.logicRules?.length) {
+        await this.replaceQuestionsInTx(tx, survey.id, dto.questions ?? [], dto.logicRules ?? []);
       }
     });
-
-    // QUA-196: Insert logic rules after questions are created (need their IDs)
-    if (dto.logicRules?.length) {
-      await this.db.transaction(async (tx) => {
-        // Validate trigger/target question IDs belong to this survey
-        const surveyQs = await tx
-          .select({ id: surveyQuestions.id })
-          .from(surveyQuestions)
-          .where(eq(surveyQuestions.surveyId, survey.id));
-        const validIds = new Set(surveyQs.map((q) => q.id));
-
-        for (const rule of dto.logicRules!) {
-          if (!validIds.has(rule.triggerQuestionId)) {
-            throw new BadRequestException(`logicRules: triggerQuestionId ${rule.triggerQuestionId} 不屬於此問卷`);
-          }
-          if (!validIds.has(rule.targetQuestionId)) {
-            throw new BadRequestException(`logicRules: targetQuestionId ${rule.targetQuestionId} 不屬於此問卷`);
-          }
-        }
-
-        this.validateNoSkipCycles(dto.logicRules!);
-
-        await tx.insert(surveyLogicRules).values(
-          dto.logicRules!.map((r) => ({
-            surveyId: survey.id,
-            triggerQuestionId: r.triggerQuestionId,
-            condition: r.condition,
-            value: r.value ?? null,
-            action: r.action ?? 'show',
-            targetQuestionId: r.targetQuestionId,
-            sortOrder: r.sortOrder ?? 0,
-          })),
-        );
-      });
-    }
 
     return this.findOneDetailed(survey.id, surveyorId);
   }
@@ -216,7 +182,9 @@ export class SurveysService {
       thankYouRedirectUrl: src.thankYouRedirectUrl ?? undefined,
       theme: src.theme ?? undefined,
       audienceCriteria: src.audienceCriteria ?? undefined,
+      logicRules: src.logicRules,
       questions: src.questions.map((q) => ({
+        id: q.id,
         type: q.type,
         title: q.title,
         description: q.description ?? undefined,
@@ -484,14 +452,13 @@ export class SurveysService {
         .where(and(eq(surveys.id, surveyId), eq(surveys.status, survey.status))).returning({ id: surveys.id });
       if (!changed) throw new ConflictException('問卷已發布，請重新整理');
       if (questions !== undefined) {
-        await this.replaceQuestionsInTx(tx, surveyId, questions);
+        await this.replaceQuestionsInTx(tx, surveyId, questions, logicRules);
+      } else if (logicRules !== undefined) {
+        const fields = await tx.select({ id: surveyQuestions.id }).from(surveyQuestions)
+          .where(eq(surveyQuestions.surveyId, surveyId));
+        await this.replaceLogicRules(tx, surveyId, logicRules, new Set(fields.map(q => q.id)));
       }
     });
-
-    // QUA-196: Replace logic rules (after questions are settled so IDs are valid)
-    if (logicRules !== undefined) {
-      await this.replaceLogicRules(surveyId, logicRules);
-    }
 
     return this.findOneDetailed(surveyId, surveyorId);
   }
@@ -1035,56 +1002,22 @@ export class SurveysService {
 
   // ─── QUA-196: Logic Rules Helpers ──────────────────────────────────────────
 
-  /**
-   * Replace all logic rules for a survey (delete + re-insert in a tx).
-   * Validates that trigger/target question IDs belong to this survey,
-   * and checks for infinite loops in skip chains.
-   */
   private async replaceLogicRules(
-    surveyId: string,
-    rules: LogicRuleDto[],
+    tx: DbExecutor, surveyId: string, rules: LogicRuleDto[], validIds: Set<string>,
   ) {
-    // Fetch current question IDs for this survey
-    const surveyQs = await this.db
-      .select({ id: surveyQuestions.id })
-      .from(surveyQuestions)
-      .where(eq(surveyQuestions.surveyId, surveyId));
-    const validIds = new Set(surveyQs.map((q) => q.id));
-
-    // Validate all trigger/target IDs
     for (const rule of rules) {
-      if (!validIds.has(rule.triggerQuestionId)) {
-        throw new BadRequestException(`logicRules: triggerQuestionId ${rule.triggerQuestionId} 不屬於此問卷`);
-      }
-      if (!validIds.has(rule.targetQuestionId)) {
-        throw new BadRequestException(`logicRules: targetQuestionId ${rule.targetQuestionId} 不屬於此問卷`);
+      if (!validIds.has(rule.triggerQuestionId) || !validIds.has(rule.targetQuestionId)) {
+        throw new BadRequestException('跳題來源或目標不屬於此問卷，請重新確認題目');
       }
     }
-
-    // Check for infinite loops in skip chains
     this.validateNoSkipCycles(rules);
-
-    await this.db.transaction(async (tx) => {
-      // Delete existing rules
-      await tx
-        .delete(surveyLogicRules)
-        .where(eq(surveyLogicRules.surveyId, surveyId));
-
-      // Insert new rules
-      if (rules.length > 0) {
-        await tx.insert(surveyLogicRules).values(
-          rules.map((r) => ({
-            surveyId,
-            triggerQuestionId: r.triggerQuestionId,
-            condition: r.condition,
-            value: r.value ?? null,
-            action: r.action ?? 'show',
-            targetQuestionId: r.targetQuestionId,
-            sortOrder: r.sortOrder ?? 0,
-          })),
-        );
-      }
-    });
+    await tx.delete(surveyLogicRules).where(eq(surveyLogicRules.surveyId, surveyId));
+    if (rules.length) {
+      await tx.insert(surveyLogicRules).values(rules.map(r => ({
+        surveyId, triggerQuestionId: r.triggerQuestionId, targetQuestionId: r.targetQuestionId,
+        condition: r.condition, value: r.value ?? null, action: r.action ?? 'show', sortOrder: r.sortOrder ?? 0,
+      })));
+    }
   }
 
   /**
@@ -1174,157 +1107,31 @@ export class SurveysService {
       .where(eq(surveyLogicRules.surveyId, surveyId))
       .orderBy(surveyLogicRules.sortOrder);
 
-    if (rules.length === 0) {
-      // No rules → all questions visible
-      const allQs = await this.db
-        .select({ id: surveyQuestions.id })
-        .from(surveyQuestions)
-        .where(eq(surveyQuestions.surveyId, surveyId));
-      return {
-        visibleQuestionIds: new Set(allQs.map((q) => q.id)),
-        skippedQuestionIds: new Set(),
-      };
-    }
-
-    // Get all question IDs for this survey, sorted by sortOrder
-    const allQs = await this.db
-      .select({ id: surveyQuestions.id, sortOrder: surveyQuestions.sortOrder })
-      .from(surveyQuestions)
-      .where(eq(surveyQuestions.surveyId, surveyId))
-      .orderBy(surveyQuestions.sortOrder);
-
-    const allQuestionIds = allQs.map((q) => q.id);
-    const visible = new Set(allQuestionIds);
-    const skipped = new Set<string>();
-
-    // Group rules by action type
-    const showRules = rules.filter((r) => r.action === 'show');
-    const hideRules = rules.filter((r) => r.action === 'hide');
-    const skipRules = rules.filter((r) => r.action === 'skip');
-
-    // For 'show' rules: target starts HIDDEN, becomes visible when condition is met
-    for (const rule of showRules) {
-      if (!this.evaluateCondition(rule.triggerQuestionId, rule.condition, rule.value, answers)) {
-        visible.delete(rule.targetQuestionId);
-      }
-    }
-
-    // For 'hide' rules: target starts VISIBLE, becomes hidden when condition is met
-    for (const rule of hideRules) {
-      if (this.evaluateCondition(rule.triggerQuestionId, rule.condition, rule.value, answers)) {
-        visible.delete(rule.targetQuestionId);
-      }
-    }
-
-    // For 'skip' rules: if condition met, mark questions between trigger and target as skipped
-    for (const rule of skipRules) {
-      if (this.evaluateCondition(rule.triggerQuestionId, rule.condition, rule.value, answers)) {
-        const triggerIdx = allQuestionIds.indexOf(rule.triggerQuestionId);
-        const targetIdx = allQuestionIds.indexOf(rule.targetQuestionId);
-        if (triggerIdx !== -1 && targetIdx !== -1) {
-          const [from, to] = triggerIdx < targetIdx
-            ? [triggerIdx + 1, targetIdx - 1]
-            : [targetIdx + 1, triggerIdx - 1];
-          for (let i = from; i <= to; i++) {
-            const qId = allQuestionIds[i];
-            visible.delete(qId);
-            skipped.add(qId);
-          }
-        }
-      }
-    }
-
-    return { visibleQuestionIds: visible, skippedQuestionIds: skipped };
-  }
-
-  /**
-   * Evaluate a single condition against the given answers.
-   */
-  private evaluateCondition(
-    triggerQuestionId: string,
-    condition: string,
-    value: string | null,
-    answers: Record<string, { textAnswer?: string; selectedOptionIds?: string[]; ratingValue?: number }>,
-  ): boolean {
-    const answer = answers[triggerQuestionId];
-
-    switch (condition) {
-      case 'is_empty':
-        return !answer || (
-          (answer.textAnswer === undefined || answer.textAnswer === '') &&
-          (!answer.selectedOptionIds || answer.selectedOptionIds.length === 0) &&
-          (answer.ratingValue === undefined || answer.ratingValue === null)
-        );
-
-      case 'is_not_empty':
-        return !!answer && (
-          (answer.textAnswer !== undefined && answer.textAnswer !== '') ||
-          (answer.selectedOptionIds && answer.selectedOptionIds.length > 0) ||
-          (answer.ratingValue !== undefined && answer.ratingValue !== null)
-        );
-
-      default:
-        break;
-    }
-
-    // All other conditions require an answer
-    if (!answer) return false;
-
-    const valueStr = value ?? '';
-
-    // Text-based comparison
-    const textVal = answer.textAnswer ?? '';
-
-    // Option-based comparison
-    const options = answer.selectedOptionIds ?? [];
-
-    // Numeric comparison (for rating)
-    const numVal = answer.ratingValue;
-    const numTarget = parseFloat(valueStr);
-
-    switch (condition) {
-      case 'eq':
-        return textVal === valueStr || options.includes(valueStr) || (numVal !== undefined && numVal === numTarget);
-
-      case 'neq':
-        return textVal !== valueStr && !options.includes(valueStr) && (numVal === undefined || numVal !== numTarget);
-
-      case 'gt':
-        return numVal !== undefined && !isNaN(numTarget) && numVal > numTarget;
-
-      case 'gte':
-        return numVal !== undefined && !isNaN(numTarget) && numVal >= numTarget;
-
-      case 'lt':
-        return numVal !== undefined && !isNaN(numTarget) && numVal < numTarget;
-
-      case 'lte':
-        return numVal !== undefined && !isNaN(numTarget) && numVal <= numTarget;
-
-      case 'contains':
-        return textVal.includes(valueStr) || options.some((o) => o.includes(valueStr));
-
-      case 'not_contains':
-        return !textVal.includes(valueStr) && !options.some((o) => o.includes(valueStr));
-
-      default:
-        return false;
-    }
-  }
-
-  private async replaceQuestions(surveyId: string, questionDtos: SurveyQuestionDto[]) {
-    await this.db.transaction(async (tx) => {
-      await this.replaceQuestionsInTx(tx, surveyId, questionDtos);
-    });
+    const questions = await this.db.select().from(surveyQuestions)
+      .where(eq(surveyQuestions.surveyId, surveyId)).orderBy(surveyQuestions.sortOrder);
+    const sources = questions.filter(needsOptionLabels).map(q => q.id);
+    const options = sources.length ? await this.db.select().from(questionOptions)
+      .where(inArray(questionOptions.questionId, sources)) : [];
+    const visibleQuestionIds = new Set(questions.map(q => q.id));
+    const skippedQuestionIds = new Set<string>();
+    applyEditorSkips(questions, new Map(Object.entries(answers)), options,
+      visibleQuestionIds, rules, undefined, skippedQuestionIds);
+    return { visibleQuestionIds, skippedQuestionIds };
   }
 
   private async replaceQuestionsInTx(
     tx: Parameters<Parameters<typeof this.db.transaction>[0]>[0],
     surveyId: string,
     questionDtos: SurveyQuestionDto[],
+    suppliedRules?: LogicRuleDto[],
   ) {
     // Internal imports and duplication can call the service without the HTTP validation pipe.
     if (questionDtos.length > MAX_SURVEY_QUESTIONS) throw new BadRequestException(QUESTION_LIMIT_MESSAGE);
+    // Deleting a question cascades to survey_logic_rules. Snapshot those rules first.
+    // Omission preserves them on editor saves, while an explicit [] clears them.
+    const rules = suppliedRules ?? await tx.select().from(surveyLogicRules)
+      .where(eq(surveyLogicRules.surveyId, surveyId));
+    const references = new Map<string, { id: string; options: Map<string, string>; choice: boolean }>();
     await tx
       .delete(surveyQuestions)
       .where(eq(surveyQuestions.surveyId, surveyId));
@@ -1334,7 +1141,9 @@ export class SurveysService {
       const ids = new Map<string, string>();
       const options = (qDto.options ?? []).map((option, index) => {
         const id = randomUUID();
-        ids.set(option.id ?? `option-${index}`, id);
+        const ref = option.id ?? `option-${index}`;
+        if (ids.has(ref)) throw new BadRequestException('選項代號重複，請重新確認選項');
+        ids.set(ref, id);
         return { id, label: option.label, sortOrder: option.sortOrder ?? index };
       });
       let config = qDto.config;
@@ -1370,10 +1179,40 @@ export class SurveysService {
         .returning({ id: surveyQuestions.id });
 
       const questionId = inserted[0].id;
+      if (qDto.id && rules.length) {
+        if (references.has(qDto.id)) throw new BadRequestException('題目代號重複，無法判定跳題目標');
+        const choice = qDto.type === 'single_choice' || qDto.type === 'multiple_choice';
+        if (qDto.config?.variant === 'yes_no') {
+          options.forEach((option, i) => {
+            if (option.label === '是' || option.label === '否')
+              ids.set(qDto.options?.[i].id ?? `option-${i}`, option.label === '是' ? 'yes' : 'no');
+          });
+          ids.set('yes', 'yes');
+          ids.set('no', 'no');
+        }
+        references.set(qDto.id, { id: questionId, options: ids, choice });
+      }
 
       if (options.length) {
         await tx.insert(questionOptions).values(options.map(option => ({ ...option, questionId })));
       }
+    }
+
+    if (rules.length) {
+      const mapped = rules.map(rule => {
+        const source = references.get(rule.triggerQuestionId);
+        const target = references.get(rule.targetQuestionId);
+        if (!source || !target) {
+          throw new BadRequestException('找不到跳題來源或目標，請保留相關題目或先移除規則');
+        }
+        let value = rule.value;
+        if (source.choice && value != null && !['is_empty', 'is_not_empty'].includes(rule.condition)) {
+          value = source.options.get(value);
+          if (!value) throw new BadRequestException('找不到跳題條件所選的選項，請重新確認選項');
+        }
+        return { ...rule, triggerQuestionId: source.id, targetQuestionId: target.id, value };
+      });
+      await this.replaceLogicRules(tx, surveyId, mapped, new Set([...references.values()].map(q => q.id)));
     }
   }
 }

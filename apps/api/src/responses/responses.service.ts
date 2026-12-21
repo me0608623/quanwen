@@ -14,8 +14,8 @@ import { canReceive, releaseQuota } from './quota';
 import { matrixStats } from './matrix-stats';
 import { reportQuestionLabel } from './export.service';
 import { scaleBounds } from '../surveys/scale';
+import { respondentRules } from './editor-skip';
 import { respondentConfig } from '../surveys/respondent-config';
-import { applyLogicRules } from './editor-skip';
 import { qualityQuestionIds, validateSubmission } from './validate-submission';
 import { elapsedSeconds, startTimer, TIME_REVIEW, timingFlag } from './completion-time';
 import { meetsQualityMinimum, qualityDistributionFor } from './quality-distribution';
@@ -311,12 +311,14 @@ export class ResponsesService {
             .orderBy(questionOptions.sortOrder)
         : [];
 
+    const logicRules = await this.db.select().from(surveyLogicRules)
+      .where(eq(surveyLogicRules.surveyId, surveyId)).orderBy(surveyLogicRules.sortOrder);
     // QUA-204: Generate a preview seed so the frontend can shuffle consistently
     const previewSeed = generateSeed();
     // Bind local recovery to the respondent and the exact form. Random display
     // order, participant counts and timer rotation do not invalidate answers.
     const recoveryId = !survey.externalUrl && (respondentId || anonToken)
-      ? recoveryScope(survey, respondentId ?? 'public:' + anonToken, questions, options) : undefined;
+      ? recoveryScope(survey, respondentId ?? 'public:' + anonToken, questions, options, logicRules) : undefined;
 
     return {
       id: survey.id,
@@ -354,6 +356,7 @@ export class ResponsesService {
       startToken: survey.estimatedMinutes && !survey.externalUrl
         ? startTimer(surveyId, respondentId ?? 'public:' + (anonToken ?? '')) : undefined,
       randomizationSeed: previewSeed,
+      logicRules: respondentRules(logicRules),
       questions: questions.map((q) => {
         const shuffleMode = ((q.config as Record<string, unknown> | null)?.shuffleOption as ShuffleOption) ?? 'none';
         const rawOptions = options.filter((o) => o.questionId === q.id);
@@ -450,7 +453,7 @@ export class ResponsesService {
     if (survey.expiresAt && survey.expiresAt <= new Date()) throw new BadRequestException('問卷已截止，不再開放填答');
     await this.assertAudience(survey.audienceCriteria, timerSubject.startsWith('public:') ? undefined : respondentId, position, survey.externalUrl ? 0 : survey.rewardPoints);
     if (this.drafts?.enabled && dto.draft &&
-        recoveryScope(survey, timerSubject, surveyQRows, options) !== dto.draft.scope) {
+        recoveryScope(survey, timerSubject, surveyQRows, options, logicRuleRows) !== dto.draft.scope) {
       throw new PreconditionFailedException('問卷已變更，請重新整理。');
     }
 
@@ -483,8 +486,7 @@ export class ResponsesService {
     // ── 4.5 QUA-204: Accept randomizationSeed from client for reproducibility ─
     const randomizationSeed = dto.randomizationSeed ?? generateSeed();
 
-    applyLogicRules(surveyQRows, dto.answers, logicRuleRows, visibleIds);
-    dto.answers = await visibleAnswers();
+    dto.answers = await visibleAnswers(logicRuleRows);
 
     const scored = qualityQuestionIds(surveyQRows, visibleIds, dto.answers);
     if (!scored.size) throw new BadRequestException('請至少回答一題再送出');

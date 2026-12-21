@@ -61,6 +61,7 @@ export interface PublicQuestion {
 }
 
 export interface PublicSurvey {
+  logicRules?: import('../../../../packages/shared-types/survey-routing').BranchRule[];
   recoveryId?: string;
   fillSync?: boolean;
   isBrandSurvey?: boolean;

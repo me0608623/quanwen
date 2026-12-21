@@ -447,6 +447,42 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     expect((await run()).signalScores.attentionCheck).toBe(100);
   });
 
+  it('mixed skip rules keep a visible attention check in the audit after skipping its legacy trigger', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      surveyorId: SURVEYOR_ID, title: '混用跳題', aiReviewEnabled: false,
+    }).returning();
+    const surveyId = survey.id;
+    const [first, middle, check] = await db.insert(schema.surveyQuestions).values([
+      { surveyId, type: 'rating', title: '評分', sortOrder: 0, isRequired: true,
+        config: { skipLogic: [{ selectedRating: 4, skipToQuestionIndex: 2 }] } },
+      { surveyId, type: 'text', title: '說明', sortOrder: 10, isRequired: false },
+      { surveyId, type: 'text', title: '請輸入 2', sortOrder: 20, isRequired: true,
+        config: { isAttentionCheck: true, correctValue: '2' } },
+    ]).returning();
+    await db.insert(schema.surveyLogicRules).values({
+      surveyId, triggerQuestionId: middle.id, targetQuestionId: check.id, action: 'show', condition: 'is_not_empty',
+    });
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId, respondentId: RESPONDENT_ID, status: 'submitted',
+    }).returning();
+    const ids = { surveyId, responseId: response.id };
+    await db.insert(schema.responseAnswers).values([
+      { ...ids, questionId: first.id, ratingValue: 4 },
+      { ...ids, questionId: check.id, textAnswer: '3' },
+    ]);
+    const review = () => service.audit(response.id, { fillDurationSeconds: 25 });
+    expect((await review()).signalScores.attentionCheck).toBe(0);
+    await db.update(schema.responseAnswers).set({ textAnswer: '2' }).where(eq(schema.responseAnswers.questionId, check.id));
+    expect((await review()).signalScores.attentionCheck).toBe(100);
+    // When the optional question becomes visible but empty, its show condition
+    // hides the check. Even a stale incorrect value must not count against anyone.
+    await db.update(schema.responseAnswers).set({ textAnswer: '3' }).where(eq(schema.responseAnswers.questionId, check.id));
+    await db.update(schema.responseAnswers).set({ ratingValue: 2 }).where(eq(schema.responseAnswers.questionId, first.id));
+    expect((await review()).signalScores.attentionCheck).toBeNull();
+    await db.update(schema.surveys).set({ type: 'mutual' }).where(eq(schema.surveys.id, surveyId));
+    expect((await review()).signalScores.attentionCheck).toBeNull();
+  });
+
   it('uses saved visibility for encrypted legacy triggers without decrypting or hiding a real check', async () => {
     const [survey] = await db.insert(schema.surveys).values({
       surveyorId: SURVEYOR_ID, title: '分流', aiReviewEnabled: false,

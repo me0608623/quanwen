@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { applyEditorSkips, applyLogicRules } from './editor-skip';
+import { applyEditorSkips } from './editor-skip';
 
 function visible(rule: object, selectedOptionIds: string[], labels = ['A', 'B']) {
   const questions = ['first', 'second', 'third'].map((id, sortOrder) => ({
@@ -87,8 +87,38 @@ it('舊版選項條件以實際選項為準，排序題只比第一名，隱藏�
     { triggerQuestionId: 'middle', targetQuestionId: 'last', condition: 'is_empty', action: 'hide' },
     { triggerQuestionId: 'first', targetQuestionId: 'middle', condition: 'eq', value: 'B', action: 'hide' },
     { triggerQuestionId: 'first', targetQuestionId: 'last', condition: 'contains', value: 'A', action: 'hide' },
-  ] as Parameters<typeof applyLogicRules>[2];
+  ] as Parameters<typeof applyEditorSkips>[4];
   const visible = new Set(questions.map(q => q.id));
-  applyLogicRules(questions, [{ questionId: 'first', selectedOptionIds: ['B', 'A'], textAnswer: 'A' }], rules, visible);
+  applyEditorSkips(questions, new Map([['first', { selectedOptionIds: ['B', 'A'], textAnswer: 'A' }]]), [], visible, rules);
   expect([...visible]).toEqual(['first', 'last']);
+});
+
+it('混用新舊跳題時，只有看得到的未答題能觸發空白條件', () => {
+  const questions = [
+    { id: 'last', type: 'text', sortOrder: 40, config: null },
+    { id: 'optional', type: 'text', sortOrder: 20, config: null },
+    { id: 'first', type: 'rating', sortOrder: 10, config: {
+      skipLogic: [{ selectedRating: 4, skipToQuestionIndex: 2 }],
+    } },
+  ];
+  const rules = [{
+    triggerQuestionId: 'optional', targetQuestionId: 'last', condition: 'is_empty', action: 'hide',
+  }] as Parameters<typeof applyEditorSkips>[4];
+  for (const ratingValue of [3, 4]) {
+    const visible = new Set(questions.map(q => q.id));
+    applyEditorSkips(questions, new Map([['first', { ratingValue }]]), [], visible, rules);
+    expect(visible.has('optional')).toBe(ratingValue === 3);
+    expect(visible.has('last')).toBe(ratingValue === 4);
+  }
+});
+
+it.each(['neq','not_contains'] as const)('未填時省略和空物件不會造成不同的 %s 條件', condition => {
+  const questions = ['a','b'].map((id,sortOrder)=>({id,type:'text',sortOrder}));
+  for (const value of [undefined, {}, {textAnswer:' '}, {textAnswer:'不同'}]) {
+    const visible=new Set(['a','b']);
+    applyEditorSkips(questions, new Map(value ? [['a',value]]:[]), [],visible,[
+      {triggerQuestionId:'a',targetQuestionId:'b',action:'hide',condition,value:'指定',sortOrder:0},
+    ]);
+    expect(visible.has('b')).toBe(value?.textAnswer!=='不同');
+  }
 });
