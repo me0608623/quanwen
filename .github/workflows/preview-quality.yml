@@ -14,16 +14,19 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11.5.2
+      # The legacy worktree gitlinks do not have a .gitmodules file.
+      # Only this step receives a token. Never persist it in the source directory.
+      - name: Download the exact revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" | tar -xz --strip-components=1
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+      - run: npm install --global pnpm@11.5.2
       - run: node --test scripts/preview-gate.test.mjs && node scripts/preview-gate.mjs check
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter web exec playwright install --with-deps chromium
