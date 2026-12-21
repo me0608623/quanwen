@@ -114,6 +114,7 @@ describe('AppealsService + ReputationService (integration)', () => {
       CREATE TYPE survey_status AS ENUM ('draft','pending_review','published','paused','closed','rejected');
       CREATE TYPE reward_type AS ENUM ('cash','points');
       CREATE TABLE surveys (
+        type VARCHAR(16) NOT NULL DEFAULT 'standard',
         external_url TEXT,
         id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         surveyor_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -600,4 +601,19 @@ describe('AppealsService + ReputationService (integration)', () => {
     expect(profile.reason).toBe(reason === REJECTION_SUSPENSION ? null : reason);
     expect(await reputationOf(RESPONDENT_ID)).toBe(3);
   });
+  it('互惠申訴只補回實扣的 1 分，不重開配對、不計一般份數、不補發問幣', async () => {
+    const { id, responseId } = await newCase(0);
+    await db.update(schema.surveys).set({ type: 'mutual' }).where(eq(schema.surveys.id, id));
+    await db.update(schema.surveyResponses).set({ qualityBreakdown: { reputationDebit: 1 } })
+      .where(eq(schema.surveyResponses.id, responseId));
+    const before = await reputationOf(RESPONDENT_ID);
+    const { appeal } = await appeals.createAppeal(responseId, RESPONDENT_ID, '這是有認真填寫的互惠問卷');
+    const outcome = await appeals.approveAppeal(appeal!.id, ADMIN_ID);
+    expect(outcome.rewardStatus).toBeNull();
+    expect(await reputationOf(RESPONDENT_ID)).toBe(before + 1);
+    const [row] = await db.select({ count: schema.surveys.completedCount }).from(schema.surveys).where(eq(schema.surveys.id, id));
+    expect(row.count).toBe(0);
+    await expect(appeals.approveAppeal(appeal!.id, ADMIN_ID)).rejects.toThrow();
+  });
+
 });

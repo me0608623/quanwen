@@ -121,6 +121,7 @@ describe('WalletService.issueReward (integration)', () => {
         quality_breakdown JSONB DEFAULT '{"status":"passed"}'
       );
       CREATE TABLE surveys (
+        type VARCHAR(16) NOT NULL DEFAULT 'standard',
         reward_mode TEXT NOT NULL DEFAULT 'fixed',
         external_url TEXT,
         id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { applyEditorSkips } from './editor-skip';
+import { applyEditorSkips, applyLogicRules } from './editor-skip';
 
 function visible(rule: object, selectedOptionIds: string[], labels = ['A', 'B']) {
   const questions = ['first', 'second', 'third'].map((id, sortOrder) => ({
@@ -77,4 +77,18 @@ it.each([
     applyEditorSkips(questions, new Map([['q1', { selectedOptionIds: [id] }]]), [], result);
     expect(result.has('q2')).toBe(id === 'yes');
   }
+});
+
+it('舊版選項條件以實際選項為準，排序題只比第一名，隱藏題不能連鎖跳題', () => {
+  const questions = ['first', 'middle', 'last'].map((id, sortOrder) => ({
+    id, sortOrder, type: 'multiple_choice', config: { variant: 'ranking' },
+  }));
+  const rules = [
+    { triggerQuestionId: 'middle', targetQuestionId: 'last', condition: 'is_empty', action: 'hide' },
+    { triggerQuestionId: 'first', targetQuestionId: 'middle', condition: 'eq', value: 'B', action: 'hide' },
+    { triggerQuestionId: 'first', targetQuestionId: 'last', condition: 'contains', value: 'A', action: 'hide' },
+  ] as Parameters<typeof applyLogicRules>[2];
+  const visible = new Set(questions.map(q => q.id));
+  applyLogicRules(questions, [{ questionId: 'first', selectedOptionIds: ['B', 'A'], textAnswer: 'A' }], rules, visible);
+  expect([...visible]).toEqual(['first', 'last']);
 });

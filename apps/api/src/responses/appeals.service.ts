@@ -168,6 +168,7 @@ export class AppealsService {
     const surveyRows = await this.db
       .select({
         id: surveys.id,
+        type: surveys.type,
         isBrandSurvey: surveys.isBrandSurvey,
         couponTitle: surveys.couponTitle,
         couponCode: surveys.couponCode,
@@ -188,34 +189,38 @@ export class AppealsService {
       throw new ConflictException('抽獎已完成，無法再補入參與名單');
     }
 
+    const mutual = survey.type === 'mutual';
     const now = new Date();
     await this.db.transaction(async (tx) => {
       const [claimed] = await tx.update(surveyResponses)
-        .set({ status: 'rewarded' })
+        .set({ status: mutual ? 'submitted' : 'rewarded' })
         .where(and(eq(surveyResponses.id, resp.id), eq(surveyResponses.status, 'rejected'),
           eq(surveyResponses.respondentId, appeal.respondentId)))
         .returning({ id:surveyResponses.id, breakdown:surveyResponses.qualityBreakdown });
       if (!claimed) throw new ConflictException('無法重複恢復填答資格');
 
-      const quota = await tx
-        .update(surveys)
-        .set({ completedCount: sql`${surveys.completedCount} + 1` })
-        .where(and(
-          eq(surveys.id, survey.id),
-          survey.rewardMode === 'lottery'
-            ? and(inArray(surveys.status, ['published', 'closed']), isNull(surveys.lotteryDrawnAt))
-            : eq(surveys.status, 'published'),
-          sql`${surveys.completedCount} < ${surveys.targetCount}`,
-        ))
-        .returning({ completedCount: surveys.completedCount, targetCount: surveys.targetCount });
-      if (quota.length === 0) {
-        throw new ConflictException('問卷已達配額或不再開放，無法恢復此填答資格');
-      }
-      if (quota[0].completedCount >= quota[0].targetCount) {
-        await tx
+      // 互惠申訴不改一般問卷配額、不發問幣，也不重啟已取消的配對。
+      if (!mutual) {
+        const quota = await tx
           .update(surveys)
-          .set({ status: 'closed' })
-          .where(eq(surveys.id, survey.id));
+          .set({ completedCount: sql`${surveys.completedCount} + 1` })
+          .where(and(
+            eq(surveys.id, survey.id),
+            survey.rewardMode === 'lottery'
+              ? and(inArray(surveys.status, ['published', 'closed']), isNull(surveys.lotteryDrawnAt))
+              : eq(surveys.status, 'published'),
+            sql`${surveys.completedCount} < ${surveys.targetCount}`,
+          ))
+          .returning({ completedCount: surveys.completedCount, targetCount: surveys.targetCount });
+        if (quota.length === 0) {
+          throw new ConflictException('問卷已達配額或不再開放，無法恢復此填答資格');
+        }
+        if (quota[0].completedCount >= quota[0].targetCount) {
+          await tx
+            .update(surveys)
+            .set({ status: 'closed' })
+            .where(eq(surveys.id, survey.id));
+        }
       }
 
       const resolved = await tx
@@ -229,19 +234,20 @@ export class AppealsService {
         .where(and(eq(responseAppeals.id, appealId), eq(responseAppeals.status, 'pending')))
         .returning({ id: responseAppeals.id });
       if (resolved.length === 0) throw new ConflictException('此申訴已被其他管理員處理');
-      if (survey.isBrandSurvey && survey.couponTitle) {
+      if (!mutual && survey.isBrandSurvey && survey.couponTitle) {
         await this.coupons.issueForResponse({
           userId: resp.respondentId, responseId: resp.id, surveyId: survey.id,
           brandName: survey.couponBrand, title: survey.couponTitle,
           expiresAt: survey.couponExpiresAt,
         }, tx);
       }
-      if (survey.rewardMode === 'fixed' && survey.rewardPoints > 0) {
+      if (!mutual && survey.rewardMode === 'fixed' && survey.rewardPoints > 0) {
         await this.jobs?.enqueue(tx, 'reward', resp.id, 60);
       }
       const debit = (claimed.breakdown as {reputationDebit?:number}|null)?.reputationDebit;
       // Legacy decisions predate the debit record and used the original five-point policy.
-      const restore = debit === undefined ? 5 : Math.max(0,Math.min(5,debit));
+      const restore = mutual ? Math.max(0, Math.min(3, debit ?? 0))
+        : debit === undefined ? 5 : Math.max(0, Math.min(5, debit));
       if (restore) await this.reputation.adjust(resp.respondentId, restore, '申訴通過補償', tx);
       // Only lift an automatic three-rejection hold if this response was part of it.
       const recent = tx.select({ id: surveyResponses.id }).from(surveyResponses)
@@ -258,7 +264,7 @@ export class AppealsService {
     // 2) 補發獎勵（透過 wallet service）。
     //    付款結果決定通知措辭：不可在實際 pending/失敗 時謊稱「已補發」。
     let rewardStatus: 'paid' | 'pending' | null = null;
-    if (survey.rewardMode === 'fixed' && survey.rewardPoints > 0) {
+    if (!mutual && survey.rewardMode === 'fixed' && survey.rewardPoints > 0) {
       try {
         const outcome = await this.wallet.issueReward({
           surveyId: survey.id,
@@ -274,7 +280,9 @@ export class AppealsService {
       }
     }
 
-    const resultMessage = survey.rewardMode === 'lottery'
+    const resultMessage = mutual
+      ? '互惠申訴已通過，已依原紀錄返還實扣信譽分，原配對維持結束。'
+      : survey.rewardMode === 'lottery'
       ? '申訴已通過，抽獎資格已恢復。'
       : rewardStatus === 'paid'
         ? `申訴已通過，獎勵 ${survey.rewardPoints} 問幣已補發。`

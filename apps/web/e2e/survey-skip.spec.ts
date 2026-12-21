@@ -50,7 +50,7 @@ test('自建問卷發布後保留選項跳題規則，改選後可填完送出',
     .getByRole('button', { name: /新增跳題規則/ })
     .first()
     .click();
-  await page.getByLabel('跳題條件:選項').selectOption({ index: 1 });
+  await page.getByLabel('跳題條件:選項').selectOption({ label: '從未購買' });
   await page.getByLabel('跳題目標:題目').selectOption('__end__');
   await page.getByRole('button', { name: /儲存草稿/ }).click();
   await page.waitForURL(/\/dashboard\/surveys\/(?!new)[^/]+$/, { timeout: 12000 });

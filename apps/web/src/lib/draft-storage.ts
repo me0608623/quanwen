@@ -40,9 +40,13 @@ export function draftKey(owner: string, scope: string) {
 export function clearEditorDrafts() {
   try {
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(OUTBOX_PREFIX) || key.startsWith('qw_fill_guest:')) localStorage.removeItem(key);
+      if (key.startsWith(OUTBOX_PREFIX) || key.startsWith(GUEST_PREFIX)) localStorage.removeItem(key);
     }
   } catch { /* Sign-out must still work in private browsing. */ }
+  clearTabDrafts();
+}
+
+export function clearTabDrafts() {
   try {
     sessionStorage.removeItem(QUICK_RESUME);
     for (const key of Object.keys(window.sessionStorage)) {

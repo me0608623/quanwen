@@ -189,6 +189,23 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     } finally { spy.mockRestore(); }
   });
 
+  it('互惠只能透過配對填答與解鎖，不能從一般連結、報表或獎勵流程繞過', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      surveyorId: SURVEYOR_ID, title: '互惠', type: 'mutual', status: 'published', targetCount: 1,
+    }).returning();
+    await expect(service.getPublicSurvey(survey.id, RESPONDENT_ID)).rejects.toThrow(/問卷不存在/);
+    await expect(service.submitPublicResponse(survey.id, { answers: [] }, 'test-guest')).rejects.toThrow(/問卷不存在/);
+    await expect(service.submitResponse(survey.id, RESPONDENT_ID, { answers: [] })).rejects.toThrow(/問卷不存在/);
+    await expect(service.getSurveyStats(survey.id, SURVEYOR_ID)).rejects.toThrow(/問卷不存在/);
+    await expect(service.exportSurveyResponsesCsv(survey.id, SURVEYOR_ID)).rejects.toThrow(/問卷不存在/);
+    await expect(service.exportSurveyResponsesJson(survey.id, SURVEYOR_ID)).rejects.toThrow(/問卷不存在/);
+    const [pending] = await db.insert(schema.surveyResponses).values({
+      surveyId: survey.id, respondentId: RESPONDENT_ID, status: 'pending_review',
+    }).returning();
+    await expect(service.approvePendingResponse(pending.id)).rejects.toThrow(/填答不存在/);
+    await expect(service.retryQualityAudit(pending.id)).rejects.toThrow(/填答不存在/);
+  });
+
   it('rejects anonymous public submission for lottery surveys so draw notifications remain deliverable', async () => {
     const lotterySurveyId = '33333333-3333-3333-3333-333333333335';
     await client.exec(`
@@ -1408,6 +1425,34 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
       : await service.exportSurveyResponsesCsv(survey.id, SURVEYOR_ID);
     expect(output.includes(ciphertext)).toBe(false);
     expect(output).toContain(ENCRYPTED_ANSWER_PLACEHOLDER);
+  });
+
+  it('keeps the 30-day trend aligned with accepted exports after rewards, grouped at Taipei midnight', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      surveyorId: SURVEYOR_ID, title: 'Daily trend', status: 'published', targetCount: 10, rewardPoints: 10,
+    }).returning();
+    const statuses = ['submitted', 'submitted', 'pending_review', 'rejected', 'in_progress'] as const;
+    const users = await db.insert(schema.users).values(statuses.map((_, i) => ({
+      role: 'respondent' as const, email: `trend-${i}@test.local`, displayName: `Trend ${i}`,
+    }))).returning();
+    const day = 86_400_000;
+    const yesterday = new Date(Date.now() - day + 8 * 3600_000).toISOString().slice(0, 10);
+    const midnight = new Date(`${yesterday}T00:00:00+08:00`);
+    const previous = new Date(Date.parse(yesterday) - day).toISOString().slice(0, 10);
+    const [first] = await db.insert(schema.surveyResponses).values(statuses.map((status, i) => ({
+      surveyId: survey.id, respondentId: users[i].id, status,
+      submittedAt: i === 0 ? new Date(midnight.getTime() - 1) : midnight,
+    }))).returning();
+
+    const trend = () => service.getSurveyTrend(survey.id, SURVEYOR_ID);
+    const before = await trend();
+    expect(before).toHaveLength(30);
+    expect(before.filter(row => row.count)).toEqual([{ date: previous, count: 1 }, { date: yesterday, count: 1 }]);
+    await db.update(schema.surveyResponses).set({ status: 'rewarded' }).where(eq(schema.surveyResponses.id, first.id));
+    const after = await trend();
+    const exported = await service.exportSurveyResponsesJson(survey.id, SURVEYOR_ID);
+    expect(after.filter(row => row.count)).toEqual(before.filter(row => row.count));
+    expect(after.reduce((sum, row) => sum + row.count, 0)).toBe(exported.responses.length);
   });
 
   it('rejects other accounts across statistics, individual responses, sentiment inputs and both exports', async () => {

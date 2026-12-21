@@ -126,8 +126,18 @@ export class FillDraftStore {
         WHERE survey_id=${id} AND owner_hash=${owner} AND scope=${input.scope} AND expires_at > now() FOR UPDATE`);
       const current = (row?.revision as string | undefined) ?? null;
       const previous = { revision: current, updatedAt: row?.updated_at, expiresAt: row?.expires_at };
+      const allowed = new Set(form.questions.filter(q => {
+        const config = q.config as { encrypted?: boolean; omitFromDraft?: boolean } | undefined;
+        return !config?.encrypted && !config?.omitFromDraft;
+      }).flatMap(q => [q.id, q.id + '-Comment']));
       if (input.op === 'read') {
         const snapshot = row?.payload ? JSON.parse(this.crypto.decrypt(String(row.payload))) : null;
+        // 舊版草稿也要依現在的欄位設定過濾，包含「其他」補充文字。
+        if (snapshot?.answers) {
+          for (const key of Object.keys(snapshot.answers)) {
+            if (!allowed.has(key)) delete snapshot.answers[key];
+          }
+        }
         return { ...previous, snapshot };
       }
       if (input.op === 'save') {
@@ -135,8 +145,6 @@ export class FillDraftStore {
         if (input.base !== current) stale();
         const snap = input.snapshot;
         if (snap) {
-          const allowed = new Set(form.questions.filter(q => !(q.config as { encrypted?: boolean })?.encrypted)
-            .flatMap(q => [q.id, q.id + '-Comment']));
           if (snap.progress && (snap.progress.total > form.questions.length ||
             snap.progress.answered > form.questions.filter(q => Object.prototype.hasOwnProperty.call(snap.answers, q.id)).length)) {
             throw new BadRequestException('草稿進度與題目不符');

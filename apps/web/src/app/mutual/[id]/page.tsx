@@ -136,9 +136,9 @@ export default function MutualFillPage() {
       {toastNode}
         <h1 className="text-2xl font-bold"><InlineIcon icon={CircleX} /> 配對已取消</h1>
         <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-          <p className="font-semibold mb-1">原因：填答品質未通過 AI 審核</p>
+          <p className="font-semibold mb-1">填答未通過品質審核</p>
           <p className="text-red-700">
-            為了保護對方拿到品質好的填答，AI 品質審核分數過低會自動取消配對。對方的問卷已自動重新進入配對池。
+            這次配對的回答不會解鎖。請先到互惠列表確認問卷是否已重新進池。
           </p>
         </div>
         <p className="text-sm text-muted-foreground">
@@ -163,10 +163,13 @@ export default function MutualFillPage() {
   const alreadyFilled = me?.id && (
     (me.id === pair.aUserId && pair.aFilledAt) || (me.id === pair.bUserId && pair.bFilledAt)
   );
-  if (alreadyFilled) {
+  const awaitingReview = !alreadyFilled && me?.id && (
+    (me.id === pair.aUserId && pair.aResponseId) || (me.id === pair.bUserId && pair.bResponseId)
+  );
+  if (alreadyFilled || awaitingReview) {
     return (
       <main className="mx-auto max-w-3xl space-y-4 px-4 py-10">
-        <h1 className="text-2xl font-semibold text-paper-resume">你的填答已送出</h1>
+        <h1 className="text-2xl font-semibold text-paper-resume">{awaitingReview ? '已送出，等候人工複核' : '你的填答已送出'}</h1>
         <p>雙方通過審核後即可查看回答。你可以回到互惠列表查看進度。</p>
         <Link href="/mutual" className="inline-block py-3 font-semibold text-paper-match underline">回互惠列表</Link>
       </main>
@@ -491,6 +494,7 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
           {/* Step 2: 上傳截圖 */}
           <section className="rounded-lg border border-border p-4 space-y-2">
             <p className="text-sm font-semibold">② 上傳你的完成截圖</p>
+            <p className="text-sm text-muted-foreground">請先遮住姓名、信箱和其他個資。雙方都上傳後，對方即可開啟你的截圖連結。</p>
             {myProof ? (
               <div className="rounded-md border border-emerald-200 bg-emerald-50 p-2">
                 <p className="text-xs text-emerald-700"><InlineIcon icon={Check} size={14} /> 你已上傳截圖</p>
@@ -504,7 +508,7 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
                   value={proofUrl}
                   onChange={(e) => setProofUrl(e.target.value)}
                   placeholder="貼上截圖圖片連結 https://..."
-                  className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm"
+                  className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-2 text-base"
                 />
                 <button
                   onClick={handleProof}
@@ -516,7 +520,11 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
               </div>
             )}
             <p className="text-xs text-muted-foreground">
-              對方：{otherProof ? '已上傳' : '尚未上傳'}
+              對方{(iAmA ? pair.bFilledAt : pair.aFilledAt) ? '已上傳' : '尚未上傳'}
+              {isDone && otherProof && /^https?:\/\//i.test(otherProof) && (
+                <a className="ml-3 inline-block py-3 font-semibold underline" target="_blank"
+                  rel="noopener noreferrer" href={otherProof}>查看對方截圖（外部連結）</a>
+              )}
             </p>
           </section>
 

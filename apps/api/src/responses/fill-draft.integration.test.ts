@@ -35,6 +35,18 @@ it('isolates drafts, rejects stale edits and redeems a guest code once without c
       { issueReward: noop } as never, {} as never, { create: noop, sendRespondentThankYou: noop } as never,
       {} as never, {} as never, {} as never, crypto, undefined, new WorkQueue(db), drafts);
     vi.spyOn(service, 'drainAudits').mockResolvedValue(undefined);
+    const [contact] = await db.insert(schema.surveyQuestions).values({
+      surveyId: id, type: 'text', title: '聯絡電話', sortOrder: 2, isRequired: false,
+    }).returning();
+    const form = await service.getPublicSurvey(id, member.id);
+    expect(form.questions.find(field => field.id === contact.id)?.config).toMatchObject({ omitFromDraft: true });
+    for (const key of [contact.id, contact.id + '-Comment']) {
+      await expect(service.fillDraft(id, {
+        op: 'save', scope: form.recoveryId!, revision: randomUUID(), base: null,
+        snapshot: { startedAt: new Date().toISOString(), answers: { [key]: '不可暫存' } },
+      }, member.id)).rejects.toMatchObject({ status: 400 });
+    }
+    await pg.query('DELETE FROM survey_questions WHERE id=$1', [contact.id]);
     const scope = (await service.getPublicSurvey(id, member.id)).recoveryId!;
     const snap = { startedAt: new Date().toISOString(), page: 'p2', answers: { [q.id]: '雲端測試答案' } };
     const save = { op: 'save' as const, base: null, scope, revision: randomUUID(), snapshot: snap };

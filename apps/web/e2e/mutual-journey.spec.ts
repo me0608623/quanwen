@@ -32,7 +32,7 @@ test.describe('互惠問卷', () => {
     // 點選互惠類型
     await page.getByRole('button', { name: /互惠.*兩人互填/ }).click();
     // 互惠提示應出現
-    await expect(page.getByText(/互惠問卷沒有金錢獎勵/)).toBeVisible();
+    await expect(page.getByText(/互惠問卷沒有問幣獎勵/)).toBeVisible();
   });
 
   test('admin 可進入 /admin/mutual', async ({ page }) => {
@@ -52,3 +52,32 @@ test.describe('互惠問卷', () => {
     await expect(heading).toBeVisible();
   });
 });
+
+for (const width of [1366, 390]) {
+  test('外部互惠連結可保存並上架，不送出空白題目 ' + width, async ({ page, baseURL }) => {
+    test.skip(!/^http:\/\/(localhost|127\.0\.0\.\d+):/.test(baseURL ?? ''), '只允許本機測試站');
+    await page.setViewportSize({ width, height: 844 });
+    await login(page, 'surveyor');
+    await page.goto('/dashboard/surveys/new');
+    await page.getByRole('button', { name: /互惠.*兩人互填/ }).click();
+    await page.getByLabel('問卷標題', { exact: true }).fill('外部互惠測試 ' + width);
+    await page.getByLabel('外部問卷連結', { exact: true }).fill('https://example.test/survey/' + width);
+    await expect(page.getByPlaceholder('題目文字')).toHaveCount(0);
+    const created = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/surveys'));
+    await page.getByRole('button', { name: '儲存草稿', exact: true }).click();
+    const draft = await created;
+    expect(draft.ok()).toBe(true);
+    expect(draft.request().postDataJSON()).toMatchObject({
+      questions: [], type: 'mutual', rewardPoints: 0, externalUrl: 'https://example.test/survey/' + width,
+    });
+    const { id } = await draft.json();
+    await page.waitForURL('**/dashboard/surveys/' + id);
+    await page.getByRole('button', { name: '發布', exact: true }).click();
+    const published = page.waitForResponse(r =>
+      r.request().method() === 'POST' && r.url().endsWith('/surveys/' + id + '/publish'));
+    await page.getByRole('button', { name: '確認發布', exact: true }).click();
+    expect((await published).ok()).toBe(true);
+    await page.goto('/mutual');
+    await expect(page.getByText('外部互惠測試 ' + width, { exact: true })).toBeVisible();
+  });
+}

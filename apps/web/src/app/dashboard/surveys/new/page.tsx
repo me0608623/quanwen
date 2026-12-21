@@ -1,5 +1,6 @@
 'use client';
 
+import { useHydrated } from '@/hooks/use-hydrated';
 import { RewardsPanel } from '@/components/survey-editor/rewards-panel';
 import { wenCoins } from '@/lib/rewards';
 import {
@@ -52,6 +53,11 @@ const LOTTERY_PRIZE_EXAMPLES = [
   '超商電子禮券 1 張',
 ];
 
+function validExternalUrl(value: string) {
+  if (value.length > 1000 || !/^https?:\/\//i.test(value)) return false;
+  try { return !!new URL(value).hostname; } catch { return false; }
+}
+
 const defaultQuestion = (): SurveyQuestion => ({
   type: 'single_choice',
   title: '',
@@ -64,6 +70,7 @@ const defaultQuestion = (): SurveyQuestion => ({
 });
 
 export default function NewSurveyPage() {
+  const hydrated = useHydrated();
   const router = useRouter();
   const createSurvey = useCreateSurvey();
   const { showToast, toastNode } = useAppToast();
@@ -75,6 +82,7 @@ export default function NewSurveyPage() {
   const [externalUrl, setExternalUrl] = useState('');
   // 標準問卷：是否為「外部問卷」（Google 表單等，填答者跳轉填寫，站內不出題）
   const [isExternal, setIsExternal] = useState(false);
+  const linkOnly = type === 'mutual' ? !!externalUrl.trim() : isExternal;
   const [estimatedMinutes, setEstimatedMinutes] = useState(10);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -222,11 +230,22 @@ export default function NewSurveyPage() {
   };
 
   const handleSaveDraft = async () => {
-    if (!isExternal && !validMinutes(minutes)) {
+    if (linkOnly && !validExternalUrl(externalUrl.trim())) {
+      showToast('請輸入有效的外部問卷網址，須以 http:// 或 https:// 開頭。', 'error');
+      return;
+    }
+    if (linkOnly && type === 'standard' && !validMinutes(String(estimatedMinutes))) {
+      showToast('預估填寫時間請填 1 至 180 的整數分鐘', 'error');
+      return;
+    }
+    if (linkOnly && questions.some(q => q.title.trim() || q.description?.trim() || q.imageUrl ||
+        q.options?.some(o => o.label.trim()) || Object.keys(q.config ?? {}).length) &&
+        !window.confirm('外部問卷不會儲存已編輯的站內題目。確定只儲存連結與問卷設定嗎？')) return;
+    if (!linkOnly && !validMinutes(minutes)) {
       showToast('基本填答時間請填 1 至 180 的整數分鐘', 'error');
       return;
     }
-    if (!(type === 'standard' && isExternal) && questions.length > 0) {
+    if (!linkOnly && questions.length > 0) {
       const msg = firstCompletenessMessage(validateSurveyQuestions(questions));
       if (msg) {
         showToast(msg, 'error');
@@ -244,11 +263,10 @@ export default function NewSurveyPage() {
         category: category || undefined,
         aiReviewEnabled: type === 'mutual' ? true : aiReviewEnabled,
         aiReviewModel: type === 'standard' && aiReviewEnabled && !isExternal ? reviewModel : undefined,
-        externalUrl:
-          (type === 'mutual' || (type === 'standard' && isExternal)) && externalUrl.trim()
-            ? externalUrl.trim()
-            : undefined,
-        estimatedMinutes: isExternal ? estimatedMinutes : minutes ? Number(minutes) : undefined,
+        externalUrl: linkOnly ? externalUrl.trim() : undefined,
+        estimatedMinutes: linkOnly
+          ? (type === 'standard' ? estimatedMinutes : undefined)
+          : minutes ? Number(minutes) : undefined,
         rewardPoints: type === 'mutual' ? 0 : rewardPoints,
         ...brandFields(brand, type === 'standard' && !isExternal && rewardMode === 'fixed'),
         rewardMode: type === 'mutual' ? 'fixed' : rewardMode,
@@ -265,7 +283,7 @@ export default function NewSurveyPage() {
         // 受眾鎖定只對 standard 有意義（mutual 走配對機制）
         audienceCriteria: type === 'standard' && Object.keys(audience).length > 0 ? audience : undefined,
         // 外部問卷站內不出題
-        questions: type === 'standard' && isExternal ? [] : questions,
+        questions: linkOnly ? [] : questions,
       });
       recovery.saved();
       savedRef.current = true;
@@ -284,7 +302,7 @@ export default function NewSurveyPage() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">新增問卷</h1>
-        {!(type === 'standard' && isExternal) && <button type="button" className="px-2 py-3 text-sm font-medium text-primary"
+        {!linkOnly && <button type="button" className="px-2 py-3 text-sm font-medium text-primary"
           onClick={() => document.getElementById('questions-workspace')?.scrollIntoView()}>前往題目編輯 ↓</button>}
         <button
           type="button"
@@ -304,6 +322,7 @@ export default function NewSurveyPage() {
         <div className="grid gap-3 sm:grid-cols-3">
           <button
             type="button"
+            disabled={!hydrated}
             onClick={() => { setType('standard'); setIsExternal(false); }}
             className={`text-left rounded-lg border-2 px-4 py-3 transition-colors ${
               type === 'standard' && !isExternal
@@ -325,6 +344,7 @@ export default function NewSurveyPage() {
 
           <button
             type="button"
+            disabled={!hydrated}
             onClick={() => { setType('mutual'); setIsExternal(false); }}
             className={`text-left rounded-lg border-2 px-4 py-3 transition-colors ${
               type === 'mutual'
@@ -346,6 +366,7 @@ export default function NewSurveyPage() {
 
           <button
             type="button"
+            disabled={!hydrated}
             onClick={() => { setType('standard'); setIsExternal(true); }}
             className={`text-left rounded-lg border-2 px-4 py-3 transition-colors ${
               type === 'standard' && isExternal
@@ -367,7 +388,7 @@ export default function NewSurveyPage() {
         </div>
       </section>
 
-      {!(type === 'standard' && isExternal) && (<>
+      {!linkOnly && (<>
       {/* AI Draft */}
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-[1_1_16rem]">
@@ -462,7 +483,7 @@ export default function NewSurveyPage() {
           </p>
         </div>
 
-        {!isExternal && <CompletionTimeField value={minutes} onChange={setMinutes} count={questions.length} />}
+        {!linkOnly && <CompletionTimeField value={minutes} onChange={setMinutes} count={questions.length} />}
 
         {type === 'standard' && (
           <>
@@ -613,7 +634,7 @@ export default function NewSurveyPage() {
         {type === 'mutual' && (
           <>
             <div className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
-              互惠問卷沒有問幣獎勵與配額限制 — 系統會自動幫你配對另一個有 mutual 問卷的人。
+              互惠問卷沒有問幣獎勵與配額限制。系統會幫你配對同樣使用站內問卷或外部連結的填答者。
             </div>
             <div>
               <label className="mb-1 block text-sm font-medium">外部問卷連結（選填）</label>
@@ -671,7 +692,7 @@ export default function NewSurveyPage() {
       )}
 
       </div>
-      {!(type === 'standard' && isExternal) && (
+      {!linkOnly && (
       <div id="questions-workspace" className="min-w-0 scroll-mt-[68px]">
         <div className="sticky top-[68px] z-20 mb-3 flex items-center justify-between gap-2 border-y border-border bg-background py-2">
           <h2 className="hidden text-sm font-semibold md:block">題目編輯 · {questions.length} / {MAX_SURVEY_QUESTIONS}</h2>
@@ -761,7 +782,7 @@ export default function NewSurveyPage() {
         )}
         <button
           type="button"
-          hidden={!(type === 'standard' && isExternal)}
+          hidden={!linkOnly}
           aria-label="儲存草稿"
           onClick={handleSaveDraft}
           disabled={createSurvey.isPending}

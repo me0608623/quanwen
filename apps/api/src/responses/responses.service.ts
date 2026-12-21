@@ -1,3 +1,4 @@
+import { isContactField } from '../common/pii';
 import { pilotVisible } from './pilot-access';
 import { recommend } from '../growth/recommendations';
 import { lotteryTicket } from '../wallet/lottery-pool';
@@ -14,6 +15,7 @@ import { matrixStats } from './matrix-stats';
 import { reportQuestionLabel } from './export.service';
 import { scaleBounds } from '../surveys/scale';
 import { respondentConfig } from '../surveys/respondent-config';
+import { applyLogicRules } from './editor-skip';
 import { qualityQuestionIds, validateSubmission } from './validate-submission';
 import { elapsedSeconds, startTimer, TIME_REVIEW, timingFlag } from './completion-time';
 import { meetsQualityMinimum, qualityDistributionFor } from './quality-distribution';
@@ -254,7 +256,7 @@ export class ResponsesService {
     const rows = await this.db
       .select()
       .from(surveys)
-      .where(and(eq(surveys.id, surveyId), inArray(surveys.status, ['published', 'closed']), pilotVisible(respondentId)))
+      .where(and(eq(surveys.id, surveyId), eq(surveys.type, 'standard'), inArray(surveys.status, ['published', 'closed']), pilotVisible(respondentId)))
       .limit(1);
 
     const survey = rows[0];
@@ -363,7 +365,9 @@ export class ResponsesService {
           description: q.description,
           sortOrder: q.sortOrder,
           isRequired: q.isRequired,
-          config: respondentConfig(q.config),
+          config: q.type === 'text' && isContactField(q.title)
+            ? { ...respondentConfig(q.config), omitFromDraft: true }
+            : respondentConfig(q.config),
           imageUrl: q.imageUrl,
           options: shuffledOpts,
         };
@@ -398,7 +402,7 @@ export class ResponsesService {
         lotteryDrawMode: surveys.lotteryDrawMode,
       })
       .from(surveys)
-      .where(eq(surveys.id, surveyId))
+      .where(and(eq(surveys.id, surveyId), eq(surveys.type, 'standard')))
       .limit(1);
 
     if (!survey) throw new NotFoundException('問卷不存在');
@@ -479,55 +483,7 @@ export class ResponsesService {
     // ── 4.5 QUA-204: Accept randomizationSeed from client for reproducibility ─
     const randomizationSeed = dto.randomizationSeed ?? generateSeed();
 
-    // ── 4.5 QUA-196: Evaluate skip logic / conditional branching ──────────────
-    // If the survey has logic rules, validate that the respondent only answered
-    // visible questions and didn't skip required visible ones.
-    if (logicRuleRows.length > 0) {
-      // Build answers map for condition evaluation
-      const answersMap: Record<string, { textAnswer?: string; selectedOptionIds?: string[]; ratingValue?: number }> = {};
-      for (const a of dto.answers) {
-        if (a.questionId) {
-          answersMap[a.questionId] = {
-            textAnswer: a.textAnswer,
-            selectedOptionIds: a.selectedOptionIds,
-            ratingValue: a.ratingValue,
-          };
-        }
-      }
-
-      // Apply 'show' rules: target hidden unless trigger condition met
-      for (const rule of logicRuleRows.filter((r) => r.action === 'show')) {
-        if (!this.evaluateLogicCondition(rule.triggerQuestionId, rule.condition, rule.value, answersMap)) {
-          visibleIds.delete(rule.targetQuestionId);
-        }
-      }
-
-      // Apply 'hide' rules: target visible unless trigger condition met
-      for (const rule of logicRuleRows.filter((r) => r.action === 'hide')) {
-        if (this.evaluateLogicCondition(rule.triggerQuestionId, rule.condition, rule.value, answersMap)) {
-          visibleIds.delete(rule.targetQuestionId);
-        }
-      }
-
-      // Apply 'skip' rules: skip questions between trigger and target
-      const allQIds = [...surveyQRows].sort((a, b) => a.sortOrder - b.sortOrder).map((q) => q.id);
-      for (const rule of logicRuleRows.filter((r) => r.action === 'skip')) {
-        if (this.evaluateLogicCondition(rule.triggerQuestionId, rule.condition, rule.value, answersMap)) {
-          const triggerIdx = allQIds.indexOf(rule.triggerQuestionId);
-          const targetIdx = allQIds.indexOf(rule.targetQuestionId);
-          if (triggerIdx !== -1 && targetIdx !== -1) {
-            const [from, to] = triggerIdx < targetIdx
-              ? [triggerIdx + 1, targetIdx - 1]
-              : [targetIdx + 1, triggerIdx - 1];
-            for (let i = from; i <= to; i++) {
-              visibleIds.delete(allQIds[i]);
-            }
-          }
-        }
-      }
-
-    }
-
+    applyLogicRules(surveyQRows, dto.answers, logicRuleRows, visibleIds);
     dto.answers = await visibleAnswers();
 
     const scored = qualityQuestionIds(surveyQRows, visibleIds, dto.answers);
@@ -694,7 +650,7 @@ export class ResponsesService {
     const [survey] = await this.db
       .select({ rewardMode: surveys.rewardMode })
       .from(surveys)
-      .where(and(eq(surveys.id, surveyId), pilotVisible()))
+      .where(and(eq(surveys.id, surveyId), eq(surveys.type, 'standard'), pilotVisible()))
       .limit(1);
     if (!survey) throw new NotFoundException('問卷不存在或尚未上架');
     if (survey.rewardMode === 'lottery') {
@@ -1197,6 +1153,7 @@ export class ResponsesService {
       INSERT INTO recovery_jobs (kind, ref, requested_by)
       SELECT 'audit', id::text, ${adminId}::uuid FROM survey_responses
       WHERE id IN (${sql.join(selected.map(id => sql`${id}::uuid`), sql`,`)})
+        AND EXISTS (SELECT 1 FROM surveys s WHERE s.id = survey_responses.survey_id AND s.type = 'standard')
         AND (status='pending_review' OR (status='submitted' AND quality_score IS NULL))
         AND NOT COALESCE(quality_breakdown @> '{"manuallyApproved":true}'::jsonb, false)
       ON CONFLICT (kind, ref) DO UPDATE SET state='ready', requested_by=excluded.requested_by,
@@ -1213,7 +1170,8 @@ export class ResponsesService {
         behaviorLog: surveyResponses.behaviorLog,
       })
       .from(surveyResponses)
-      .where(eq(surveyResponses.id, responseId))
+      .innerJoin(surveys, eq(surveyResponses.surveyId, surveys.id))
+      .where(and(eq(surveyResponses.id, responseId), eq(surveys.type, 'standard')))
       .limit(1);
     if (!response) throw new NotFoundException('填答不存在');
 
@@ -1256,7 +1214,7 @@ export class ResponsesService {
       })
       .from(surveyResponses)
       .innerJoin(surveys, eq(surveyResponses.surveyId, surveys.id))
-      .where(eq(surveyResponses.id, responseId))
+      .where(and(eq(surveyResponses.id, responseId), eq(surveys.type, 'standard')))
       .limit(1);
     if (!pending) throw new NotFoundException('填答不存在');
     if (pending.status !== 'pending_review') {
@@ -1514,7 +1472,7 @@ export class ResponsesService {
         lotteryDrawnAt: surveys.lotteryDrawnAt,
       })
       .from(surveys)
-      .where(eq(surveys.id, surveyId))
+      .where(and(eq(surveys.id, surveyId), eq(surveys.type, 'standard')))
       .limit(1);
 
     const survey = surveyRows[0];
@@ -1668,7 +1626,7 @@ export class ResponsesService {
     const surveyRows = await this.db
       .select({ surveyorId: surveys.surveyorId })
       .from(surveys)
-      .where(eq(surveys.id, surveyId))
+      .where(and(eq(surveys.id, surveyId), eq(surveys.type, 'standard')))
       .limit(1);
 
     if (!surveyRows[0]) throw new NotFoundException('問卷不存在');
@@ -1742,7 +1700,7 @@ export class ResponsesService {
     const surveyRows = await this.db
       .select({ surveyorId: surveys.surveyorId })
       .from(surveys)
-      .where(eq(surveys.id, surveyId))
+      .where(and(eq(surveys.id, surveyId), eq(surveys.type, 'standard')))
       .limit(1);
 
     if (!surveyRows[0]) throw new NotFoundException('問卷不存在');
@@ -1758,7 +1716,7 @@ export class ResponsesService {
       .where(
         and(
           eq(surveyResponses.surveyId, surveyId),
-          eq(surveyResponses.status, 'submitted'),
+          inArray(surveyResponses.status, ['submitted', 'rewarded']),
           sql`submitted_at >= NOW() - INTERVAL '30 days'`,
         ),
       )
@@ -1808,7 +1766,7 @@ export class ResponsesService {
     const surveyRows = await this.db
       .select({ surveyorId: surveys.surveyorId })
       .from(surveys)
-      .where(eq(surveys.id, surveyId))
+      .where(and(eq(surveys.id, surveyId), eq(surveys.type, 'standard')))
       .limit(1);
 
     if (!surveyRows[0]) throw new NotFoundException('問卷不存在');
@@ -1874,7 +1832,7 @@ export class ResponsesService {
     const surveyRows = await this.db
       .select({ surveyorId: surveys.surveyorId, title: surveys.title })
       .from(surveys)
-      .where(eq(surveys.id, surveyId))
+      .where(and(eq(surveys.id, surveyId), eq(surveys.type, 'standard')))
       .limit(1);
     if (!surveyRows[0]) throw new NotFoundException('問卷不存在');
     if (surveyRows[0].surveyorId !== surveyorId) throw new ForbiddenException('無權存取');
@@ -1947,7 +1905,7 @@ export class ResponsesService {
     const surveyRows = await this.db
       .select({ surveyorId: surveys.surveyorId, title: surveys.title })
       .from(surveys)
-      .where(eq(surveys.id, surveyId))
+      .where(and(eq(surveys.id, surveyId), eq(surveys.type, 'standard')))
       .limit(1);
 
     if (!surveyRows[0]) throw new NotFoundException('問卷不存在');
@@ -2024,7 +1982,7 @@ export class ResponsesService {
   async analyzeSentimentCrossTab(surveyId: string, surveyorId: string, field: 'gender' | 'ageRange') {
     const surveyRows = await this.db
       .select({ surveyorId: surveys.surveyorId })
-      .from(surveys).where(eq(surveys.id, surveyId)).limit(1);
+      .from(surveys).where(and(eq(surveys.id, surveyId), eq(surveys.type, 'standard'))).limit(1);
     if (!surveyRows[0]) throw new NotFoundException('問卷不存在');
     if (surveyRows[0].surveyorId !== surveyorId) throw new ForbiddenException('無權存取');
     const rows = await this.db
@@ -2062,69 +2020,5 @@ export class ResponsesService {
     }));
 
     return { surveyId, field, groups, generatedAt: new Date().toISOString() };
-  }
-
-  // ─── QUA-196: Logic Condition Evaluator ──────────────────────────────────────
-
-  /**
-   * Evaluate a single logic condition against the current answer map.
-   * Returns true if the condition is satisfied.
-   */
-  private evaluateLogicCondition(
-    triggerQuestionId: string,
-    condition: string,
-    value: string | null,
-    answersMap: Record<string, { textAnswer?: string; selectedOptionIds?: string[]; ratingValue?: number }>,
-  ): boolean {
-    const answer = answersMap[triggerQuestionId];
-
-    if (condition === 'is_empty') {
-      if (!answer) return true;
-      const hasText = typeof answer.textAnswer === 'string' && answer.textAnswer.trim().length > 0;
-      const hasOption = Array.isArray(answer.selectedOptionIds) && answer.selectedOptionIds.length > 0;
-      const hasRating = typeof answer.ratingValue === 'number';
-      return !hasText && !hasOption && !hasRating;
-    }
-
-    if (condition === 'is_not_empty') {
-      return !this.evaluateLogicCondition(triggerQuestionId, 'is_empty', value, answersMap);
-    }
-
-    if (!answer) return false;
-
-    // Numeric comparisons (rating)
-    if (['gt', 'gte', 'lt', 'lte'].includes(condition)) {
-      const numVal = value !== null ? parseFloat(value) : NaN;
-      const rating = answer.ratingValue;
-      if (typeof rating !== 'number' || isNaN(numVal)) return false;
-      if (condition === 'gt') return rating > numVal;
-      if (condition === 'gte') return rating >= numVal;
-      if (condition === 'lt') return rating < numVal;
-      if (condition === 'lte') return rating <= numVal;
-    }
-
-    // Text / option comparisons
-    if (condition === 'eq') {
-      if (typeof answer.textAnswer === 'string') return answer.textAnswer === value;
-      if (Array.isArray(answer.selectedOptionIds)) return answer.selectedOptionIds.includes(value ?? '');
-      if (typeof answer.ratingValue === 'number') return answer.ratingValue === parseFloat(value ?? '');
-      return false;
-    }
-
-    if (condition === 'neq') {
-      return !this.evaluateLogicCondition(triggerQuestionId, 'eq', value, answersMap);
-    }
-
-    if (condition === 'contains') {
-      if (typeof answer.textAnswer === 'string') return answer.textAnswer.includes(value ?? '');
-      if (Array.isArray(answer.selectedOptionIds)) return answer.selectedOptionIds.includes(value ?? '');
-      return false;
-    }
-
-    if (condition === 'not_contains') {
-      return !this.evaluateLogicCondition(triggerQuestionId, 'contains', value, answersMap);
-    }
-
-    return false;
   }
 }

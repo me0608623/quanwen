@@ -266,7 +266,7 @@ export class AnalyticsService {
     const rows = await this.db
       .select({ surveyorId: surveys.surveyorId })
       .from(surveys)
-      .where(eq(surveys.id, surveyId))
+      .where(and(eq(surveys.id, surveyId), eq(surveys.type, 'standard')))
       .limit(1);
 
     if (!rows[0]) throw new NotFoundException('問卷不存在');

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { sessionOwner } from '@/lib/session-owner';
 import { formatDateTime, TAIPEI_TZ } from '@/lib/datetime';
 import { isQuestionAnswered, type QuestionnaireModel } from '@/lib/question-progress';
 import type { PublicSurvey } from './use-responses';
@@ -21,7 +22,7 @@ function safeFields(model: QuestionnaireModel, form: Form, values: Record<string
   const visible = visibleOnly && new Set(model.getAllQuestions(true).map(q => q.name));
   const allowed = new Set<string>();
   for (const q of form.questions) {
-    if (q.config?.encrypted || (visible && !visible.has(q.id))) continue;
+    if (q.config?.encrypted || q.config?.omitFromDraft || (visible && !visible.has(q.id))) continue;
     allowed.add(q.id);
     allowed.add(q.id + '-Comment');
   }
@@ -64,7 +65,8 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
     // Only a confirmed response found by draft sync takes the duplicate path.
     if (view?.phase === 'submitted' && !received.current) onAlreadySubmitted?.();
   }, [view?.phase, onAlreadySubmitted]);
-  const protectedFields = form.questions.some(q => q.config?.encrypted);
+  const [owner] = useState(sessionOwner);
+  const protectedFields = form.questions.some(q => q.config?.encrypted || q.config?.omitFromDraft);
 
   useEffect(() => {
     if (preview) return;
@@ -80,7 +82,7 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
   useEffect(() => {
     if (!key || pending) return;
     const save = () => {
-      if (received.current) return;
+      if (received.current || owner !== sessionOwner()) return;
       try {
         const answers = safeFields(model, form, model.data, true);
         if (cloud) {
@@ -112,7 +114,7 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
       model.onValueChanged.remove(save);
       model.onCurrentPageChanged.remove(save);
     };
-  }, [key, scope, pending, model, form, cloud]);
+  }, [key, scope, pending, model, form, cloud, owner]);
 
   function clear() {
     try { clearFillDraft(key, scope); } catch { setStatus('failed'); }
@@ -159,7 +161,7 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
             : status === 'saved' ? '答案已暫存於此分頁。'
               : '答案只在此分頁暫存，2 小時內可重新整理後續答。'}
       </p>}
-      {protectedFields && <p>加密題不會暫存，續答時請重新填寫。</p>}
+      {protectedFields && <p>加密題及標記為個資的欄位不會暫存，續答時請重新填寫。</p>}
     </div>
   );
   return { timer, finish, notice, offline, pending, cloud };

@@ -1,3 +1,4 @@
+import { SESSION_OWNER } from './session-owner';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from './api';
 import { OUTBOX_PREFIX, clearEditorDrafts } from './draft-storage';
@@ -302,5 +303,24 @@ it('keeps the last save time when comparing and never writes a draft just to ins
   expect(s.view().comparison?.localTime).toBe(Date.parse(updatedAt));
   expect(s.view().updatedAt).toBe(latest.data.updatedAt);
   expect(post.mock.calls.map(([,body]) => (body as {op:string}).op)).toEqual(['read','read','read','read']);
+  expect(localStorage.getItem(OUTBOX_PREFIX + scope)).toBeNull();
+});
+
+it('換帳號後，即使舊分頁還沒收到 storage 事件也不能寫回或送出草稿', async () => {
+  localStorage.setItem(SESSION_OWNER, 'first');
+  const fetchSpy = vi.spyOn(globalThis, 'fetch');
+  post.mockResolvedValueOnce(empty);
+  const s = open();
+  await ready(s);
+  s.change(snapshot);
+  localStorage.setItem(SESSION_OWNER, 'second');
+  clearEditorDrafts();
+  s.change(snapshot);
+  await s.flush();
+  window.dispatchEvent(new Event('pagehide'));
+  expect(await s.beforeSubmit()).toBeNull();
+  expect(s.choose('local')).toBeNull();
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(post).toHaveBeenCalledTimes(1);
   expect(localStorage.getItem(OUTBOX_PREFIX + scope)).toBeNull();
 });

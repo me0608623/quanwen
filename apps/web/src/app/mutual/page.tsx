@@ -25,13 +25,14 @@ import { useAppToast } from '@/components/ui/app-toast';
 const ACTION_LABEL: Record<MutualPair['nextAction'], { label: string; tone: string }> = {
   wait_match:      { label: '配對中', tone: 'bg-paper-peach text-paper-brown border-paper-peach' },
   fill_other:      { label: '輪到你填', tone: 'bg-paper-forest/10 text-paper-forest border-paper-sage/30' },
+  review_pending:  { label: '等候人工複核', tone: 'bg-paper-peach text-paper-brown border-paper-peach' },
   wait_other_fill: { label: '等對方填', tone: 'bg-paper-line text-paper-ink border-paper-line' },
   unlocked:        { label: '已解鎖', tone: 'bg-paper-leaf text-paper-forest border-paper-leaf' },
   expired_or_dead: { label: '結束', tone: 'bg-paper-line text-paper-muted border-paper-line' },
 };
 
 const STATUS_LABEL: Partial<Record<MutualPair['status'], { label: string; tone: string }>> = {
-  cancelled: { label: 'AI 退件', tone: 'bg-red-100 text-red-700 border-red-200' },
+  cancelled: { label: '審核退件', tone: 'bg-red-100 text-red-700 border-red-200' },
   expired:   { label: '超時',    tone: 'bg-paper-line text-paper-muted border-paper-edge' },
 };
 
@@ -189,7 +190,7 @@ export default function MutualPage() {
         <div>
           <h2 className="text-sm font-bold tracking-wide">指定互惠問卷編號</h2>
           <p className="text-xs text-paper-muted">
-            可輸入朋友給你的互惠編號，或下方列表中的問卷 ID，系統會用你已發佈且配對中的互惠問卷建立配對。
+            可輸入朋友給你的互惠編號，或下方列表中的問卷 ID，系統會選用你等待最久、填答方式相同的互惠問卷。站內問卷與外部連結分開配對。
           </p>
         </div>
         <form
@@ -228,7 +229,7 @@ export default function MutualPage() {
           ))
         ) : (
           <div className="rounded-lg border border-paper-line bg-paper-sand/30 p-4 text-sm text-paper-muted">
-            目前沒有其他人等待配對的互惠問卷。你可以先發佈自己的互惠問卷，或請朋友提供互惠編號。
+            目前沒有可配對的互惠問卷。你可以先發佈自己的互惠問卷，或請朋友提供互惠編號。
           </div>
         )}
       </Section>
@@ -254,7 +255,7 @@ export default function MutualPage() {
       )}
 
       {cancelled.length > 0 && (
-        <Section title={<> <InlineIcon icon={CircleX} /> AI 退件</>} subtitle="填答品質未通過 AI 審核, 配對取消">
+        <Section title={<> <InlineIcon icon={CircleX} /> 審核退件</>} subtitle="填答未通過品質審核，配對已取消">
           {cancelled.map((p) => <PairCard key={p.id} pair={p} />)}
         </Section>
       )}
@@ -304,7 +305,7 @@ function RulesModal() {
             <li><span className="font-semibold text-paper-ink">1.</span> 先發佈一份類型為互惠的問卷，問卷會進入配對池。</li>
             <li><span className="font-semibold text-paper-ink">2.</span> 可等待系統自動配對，也可從列表選別人的問卷，或輸入朋友提供的互惠編號。</li>
             <li><span className="font-semibold text-paper-ink">3.</span> 你送出填答後，對方可以在「進行中」查看進度。</li>
-            <li><span className="font-semibold text-paper-ink">4.</span> 兩邊填答都通過 AI 審核後，才會同時解鎖彼此答案；任何一方退件會取消配對。</li>
+            <li><span className="font-semibold text-paper-ink">4.</span> 站內問卷在雙方通過審核後解鎖答案，任一方退件會取消配對。外部問卷則在雙方上傳完成截圖後開放互評。</li>
           </ol>
         </Dialog.Content>
       </Dialog.Portal>
@@ -315,7 +316,7 @@ function RulesModal() {
 function PairCard({ pair }: { pair: MutualPair }) {
   const action = STATUS_LABEL[pair.status] ?? ACTION_LABEL[pair.nextAction];
   const canFill = pair.nextAction === 'fill_other';
-  const canView = pair.nextAction === 'unlocked';
+  const canView = pair.nextAction === 'unlocked' || pair.nextAction === 'review_pending';
   const remaining = formatRemaining(pair.expiresAt);
   const otherAlreadyFilledMine = canFill && !!pair.self.filledAt;
 
@@ -379,12 +380,12 @@ function PairCard({ pair }: { pair: MutualPair }) {
               href={`/mutual/${pair.id}`}
               className="rounded-md border border-paper-edge bg-paper-tint px-3 py-1.5 text-xs font-bold text-paper-deep hover:bg-paper-foil"
             >
-              查看填答
+              {pair.nextAction === 'review_pending' ? '查看進度' : '查看填答'}
             </Link>
           )}
           {pair.nextAction === 'wait_other_fill' && (
             <span className="text-[11px] text-paper-muted italic">
-              {pair.other?.displayName ?? '對方'} 還沒填
+              等待對方完成填答與審核
             </span>
           )}
         </div>

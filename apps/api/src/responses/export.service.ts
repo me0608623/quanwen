@@ -634,7 +634,7 @@ export class ExportService {
   private async assertOwnedSurvey(surveyId: string, surveyorId: string) {
     const rows = await this.db.select().from(surveys).where(eq(surveys.id, surveyId)).limit(1);
     const s = rows[0];
-    if (!s) throw new NotFoundException('問卷不存在');
+    if (!s || s.type === 'mutual') throw new NotFoundException('問卷不存在');
     if (s.surveyorId !== surveyorId) throw new ForbiddenException('無權存取');
     return { ...s, title: redactPii(s.title), description: redactPii(s.description) };
   }

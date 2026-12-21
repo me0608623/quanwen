@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MapPin } from 'lucide-react';
 import { TW_REGIONS } from '@/lib/profile-options';
-import { locate, nearbyPosition, rememberPosition } from '@/lib/nearby';
+import { locate, nearbyPosition, rememberPosition, updateNearbyPosition } from '@/lib/nearby';
 import { api } from '@/lib/api';
 import type { AudienceCriteria } from '@/hooks/use-surveys';
 
@@ -85,7 +85,11 @@ export function Nearby() {
   return <div className="mt-2 flex flex-wrap items-center gap-x-4 text-xs text-slate-600">
     <button type="button" className={link} disabled={busy} onClick={async()=>{
       setBusy(true); setNote('');
-      try { rememberPosition(await locate()); setActive(true); await qc.invalidateQueries({queryKey:['tasks']}); }
+      try {
+        const updated = await updateNearbyPosition();
+        setActive(!!nearbyPosition());
+        if (updated) await qc.invalidateQueries({queryKey:['tasks']});
+      }
       catch { setNote('無法定位，請確認瀏覽器的位置權限與定位精度。'); }
       finally { setBusy(false); }
     }}><MapPin size={16}/>{busy?'定位中…':active?'更新定位':'查看附近問卷'}</button>

@@ -1,3 +1,4 @@
+import { sessionOwner } from './session-owner';
 import { api } from './api';
 import { FILL_PREFIX, OUTBOX_PREFIX, clearFillDraft } from './draft-storage';
 import { getToken } from './token';
@@ -57,7 +58,11 @@ export class FillSync {
   private sending?: Promise<void>;
   private delay?: ReturnType<typeof setTimeout>;
   private epoch = 0;
-  private active = false;
+  private readonly owner = sessionOwner();
+  private running = false;
+  private get active() {
+    return this.running && this.owner === sessionOwner();
+  }
   private listener?: () => void;
   private state: View = { phase: 'checking', status: 'ready', hasAnswers: false };
   private readonly path: string;
@@ -117,13 +122,16 @@ export class FillSync {
   }
 
   private async request<T>(op: string, data: object = {}) {
+    if (!this.active) throw new Error('填答身分已變更');
     const response = await api.post<T>(this.path, { op, scope: this.scope, ...data },
       { headers: this.headers, timeout: 12000 });
+    if (!this.active) throw new Error('填答身分已變更');
     return response.data;
   }
 
   start(legacy?: FillSnapshot) {
-    this.active = true;
+    if (this.owner !== sessionOwner()) return () => {};
+    this.running = true;
     this.pending = pendingFor(this.scope) ?? undefined;
     this.localSaved = !!this.pending;
     this.superseded = false;
@@ -143,7 +151,7 @@ export class FillSync {
     document.addEventListener('visibilitychange', this.hide);
     return () => {
       if (this.pending && !this.sending) this.leave();
-      this.active = false;
+      this.running = false;
       ++this.epoch;
       clearTimeout(this.delay);
       window.removeEventListener('online', this.resume);
@@ -362,7 +370,7 @@ export class FillSync {
   };
   private leave = () => {
     const edit = this.pending;
-    if (!edit || !navigator.onLine || this.state.phase !== 'editing' || !this.ownsPending()) return;
+    if (!this.active || !edit || !navigator.onLine || this.state.phase !== 'editing' || !this.ownsPending()) return;
     // Browser keepalive is best effort and size limited. The durable outbox
     // remains until a later read confirms this exact revision.
     const headers = new Headers({ 'Content-Type': 'application/json', ...this.headers });
@@ -378,6 +386,7 @@ export class FillSync {
   };
 
   choose(choice: 'local' | 'remote' | 'discard') {
+    if (!this.active) return null;
     const local = this.pending;
     const snapshot = choice === 'discard' ? null : choice === 'local' && local ? local.snapshot : this.remote.snapshot;
     if (choice === 'local' && local && this.state.phase === 'choose') {

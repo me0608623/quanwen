@@ -112,6 +112,21 @@ describe('QuestionEditor', () => {
     expect(next.options.map((o: { label: string }) => o.label)).toEqual(['是', '否']);
   });
 
+  it('removes the single-choice attention check when switching to ranking', () => {
+    const question = {
+      ...baseQuestion, config: { isAttentionCheck: true, correctValue: 'A', kind: 'instruction', shuffleOption: true },
+    };
+    const onChange = vi.fn();
+    render(<QuestionEditor question={question} index={0} onChange={onChange} onRemove={vi.fn()} />);
+    const select = screen.getByLabelText('第 1 題類型');
+    fireEvent.change(select, { target: { value: 'dropdown' } });
+    expect(onChange.mock.calls[0][0].config).toMatchObject(question.config);
+    fireEvent.change(select, { target: { value: 'ranking' } });
+    const next = onChange.mock.calls[1][0];
+    expect(next.options).toEqual(baseQuestion.options);
+    expect(next.config).toEqual({ variant: 'ranking', shuffleOption: true });
+  });
+
   it('switches to dropdown display type preserving existing options', () => {
     const onChange = vi.fn();
     render(<QuestionEditor question={baseQuestion} index={0} onChange={onChange} onRemove={vi.fn()} />);

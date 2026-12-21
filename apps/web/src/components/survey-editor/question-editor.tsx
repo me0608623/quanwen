@@ -203,6 +203,11 @@ export function QuestionEditor({
       && isChoiceType && displayType !== 'yes_no' && displayType !== 'ranking';
     if (!isChoiceType || !['dropdown', 'single_choice', 'multiple_choice', 'image_choice', 'ranking'].includes(nextType))
       delete baseConfig.shuffleOption;
+    if (nextType === 'ranking' && baseConfig.isAttentionCheck) {
+      delete baseConfig.isAttentionCheck;
+      delete baseConfig.correctValue;
+      delete baseConfig.kind;
+    }
     if (!keepsChoices) delete baseConfig.skipLogic;
     for (const key of ['imageUrls', 'step', 'minValue', 'maxValue', 'maxLength', 'matrix', 'scaleStart', 'maxRating', 'reverseOfIndex', 'minLabel', 'maxLabel'])
       delete baseConfig[key];

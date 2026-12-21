@@ -3,7 +3,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { useEffect, useState } from 'react';
-import { clearEditorDrafts } from '@/lib/draft-storage';
+import { rememberPosition } from '@/lib/nearby';
+import { sessionOwner } from '@/lib/session-owner';
+import { clearTabDrafts } from '@/lib/draft-storage';
 import { SESSION_OWNER, TOKEN_KEY } from '@/lib/token';
 import { WelcomeModal } from '@/components/welcome-modal';
 
@@ -23,16 +25,34 @@ export function Providers({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     // A different tab may sign out or switch users. Token rotation for the
     // same user should not interrupt editing or clear their draft.
+    const resetTab = () => {
+      rememberPosition();
+      clearTabDrafts();
+      queryClient.clear();
+      window.location.replace(localStorage.getItem(TOKEN_KEY) ? '/dashboard' : '/auth/login');
+    };
+    // 返回快取頁面時，瀏覽器可能沒有派送背景期間的 storage 事件。
+    let suspendedOwner: string | null | undefined;
+    const suspend = () => { suspendedOwner = sessionOwner(); };
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted && suspendedOwner !== undefined && suspendedOwner !== sessionOwner()) resetTab();
+    };
     const syncAccount = (event: StorageEvent) => {
       if (event.storageArea !== window.localStorage) return;
       const switched = event.key === SESSION_OWNER && event.oldValue !== event.newValue;
       if (!switched && event.key !== null && !(event.key === TOKEN_KEY && !event.newValue)) return;
-      clearEditorDrafts();
-      queryClient.clear();
-      window.location.replace(localStorage.getItem(TOKEN_KEY) ? '/dashboard' : '/auth/login');
+      // The initiating tab already cleared shared storage. A background tab
+      // may receive this event after the next session has saved new answers.
+      resetTab();
     };
     window.addEventListener('storage', syncAccount);
-    return () => window.removeEventListener('storage', syncAccount);
+    window.addEventListener('pagehide', suspend);
+    window.addEventListener('pageshow', restore);
+    return () => {
+      window.removeEventListener('storage', syncAccount);
+      window.removeEventListener('pagehide', suspend);
+      window.removeEventListener('pageshow', restore);
+    };
   }, [queryClient]);
 
   return (

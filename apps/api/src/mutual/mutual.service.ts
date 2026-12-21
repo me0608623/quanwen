@@ -1,3 +1,5 @@
+import { maskIdentifiers } from '../common/pii';
+import { isBlankTextAnswer, redactExportAnswer } from '../responses/redact-export-answer';
 import { validateSubmission } from '../responses/validate-submission';
 import { CryptoService, ENCRYPTED_ANSWER_PLACEHOLDER } from '../common/crypto.service';
 import { respondentConfig } from '../surveys/respondent-config';
@@ -8,12 +10,15 @@ import {
   Logger,
   NotFoundException,
   ForbiddenException,
+  ConflictException,
   BadRequestException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { and, eq, or, lt, desc, isNotNull, ne, sql } from 'drizzle-orm';
+import { and, eq, or, lt, desc, inArray, ne, sql, exists, not, notExists, type SQLWrapper } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { DB } from '../db';
-import type { AppDb } from '../db';
+import type { AppDb, DbExecutor } from '../db';
 import {
   mutualPairs,
   surveys,
@@ -25,10 +30,18 @@ import {
   users,
 } from '../db/schema';
 import { NotificationsService } from '../notifications/notifications.service';
-import { QualityAuditService } from '../responses/quality-audit.service';
+import { QualityAuditService, type QualityBreakdown } from '../responses/quality-audit.service';
 import { ReputationService } from '../responses/reputation.service';
 import { SpinService } from '../spin/spin.service';
 import { RedisLockService } from '../common/redis/redis-lock.service';
+
+// 站內互填解鎖雙方答案，外部互填則需要雙方的截圖才能互評。
+const needsProof = sql<boolean>`(coalesce(${surveys.externalUrl}, '') <> '')`;
+const availablePair = and(
+  eq(mutualPairs.status, 'waiting'),
+  eq(surveys.status, 'published'),
+  eq(surveys.type, 'mutual'),
+);
 
 const MUTUAL_TTL_MS = 72 * 60 * 60 * 1000; // 72 小時超時
 
@@ -64,6 +77,7 @@ export interface MutualPairView {
   nextAction:
     | 'wait_match'        // 還在配對池
     | 'fill_other'        // 配對成功，輪到我填對方
+    | 'review_pending'
     | 'wait_other_fill'   // 我已填，等對方填
     | 'unlocked'          // 雙方都過，可看對方填答
     | 'expired_or_dead';  // 超時/取消
@@ -144,7 +158,28 @@ export class MutualService {
     };
   }
 
+  // 站內問卷每人僅能有一筆作答，退件或配對超時也不會釋放該名額。
+  private unanswered(surveyId: string | SQLWrapper, userId: string | SQLWrapper) {
+    return notExists(this.db.select({ id: surveyResponses.id }).from(surveyResponses)
+      .where(and(eq(surveyResponses.surveyId, surveyId), eq(surveyResponses.respondentId, userId))));
+  }
+
   async listAvailablePool(userId: string): Promise<MutualPoolItem[]> {
+    // 尚未發佈時可先瀏覽兩種問卷。有候選問卷時，先篩選再取最新 20 份。
+    const modes = await this.db
+      .selectDistinct({ needsProof })
+      .from(mutualPairs)
+      .innerJoin(surveys, eq(surveys.id, mutualPairs.aSurveyId))
+      .where(and(availablePair, eq(mutualPairs.aUserId, userId)));
+    // 有站內問卷時，對方也必須至少還能填自己的一份站內問卷。
+    const mine = alias(mutualPairs, 'my_waiting');
+    const canFillMine = exists(this.db.select({ id: mine.id }).from(mine)
+      .innerJoin(surveys, eq(surveys.id, mine.aSurveyId))
+      .where(and(
+        eq(mine.status, 'waiting'), eq(mine.aUserId, userId),
+        eq(surveys.status, 'published'), eq(surveys.type, 'mutual'), not(needsProof),
+        this.unanswered(mine.aSurveyId, mutualPairs.aUserId),
+      )));
     const rows = await this.db
       .select({
         id: mutualPairs.id,
@@ -163,10 +198,13 @@ export class MutualService {
       .leftJoin(respondentProfiles, eq(respondentProfiles.userId, mutualPairs.aUserId))
       .where(
         and(
-          eq(mutualPairs.status, 'waiting'),
-          eq(surveys.status, 'published'),
-          eq(surveys.type, 'mutual'),
+          availablePair,
           ne(mutualPairs.aUserId, userId),
+          modes.length === 1 ? eq(needsProof, modes[0].needsProof) : undefined,
+          or(needsProof, and(
+            this.unanswered(mutualPairs.aSurveyId, userId),
+            modes.length ? canFillMine : undefined,
+          )),
         ),
       )
       .orderBy(desc(mutualPairs.createdAt))
@@ -198,9 +236,7 @@ export class MutualService {
       .innerJoin(surveys, eq(surveys.id, mutualPairs.aSurveyId))
       .where(
         and(
-          eq(mutualPairs.status, 'waiting'),
-          eq(surveys.status, 'published'),
-          eq(surveys.type, 'mutual'),
+          availablePair,
           or(eq(mutualPairs.id, normalized), eq(mutualPairs.aSurveyId, normalized)),
         ),
       )
@@ -209,23 +245,26 @@ export class MutualService {
     if (!target) throw new NotFoundException('找不到可配對的互惠問卷編號');
     if (target.aUserId === userId) throw new BadRequestException('不能配對自己的互惠問卷');
 
+    const targetExternal = !!targetRows[0].surveys.externalUrl;
     const myWaitingRows = await this.db
       .select()
       .from(mutualPairs)
       .innerJoin(surveys, eq(surveys.id, mutualPairs.aSurveyId))
       .where(
         and(
-          eq(mutualPairs.status, 'waiting'),
+          availablePair,
           eq(mutualPairs.aUserId, userId),
-          eq(surveys.status, 'published'),
-          eq(surveys.type, 'mutual'),
+          eq(needsProof, targetExternal),
+          targetExternal ? undefined : this.unanswered(target.aSurveyId, userId),
+          targetExternal ? undefined : this.unanswered(mutualPairs.aSurveyId, target.aUserId),
         ),
       )
       .orderBy(mutualPairs.createdAt)
       .limit(1);
     const mine = myWaitingRows[0]?.mutual_pairs;
     if (!mine) {
-      throw new BadRequestException('你需要先發佈一份互惠問卷，才能填寫別人的互惠問卷');
+      const mode = targetExternal ? '外部連結' : '站內填答';
+      throw new BadRequestException(`找不到可配對的「${mode}」問卷，請確認已有同類型問卷在等待，且雙方都還能填答`);
     }
     if (mine.id === target.id) throw new BadRequestException('不能配對同一份互惠問卷');
 
@@ -336,6 +375,7 @@ export class MutualService {
       // matched / a_done / b_done
       const myFilledForOther = iAm === 'a' ? r.aFilledAt : r.bFilledAt;
       if (myFilledForOther) nextAction = 'wait_other_fill';
+      else if (iAm === 'a' ? r.aResponseId : r.bResponseId) nextAction = 'review_pending';
       else nextAction = 'fill_other';
     }
 
@@ -346,7 +386,7 @@ export class MutualService {
       expiresAt: r.expiresAt,
       createdAt: r.createdAt,
       iAm,
-      self: selfSide,
+      self: r.status === 'both_done' ? selfSide : { ...selfSide, responseId: null },
       other: otherSide,
       nextAction,
     };
@@ -419,20 +459,21 @@ export class MutualService {
           .from(responseAnswers)
           .where(eq(responseAnswers.responseId, otherResponseId));
       }
-      const answerByQ = new Map(
-        answerRows.map((a) => [
-          a.questionId,
-          {
-            textAnswer: a.textAnswer,
-            selectedOptionIds: Array.isArray(a.selectedOptionIds)
-              ? (a.selectedOptionIds as string[])
-              : null,
-            ratingValue: a.ratingValue,
-          },
-        ]),
-      );
-
       if (mySurvey) {
+        const answerByQ = new Map(answerRows.map(a => [a.questionId, a]));
+        // 解鎖後仍沿用問卷匯出的遮蔽規則，包含「其他」選項的補充文字。
+        const unlockedAnswer = (q: (typeof mySurvey.questions)[number]) => {
+          const answer = answerByQ.get(q.id);
+          if (!answer || isBlankTextAnswer(q, answer)) return null;
+          if ((q.config as { encrypted?: boolean })?.encrypted) {
+            return { textAnswer: ENCRYPTED_ANSWER_PLACEHOLDER, selectedOptionIds: null, ratingValue: null };
+          }
+          return {
+            textAnswer: redactExportAnswer(answer.textAnswer, q) || null,
+            selectedOptionIds: Array.isArray(answer.selectedOptionIds) ? answer.selectedOptionIds as string[] : null,
+            ratingValue: answer.ratingValue,
+          };
+        };
         unlocked = {
           mySurveyTitle: mySurvey.title,
           otherDisplayName: otherUserRow[0]?.displayName ?? '對方',
@@ -443,15 +484,25 @@ export class MutualService {
             sortOrder: q.sortOrder,
             config: (q.config as Record<string, unknown> | null) ?? null,
             options: q.options.map((o) => ({ id: o.id, label: o.label, sortOrder: o.sortOrder })),
-            answer: (q.config as { encrypted?: boolean })?.encrypted && answerByQ.has(q.id)
-              ? { textAnswer: ENCRYPTED_ANSWER_PLACEHOLDER, selectedOptionIds: null, ratingValue: null }
-              : answerByQ.get(q.id) ?? null,
+            answer: unlockedAnswer(q),
           })),
         };
       }
     }
 
-    return { pair, survey, unlocked };
+    // 配對尚未解鎖時，對方只能看到進度。評分也要等雙方互評後才公開。
+    const done = pair.status === 'both_done';
+    const rated = pair.aRating != null && pair.bRating != null;
+    const visiblePair = {
+      ...pair,
+      aResponseId: isA || done ? pair.aResponseId : null,
+      bResponseId: isB || done ? pair.bResponseId : null,
+      aProofUrl: isA || done ? pair.aProofUrl : null,
+      bProofUrl: isB || done ? pair.bProofUrl : null,
+      aRating: isA || rated ? pair.aRating : null,
+      bRating: isB || rated ? pair.bRating : null,
+    };
+    return { pair: visiblePair, survey, unlocked };
   }
 
   private async loadSurveyWithQuestions(surveyId: string, forRespondent = false) {
@@ -479,7 +530,7 @@ export class MutualService {
       : [];
 
     return {
-      ...survey,
+      id: survey.id, title: survey.title, description: survey.description, externalUrl: survey.externalUrl,
       questions: questions.map((q) => ({
         ...q,
         config: forRespondent ? respondentConfig(q.config) : q.config,
@@ -490,8 +541,8 @@ export class MutualService {
 
   // ─── 停權檢查（共享 standard 的邏輯）──────────────────────────────────────
 
-  private async assertNotSuspended(userId: string): Promise<void> {
-    const rows = await this.db
+  private async assertNotSuspended(db: DbExecutor, userId: string): Promise<void> {
+    const rows = await db
       .select({
         suspendedUntil: respondentProfiles.suspendedUntil,
         suspendedReason: respondentProfiles.suspendedReason,
@@ -516,49 +567,88 @@ export class MutualService {
 
   // ─── 把現有 mutual 問卷重新放回 waiting 池 ────────────────────────────────
 
+  private async activePairForSurvey(db: DbExecutor, surveyId: string) {
+    const [pair] = await db.select({ id: mutualPairs.id }).from(mutualPairs)
+      .where(and(
+        or(eq(mutualPairs.aSurveyId, surveyId), eq(mutualPairs.bSurveyId, surveyId)),
+        inArray(mutualPairs.status, ['waiting', 'matched', 'a_done', 'b_done']),
+      )).limit(1);
+    return pair;
+  }
+
+  private async enqueueIfAvailable(userId: string, surveyId: string) {
+    // 手動和退件後自動進池共用問卷鎖。配對後 B 方的等待列會被刪除，僅靠 A 方唯一索引不足。
+    return this.db.transaction(async tx => {
+      const [survey] = await tx
+        .select({ surveyorId: surveys.surveyorId, type: surveys.type, status: surveys.status })
+        .from(surveys)
+        .where(eq(surveys.id, surveyId))
+        .for('update');
+      if (!survey) throw new NotFoundException('問卷不存在');
+      if (survey.surveyorId !== userId) throw new ForbiddenException('無權操作此問卷');
+      if (survey.type !== 'mutual') throw new BadRequestException('僅互惠問卷可進配對池');
+      if (survey.status !== 'published') throw new BadRequestException('問卷需上架後才能進配對池');
+      if (await this.activePairForSurvey(tx, surveyId)) return false;
+
+      const [inserted] = await tx.insert(mutualPairs)
+        .values({ aUserId: userId, aSurveyId: surveyId, status: 'waiting' })
+        .onConflictDoNothing()
+        .returning({ id: mutualPairs.id });
+      return !!inserted;
+    });
+  }
+
   async reEnqueueSurvey(userId: string, surveyId: string): Promise<{ pairId: string }> {
-    // 先確認 survey 是用戶自己的, 且是 mutual + published
-    const surveyRows = await this.db
-      .select({ id: surveys.id, surveyorId: surveys.surveyorId, type: surveys.type, status: surveys.status })
-      .from(surveys)
-      .where(eq(surveys.id, surveyId))
-      .limit(1);
-    const survey = surveyRows[0];
-    if (!survey) throw new NotFoundException('問卷不存在');
-    if (survey.surveyorId !== userId) throw new ForbiddenException('無權操作此問卷');
-    if (survey.type !== 'mutual') throw new BadRequestException('僅互惠問卷可進配對池');
-    if (survey.status !== 'published') throw new BadRequestException('問卷需上架後才能進配對池');
-
-    // 確認此 survey 不在 active 配對中 (waiting/matched/a_done/b_done)
-    const active = await this.db
-      .select({ id: mutualPairs.id, status: mutualPairs.status })
-      .from(mutualPairs)
-      .where(
-        and(
-          eq(mutualPairs.aSurveyId, surveyId),
-          or(
-            eq(mutualPairs.status, 'waiting'),
-            eq(mutualPairs.status, 'matched'),
-            eq(mutualPairs.status, 'a_done'),
-            eq(mutualPairs.status, 'b_done'),
-          ),
-        ),
-      )
-      .limit(1);
-
-    if (active.length > 0) {
+    if (!await this.enqueueIfAvailable(userId, surveyId)) {
       throw new BadRequestException('此問卷已在配對池中或正在配對');
     }
 
-    const inserted = await this.db
-      .insert(mutualPairs)
-      .values({ aUserId: userId, aSurveyId: surveyId, status: 'waiting' })
-      .returning({ id: mutualPairs.id });
-
-    // 進池後立即嘗試一次配對，降低對 Render free cron 休眠的依賴
     await this.tryOnDemandMatch();
+    // 即時配對可能合併到對方的等待列，回傳目前可開啟的配對編號。
+    const pair = await this.activePairForSurvey(this.db, surveyId);
+    if (!pair) throw new BadRequestException('配對狀態已變更，請重新整理互惠列表');
+    return { pairId: pair.id };
+  }
 
-    return { pairId: inserted[0].id };
+  // 兩種提交都依對方問卷判定填答方式，避免站內答案和外部截圖混用。
+  private async submissionTarget(
+    db: DbExecutor,
+    pair: typeof mutualPairs.$inferSelect | undefined,
+    userId: string,
+    mode: 'answers' | 'proof',
+  ) {
+    if (!pair) throw new NotFoundException('配對不存在');
+
+    const isA = pair.aUserId === userId;
+    const isB = pair.bUserId === userId;
+    if (!isA && !isB) throw new ForbiddenException('無權更新此配對');
+    if (pair.status === 'expired' || pair.status === 'cancelled' || pair.status === 'both_done' ||
+        (pair.expiresAt && pair.expiresAt.getTime() <= Date.now())) {
+      throw new BadRequestException('此配對已結束');
+    }
+    if (pair.status === 'waiting' || !pair.bUserId) {
+      throw new BadRequestException('尚未配對到對手');
+    }
+
+    await this.assertNotSuspended(db, userId);
+
+    // 我要填的是「對方那份 survey」
+    const targetSurveyId = isA ? pair.bSurveyId : pair.aSurveyId;
+    if (!targetSurveyId) throw new BadRequestException('配對缺少目標問卷');
+
+    // 我先前是否已提交過？
+    const myFilledBefore = isA ? pair.aFilledAt : pair.bFilledAt;
+    if (myFilledBefore || (isA ? pair.aResponseId : pair.bResponseId)) {
+      throw new BadRequestException('你已提交過此配對的填答');
+    }
+
+    const [target] = await db.select({ needsProof }).from(surveys).where(and(
+      eq(surveys.id, targetSurveyId), eq(surveys.type, 'mutual'), eq(surveys.status, 'published'),
+    )).limit(1);
+    if (!target) throw new BadRequestException('對方問卷目前未開放填答');
+    if (target.needsProof && mode !== 'proof') throw new BadRequestException('外部問卷請上傳完成截圖');
+    if (!target.needsProof && mode !== 'answers') throw new BadRequestException('站內問卷請提交填答內容');
+    return { pair, isA, targetSurveyId };
   }
 
   // ─── 提交對方問卷的填答（mutual 專用、minimal path）─────────────────────────
@@ -569,31 +659,7 @@ export class MutualService {
     answers: Array<{ questionId: string; textAnswer?: string; selectedOptionIds?: string[]; ratingValue?: number }>,
   ) {
     const rows = await this.db.select().from(mutualPairs).where(eq(mutualPairs.id, pairId)).limit(1);
-    const pair = rows[0];
-    if (!pair) throw new NotFoundException('配對不存在');
-
-    const isA = pair.aUserId === userId;
-    const isB = pair.bUserId === userId;
-    if (!isA && !isB) throw new ForbiddenException('無權更新此配對');
-    if (pair.status === 'expired' || pair.status === 'cancelled' || pair.status === 'both_done') {
-      throw new BadRequestException('此配對已結束');
-    }
-    if (pair.status === 'waiting' || !pair.bUserId) {
-      throw new BadRequestException('尚未配對到對手');
-    }
-
-    // Phase 5.5：跟 standard responses 一致, 停權者不可填
-    await this.assertNotSuspended(userId);
-
-    // 我要填的是「對方那份 survey」
-    const targetSurveyId = isA ? pair.bSurveyId : pair.aSurveyId;
-    if (!targetSurveyId) throw new BadRequestException('配對缺少目標問卷');
-
-    // 我先前是否已提交過？
-    const myFilledBefore = isA ? pair.aFilledAt : pair.bFilledAt;
-    if (myFilledBefore) {
-      throw new BadRequestException('你已提交過此配對的填答');
-    }
+    const { targetSurveyId } = await this.submissionTarget(this.db, rows[0], userId, 'answers');
 
     const fields = await this.db.select().from(surveyQuestions).where(eq(surveyQuestions.surveyId, targetSurveyId));
     const { visibleAnswers } = await validateSubmission(this.db, fields, answers);
@@ -602,26 +668,23 @@ export class MutualService {
     if (encryptedIds.size && !this.crypto) throw new BadRequestException('個資加密服務未就緒');
 
     const now = new Date();
-    // response + answers must be atomic: if answer insert fails, response is orphaned
-    let responseId = '' as string; // assigned inside db.transaction below
-    try {
-    await this.db.transaction(async (tx) => {
-      const inserted = await tx
+    // 同一人同時送出時只接受一份，作答與答案一併寫入。
+    const responseId = await this.db.transaction(async (tx) => {
+      const [inserted] = await tx
         .insert(surveyResponses)
         .values({
           surveyId: targetSurveyId,
           respondentId: userId,
-          status: 'submitted',
-          submittedAt: now,
+          status: 'in_progress',
         })
+        .onConflictDoNothing({ target: [surveyResponses.surveyId, surveyResponses.respondentId] })
         .returning({ id: surveyResponses.id });
-
-      responseId = inserted[0].id;
+      if (!inserted) throw new BadRequestException('你已提交過此配對的填答');
 
       if (answers.length > 0) {
         await tx.insert(responseAnswers).values(
           answers.map((a) => ({
-            responseId: responseId!,
+            responseId: inserted.id,
             surveyId: targetSurveyId, // 反正規化（§3-B1）
             questionId: a.questionId,
             textAnswer: a.textAnswer && encryptedIds.has(a.questionId) ? this.crypto!.encrypt(a.textAnswer) : a.textAnswer ?? null,
@@ -630,78 +693,177 @@ export class MutualService {
           })),
         );
       }
+      return inserted.id;
     });
-    } catch (err: unknown) {
-      // Concurrent submit race: unique constraint on (surveyId, respondentId) hit
-      if ((err as { code?: string })?.code === '23505') {
-        throw new BadRequestException('你已提交過此配對的填答');
-      }
-      throw err;
-    }
 
-    // ── AI 品質審核（不能讓對方拿到灌水的填答）──
+    // 審核在交易外執行，失敗時只撤回本次尚未完成的暫存。
+    let pair: typeof mutualPairs.$inferSelect;
+    let breakdown: QualityBreakdown;
     try {
-      const breakdown = await this.qualityAudit.audit(responseId, { fillDurationSeconds: null });
-      await this.db
-        .update(surveyResponses)
-        .set({
-          qualityScore: breakdown.finalScore,
-          qualityBreakdown: breakdown,
-          status: breakdown.status === 'rejected' ? 'rejected' : 'submitted',
-        })
-        .where(eq(surveyResponses.id, responseId));
-
-      if (breakdown.status === 'rejected') {
-        // 互惠退件 -3 (比 standard 退件 -5 輕一點; mutual 風險較低)
-        await this.reputation.adjust(userId, -3, '互惠填答未通過 AI 品質審核');
-        await this.cancelPairForCheating(pair, userId, breakdown.finalScore);
-        throw new BadRequestException(
-          `填答品質未達標（分數 ${breakdown.finalScore}），此配對已取消。請重新發佈互惠問卷。`,
-        );
+      breakdown = await this.qualityAudit.audit(responseId, { fillDurationSeconds: null });
+      if (!breakdown || (breakdown.llmUnavailable && breakdown.status === 'suspicious')) {
+        throw new ServiceUnavailableException();
       }
-
-      // 順利通過 → +1 reputation
-      if (breakdown.status === 'passed') {
-        await this.reputation.adjust(userId, 1, '互惠填答通過 AI 品質審核');
-      }
+      pair = await this.finalizeSubmission(pairId, userId, responseId, breakdown, now);
     } catch (err) {
-      // BadRequest（rejected case）直接 rethrow；其他錯誤吞掉 fallback to markFilled
-      if (err instanceof BadRequestException) throw err;
-      this.logger.error(`Quality audit failed for mutual response ${responseId} — fallback to markFilled`, err);
+      await this.db.delete(surveyResponses).where(and(
+        eq(surveyResponses.id, responseId),
+        eq(surveyResponses.status, 'in_progress'),
+      ));
+      if (err instanceof BadRequestException || err instanceof ForbiddenException || err instanceof NotFoundException) throw err;
+      this.logger.error(`Mutual submission could not be finalized for response ${responseId}`);
+      throw new ServiceUnavailableException('填答暫時無法完成，請保留此頁並稍後重試。');
     }
 
-    await this.markFilled(pairId, userId, responseId);
+    if (breakdown.status === 'rejected') {
+      // 扣分失敗不阻擋對方重新進池。扣分與可返還的實扣數須同時成功。
+      await this.db.transaction(tx => this.recordMutualDebit(tx, responseId, userId, false))
+        .catch(() => this.logger.error(`Mutual reputation debit failed for pair ${pair.id}`));
+      await this.handleRejection(pair, userId, breakdown.finalScore);
+      throw new BadRequestException(
+        `填答品質未達標（分數 ${breakdown.finalScore}），此配對已取消。請重新發佈互惠問卷。`,
+      );
+    }
 
-    // 完成一份互惠填答 → +1 轉盤抽獎次數（fire-and-forget；rejected 已在上方 throw）
-    this.spin
-      ?.grantChance(userId, 1, '完成互惠填答')
-      .catch((err: unknown) => this.logger.error(`轉盤次數發放失敗 user=${userId}`, err));
+    if (breakdown.status === 'suspicious') {
+      await this.notifyAfterCommit({
+        userId, title: '互惠填答待複核', body: '已保留你的填答，人工複核通過後會更新配對進度。', metadata: { pairId },
+      });
+      return { responseId, pairId };
+    }
 
+    if (breakdown.status === 'passed') {
+      await this.reputation.adjust(userId, 1, '互惠填答通過 AI 品質審核')
+        .catch(() => this.logger.error(`Mutual reputation credit failed for response ${responseId}`));
+    }
+
+    await this.onAccepted(pair, userId);
     return { responseId, pairId };
   }
 
-  // ─── 因 AI 退件取消配對 ──────────────────────────────────────────────────────
+  private async onAccepted(pair: typeof mutualPairs.$inferSelect, userId: string) {
+    await this.notifyFilled(pair, userId);
 
-  private async cancelPairForCheating(
+    // 僅在通過審核後發放一次轉盤機會。
+    this.spin
+      ?.grantChance(userId, 1, '完成互惠填答')
+      .catch((err: unknown) => this.logger.error(`轉盤次數發放失敗 user=${userId}`, err));
+  }
+
+  // 審核期間配對可能已結束。鎖定後重新檢查，讓作答結果與配對狀態一起寫入或回滾。
+  private async finalizeSubmission(
+    pairId: string,
+    userId: string,
+    responseId: string,
+    breakdown: QualityBreakdown,
+    submittedAt: Date,
+  ) {
+    return this.db.transaction(async tx => {
+      const [current] = await tx.select().from(mutualPairs).where(eq(mutualPairs.id, pairId)).for('update');
+      const { pair, isA, targetSurveyId } = await this.submissionTarget(tx, current, userId, 'answers');
+      const rejected = breakdown.status === 'rejected';
+      const [recorded] = await tx.update(surveyResponses).set({
+        qualityScore: breakdown.finalScore,
+        qualityBreakdown: breakdown,
+        status: rejected ? 'rejected' : breakdown.status === 'suspicious' ? 'pending_review' : 'submitted',
+        submittedAt,
+      }).where(and(
+        eq(surveyResponses.id, responseId), eq(surveyResponses.status, 'in_progress'),
+        eq(surveyResponses.surveyId, targetSurveyId), eq(surveyResponses.respondentId, userId),
+      )).returning({ id: surveyResponses.id });
+      if (!recorded) throw new BadRequestException('作答狀態已變更，請重新整理後確認');
+
+      const now = new Date();
+      const otherFilled = isA ? pair.bFilledAt : pair.aFilledAt;
+      const [updated] = await tx.update(mutualPairs).set(rejected ? {
+        status: 'cancelled', updatedAt: now,
+      } : breakdown.status === 'suspicious' ? {
+        ...(isA ? { aResponseId: responseId } : { bResponseId: responseId }),
+        updatedAt: now,
+      } : {
+        ...(isA ? { aResponseId: responseId, aFilledAt: now } : { bResponseId: responseId, bFilledAt: now }),
+        status: otherFilled ? 'both_done' : (isA ? 'a_done' : 'b_done'),
+        updatedAt: now,
+      }).where(eq(mutualPairs.id, pairId)).returning();
+      return updated;
+    });
+  }
+
+  // 一般問卷仍由原本的預算、計數和發獎流程處理。互惠複核只改動原配對。
+  async reviewIfMutual(responseId: string, approve: boolean, reason?: string) {
+    const [response] = await this.db.select({
+      user: surveyResponses.respondentId, survey: surveyResponses.surveyId, score: surveyResponses.qualityScore,
+    }).from(surveyResponses).innerJoin(surveys, eq(surveys.id, surveyResponses.surveyId))
+      .where(and(eq(surveyResponses.id, responseId), eq(surveys.type, 'mutual'))).limit(1);
+    if (!response) return undefined;
+
+    const userId = response.user;
+    const updated = await this.db.transaction(async tx => {
+      const [pair] = await tx.select().from(mutualPairs).where(or(
+        eq(mutualPairs.aResponseId, responseId), eq(mutualPairs.bResponseId, responseId),
+      )).for('update');
+      if (!pair) throw new ConflictException('此互惠填答無需複核');
+      const isA = pair.aResponseId === responseId;
+      if ((isA ? pair.aUserId : pair.bUserId) !== userId || (isA ? pair.bSurveyId : pair.aSurveyId) !== response.survey) {
+        throw new ConflictException('互惠配對資料不符');
+      }
+      const note = !approve && reason?.trim() ? '人工複核：' + maskIdentifiers(reason.trim()) : null;
+      const [saved] = await tx.update(surveyResponses).set({
+        status: approve ? 'submitted' : 'rejected',
+        qualityBreakdown: sql`coalesce(${surveyResponses.qualityBreakdown}, '{}'::jsonb) ||
+          ${JSON.stringify({ manuallyApproved: approve, status: approve ? 'passed' : 'rejected' })}::jsonb`,
+        suspiciousFlags: note ? sql`coalesce(${surveyResponses.suspiciousFlags}, '[]'::jsonb) || ${JSON.stringify([note])}::jsonb` : undefined,
+      }).where(and(eq(surveyResponses.id, responseId), eq(surveyResponses.status, 'pending_review')))
+        .returning({ id: surveyResponses.id });
+      if (!saved) throw new ConflictException('此填答已複核');
+
+      const now = new Date();
+      if (!['matched', 'a_done', 'b_done'].includes(pair.status) || (pair.expiresAt && pair.expiresAt <= now)) return null;
+      const otherFilled = isA ? pair.bFilledAt : pair.aFilledAt;
+      const [next] = await tx.update(mutualPairs).set(approve ? {
+        ...(isA ? { aFilledAt: now } : { bFilledAt: now }),
+        status: otherFilled ? 'both_done' : isA ? 'a_done' : 'b_done', updatedAt: now,
+      } : { status: 'cancelled', updatedAt: now }).where(eq(mutualPairs.id, pair.id)).returning();
+      if (approve) await this.reputation.adjust(userId, 1, '互惠填答通過人工複核', tx);
+      else await this.recordMutualDebit(tx, responseId, userId, true);
+      return next;
+    });
+
+    if (!updated) return { message: '複核已記錄，配對已結束', responseId };
+    if (approve) await this.onAccepted(updated, userId);
+    else await this.handleRejection(updated, userId, response.score ?? 0, true);
+    return { message: approve ? '互惠填答已核准' : '互惠填答已退件', responseId };
+  }
+
+  private async recordMutualDebit(tx: DbExecutor, responseId: string, userId: string, manual: boolean) {
+    const [rejected] = await tx.select({ id: surveyResponses.id }).from(surveyResponses)
+      .where(and(eq(surveyResponses.id, responseId), eq(surveyResponses.status, 'rejected'))).for('update');
+    if (!rejected) return;
+    const [profile] = await tx.select({ score: respondentProfiles.reputationScore }).from(respondentProfiles)
+      .where(eq(respondentProfiles.userId, userId)).for('update');
+    const after = await this.reputation.adjust(userId, -3, manual ? '互惠填答未通過人工複核' : '互惠填答未通過 AI 品質審核', tx);
+    const debit = profile && after != null ? Math.max(0, Math.min(3, profile.score - after)) : 0;
+    await tx.update(surveyResponses).set({
+      qualityBreakdown: sql`coalesce(${surveyResponses.qualityBreakdown}, '{}'::jsonb)
+        || jsonb_build_object('reputationDebit', ${debit}::int)`,
+    }).where(eq(surveyResponses.id, responseId));
+  }
+
+  private async handleRejection(
     pair: typeof mutualPairs.$inferSelect,
     cheaterId: string,
     score: number,
+    manual = false,
   ) {
-    const now = new Date();
-    await this.db
-      .update(mutualPairs)
-      .set({ status: 'cancelled', updatedAt: now })
-      .where(eq(mutualPairs.id, pair.id));
-
-    this.logger.warn(`Mutual pair cancelled by AI audit: pair=${pair.id} cheater=${cheaterId.slice(0, 8)} score=${score}`);
+    this.logger.warn(`Mutual pair cancelled by quality review: pair=${pair.id} cheater=${cheaterId.slice(0, 8)} score=${score}`);
 
     await this.notifications.create({
       userId: cheaterId,
       type: 'system',
-      title: '互惠配對已取消（AI 退件）',
+      title: manual ? '互惠配對已取消（人工複核）' : '互惠配對已取消（AI 退件）',
       body: `你的填答未通過品質審核（分數 ${score}），此配對已取消。請重新發佈互惠問卷。`,
       metadata: { pairId: pair.id, score },
-    });
+    }).catch(() => this.logger.error(`Mutual rejection notification failed for pair ${pair.id}`));
 
     const otherId = pair.aUserId === cheaterId ? pair.bUserId : pair.aUserId;
     if (otherId) {
@@ -711,16 +873,13 @@ export class MutualService {
         title: '互惠配對已取消',
         body: '對方填答未通過品質審核，此配對已取消。系統會幫你自動重新進入配對池。',
         metadata: { pairId: pair.id },
-      });
+      }).catch(() => this.logger.error(`Mutual cancellation notification failed for pair ${pair.id}`));
 
       // 自動把對方那份問卷重新放回池子等下一輪配對
       const otherSurveyId = pair.aUserId === cheaterId ? pair.bSurveyId : pair.aSurveyId;
       if (otherSurveyId) {
         try {
-          await this.db
-            .insert(mutualPairs)
-            .values({ aUserId: otherId, aSurveyId: otherSurveyId, status: 'waiting' })
-            .onConflictDoNothing();
+          await this.enqueueIfAvailable(otherId, otherSurveyId);
         } catch (err) {
           this.logger.warn(`Re-enqueue mutual survey ${otherSurveyId} failed`, err);
         }
@@ -731,57 +890,45 @@ export class MutualService {
   // ─── Phase C-3: 外部連結互惠 — 上傳截圖證明 ─────────────────────────────────
 
   async submitProof(pairId: string, userId: string, proofUrl: string) {
-    const rows = await this.db.select().from(mutualPairs).where(eq(mutualPairs.id, pairId)).limit(1);
-    const pair = rows[0];
-    if (!pair) throw new NotFoundException('配對不存在');
-    const isA = pair.aUserId === userId;
-    const isB = pair.bUserId === userId;
-    if (!isA && !isB) throw new ForbiddenException('無權更新此配對');
-    if (pair.status === 'expired' || pair.status === 'cancelled' || pair.status === 'both_done') {
-      throw new BadRequestException('此配對已結束');
+    const url = URL.canParse(proofUrl) ? new URL(proofUrl) : null;
+    if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
+      throw new BadRequestException('請提供不含帳密的 http 或 https 截圖連結');
     }
-    if (pair.status === 'waiting' || !pair.bUserId) {
-      throw new BadRequestException('尚未配對到對手');
-    }
-
-    const now = new Date();
-    const updates: Partial<typeof mutualPairs.$inferInsert> = { updatedAt: now };
-    if (isA) {
-      updates.aProofUrl = proofUrl;
-      updates.aFilledAt = now;
-    } else {
-      updates.bProofUrl = proofUrl;
-      updates.bFilledAt = now;
-    }
-
-    const otherFilled = isA ? !!pair.bProofUrl : !!pair.aProofUrl;
-    updates.status = otherFilled ? 'both_done' : (isA ? 'a_done' : 'b_done');
-
-    await this.db.update(mutualPairs).set(updates).where(eq(mutualPairs.id, pairId));
+    // 鎖定配對後再判定雙方完成狀態，避免同時提交覆寫彼此的進度。
+    const { pair, isA, status } = await this.db.transaction(async tx => {
+      const [row] = await tx.select().from(mutualPairs).where(eq(mutualPairs.id, pairId)).for('update');
+      const { pair, isA } = await this.submissionTarget(tx, row, userId, 'proof');
+      const now = new Date();
+      const otherProof = isA ? pair.bProofUrl : pair.aProofUrl;
+      const [updated] = await tx.update(mutualPairs).set({
+        ...(isA ? { aProofUrl: proofUrl, aFilledAt: now } : { bProofUrl: proofUrl, bFilledAt: now }),
+        status: otherProof ? 'both_done' : (isA ? 'a_done' : 'b_done'),
+        updatedAt: now,
+      }).where(eq(mutualPairs.id, pairId)).returning({ status: mutualPairs.status });
+      return { pair, isA, status: updated.status };
+    });
 
     // 通知
     const otherId = isA ? pair.bUserId : pair.aUserId;
-    if (updates.status === 'both_done') {
+    if (status === 'both_done') {
       for (const uid of [pair.aUserId, pair.bUserId].filter(Boolean) as string[]) {
-        await this.notifications.create({
+        await this.notifyAfterCommit({
           userId: uid,
-          type: 'system',
           title: '互惠雙方都已上傳截圖',
           body: '雙方都完成外部問卷並上傳截圖，現在可以互相評分了。',
           metadata: { pairId },
         });
       }
     } else if (otherId) {
-      await this.notifications.create({
+      await this.notifyAfterCommit({
         userId: otherId,
-        type: 'system',
         title: '對方已上傳完成截圖',
         body: '輪到你完成外部問卷並上傳截圖，雙方完成後即可互評。',
         metadata: { pairId },
       });
     }
 
-    return { pairId, status: updates.status };
+    return { pairId, status };
   }
 
   // ─── Phase C-3: 互評信譽 ────────────────────────────────────────────────────
@@ -789,37 +936,33 @@ export class MutualService {
   async rateOther(pairId: string, userId: string, rating: number) {
     if (rating < 1 || rating > 5) throw new BadRequestException('評分需在 1-5 之間');
 
-    const rows = await this.db.select().from(mutualPairs).where(eq(mutualPairs.id, pairId)).limit(1);
-    const pair = rows[0];
-    if (!pair) throw new NotFoundException('配對不存在');
-    const isA = pair.aUserId === userId;
-    const isB = pair.bUserId === userId;
-    if (!isA && !isB) throw new ForbiddenException('無權評分此配對');
-    // 必須雙方都已上傳截圖 (both_done) 才開放互評
-    if (pair.status !== 'both_done') {
-      throw new BadRequestException('雙方都完成並上傳截圖後才能互評');
-    }
-
-    const alreadyRated = isA ? pair.aRating : pair.bRating;
-    if (alreadyRated != null) throw new BadRequestException('你已經評過分了');
-
-    const otherId = isA ? pair.bUserId! : pair.aUserId;
-    const now = new Date();
-    await this.db
-      .update(mutualPairs)
-      .set(isA ? { aRating: rating, aRatedAt: now, updatedAt: now } : { bRating: rating, bRatedAt: now, updatedAt: now })
-      .where(eq(mutualPairs.id, pairId));
-
-    // 評分 → 對方 reputation
-    // 4-5 → +2, 3 → 0, 1-2 → -3
     const delta = rating >= 4 ? 2 : rating <= 2 ? -3 : 0;
-    if (delta !== 0) {
-      await this.reputation.adjust(otherId, delta, `互惠互評 ${rating} 星`);
-    }
+    // 鎖定後才檢查是否已評分，並讓評分、信譽分和歷史紀錄一起成功或回滾。
+    const otherId = await this.db.transaction(async tx => {
+      const [pair] = await tx.select().from(mutualPairs).where(eq(mutualPairs.id, pairId)).for('update');
+      if (!pair) throw new NotFoundException('配對不存在');
+      const isA = pair.aUserId === userId;
+      if (!isA && pair.bUserId !== userId) throw new ForbiddenException('無權評分此配對');
+      if (pair.status !== 'both_done' || !pair.bUserId || !pair.aProofUrl || !pair.bProofUrl) {
+        throw new BadRequestException('雙方都完成並上傳截圖後才能互評');
+      }
+      if ((isA ? pair.aRating : pair.bRating) != null) {
+        throw new BadRequestException('你已經評過分了');
+      }
 
-    await this.notifications.create({
+      const recipient = isA ? pair.bUserId : pair.aUserId;
+      const now = new Date();
+      await tx.update(mutualPairs)
+        .set(isA ? { aRating: rating, aRatedAt: now, updatedAt: now } : { bRating: rating, bRatedAt: now, updatedAt: now })
+        .where(eq(mutualPairs.id, pairId));
+      if (delta !== 0) {
+        await this.reputation.adjust(recipient, delta, `互惠互評 ${rating} 星`, tx);
+      }
+      return recipient;
+    });
+
+    await this.notifyAfterCommit({
       userId: otherId,
-      type: 'system',
       title: `你收到一則互惠評分：${rating} 星`,
       body: rating >= 4 ? '對方給了你好評，信譽分上升！' : rating <= 2 ? '對方給了你低評，信譽分下降，請認真完成互惠問卷。' : '對方給了你普通評分。',
       metadata: { pairId, rating },
@@ -828,58 +971,34 @@ export class MutualService {
     return { pairId, rating, otherReputationDelta: delta };
   }
 
-  // ─── 紀錄填答（連結到 mutual pair 上）─────────────────────────────────────
+  // 資料已寫入，單筆通知失敗不應讓提交回報失敗，也不能中斷後續通知或獎勵。
+  private async notifyAfterCommit(dto: {
+    userId: string;
+    title: string;
+    body: string;
+    metadata: { pairId: string; rating?: number };
+  }) {
+    try {
+      await this.notifications.create({ type: 'system', ...dto });
+    } catch {
+      this.logger.error(`Failed to create mutual notification for pair ${dto.metadata.pairId}`);
+    }
+  }
 
-  async markFilled(pairId: string, userId: string, responseId: string) {
-    const rows = await this.db.select().from(mutualPairs).where(eq(mutualPairs.id, pairId)).limit(1);
-    const pair = rows[0];
-    if (!pair) throw new NotFoundException('配對不存在');
-
+  private async notifyFilled(pair: typeof mutualPairs.$inferSelect, userId: string) {
+    const pairId = pair.id;
     const isA = pair.aUserId === userId;
-    const isB = pair.bUserId === userId;
-    if (!isA && !isB) throw new ForbiddenException('無權更新此配對');
-    if (pair.status === 'expired' || pair.status === 'cancelled' || pair.status === 'both_done') {
-      throw new BadRequestException('此配對已結束');
-    }
-    if (pair.status === 'waiting') {
-      throw new BadRequestException('尚未配對到對手');
-    }
-
-    const now = new Date();
-    const updates: Partial<typeof mutualPairs.$inferInsert> = { updatedAt: now };
-
-    if (isA) {
-      updates.aResponseId = responseId;
-      updates.aFilledAt = now;
-    } else {
-      updates.bResponseId = responseId;
-      updates.bFilledAt = now;
-    }
-
-    // 計算新 status
-    const otherFilled = isA ? !!pair.bFilledAt : !!pair.aFilledAt;
-    if (otherFilled) {
-      updates.status = 'both_done';
-    } else {
-      updates.status = isA ? 'a_done' : 'b_done';
-    }
-
-    await this.db.update(mutualPairs).set(updates).where(eq(mutualPairs.id, pairId));
-
-    // 通知對方
-    if (updates.status === 'both_done') {
+    if (pair.status === 'both_done') {
       // 雙方都過，兩邊都通知解鎖
-      await this.notifications.create({
+      await this.notifyAfterCommit({
         userId: pair.aUserId,
-        type: 'system',
         title: '互惠問卷已解鎖',
         body: '你和配對對手都已完成填答，可查看對方的填答結果。',
         metadata: { pairId },
       });
       if (pair.bUserId) {
-        await this.notifications.create({
+        await this.notifyAfterCommit({
           userId: pair.bUserId,
-          type: 'system',
           title: '互惠問卷已解鎖',
           body: '你和配對對手都已完成填答，可查看對方的填答結果。',
           metadata: { pairId },
@@ -887,10 +1006,9 @@ export class MutualService {
       }
     } else {
       const otherUserId = isA ? pair.bUserId : pair.aUserId;
-      if (otherUserId) {
-        await this.notifications.create({
+      if (otherUserId && !(isA ? pair.bResponseId : pair.aResponseId)) {
+        await this.notifyAfterCommit({
           userId: otherUserId,
-          type: 'system',
           title: '對方已完成互惠填答',
           body: '輪到你填答對方的問卷了，72 小時內完成即可解鎖。',
           metadata: { pairId },
@@ -900,7 +1018,7 @@ export class MutualService {
   }
 
   // ─── 配對 cron：每 30 秒掃一次 waiting pool ────────────────────────────────
-  // 策略：對每個 waiting pair, 先找同 category 的對手, 沒有再退 FIFO 任意不同 user
+  // 只配對填答方式相同的不同使用者，同類別優先，再依等待順序配對。
 
   @Cron(CronExpression.EVERY_30_SECONDS)
   async matchWaitingPairs() {
@@ -921,37 +1039,35 @@ export class MutualService {
         aSurveyId: mutualPairs.aSurveyId,
         createdAt: mutualPairs.createdAt,
         category: surveys.category,
+        needsProof,
       })
       .from(mutualPairs)
       .innerJoin(surveys, eq(surveys.id, mutualPairs.aSurveyId))
-      .where(eq(mutualPairs.status, 'waiting'))
+      .where(availablePair)
       .orderBy(mutualPairs.createdAt);
 
     if (waiting.length < 2) return;
 
+    // 一次查出等待者對池內問卷的既有作答，避免逐一查詢所有候選組合。
+    const respondents = this.db.select({ id: mutualPairs.aUserId }).from(mutualPairs)
+      .where(eq(mutualPairs.status, 'waiting'));
+    const prior = await this.db.select({
+      surveyId: surveyResponses.surveyId, userId: surveyResponses.respondentId,
+    }).from(surveyResponses)
+      .innerJoin(mutualPairs, eq(mutualPairs.aSurveyId, surveyResponses.surveyId))
+      .where(and(eq(mutualPairs.status, 'waiting'), inArray(surveyResponses.respondentId, respondents)));
+    const answered = new Set(prior.map(row => `${row.surveyId}:${row.userId}`));
     const used = new Set<string>();
 
     for (let i = 0; i < waiting.length; i++) {
       const a = waiting[i];
       if (used.has(a.id)) continue;
 
-      // 1. 先找同 category, userId 不同的, 最早的
-      let b = a.category
-        ? waiting.find(
-            (x) =>
-              !used.has(x.id) &&
-              x.id !== a.id &&
-              x.aUserId !== a.aUserId &&
-              x.category === a.category,
-          )
-        : undefined;
-
-      // 2. fallback: FIFO 任意不同 user
-      if (!b) {
-        b = waiting.find(
-          (x) => !used.has(x.id) && x.id !== a.id && x.aUserId !== a.aUserId,
-        );
-      }
+      const compatible = (x: typeof a) =>
+        !used.has(x.id) && x.aUserId !== a.aUserId && x.needsProof === a.needsProof &&
+        (a.needsProof || (!answered.has(`${a.aSurveyId}:${x.aUserId}`) && !answered.has(`${x.aSurveyId}:${a.aUserId}`)));
+      const sameCategory = a.category && waiting.find(x => compatible(x) && x.category === a.category);
+      const b = sameCategory || waiting.find(compatible);
       if (!b) continue;
 
       try {
@@ -972,6 +1088,14 @@ export class MutualService {
     const expiresAt = new Date(now.getTime() + MUTUAL_TTL_MS);
 
     await this.db.transaction(async (tx) => {
+      // 兩人同時以對方編號配對時，一律按相同順序鎖定兩筆待配對紀錄。
+      const candidates = await tx.select({ id: mutualPairs.id, external: needsProof })
+        .from(mutualPairs).innerJoin(surveys, eq(surveys.id, mutualPairs.aSurveyId))
+        .where(and(availablePair, inArray(mutualPairs.id, [a.id, b.id])))
+        .orderBy(mutualPairs.id).for('update', { of: mutualPairs });
+      if (candidates.length !== 2 || candidates[0].external !== candidates[1].external) {
+        throw new BadRequestException('配對條件已變更，請重新選擇');
+      }
       const updated = await tx
         .update(mutualPairs)
         .set({
@@ -1043,40 +1167,31 @@ export class MutualService {
   /** 實際超時清理邏輯（與原 expireOverduePairs 內容相同） */
   async doExpireOverduePairs() {
     const now = new Date();
-    const expired = await this.db
-      .select({ id: mutualPairs.id, aUserId: mutualPairs.aUserId, bUserId: mutualPairs.bUserId })
-      .from(mutualPairs)
-      .where(
-        and(
-          isNotNull(mutualPairs.expiresAt),
-          lt(mutualPairs.expiresAt, now),
-          // 還沒解鎖的才會被超時
-          or(
-            eq(mutualPairs.status, 'matched'),
-            eq(mutualPairs.status, 'a_done'),
-            eq(mutualPairs.status, 'b_done'),
-          ),
-        ),
-      );
+    const overdue = and(
+      lt(mutualPairs.expiresAt, now),
+      inArray(mutualPairs.status, ['matched', 'a_done', 'b_done']),
+    );
+    const candidates = await this.db.select({ id: mutualPairs.id }).from(mutualPairs).where(overdue);
 
-    for (const p of expired) {
-      await this.db
+    for (const { id } of candidates) {
+      // 掃描後雙方可能已完成，或另一輪排程已處理。只有實際改成過期的配對才通知。
+      const [p] = await this.db
         .update(mutualPairs)
         .set({ status: 'expired', updatedAt: now })
-        .where(eq(mutualPairs.id, p.id));
+        .where(and(eq(mutualPairs.id, id), overdue))
+        .returning({ id: mutualPairs.id, aUserId: mutualPairs.aUserId, bUserId: mutualPairs.bUserId });
+      if (!p) continue;
 
       this.logger.warn(`Mutual pair expired: ${p.id}`);
-      await this.notifications.create({
+      await this.notifyAfterCommit({
         userId: p.aUserId,
-        type: 'system',
         title: '互惠配對超時',
         body: '72 小時內未完成填答，此配對已標記為超時。',
         metadata: { pairId: p.id },
       });
       if (p.bUserId) {
-        await this.notifications.create({
+        await this.notifyAfterCommit({
           userId: p.bUserId,
-          type: 'system',
           title: '互惠配對超時',
           body: '72 小時內未完成填答，此配對已標記為超時。',
           metadata: { pairId: p.id },

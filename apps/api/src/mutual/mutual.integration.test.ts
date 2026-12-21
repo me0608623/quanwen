@@ -13,7 +13,7 @@
  *  9. getPairWithSurvey: both_done 時回 unlocked block (對方填我的答案)
  *  10. expireOverduePairs: expiresAt 過了 → status=expired
  */
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { drizzle } from 'drizzle-orm/pglite';
 import { PGlite } from '@electric-sql/pglite';
 import { eq } from 'drizzle-orm';
@@ -22,8 +22,10 @@ import { FULL_SCHEMA_DDL } from '../test-helpers/pglite-ddl';
 import * as schema from '../db/schema';
 import { CryptoService, ENCRYPTED_ANSWER_PLACEHOLDER } from '../common/crypto.service';
 import { MutualService } from './mutual.service';
+import { ReputationService } from '../responses/reputation.service';
 import type { AppDb } from '../db';
 import type { NotificationsService } from '../notifications/notifications.service';
+import type { SpinService } from '../spin/spin.service';
 import type { QualityAuditService } from '../responses/quality-audit.service';
 
 const U1 = '11111111-1111-1111-1111-111111111111';
@@ -34,6 +36,8 @@ describe('MutualService (integration)', () => {
   let client: PGlite;
   let db: ReturnType<typeof drizzle<typeof schema>>;
   let service: MutualService;
+  let notificationsService: NotificationsService;
+  let qualityAuditService: QualityAuditService;
   let notifications: { calls: Array<Record<string, unknown>>; reset: () => void };
   let qualityAudit: { setScore: (n: number) => void; setStatus: (s: 'passed' | 'rejected' | 'suspicious') => void };
   let repCalls: Array<{ userId: string; delta: number; reason: string }>;
@@ -55,7 +59,7 @@ describe('MutualService (integration)', () => {
       calls: [],
       reset: () => { notifications.calls = []; },
     };
-    const notificationsService = {
+    notificationsService = {
       create: async (dto: Record<string, unknown>) => {
         notifications.calls.push(dto);
       },
@@ -67,7 +71,7 @@ describe('MutualService (integration)', () => {
       setScore: (n) => { currentScore = n; },
       setStatus: (s) => { currentStatus = s; },
     };
-    const qualityAuditService = {
+    qualityAuditService = {
       audit: async (_responseId: string) => ({
         behaviorScore: currentScore,
         signalScores: { timing: 1, attentionCheck: null, reverseConsistency: null, textQuality: 1, choicePattern: 1 },
@@ -87,7 +91,7 @@ describe('MutualService (integration)', () => {
         repCalls.push({ userId, delta, reason });
         return null;
       },
-    } as unknown as import('../responses/reputation.service').ReputationService;
+    } as unknown as ReputationService;
 
     // PGlite drizzle 與 node-postgres drizzle 的 type 略有差異，但執行期相容
     service = new MutualService(db as unknown as AppDb, notificationsService, qualityAuditService, reputationService, undefined, undefined, new CryptoService());
@@ -95,7 +99,7 @@ describe('MutualService (integration)', () => {
 
   beforeEach(async () => {
     // 清掉所有 mutual_pairs / responses / profiles 並重設 mock 狀態
-    await client.exec(`DELETE FROM response_answers; DELETE FROM survey_responses; DELETE FROM mutual_pairs; DELETE FROM question_options; DELETE FROM survey_questions; DELETE FROM surveys; DELETE FROM respondent_profiles;`);
+    await client.exec(`DELETE FROM response_answers; DELETE FROM survey_responses; DELETE FROM mutual_pairs; DELETE FROM question_options; DELETE FROM survey_questions; DELETE FROM surveys; DELETE FROM reputation_history; DELETE FROM respondent_profiles;`);
     notifications.reset();
     qualityAudit.setScore(90);
     qualityAudit.setStatus('passed');
@@ -143,6 +147,74 @@ describe('MutualService (integration)', () => {
   }
 
   // ─── 測試 ───────────────────────────────────────────────────────────────
+
+  it('同類別的站內與外部問卷不能混配，改找可用同一方式解鎖的對手', async () => {
+    const external = await createExternalSurvey(U1, '外部一');
+    const internal = await createMutualSurvey(U2, '站內');
+    const partner = await createExternalSurvey(U3, '外部二');
+    await client.query("UPDATE surveys SET category = 'academic' WHERE id IN ($1, $2)", [external, internal]);
+    const pairId = await enqueue(U1, external);
+    await enqueue(U2, internal);
+    await enqueue(U3, partner);
+    await service.matchWaitingPairs();
+
+    const { pair } = await service.getPairWithSurvey(pairId, U1);
+    expect(pair.bSurveyId).toBe(partner);
+    expect((await service.listMyPairs(U2))[0].status).toBe('waiting');
+    await service.submitProof(pairId, U1, 'https://example.test/a.png');
+    expect((await service.submitProof(pairId, U3, 'https://example.test/b.png')).status).toBe('both_done');
+  });
+
+  it('即時 FIFO 找不到相同填答方式時保留雙方等待，不發配對通知', async () => {
+    await enqueue(U1, await createMutualSurvey(U1, '站內'));
+    await enqueue(U2, await createExternalSurvey(U2, '外部'));
+    await service.tryOnDemandMatch();
+    const pairs = await db.select().from(schema.mutualPairs);
+    expect(pairs.map(p => p.status)).toEqual(['waiting', 'waiting']);
+    expect(notifications.calls).toHaveLength(0);
+  });
+
+  it('指定配對編號時不消耗填答方式不同的等待名額', async () => {
+    await enqueue(U1, await createExternalSurvey(U1, '外部'));
+    const code = await enqueue(U2, await createMutualSurvey(U2, '站內'));
+    await expect(service.matchByCode(U1, code)).rejects.toThrow(/站內/);
+    expect(await service.getPoolStats(U1)).toEqual({ waiting: 2, myWaiting: 1 });
+    expect(notifications.calls).toHaveLength(0);
+  });
+
+  it('指定問卷 ID 時選自己最早的相容問卷，略過較早的站內問卷', async () => {
+    const first = await enqueue(U1, await createMutualSurvey(U1, '站內'));
+    const compatible = await enqueue(U1, await createExternalSurvey(U1, '外部一'));
+    await enqueue(U1, await createExternalSurvey(U1, '外部二'));
+    const target = await createExternalSurvey(U2, '外部三');
+    await enqueue(U2, target);
+    expect(await service.matchByCode(U1, target)).toEqual({ pairId: compatible });
+    expect((await service.getPairWithSurvey(first, U1)).pair.status).toBe('waiting');
+  });
+
+  it('手動選單依自己等待中的填答方式篩選，尚無問卷或兩種方式皆有時可瀏覽全部', async () => {
+    const external = await enqueue(U2, await createExternalSurvey(U2, '外部'));
+    const internal = await enqueue(U3, await createMutualSurvey(U3, '站內'));
+    const available = async () => (await service.listAvailablePool(U1)).map(item => item.id).sort();
+    expect(await available()).toEqual([external, internal].sort());
+    await enqueue(U1, await createMutualSurvey(U1, '我的站內'));
+    expect(await available()).toEqual([internal]);
+    expect((await service.listAvailablePool(U2))).toHaveLength(0);
+    await enqueue(U1, await createExternalSurvey(U1, '我的外部'));
+    expect(await available()).toEqual([external, internal].sort());
+  });
+
+  it('自動與指定配對都略過已暫停的同類型問卷', async () => {
+    const paused = await createExternalSurvey(U2, '暫停');
+    await enqueue(U1, await createExternalSurvey(U1, '外部'));
+    const code = await enqueue(U2, paused);
+    await db.update(schema.surveys).set({ status: 'paused' }).where(eq(schema.surveys.id, paused));
+    expect(await service.listAvailablePool(U1)).toEqual([]);
+    await expect(service.matchByCode(U1, code)).rejects.toThrow(/找不到/);
+    await service.matchWaitingPairs();
+    expect((await service.listMyPairs(U1))[0].status).toBe('waiting');
+    expect(notifications.calls).toHaveLength(0);
+  });
 
   it('1. matchWaitingPairs: 兩個不同 user 的 waiting → matched + 通知雙方', async () => {
     const s1 = await createMutualSurvey(U1, 'U1 survey');
@@ -230,6 +302,62 @@ describe('MutualService (integration)', () => {
     expect(unlockedNotifs.length).toBe(2);
   });
 
+  it('站內雙方同時通過審核，兩份作答都連結成功並各收到一次解鎖通知', async () => {
+    const { id, a, b } = await matchForSubmission(false);
+    const questionA = await getQuestionId(a);
+    const questionB = await getQuestionId(b);
+
+    // 讓兩邊都完成審核再同時進入真正的配對更新，不靠延遲猜測順序。
+    const audit = qualityAuditService.audit.bind(qualityAuditService);
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    let count = 0;
+    const barrier = vi.spyOn(qualityAuditService, 'audit').mockImplementation(async (...args) => {
+      const verdict = await audit(...args);
+      if (++count === 2) release();
+      await ready;
+      return verdict;
+    });
+    try {
+      const [first, second] = await Promise.all([
+        service.submitMutualResponse(id, U1, [{ questionId: questionB, textAnswer: '第一位的回答' }]),
+        service.submitMutualResponse(id, U2, [{ questionId: questionA, textAnswer: '第二位的回答' }]),
+      ]);
+      const viewA = await service.getPairWithSurvey(id, U1);
+      const viewB = await service.getPairWithSurvey(id, U2);
+      expect(viewA.pair).toMatchObject({
+        status: 'both_done', aResponseId: first.responseId, bResponseId: second.responseId,
+        aFilledAt: expect.any(Date), bFilledAt: expect.any(Date),
+      });
+      expect(viewA.unlocked?.questions[0].answer?.textAnswer).toBe('第二位的回答');
+      expect(viewB.unlocked?.questions[0].answer?.textAnswer).toBe('第一位的回答');
+      const unlocked = notifications.calls.filter(c => c.title === '互惠問卷已解鎖');
+      expect(unlocked.map(c => c.userId).sort()).toEqual([U1, U2]);
+      expect(notifications.calls.filter(c => c.title === '對方已完成互惠填答')).toHaveLength(1);
+    } finally {
+      release();
+      barrier.mockRestore();
+    }
+  });
+
+  it.each([U1, U2])('站內同一人同時重送時只記一份答案，另一份回報重複提交 (%s)', async userId => {
+    const { id, a, b } = await matchForSubmission(false);
+    const questionId = await getQuestionId(userId === U1 ? b : a);
+    const results = await Promise.allSettled(['第一次送出', '第二次送出'].map(textAnswer =>
+      service.submitMutualResponse(id, userId, [{ questionId, textAnswer }])));
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    const duplicate = results.find(result => result.status === 'rejected');
+    expect(duplicate?.reason).toBeInstanceOf(BadRequestException);
+    expect(duplicate?.reason.message).toMatch(/已提交/);
+    expect(await db.select().from(schema.surveyResponses)).toHaveLength(1);
+    expect(await db.select().from(schema.responseAnswers)).toHaveLength(1);
+    expect(repCalls).toHaveLength(1);
+    expect(notifications.calls).toHaveLength(1);
+    const view = await service.getPairWithSurvey(id, userId);
+    expect(view.pair.status).toBe(userId === U1 ? 'a_done' : 'b_done');
+    expect(view.unlocked).toBeNull();
+  });
+
   it('5. submitMutualResponse: status=waiting 提交 → BadRequest', async () => {
     const s1 = await createMutualSurvey(U1, 'U1 survey');
     const pairId = await enqueue(U1, s1);
@@ -284,6 +412,200 @@ describe('MutualService (integration)', () => {
     expect(cancelNotif!.userId).toBe(U1);
   });
 
+  it.each(['扣分', '退件通知', '對方通知'] as const)(
+    '互惠退件後即使%s失敗，也不解鎖已通過的答案、不發轉盤機會，並保留對方重新配對的機會',
+    async failure => {
+      const { id, a, b } = await matchForSubmission(false);
+      await service.submitMutualResponse(id, U1, [{ questionId: await getQuestionId(b), textAnswer: '應保持鎖定的回覆' }]);
+      qualityAudit.setScore(20);
+      qualityAudit.setStatus('rejected');
+      const adjust = vi.fn().mockResolvedValue(57);
+      if (failure === '扣分') adjust.mockRejectedValueOnce(new Error('模擬扣分失敗'));
+      const failedRecipient = failure === '退件通知' ? U2 : failure === '對方通知' ? U1 : null;
+      const notify = vi.fn(async (dto: { userId: string }) => {
+        if (dto.userId === failedRecipient) throw new Error('模擬通知失敗');
+      });
+      const grantChance = vi.fn().mockResolvedValue(undefined);
+      const isolated = new MutualService(
+        db as unknown as AppDb, { create: notify } as unknown as NotificationsService, qualityAuditService,
+        { adjust } as unknown as ReputationService, { grantChance } as unknown as SpinService,
+      );
+      await expect(isolated.submitMutualResponse(id, U2, [
+        { questionId: await getQuestionId(a), textAnswer: '品質未達標' },
+      ])).rejects.toThrow(/品質未達標/);
+      const state = await service.getPairWithSurvey(id, U2);
+      expect(state.pair).toMatchObject({ status: 'cancelled', bResponseId: null, bFilledAt: null });
+      expect(state.unlocked).toBeNull();
+      expect((await service.getPairWithSurvey(id, U1)).unlocked).toBeNull();
+      const [row] = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.respondentId, U2));
+      expect(row).toMatchObject({ status: 'rejected', qualityScore: 20 });
+      expect(grantChance).not.toHaveBeenCalled();
+      expect(adjust).toHaveBeenCalledWith(U2, -3, expect.any(String), expect.anything());
+      expect(notify.mock.calls.map(([dto]) => dto.userId).sort()).toEqual([U1, U2]);
+      expect(await service.getPoolStats(U1)).toEqual({ waiting: 1, myWaiting: 1 });
+    },
+  );
+
+  it.each(['審核中斷', '模型暫時無法評分', '審核輸入錯誤'] as const)(
+    '互惠%s時不解鎖、不發獎，保留對方作答並允許本人重試',
+    async issue => {
+      const { id, a, b } = await matchForSubmission(false);
+      const first = await service.submitMutualResponse(id, U1, [
+        { questionId: await getQuestionId(b), textAnswer: '已審核通過的回答' },
+      ]);
+      notifications.reset();
+      const questionId = await getQuestionId(a);
+      const adjust = vi.fn().mockResolvedValue(61);
+      const grantChance = vi.fn().mockResolvedValue(undefined);
+      const audit = vi.fn(qualityAuditService.audit.bind(qualityAuditService));
+      if (issue === '模型暫時無法評分') {
+        audit.mockResolvedValueOnce({
+          ...await qualityAuditService.audit(first.responseId, { fillDurationSeconds: null }),
+          status: 'suspicious', finalScore: 60, llmUnavailable: true,
+        });
+      } else {
+        audit.mockRejectedValueOnce(issue === '審核輸入錯誤'
+          ? new BadRequestException('請修正填答內容')
+          : new Error('模擬內部審核故障'));
+      }
+      const isolated = new MutualService(
+        db as unknown as AppDb, notificationsService, { audit } as unknown as QualityAuditService,
+        { adjust } as unknown as ReputationService, { grantChance } as unknown as SpinService,
+      );
+      await expect(isolated.submitMutualResponse(id, U2, [
+        { questionId, textAnswer: '第一次嘗試' },
+      ])).rejects.toThrow(issue === '審核輸入錯誤' ? /請修正填答內容/ : /稍後.*試/);
+
+      const view = await service.getPairWithSurvey(id, U2);
+      expect(view.pair).toMatchObject({ status: 'a_done', aResponseId: null, bResponseId: null });
+      expect((await service.getPairWithSurvey(id, U1)).pair.aResponseId).toBe(first.responseId);
+      expect(view.unlocked).toBeNull();
+      expect(await db.select().from(schema.surveyResponses)).toMatchObject([{ id: first.responseId, status: 'submitted' }]);
+      expect(await db.select().from(schema.responseAnswers)).toMatchObject([{ textAnswer: '已審核通過的回答' }]);
+      expect(notifications.calls).toHaveLength(0);
+      expect(adjust).not.toHaveBeenCalled();
+      expect(grantChance).not.toHaveBeenCalled();
+
+      await isolated.submitMutualResponse(id, U2, [{ questionId, textAnswer: '重試後的回答' }]);
+      expect((await service.getPairWithSurvey(id, U1)).unlocked?.questions[0].answer?.textAnswer).toBe('重試後的回答');
+      expect(adjust).toHaveBeenCalledOnce();
+      expect(grantChance).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('互惠審核完成前作答不列為已提交，正式退件後保留原紀錄', async () => {
+    const { id, b } = await matchForSubmission(false);
+    qualityAudit.setScore(20);
+    qualityAudit.setStatus('rejected');
+    const realAudit = qualityAuditService.audit.bind(qualityAuditService);
+    let duringAudit: string | undefined;
+    const spy = vi.spyOn(qualityAuditService, 'audit').mockImplementationOnce(async (responseId, behavior) => {
+      const [pending] = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.id, responseId));
+      duringAudit = pending.status;
+      return realAudit(responseId, behavior);
+    });
+    try {
+      await expect(service.submitMutualResponse(id, U1, [
+        { questionId: await getQuestionId(b), textAnswer: '未達標的回覆' },
+      ])).rejects.toThrow(/品質未達標/);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(duringAudit).toBe('in_progress');
+    expect(await db.select().from(schema.surveyResponses)).toMatchObject([{ status: 'rejected', qualityScore: 20 }]);
+    expect(await db.select().from(schema.responseAnswers)).toHaveLength(1);
+  });
+
+  it.each(['passed', 'rejected'] as const)(
+    '互惠審核期間配對已過期，延遲的 %s 結果不能改動配對、信譽或占用作答名額',
+    async verdict => {
+      const { id, b } = await matchForSubmission(false);
+      const audit = qualityAuditService.audit.bind(qualityAuditService);
+      qualityAudit.setStatus(verdict);
+      qualityAudit.setScore(verdict === 'passed' ? 90 : 10);
+      const pending = vi.spyOn(qualityAuditService, 'audit').mockImplementationOnce(async (...args) => {
+        await db.update(schema.mutualPairs).set({ status: 'expired' }).where(eq(schema.mutualPairs.id, id));
+        return audit(...args);
+      });
+      try {
+        await expect(service.submitMutualResponse(id, U1, [
+          { questionId: await getQuestionId(b), textAnswer: '配對已在審核時失效' },
+        ])).rejects.toThrow(/配對已結束/);
+      } finally {
+        pending.mockRestore();
+      }
+      expect((await service.getPairWithSurvey(id, U1)).pair.status).toBe('expired');
+      expect(await db.select().from(schema.surveyResponses)).toHaveLength(0);
+      expect(await db.select().from(schema.responseAnswers)).toHaveLength(0);
+      expect(repCalls).toHaveLength(0);
+      expect(notifications.calls).toHaveLength(0);
+    },
+  );
+
+  it.each(['通過', '退件', '作答更新'] as const)(
+    '互惠%s寫入失敗時不留下孤立作答，保留原本進度並允許重試',
+    async issue => {
+      const { id, a, b } = await matchForSubmission(false);
+      const first = await service.submitMutualResponse(id, U1, [
+        { questionId: await getQuestionId(b), textAnswer: '原本的回答' },
+      ]);
+      const answers = [{ questionId: await getQuestionId(a), textAnswer: '第二人的回答' }];
+      notifications.reset();
+      repCalls = [];
+      if (issue === '退件') {
+        qualityAudit.setScore(10);
+        qualityAudit.setStatus('rejected');
+      }
+      // 僅阻擋本次寫入，保留先前已提交的第一份作答。
+      const responseFailure = issue === '作答更新';
+      await client.exec(responseFailure
+        ? 'ALTER TABLE survey_responses ADD CONSTRAINT test_result_failure CHECK (quality_score IS NULL) NOT VALID'
+        : "ALTER TABLE mutual_pairs ADD CONSTRAINT test_result_failure CHECK (status = 'a_done') NOT VALID");
+      try {
+        await expect(service.submitMutualResponse(id, U2, answers)).rejects.toThrow();
+      } finally {
+        await client.exec(responseFailure
+          ? 'ALTER TABLE survey_responses DROP CONSTRAINT test_result_failure'
+          : 'ALTER TABLE mutual_pairs DROP CONSTRAINT test_result_failure');
+      }
+      const view = await service.getPairWithSurvey(id, U1);
+      expect(view.pair).toMatchObject({ status: 'a_done', aResponseId: first.responseId, bResponseId: null });
+      expect(view.unlocked).toBeNull();
+      expect(await db.select().from(schema.surveyResponses)).toMatchObject([{ id: first.responseId }]);
+      expect(await db.select().from(schema.responseAnswers)).toMatchObject([{ textAnswer: '原本的回答' }]);
+      expect(repCalls).toHaveLength(0);
+      expect(notifications.calls).toHaveLength(0);
+
+      if (issue === '退件') {
+        await expect(service.submitMutualResponse(id, U2, answers)).rejects.toThrow(/品質未達標/);
+        expect((await service.getPairWithSurvey(id, U1)).pair.status).toBe('cancelled');
+        expect(repCalls).toMatchObject([{ userId: U2, delta: -3 }]);
+      } else {
+        await service.submitMutualResponse(id, U2, answers);
+        expect((await service.getPairWithSurvey(id, U1)).unlocked?.questions[0].answer?.textAnswer).toBe('第二人的回答');
+        expect(repCalls).toMatchObject([{ userId: U2, delta: 1 }]);
+      }
+    },
+  );
+
+  it('互惠退件寫入配對失敗時不把已退件的回覆標成完成', async () => {
+    const { id, b } = await matchForSubmission(false);
+    qualityAudit.setScore(10);
+    qualityAudit.setStatus('rejected');
+    await client.exec("ALTER TABLE mutual_pairs ADD CONSTRAINT test_cancel_failure CHECK (status <> 'cancelled')");
+    try {
+      await expect(service.submitMutualResponse(id, U1, [
+        { questionId: await getQuestionId(b), textAnswer: '測試審核寫入失敗' },
+      ])).rejects.toThrow();
+      expect((await service.getPairWithSurvey(id, U1)).pair).toMatchObject({
+        status: 'matched', aFilledAt: null, aResponseId: null,
+      });
+      expect(notifications.calls).toHaveLength(0);
+    } finally {
+      await client.exec('ALTER TABLE mutual_pairs DROP CONSTRAINT test_cancel_failure');
+    }
+  });
+
   it('8. getPairWithSurvey: matched 時回對方那份 survey', async () => {
     const s1 = await createMutualSurvey(U1, 'U1 my survey');
     const s2 = await createMutualSurvey(U2, 'U2 their survey');
@@ -321,6 +643,56 @@ describe('MutualService (integration)', () => {
     expect(detail.unlocked!.mySurveyTitle).toBe('U1 my survey');
     expect(detail.unlocked!.questions.length).toBe(1);
     expect(detail.unlocked!.questions[0].answer?.textAnswer).toContain('比較長');
+  });
+
+  it('互惠解鎖時遮蔽雙方答案中的姓名、電話與選項補充信箱，保留一般內容和選項', async () => {
+    const { id, a, b } = await matchForSubmission(false);
+    const name = await getQuestionId(a);
+    await db.update(schema.surveyQuestions).set({ title: '請填寫姓名' }).where(eq(schema.surveyQuestions.id, name));
+    const [choice] = await db.insert(schema.surveyQuestions).values({
+      surveyId: a, type: 'single_choice', title: '聯絡管道', sortOrder: 1,
+    }).returning();
+    const [option] = await db.insert(schema.questionOptions).values({
+      questionId: choice.id, label: '其他', sortOrder: 0,
+    }).returning();
+    const feedback = await getQuestionId(b);
+    await service.submitMutualResponse(id, U1, [{ questionId: feedback, textAnswer: '方便使用 0912-345-678' }]);
+    expect((await service.getPairWithSurvey(id, U2)).unlocked).toBeNull();
+    await service.submitMutualResponse(id, U2, [
+      { questionId: name, textAnswer: '王測試' },
+      { questionId: choice.id, selectedOptionIds: [option.id], textAnswer: '客服 test@example.test' },
+    ]);
+    const viewA = await service.getPairWithSurvey(id, U1);
+    const viewB = await service.getPairWithSurvey(id, U2);
+    expect(viewA.unlocked?.questions.map(q => q.answer)).toMatchObject([
+      { textAnswer: '[已遮蔽]' },
+      { textAnswer: '客服 [已遮蔽]', selectedOptionIds: [option.id] },
+    ]);
+    expect(viewB.unlocked?.questions[0].answer?.textAnswer).toBe('方便使用 [已遮蔽]');
+    expect(JSON.stringify([viewA, viewB])).not.toMatch(/王測試|0912-345-678|test@example\.test/);
+    const [stored] = await db.select().from(schema.responseAnswers).where(eq(schema.responseAnswers.questionId, feedback));
+    expect(stored.textAnswer).toBe('方便使用 0912-345-678');
+  });
+
+  it('互惠解鎖時遮蔽舊密文，未填的個資與加密題仍顯示未作答', async () => {
+    const { id, a, b } = await matchForSubmission(false);
+    const [contact, encrypted] = await db.insert(schema.surveyQuestions).values([
+      { surveyId: a, type: 'text', title: '姓名', sortOrder: 1, isRequired: false },
+      { surveyId: a, type: 'text', title: '備註', sortOrder: 2, isRequired: false, config: { encrypted: true } },
+    ]).returning();
+    await service.submitMutualResponse(id, U1, [{ questionId: await getQuestionId(b), textAnswer: '正常內容' }]);
+    const original = await getQuestionId(a);
+    const ciphertext = new CryptoService().encrypt('測試資料');
+    await service.submitMutualResponse(id, U2, [
+      { questionId: original, textAnswer: ciphertext },
+      { questionId: contact.id, textAnswer: '  ' },
+      { questionId: encrypted.id },
+    ]);
+    const detail = await service.getPairWithSurvey(id, U1);
+    expect(detail.unlocked?.questions.map(q => q.answer)).toEqual([
+      { textAnswer: ENCRYPTED_ANSWER_PLACEHOLDER, selectedOptionIds: null, ratingValue: null }, null, null,
+    ]);
+    expect(JSON.stringify(detail).includes(ciphertext)).toBe(false);
   });
 
   it('rejects a blank optional matrix without using the mutual submission', async () => {
@@ -364,7 +736,7 @@ describe('MutualService (integration)', () => {
     expect((await service.getPairWithSurvey(pair.id, U2)).unlocked?.questions[0].answer?.textAnswer).toBe(ENCRYPTED_ANSWER_PLACEHOLDER);
   });
 
-  it('12. reEnqueueSurvey: cancelled 後可重新進池，若有對手則立即配對', async () => {
+  it('12. reEnqueueSurvey: 退件後重新進池，須等未填過的對手', async () => {
     const s1 = await createMutualSurvey(U1, 'U1 survey');
     const s2 = await createMutualSurvey(U2, 'U2 survey');
     await enqueue(U1, s1);
@@ -379,23 +751,72 @@ describe('MutualService (integration)', () => {
       service.submitMutualResponse(pair.id, U1, [{ questionId: q2Id, textAnswer: 'gg' }]),
     ).rejects.toThrow(BadRequestException);
 
-    // U1 (cheater) 重新把 s1 放回池；此時 U2 的 s2 已被 reject handler 重新進池 (waiting)
-    // → on-demand match 立即配到 U2
+    // U1 的退件仍佔用每人每問卷的唯一作答名額，不能再配回 U2。
     qualityAudit.setStatus('passed');
     notifications.reset();
     const result = await service.reEnqueueSurvey(U1, s1);
-    expect(result.pairId).toBeTruthy(); // insert 成功（即便 b-side 被配對刪除）
+    expect((await service.getPairWithSurvey(result.pairId, U1)).pair.status).toBe('waiting');
+    expect(await service.getPoolStats(U1)).toEqual({ waiting: 2, myWaiting: 1 });
+    expect(notifications.calls).toHaveLength(0);
+    expect(await service.listAvailablePool(U1)).toEqual([]);
+    expect(await service.listAvailablePool(U2)).toEqual([]);
+    await expect(service.matchByCode(U1, s2)).rejects.toThrow(BadRequestException);
+    await expect(service.matchByCode(U2, s1)).rejects.toThrow(BadRequestException);
 
-    // on-demand match: U2's earlier pair is "a" (survives), U1's new pair is "b" (deleted)
-    // → the surviving matched row links U1 and U2
-    const all = await db.select().from(schema.mutualPairs);
-    const matchedPair = all.find((p) => p.status === 'matched');
-    expect(matchedPair).toBeTruthy();
-    const userIds = [matchedPair?.aUserId, matchedPair?.bUserId];
-    expect(userIds).toContain(U1);
-    expect(userIds).toContain(U2);
-    const matchNotifs = notifications.calls.filter((c) => c.title === '互惠配對成功');
-    expect(matchNotifs.length).toBe(2);
+    // 下一位合適受試者仍可配對及交卷，原退件紀錄不變。
+    const s3 = await createMutualSurvey(U3, '新對手');
+    const { pairId } = await service.reEnqueueSurvey(U3, s3);
+    const { pair: matched } = await service.getPairWithSurvey(pairId, U3);
+    expect(matched).toMatchObject({ status: 'matched', aSurveyId: s2, bSurveyId: s3 });
+    expect(notifications.calls.filter(c => c.title === '互惠配對成功')).toHaveLength(2);
+    await service.submitMutualResponse(pairId, U3, [{ questionId: q2Id, textAnswer: '新對手的回答' }]);
+    await service.submitMutualResponse(pairId, U2, [{ questionId: await getQuestionId(s3), textAnswer: '回覆新對手' }]);
+    expect((await service.getPairWithSurvey(pairId, U2)).unlocked?.questions[0].answer?.textAnswer).toBe('新對手的回答');
+    const [old] = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.respondentId, U1));
+    expect(old.status).toBe('rejected');
+  });
+
+  it.each([U1, U2])('指定配對及清單排除任一方已有作答的組合 (%s)', async userId => {
+    const mine = await createMutualSurvey(U1, '我的問卷');
+    const theirs = await createMutualSurvey(U2, '對方問卷');
+    await db.insert(schema.surveyResponses).values({
+      surveyId: userId === U1 ? theirs : mine, respondentId: userId, status: 'submitted',
+    });
+    await enqueue(U1, mine);
+    const code = await enqueue(U2, theirs);
+    expect(await service.listAvailablePool(U1)).toEqual([]);
+    expect(await service.listAvailablePool(U2)).toEqual([]);
+    await expect(service.matchByCode(U1, code)).rejects.toThrow(BadRequestException);
+    await expect(service.matchByCode(U2, mine)).rejects.toThrow(BadRequestException);
+    expect(await service.getPoolStats(U1)).toEqual({ waiting: 2, myWaiting: 1 });
+    expect(notifications.calls).toHaveLength(0);
+  });
+
+  it('同一人有多份問卷時，指定配對使用對方尚未回答的第一份', async () => {
+    const old = await createMutualSurvey(U1, '已填');
+    const fresh = await createMutualSurvey(U1, '新問卷');
+    const target = await createMutualSurvey(U2, '對方問卷');
+    await db.insert(schema.surveyResponses).values({ surveyId: old, respondentId: U2, status: 'submitted' });
+    await enqueue(U1, old);
+    const freshId = await enqueue(U1, fresh);
+    const code = await enqueue(U2, target);
+    expect((await service.listAvailablePool(U1)).map(item => item.id)).toEqual([code]);
+    expect(await service.matchByCode(U1, code)).toEqual({ pairId: freshId });
+    expect((await service.getPairWithSurvey(freshId, U2)).survey?.id).toBe(fresh);
+  });
+
+  it('同類別對手已作答時自動配對繼續找不同類別的可填者', async () => {
+    const a = await createMutualSurvey(U1, '第一份');
+    const b = await createMutualSurvey(U2, '同類別');
+    const c = await createMutualSurvey(U3, '不同類別');
+    await client.query("UPDATE surveys SET category = 'academic' WHERE id IN ($1, $2)", [a, b]);
+    await db.insert(schema.surveyResponses).values({ surveyId: a, respondentId: U2, status: 'submitted' });
+    const id = await enqueue(U1, a);
+    await enqueue(U2, b);
+    await enqueue(U3, c);
+    await service.matchWaitingPairs();
+    expect((await service.getPairWithSurvey(id, U1)).pair.bSurveyId).toBe(c);
+    expect((await service.listMyPairs(U2))[0].status).toBe('waiting');
   });
 
   it('15. reEnqueueSurvey: 進池時池中有對手 → 立即配對 + 通知雙方', async () => {
@@ -407,7 +828,8 @@ describe('MutualService (integration)', () => {
 
     // U1 用 reEnqueueSurvey 進池 → on-demand match 應立即配到 U2
     notifications.reset();
-    await service.reEnqueueSurvey(U1, s1);
+    const result = await service.reEnqueueSurvey(U1, s1);
+    expect((await service.getPairWithSurvey(result.pairId, U1)).pair.status).toBe('matched');
 
     // U2's pair is "a" (older createdAt → survives as matched), U1's pair is "b" (deleted)
     const all = await db.select().from(schema.mutualPairs);
@@ -423,6 +845,63 @@ describe('MutualService (integration)', () => {
     expect(matchNotifs.some((n) => n.userId === U2)).toBe(true);
   });
 
+  it.each(['matched', 'a_done', 'b_done'] as const)(
+    'B 方問卷在 %s 時不可從舊配對再進池或占用第三人的名額',
+    async status => {
+      const { id, b } = await matchForSubmission(true);
+      if (status !== 'matched') {
+        await service.submitProof(id, status === 'a_done' ? U1 : U2, 'https://example.test/done.png');
+      }
+      await enqueue(U3, await createExternalSurvey(U3, '等待者'));
+      notifications.reset();
+
+      await expect(service.reEnqueueSurvey(U2, b)).rejects.toThrow(/已在配對池中/);
+      expect((await service.getPairWithSurvey(id, U2)).pair.status).toBe(status);
+      expect(await service.listMyPairs(U2)).toHaveLength(1);
+      expect((await service.listMyPairs(U3))[0].status).toBe('waiting');
+      expect(notifications.calls).toHaveLength(0);
+    },
+  );
+
+  it('同一份問卷同時重新進池只新增一個名額，另一次提示已在池中', async () => {
+    const surveyId = await createMutualSurvey(U1, '重新配對');
+    const results = await Promise.allSettled([
+      service.reEnqueueSurvey(U1, surveyId), service.reEnqueueSurvey(U1, surveyId),
+    ]);
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const error = results.find(r => r.status === 'rejected')?.reason;
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect(error.message).toMatch(/已在配對池中/);
+    expect(await service.getPoolStats(U1)).toEqual({ waiting: 1, myWaiting: 1 });
+  });
+
+  it('退件通知期間對方已手動進池並配對為 B 方，後續自動進池不再建立重複名額', async () => {
+    const { id, b } = await matchForSubmission(false);
+    const survivor = await enqueue(U3, await createMutualSurvey(U3, '第三人的問卷'));
+    qualityAudit.setStatus('rejected');
+    qualityAudit.setScore(20);
+    const notify = vi.spyOn(notificationsService, 'create').mockImplementationOnce(async () => {
+      await service.reEnqueueSurvey(U2, b);
+    });
+    try {
+      await expect(service.submitMutualResponse(id, U1, [
+        { questionId: await getQuestionId(b), textAnswer: '模擬低品質回答' },
+      ])).rejects.toThrow(/品質未達標/);
+    } finally {
+      notify.mockRestore();
+    }
+    expect((await service.getPairWithSurvey(survivor, U2)).pair.bSurveyId).toBe(b);
+    expect(await service.getPoolStats(U2)).toEqual({ waiting: 0, myWaiting: 0 });
+  });
+
+  it('已完成互評流程的 B 方問卷可正常排隊，回傳可讀取的等待編號', async () => {
+    const { id, b } = await matchForSubmission(true);
+    await service.submitProof(id, U1, 'https://example.test/a.png');
+    await service.submitProof(id, U2, 'https://example.test/b.png');
+    const { pairId } = await service.reEnqueueSurvey(U2, b);
+    expect((await service.getPairWithSurvey(pairId, U2)).pair).toMatchObject({ status: 'waiting', aSurveyId: b });
+  });
+
   it('13. reEnqueueSurvey: 已在 active 池中 → BadRequest', async () => {
     const s1 = await createMutualSurvey(U1, 'U1 survey');
     await enqueue(U1, s1);
@@ -434,6 +913,169 @@ describe('MutualService (integration)', () => {
     const s1 = await createMutualSurvey(U1, 'U1 survey');
     // U2 想重 enqueue U1 的問卷
     await expect(service.reEnqueueSurvey(U2, s1)).rejects.toThrow(/無權/);
+  });
+
+  async function matchForSubmission(external: boolean) {
+    const create = external ? createExternalSurvey : createMutualSurvey;
+    const a = await create(U1, '第一份');
+    const b = await create(U2, '第二份');
+    const id = await enqueue(U1, a);
+    await enqueue(U2, b);
+    await service.matchWaitingPairs();
+    notifications.reset();
+    return { id, a, b };
+  }
+
+  it('互惠待複核不解鎖或發獎，並行核准只生效一次', async () => {
+    const { id, a, b } = await matchForSubmission(false);
+    const grantChance = vi.fn().mockResolvedValue(undefined);
+    const adjust = vi.fn().mockResolvedValue(61);
+    const reviewer = new MutualService(db as unknown as AppDb, notificationsService, qualityAuditService,
+      { adjust } as unknown as ReputationService, { grantChance } as unknown as SpinService);
+    qualityAudit.setStatus('suspicious');
+    const answers = [{ questionId: await getQuestionId(b), textAnswer: '待複核的一份回答' }];
+    const { responseId } = await reviewer.submitMutualResponse(id, U1, answers);
+    await expect(reviewer.submitMutualResponse(id, U1, answers)).rejects.toThrow(/已提交/);
+    expect((await reviewer.listMyPairs(U1))[0].nextAction).toBe('review_pending');
+    qualityAudit.setStatus('passed');
+    await service.submitMutualResponse(id, U2, [{ questionId: await getQuestionId(a), textAnswer: '別人的作答' }]);
+    expect((await reviewer.getPairWithSurvey(id, U1)).unlocked).toBeNull();
+    expect((await reviewer.getPairWithSurvey(id, U2)).pair.aResponseId).toBeNull();
+    expect(adjust).not.toHaveBeenCalled();
+    expect(grantChance).not.toHaveBeenCalled();
+    const results = await Promise.allSettled([reviewer.reviewIfMutual(responseId, true), reviewer.reviewIfMutual(responseId, true)]);
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    expect((await reviewer.getPairWithSurvey(id, U1)).unlocked).toBeTruthy();
+    expect(adjust).toHaveBeenCalledOnce();
+    expect(grantChance).toHaveBeenCalledOnce();
+  });
+
+  it('人工退件只重新排入對方，遮蔽審核註記且不重複扣分', async () => {
+    const { id, a } = await matchForSubmission(false);
+    qualityAudit.setStatus('suspicious');
+    const { responseId } = await service.submitMutualResponse(id, U2, [{ questionId: await getQuestionId(a), textAnswer: '等待審核' }]);
+    await service.reviewIfMutual(responseId, false, '本人信箱 test@example.com');
+    await expect(service.reviewIfMutual(responseId, true)).rejects.toThrow();
+    expect((await service.getPairWithSurvey(id, U2)).pair.status).toBe('cancelled');
+    expect(await service.getPoolStats(U1)).toEqual({ waiting: 1, myWaiting: 1 });
+    expect(repCalls.map(c => c.delta)).toEqual([-3]);
+    expect(JSON.stringify((await db.select().from(schema.surveyResponses))[0].suspiciousFlags)).not.toContain('test@example.com');
+  });
+
+  it('互惠退件受信譽下限限制，複核申訴只記錄實扣分數', async () => {
+    const { id, a } = await matchForSubmission(false);
+    await db.insert(schema.respondentProfiles).values({ userId: U2, reputationScore: 1 });
+    const real = new MutualService(db as unknown as AppDb, notificationsService, qualityAuditService,
+      new ReputationService(db as unknown as AppDb));
+    qualityAudit.setStatus('suspicious');
+    const { responseId } = await real.submitMutualResponse(id, U2, [{ questionId: await getQuestionId(a), textAnswer: '等待複核' }]);
+    await real.reviewIfMutual(responseId, false);
+    const [row] = await db.select().from(schema.surveyResponses).where(eq(schema.surveyResponses.id, responseId));
+    expect(row.qualityBreakdown).toMatchObject({ reputationDebit: 1 });
+  });
+
+  it('逾時後複核不復活配對或發獎', async () => {
+    const { id, b } = await matchForSubmission(false);
+    qualityAudit.setStatus('suspicious');
+    const { responseId } = await service.submitMutualResponse(id, U1, [{ questionId: await getQuestionId(b), textAnswer: '等待審核' }]);
+    await db.update(schema.mutualPairs).set({ expiresAt: new Date(0) });
+    await service.doExpireOverduePairs();
+    await service.reviewIfMutual(responseId, true);
+    expect((await service.getPairWithSurvey(id, U1)).pair.status).toBe('expired');
+    expect(repCalls).toHaveLength(0);
+  });
+
+  it('雙方都上傳後才能查看對方截圖，互評前隱藏對方評分', async () => {
+    const { id } = await matchForSubmission(true);
+    await expect(service.submitProof(id, U1, 'https://abc:pw@example.test/')).rejects.toThrow(/帳密/);
+    const link = 'https://example.test/proof.png';
+    await service.submitProof(id, U1, link);
+    const before = await service.getPairWithSurvey(id, U2);
+    expect(before.pair.aProofUrl).toBeNull();
+    expect(before.survey).not.toHaveProperty('surveyorId');
+    await service.submitProof(id, U2, 'https://example.test/b.png');
+    await service.rateOther(id, U1, 4);
+    expect((await service.getPairWithSurvey(id, U2)).pair).toMatchObject({ aProofUrl: link, aRating: null });
+  });
+
+  it('站內互惠不可用截圖取代答案，拒絕後仍可正常填答', async () => {
+    const { id, b } = await matchForSubmission(false);
+    await expect(service.submitProof(id, U1, 'https://example.test/a.png')).rejects.toThrow(/站內/);
+    expect((await service.getPairWithSurvey(id, U1)).pair).toMatchObject({
+      status: 'matched', aProofUrl: null, aFilledAt: null,
+    });
+    expect(notifications.calls).toHaveLength(0);
+    await service.submitMutualResponse(id, U1, [{ questionId: await getQuestionId(b), textAnswer: '站內正常作答' }]);
+    expect((await service.getPairWithSurvey(id, U1)).pair.status).toBe('a_done');
+  });
+
+  it('舊外部問卷即使保有站內題目也須使用截圖，不能產生站內作答或信譽加分', async () => {
+    const { id, a } = await matchForSubmission(true);
+    await client.query("INSERT INTO survey_questions (survey_id, type, title, sort_order) VALUES ($1, 'text', '舊題', 0)", [a]);
+    await expect(service.submitMutualResponse(id, U2, [
+      { questionId: await getQuestionId(a), textAnswer: '舊的站內題目' },
+    ])).rejects.toThrow(/截圖/);
+    expect(await db.select().from(schema.surveyResponses)).toHaveLength(0);
+    expect(repCalls).toHaveLength(0);
+    expect(notifications.calls).toHaveLength(0);
+    expect((await service.submitProof(id, U2, 'https://example.test/b.png')).status).toBe('b_done');
+  });
+
+  it('停權期間不能以截圖完成外部互惠', async () => {
+    const { id } = await matchForSubmission(true);
+    await client.query("INSERT INTO respondent_profiles (user_id, suspended_until) VALUES ($1, now() + interval '1 day')", [U2]);
+    await expect(service.submitProof(id, U2, 'https://example.test/b.png')).rejects.toThrow(/暫停/);
+    expect((await service.getPairWithSurvey(id, U1)).pair.bProofUrl).toBeNull();
+    expect(notifications.calls).toHaveLength(0);
+  });
+
+  it('排程尚未標記過期時也不可再提交截圖', async () => {
+    const { id } = await matchForSubmission(true);
+    await db.update(schema.mutualPairs).set({ expiresAt: new Date(Date.now() - 60000) }).where(eq(schema.mutualPairs.id, id));
+    await expect(service.submitProof(id, U1, 'https://example.test/a.png')).rejects.toThrow(/結束|過期/);
+    expect(notifications.calls).toHaveLength(0);
+  });
+
+  it('目標問卷暫停期間不得交截圖，恢復後可重試', async () => {
+    const { id, a } = await matchForSubmission(true);
+    await db.update(schema.surveys).set({ status: 'paused' }).where(eq(schema.surveys.id, a));
+    await expect(service.submitProof(id, U2, 'https://example.test/b.png')).rejects.toThrow(/填答|上架/);
+    expect(notifications.calls).toHaveLength(0);
+    await db.update(schema.surveys).set({ status: 'published' }).where(eq(schema.surveys.id, a));
+    expect((await service.submitProof(id, U2, 'https://example.test/b.png')).status).toBe('b_done');
+  });
+
+  it('同時重送兩次截圖只接收一次，不覆寫證明或重複通知', async () => {
+    const { id } = await matchForSubmission(true);
+    const urls = ['https://example.test/one.png', 'https://example.test/two.png'];
+    const results = await Promise.allSettled(urls.map(url => service.submitProof(id, U1, url)));
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const accepted = results.findIndex(r => r.status === 'fulfilled');
+    expect((await service.getPairWithSurvey(id, U1)).pair.aProofUrl).toBe(urls[accepted]);
+    expect(notifications.calls).toHaveLength(1);
+  });
+
+  it('雙方同時提交截圖仍可解鎖互評', async () => {
+    const { id } = await matchForSubmission(true);
+    await Promise.all([
+      service.submitProof(id, U1, 'https://example.test/a.png'),
+      service.submitProof(id, U2, 'https://example.test/b.png'),
+    ]);
+    expect((await service.getPairWithSurvey(id, U1)).pair.status).toBe('both_done');
+    expect(notifications.calls.filter(c => c.title === '互惠雙方都已上傳截圖')).toHaveLength(2);
+    await service.rateOther(id, U2, 5);
+    expect(repCalls).toHaveLength(1);
+  });
+
+  it('站內解鎖不開放截圖互評，不改變對方信譽', async () => {
+    const { id, a, b } = await matchForSubmission(false);
+    await service.submitMutualResponse(id, U1, [{ questionId: await getQuestionId(b), textAnswer: '第一份實際填答' }]);
+    await service.submitMutualResponse(id, U2, [{ questionId: await getQuestionId(a), textAnswer: '第二份實際填答' }]);
+    repCalls = [];
+    notifications.reset();
+    await expect(service.rateOther(id, U2, 5)).rejects.toThrow(/截圖/);
+    expect(repCalls).toHaveLength(0);
+    expect(notifications.calls).toHaveLength(0);
   });
 
   it('C3-1. submitProof: 雙方上傳截圖 → both_done', async () => {
@@ -452,6 +1094,131 @@ describe('MutualService (integration)', () => {
     const [updated] = await db.select().from(schema.mutualPairs).where(eq(schema.mutualPairs.id, pair.id));
     expect(updated.aProofUrl).toBe('https://img/1.png');
     expect(updated.bProofUrl).toBe('https://img/2.png');
+  });
+
+  async function completedPairForRating() {
+    const { id } = await matchForSubmission(true);
+    await service.submitProof(id, U1, 'https://example.test/a.png');
+    await service.submitProof(id, U2, 'https://example.test/b.png');
+    await db.insert(schema.respondentProfiles).values([U1, U2].map(userId => ({ userId, reputationScore: 60 })));
+    const appDb = db as unknown as AppDb;
+    const reputation = new ReputationService(appDb);
+    const notify = vi.fn().mockResolvedValue(undefined);
+    const ratings = new MutualService(appDb, { create: notify } as unknown as NotificationsService,
+      {} as QualityAuditService, reputation);
+    return { id, ratings, reputation, notify };
+  }
+
+  it.each([
+    { from: U1, to: U2, stars: 5, delta: 2 },
+    { from: U2, to: U1, stars: 1, delta: -3 },
+    { from: U1, to: U2, stars: 3, delta: 0 },
+  ])('同一人同時送出兩次 $stars 星互評，只接受一次並只通知一次', async ({ from, to, stars, delta }) => {
+    const { id, ratings, notify } = await completedPairForRating();
+    const results = await Promise.allSettled([
+      ratings.rateOther(id, from, stars), ratings.rateOther(id, from, stars),
+    ]);
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.find(r => r.status === 'rejected');
+    expect(rejected?.reason).toBeInstanceOf(BadRequestException);
+    expect(rejected?.reason.message).toMatch(/已經評過/);
+    const [profile] = await db.select().from(schema.respondentProfiles).where(eq(schema.respondentProfiles.userId, to));
+    expect(profile.reputationScore).toBe(60 + delta);
+    const history = await db.select().from(schema.reputationHistory);
+    expect(history).toEqual(delta ? [expect.objectContaining({ userId: to, delta, newScore: 60 + delta })] : []);
+    expect(notify).toHaveBeenCalledOnce();
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ userId: to, metadata: { pairId: id, rating: stars } }));
+  });
+
+  it.each([false, true])('交卷通知寫入失敗不影響成功回覆、另一方通知或轉盤機會（雙方完成 %s）', async bothDone => {
+    const { id, a, b } = await matchForSubmission(false);
+    if (bothDone) {
+      await service.submitMutualResponse(id, U1, [{ questionId: await getQuestionId(b), textAnswer: '第一位先完成' }]);
+    }
+    const notify = vi.fn().mockRejectedValueOnce(new Error('模擬通知失敗')).mockResolvedValue(undefined);
+    const grantChance = vi.fn().mockResolvedValue(undefined);
+    const submitter = new MutualService(
+      db as unknown as AppDb, { create: notify } as unknown as NotificationsService,
+      qualityAuditService, { adjust: vi.fn().mockResolvedValue(61) } as unknown as ReputationService,
+      { grantChance } as unknown as SpinService,
+    );
+    const answers = [{ questionId: await getQuestionId(a), textAnswer: '第二位的作答' }];
+    const result = await submitter.submitMutualResponse(id, U2, answers);
+    const { pair } = await service.getPairWithSurvey(id, U2);
+    expect(pair).toMatchObject({ status: bothDone ? 'both_done' : 'b_done', bResponseId: result.responseId });
+    await expect(submitter.submitMutualResponse(id, U2, answers)).rejects.toThrow(BadRequestException);
+    expect(grantChance).toHaveBeenCalledOnce();
+    expect(grantChance).toHaveBeenCalledWith(U2, 1, expect.any(String));
+    expect(notify.mock.calls.map(([dto]) => dto.userId)).toEqual(bothDone ? [U1, U2] : [U1]);
+  });
+
+  it('截圖通知寫入失敗仍能提交雙方證明，並繼續通知下一位', async () => {
+    const { id } = await matchForSubmission(true);
+    const notify = vi.spyOn(notificationsService, 'create')
+      .mockRejectedValueOnce(new Error('模擬第一份通知失敗'))
+      .mockRejectedValueOnce(new Error('模擬解鎖通知失敗'));
+    try {
+      expect((await service.submitProof(id, U1, 'https://example.test/1.png')).status).toBe('a_done');
+      expect((await service.submitProof(id, U2, 'https://example.test/2.png')).status).toBe('both_done');
+      expect(notify.mock.calls.map(([dto]) => dto.userId)).toEqual([U2, U1, U2]);
+      expect(notifications.calls).toMatchObject([{ userId: U2, title: '互惠雙方都已上傳截圖' }]);
+    } finally {
+      notify.mockRestore();
+    }
+  });
+
+  it('互評通知寫入失敗時保留已完成的評分與唯一信譽紀錄', async () => {
+    const { id, ratings, notify } = await completedPairForRating();
+    notify.mockRejectedValueOnce(new Error('模擬通知失敗'));
+    await expect(ratings.rateOther(id, U1, 5)).resolves.toMatchObject({ pairId: id, rating: 5 });
+    await expect(ratings.rateOther(id, U1, 5)).rejects.toThrow(/已經評過/);
+    expect(await db.select().from(schema.reputationHistory)).toMatchObject([{ userId: U2, delta: 2 }]);
+    expect(notify).toHaveBeenCalledOnce();
+  });
+
+  it('到期通知寫入失敗不影響另一方通知及後續配對清理', async () => {
+    await matchForSubmission(false);
+    await matchForSubmission(true);
+    await db.update(schema.mutualPairs).set({ expiresAt: new Date(Date.now() - 60_000) });
+    const notify = vi.spyOn(notificationsService, 'create').mockRejectedValueOnce(new Error('模擬通知失敗'));
+    try {
+      await service.expireOverduePairs();
+      await service.expireOverduePairs();
+      expect((await db.select().from(schema.mutualPairs)).map(p => p.status)).toEqual(['expired', 'expired']);
+      expect(notify.mock.calls.map(([dto]) => dto.userId).sort()).toEqual([U1, U1, U2, U2]);
+      expect(notifications.calls).toHaveLength(3);
+    } finally {
+      notify.mockRestore();
+    }
+  });
+
+  it('雙方同時互評能各自留下評分和對方的信譽紀錄', async () => {
+    const { id, ratings, notify } = await completedPairForRating();
+    await Promise.all([ratings.rateOther(id, U1, 4), ratings.rateOther(id, U2, 2)]);
+    const [pair] = await db.select().from(schema.mutualPairs).where(eq(schema.mutualPairs.id, id));
+    expect(pair).toMatchObject({ aRating: 4, bRating: 2 });
+    const history = await db.select().from(schema.reputationHistory).orderBy(schema.reputationHistory.userId);
+    expect(history).toMatchObject([{ userId: U1, delta: -3, newScore: 57 }, { userId: U2, delta: 2, newScore: 62 }]);
+    expect(notify).toHaveBeenCalledTimes(2);
+  });
+
+  it('信譽寫入失敗時一併回滾評分與紀錄，保留重試機會', async () => {
+    const { id, ratings, reputation, notify } = await completedPairForRating();
+    const adjust = reputation.adjust.bind(reputation);
+    vi.spyOn(reputation, 'adjust').mockImplementationOnce(async (...args) => {
+      await adjust(...args);
+      throw new Error('模擬信譽寫入中斷');
+    });
+    await expect(ratings.rateOther(id, U2, 5)).rejects.toThrow('模擬信譽寫入中斷');
+    const [pair] = await db.select().from(schema.mutualPairs).where(eq(schema.mutualPairs.id, id));
+    expect(pair).toMatchObject({ bRating: null, bRatedAt: null });
+    const [profile] = await db.select().from(schema.respondentProfiles).where(eq(schema.respondentProfiles.userId, U1));
+    expect(profile.reputationScore).toBe(60);
+    expect(await db.select().from(schema.reputationHistory)).toHaveLength(0);
+    expect(notify).not.toHaveBeenCalled();
+    await ratings.rateOther(id, U2, 5);
+    expect(await db.select().from(schema.reputationHistory)).toMatchObject([{ userId: U1, delta: 2, newScore: 62 }]);
+    expect(notify).toHaveBeenCalledOnce();
   });
 
   it('C3-2. rateOther: 5 星 → 對方 +2, 2 星 → 對方 -3', async () => {
@@ -637,6 +1404,46 @@ describe('MutualService (integration)', () => {
     const reinserted = all.find((p) => p.aSurveyId === s1 && p.status === 'waiting');
     expect(reinserted).toBeTruthy();
     expect(reinserted?.aUserId).toBe(U1);
+  });
+
+  it.each(['both_done', 'cancelled', 'extended'] as const)(
+    '到期掃描後配對狀態變更為 %s 時保留最新結果，不送超時通知',
+    async change => {
+      const { id } = await matchForSubmission(true);
+      await service.submitProof(id, U1, 'https://example.test/a.png');
+      const past = new Date(Date.now() - 60_000);
+      await db.update(schema.mutualPairs).set({ expiresAt: past }).where(eq(schema.mutualPairs.id, id));
+      notifications.reset();
+
+      // 在 PGlite 排入掃描及另一筆更新，模擬審核完成、取消或延期先於排程寫回。
+      const sweep = service.doExpireOverduePairs();
+      await db.update(schema.mutualPairs).set(change === 'extended'
+        ? { expiresAt: new Date(Date.now() + 60_000) }
+        : change === 'both_done'
+          ? { status: change, bFilledAt: past, bProofUrl: 'https://example.test/b.png' }
+          : { status: change }
+      ).where(eq(schema.mutualPairs.id, id));
+      await sweep;
+
+      const [pair] = await db.select().from(schema.mutualPairs).where(eq(schema.mutualPairs.id, id));
+      expect(pair.status).toBe(change === 'extended' ? 'a_done' : change);
+      expect(notifications.calls).toHaveLength(0);
+    },
+  );
+
+  it.each([U1, U2])('兩次到期排程重疊時，僅單方已交卷的配對只通知雙方各一次 (%s)', async userId => {
+    const { id } = await matchForSubmission(false);
+    const survey = (await service.getPairWithSurvey(id, userId)).survey!;
+    await service.submitMutualResponse(id, userId, [{ questionId: survey.questions[0].id, textAnswer: '已提交的互惠作答' }]);
+    await db.update(schema.mutualPairs).set({ expiresAt: new Date(Date.now() - 60_000) })
+      .where(eq(schema.mutualPairs.id, id));
+    notifications.reset();
+
+    await Promise.all([service.doExpireOverduePairs(), service.doExpireOverduePairs()]);
+    const { pair, unlocked } = await service.getPairWithSurvey(id, userId);
+    expect(pair.status).toBe('expired');
+    expect(unlocked).toBeNull();
+    expect(notifications.calls.filter(c => c.title === '互惠配對超時').map(c => c.userId).sort()).toEqual([U1, U2]);
   });
 
   it('10. expireOverduePairs: expiresAt 過 → status=expired', async () => {

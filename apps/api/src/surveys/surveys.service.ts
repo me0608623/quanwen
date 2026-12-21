@@ -71,7 +71,7 @@ export class SurveysService {
   async create(surveyorId: string, dto: CreateSurveyDto) {
     const tier = (dto.deadlineTier ?? 'standard') as DeadlineTier;
     const rewardMode = dto.type === 'mutual' ? 'fixed' : (dto.rewardMode ?? 'fixed');
-    const basePoints = rewardMode === 'lottery' ? 0 : (dto.rewardPoints ?? 0);
+    const basePoints = dto.type === 'mutual' || rewardMode === 'lottery' ? 0 : (dto.rewardPoints ?? 0);
     const effectivePoints = applyRushMultiplier(basePoints, tier);
     // If caller explicitly set expiresAt use it; otherwise derive from tier
     const expiresAt = dto.expiresAt ? new Date(dto.expiresAt) : tierExpiresAt(tier);
@@ -430,6 +430,10 @@ export class SurveysService {
       updateData.baseRewardPoints = surveyFields.rewardPoints;
       updateData.rewardPoints = applyRushMultiplier(surveyFields.rewardPoints, survey.deadlineTier as DeadlineTier);
     }
+    if (survey.type === 'mutual') {
+      updateData.baseRewardPoints = 0;
+      updateData.rewardPoints = 0;
+    }
     if (surveyFields.rewardMode !== undefined) updateData.rewardMode = surveyFields.rewardMode;
     if (effectiveRewardMode !== 'lottery') {
       updateData.lotteryCoinAmount = null;
@@ -520,9 +524,8 @@ export class SurveysService {
       throw new BadRequestException('抽獎問卷發布前必須接受獎品履約條款');
     }
 
-    // 外部問卷（Google Forms 等）：站內無題目，填答者跳轉至外部頁面。
-    // 跳過題目要求、AI 審核與預算鎖定（獎勵由建立者於外部流程履約），直接上架進池。
-    if (survey.externalUrl) {
+    // 標準外部問卷直接上架。互惠連結仍須走下方配對流程。
+    if (survey.externalUrl && survey.type !== 'mutual') {
       await this.db
         .update(surveys)
         .set({ status: 'published', publishedAt: new Date(), updatedAt: new Date() })
@@ -535,24 +538,26 @@ export class SurveysService {
       .from(surveyQuestions)
       .where(eq(surveyQuestions.surveyId, surveyId));
 
-    if (questionCount.length === 0) {
+    if (!survey.externalUrl && questionCount.length === 0) {
       throw new BadRequestException('問卷至少需要一道題目才能發布');
     }
 
     // Mutual 問卷：跳過 AI 審核 + 預算鎖定，直接上架並進配對池
     if (survey.type === 'mutual') {
-      // 簡易 PII 詞彙過濾 (見 互惠問卷-安全審閱 §3.1 T3)
-      await this.assertNoPiiInMutualQuestions(surveyId);
-
-      await this.db
-        .update(surveys)
-        .set({ status: 'published', publishedAt: new Date(), updatedAt: new Date() })
-        .where(eq(surveys.id, surveyId));
-
-      await this.db
-        .insert(mutualPairs)
-        .values({ aUserId: survey.surveyorId, aSurveyId: surveyId, status: 'waiting' })
-        .onConflictDoNothing();
+      // 上架與進池是同一次操作，重按或進池失敗時不可留下孤立的已發布問卷。
+      await this.db.transaction(async tx => {
+        const [current] = await tx.select().from(surveys).where(and(
+          eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId), eq(surveys.status, survey.status),
+        )).for('update');
+        if (!current || current.updatedAt.getTime() !== survey.updatedAt.getTime()) {
+          throw new ConflictException('草稿狀態已改變，請重新整理後再發布');
+        }
+        await this.assertNoPiiInMutualQuestions(surveyId, tx);
+        await tx.update(surveys)
+          .set({ status: 'published', publishedAt: new Date(), updatedAt: new Date() })
+          .where(eq(surveys.id, surveyId));
+        await tx.insert(mutualPairs).values({ aUserId: surveyorId, aSurveyId: surveyId, status: 'waiting' });
+      });
 
       // 進池立即嘗試一次配對，降低對 Render free cron 休眠的依賴
       await this.mutualService?.tryOnDemandMatch();
@@ -985,8 +990,8 @@ export class SurveysService {
    * Phase B 安全防護:檢查 mutual 問卷的題目不要套取 PII。
    * 看 互惠問卷-安全審閱.md §3.1 T3。
    */
-  private async assertNoPiiInMutualQuestions(surveyId: string): Promise<void> {
-    const qs = await this.db
+  private async assertNoPiiInMutualQuestions(surveyId: string, tx: DbExecutor): Promise<void> {
+    const qs = await tx
       .select({ id: surveyQuestions.id, title: surveyQuestions.title, description: surveyQuestions.description })
       .from(surveyQuestions)
       .where(eq(surveyQuestions.surveyId, surveyId));

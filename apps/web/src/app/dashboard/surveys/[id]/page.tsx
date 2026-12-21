@@ -1082,7 +1082,6 @@ export default function SurveyDetailPage() {
         // 與後端 wallet.service.ts feeFor/unitCostFor 同公式（對齊 PLATFORM_FEE_RATE = 0.10）
         const PLATFORM_FEE_RATE = 0.10;
         const required = budgetCheck?.requiredAmount ?? 0;
-        const noQuestions = questions.length === 0;
         const publishIssues = validateSurveyForPublish({
           title,
           questions,
@@ -1117,7 +1116,7 @@ export default function SurveyDetailPage() {
               )}
 
               {/* 固定獎金摘要 */}
-              {survey?.type !== 'mutual' && rewardMode === 'fixed' && rewardPoints > 0 && (
+              {!survey.externalUrl && survey.type !== 'mutual' && rewardMode === 'fixed' && rewardPoints > 0 && (
                 <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
                   <p className="font-bold"><Gift aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 固定問幣獎勵</p>
                   <ul className="mt-1.5 space-y-1">
@@ -1226,9 +1225,6 @@ export default function SurveyDetailPage() {
                 </p>
               )}
 
-              {noQuestions && (
-                <p className="mt-3 text-xs text-destructive">問卷至少需要一道題目才能發布。</p>
-              )}
               {publishIssues.length > 0 && (
                 <ul className="mt-3 space-y-1 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
                   {publishIssues.slice(0, 5).map((issue) => (
@@ -1271,7 +1267,7 @@ export default function SurveyDetailPage() {
                 <button
                   type="button"
                   onClick={handlePublish}
-                  disabled={coverage?.allowed===false || insufficient || noQuestions || incomplete || needAck || publishSurvey.isPending || updateSurvey.isPending}
+                  disabled={coverage?.allowed===false || insufficient || incomplete || needAck || publishSurvey.isPending || updateSurvey.isPending}
                   className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
                 >
                   {publishSurvey.isPending || updateSurvey.isPending

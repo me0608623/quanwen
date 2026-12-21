@@ -36,3 +36,16 @@ it('clears the rejected current session and redirects to login', async () => {
   expect(document.cookie).not.toContain(`${TOKEN_KEY}=`);
   expect(location.href).toBe('/auth/login?expired=1');
 });
+
+it.each(['switch', 'logout', 'refresh'])('checks owner before delivering a delayed draft after %s', async mode => {
+  setToken('first', 'A');
+  const request = api.get('/tasks/test/draft', {
+    adapter: async config => {
+      if (mode === 'logout') removeToken();
+      else setToken('second', mode === 'switch' ? 'B' : 'A');
+      return { config, data: 'private answer', status: 200, statusText: 'OK', headers: {} };
+    },
+  });
+  if (mode === 'refresh') await expect(request).resolves.toMatchObject({ data: 'private answer' });
+  else await expect(request).rejects.toThrow('Session changed');
+});

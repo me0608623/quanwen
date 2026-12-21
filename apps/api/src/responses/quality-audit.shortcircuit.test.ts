@@ -267,6 +267,39 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     expect(score([valid, binary], [answer('floor', 'first'), answer('confirm', 'no')], options)).toBe(50);
   });
 
+  it('does not penalize a complete ranking after converting a single-choice attention check', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      surveyorId: SURVEYOR_ID, title: '排序', aiReviewEnabled: false,
+    }).returning();
+    const surveyId = survey.id;
+    const [rank] = await db.insert(schema.surveyQuestions).values({
+      surveyId, type: 'multiple_choice', title: '依偏好排列', sortOrder: 0, isRequired: true,
+      config: { variant: 'ranking', isAttentionCheck: true, correctValue: '甲' },
+    }).returning();
+    const choices = await db.insert(schema.questionOptions).values(['甲', '乙'].map((label, sortOrder) => ({
+      questionId: rank.id, label, sortOrder,
+    }))).returning();
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId, respondentId: RESPONDENT_ID, status: 'submitted',
+    }).returning();
+    await db.insert(schema.responseAnswers).values({
+      surveyId, responseId: response.id, questionId: rank.id, selectedOptionIds: choices.map(o => o.id),
+    });
+    const review = () => service.audit(response.id, { fillDurationSeconds: 25 });
+    expect(await review()).toMatchObject({ status: 'passed', signalScores: { attentionCheck: null } });
+    // A real check in the same form still counts, independently of the ranking.
+    const [check] = await db.insert(schema.surveyQuestions).values({
+      surveyId, type: 'text', title: '請填入 2', sortOrder: 1, isRequired: true,
+      config: { isAttentionCheck: true, correctValue: '2' },
+    }).returning();
+    await db.insert(schema.responseAnswers).values({
+      surveyId, responseId: response.id, questionId: check.id, textAnswer: '2',
+    });
+    expect((await review()).signalScores.attentionCheck).toBe(100);
+    await db.update(schema.responseAnswers).set({ textAnswer: '3' }).where(eq(schema.responseAnswers.questionId, check.id));
+    expect((await review()).signalScores.attentionCheck).toBe(0);
+  });
+
   it('scores short instruction answers once and sends ambiguous responses to the saved model', async () => {
     const zai = new ZaiClient();
     const chat = vi.spyOn(zai, 'jsonChat');
@@ -363,6 +396,82 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
       .where(eq(schema.responseAnswers.questionId, blank.id));
     expect((await run()).signalScores.textQuality).toBe(100);
     expect(chat.mock.calls[1][1]).toContain('Q1 (text): 附註');
+  });
+
+  it.each([
+    { action: 'show', condition: 'eq', value: '1' },
+    { action: 'hide', condition: 'lte', value: '0' },
+    { action: 'skip', condition: 'lt', value: '1' },
+  ] as const)('respects legacy $action rules in quality checks and forced AI review', async rule => {
+    const [survey] = await db.insert(schema.surveys).values({
+      surveyorId: SURVEYOR_ID, title: '分流', aiReviewEnabled: false,
+    }).returning();
+    const surveyId = survey.id;
+    const [trigger, check, last] = await db.insert(schema.surveyQuestions).values([
+      { surveyId, type: 'rating', title: '推薦', sortOrder: 0, isRequired: true, config: { variant: 'nps' } },
+      { surveyId, type: 'text', title: '請輸入 2', sortOrder: 10, isRequired: true,
+        config: { isAttentionCheck: true, correctValue: '2' } },
+      { surveyId, type: 'rating', title: '評價', sortOrder: 20, isRequired: true },
+    ]).returning();
+    await db.insert(schema.surveyLogicRules).values({
+      ...rule, surveyId, triggerQuestionId: trigger.id, targetQuestionId: rule.action === 'skip' ? last.id : check.id,
+    });
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId, respondentId: RESPONDENT_ID, status: 'submitted',
+    }).returning();
+    const ids = { surveyId, responseId: response.id };
+    await db.insert(schema.responseAnswers).values([
+      { ...ids, questionId: trigger.id, ratingValue: 0 },
+      { ...ids, questionId: last.id, ratingValue: 4 },
+    ]);
+    const zai = new ZaiClient();
+    const chat = vi.spyOn(zai, 'jsonChat').mockResolvedValue({ sincerity_score: 68 });
+    const audit = new QualityAuditService(db as never, zai, antiCheat, new CryptoService());
+    const run = (force = false) => audit.audit(response.id, { fillDurationSeconds: 25 }, { force });
+    expect(await run()).toMatchObject({ status: 'passed', signalScores: { attentionCheck: null, choicePattern: 100 } });
+    const weight = vi.spyOn(audit as unknown as { weightedBehavior(): number }, 'weightedBehavior').mockReturnValue(60);
+    await run(true);
+    expect(chat.mock.calls[0][1]).toContain('Q3 (rating): 評價');
+    expect(chat.mock.calls[0][1]).not.toMatch(/Q2 |請輸入 2/);
+    weight.mockRestore();
+
+    // The opposite branch must still score a visible check.
+    await db.update(schema.responseAnswers).set({ ratingValue: 1 }).where(eq(schema.responseAnswers.questionId, trigger.id));
+    await db.insert(schema.responseAnswers).values({ ...ids, questionId: check.id, textAnswer: '3' });
+    expect((await run()).signalScores.attentionCheck).toBe(0);
+    await db.update(schema.responseAnswers).set({ textAnswer: '2' }).where(eq(schema.responseAnswers.questionId, check.id));
+    expect((await run()).signalScores.attentionCheck).toBe(100);
+  });
+
+  it('uses saved visibility for encrypted legacy triggers without decrypting or hiding a real check', async () => {
+    const [survey] = await db.insert(schema.surveys).values({
+      surveyorId: SURVEYOR_ID, title: '分流', aiReviewEnabled: false,
+    }).returning();
+    const surveyId = survey.id;
+    const [source, shown, hidden] = await db.insert(schema.surveyQuestions).values([
+      { surveyId, type: 'text', title: '代碼', sortOrder: 0, isRequired: true, config: { encrypted: true } },
+      ...[1, 2].map(sortOrder => ({ surveyId, type: 'text' as const, title: '請輸入 2', sortOrder, isRequired: true,
+        config: { isAttentionCheck: true, correctValue: '2' } })),
+    ]).returning();
+    const rule = { surveyId, triggerQuestionId: source.id, condition: 'eq' as const, value: 'A' };
+    await db.insert(schema.surveyLogicRules).values([
+      { ...rule, action: 'show', targetQuestionId: shown.id },
+      { ...rule, action: 'hide', targetQuestionId: hidden.id },
+    ]);
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId, respondentId: RESPONDENT_ID, status: 'submitted',
+    }).returning();
+    const crypto = new CryptoService();
+    const decrypt = vi.spyOn(crypto, 'decrypt');
+    const ids = { surveyId, responseId: response.id };
+    await db.insert(schema.responseAnswers).values([
+      { ...ids, questionId: source.id, textAnswer: crypto.encrypt('A') },
+      { ...ids, questionId: shown.id, textAnswer: '2' },
+    ]);
+    const audit = new QualityAuditService(db as never, new ZaiClient(), antiCheat, crypto);
+    const result = await audit.audit(response.id, { fillDurationSeconds: 25 });
+    expect(result.signalScores.attentionCheck).toBe(100);
+    expect(decrypt).not.toHaveBeenCalled();
   });
 
   it('excludes skipped questions and protects encrypted text in quality scoring', async () => {

@@ -94,6 +94,7 @@ export interface ReviewSignals {
 }
 
 export interface SuspiciousResponse extends ReviewSignals {
+  surveyType?: 'standard' | 'mutual';
   stalled?: boolean;
   auditState?: 'ready' | 'retry' | 'running' | 'manual' | 'done' | null;
   id: string;

@@ -1,3 +1,4 @@
+import { sessionOwner } from './session-owner';
 import { ensurePreview, previewClient } from './preview-ready';
 import { nearbyPosition } from './nearby';
 import axios from 'axios';
@@ -8,9 +9,13 @@ export const api = axios.create({
   withCredentials: true,
 });
 
+// 不把帳號識別資料送到伺服器，僅用來攔截跨帳號遲到的回應。
+const requestOwners = new WeakMap<object, string | null>();
+
 // 自動附 JWT
 api.interceptors.request.use(async (config) => {
   const token = getToken();
+  requestOwners.set(config, sessionOwner());
   if (previewClient() && (config.method === 'get' || config.url === '/tasks/visit' ||
       config.url === '/tasks/drafts' || config.url === '/public/tasks/drafts')) {
     const ready = await ensurePreview();
@@ -31,7 +36,12 @@ api.interceptors.request.use(async (config) => {
 // 只有「本來有 token 但後端拒絕」才視為 session expired 並跳回登入。
 // 無 token 的 401（訪客訪問公開頁面觸發的 useMe）直接 reject，不跳轉。
 api.interceptors.response.use(
-  (res) => res,
+  (res) => {
+    if (requestOwners.has(res.config) && requestOwners.get(res.config) !== sessionOwner()) {
+      throw new axios.CanceledError('Session changed');
+    }
+    return res;
+  },
   (err) => {
     if (
       err.response?.status === 401 &&

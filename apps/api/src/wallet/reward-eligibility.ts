@@ -17,7 +17,7 @@ export const acceptedResponse = sql`(
   ))
 )`;
 
-export const rewardEligible = sql`${surveys.externalUrl} IS NULL AND ${surveys.rewardMode} = 'fixed' AND ${surveys.rewardPoints} > 0
+export const rewardEligible = sql`${surveys.type} = 'standard' AND ${surveys.externalUrl} IS NULL AND ${surveys.rewardMode} = 'fixed' AND ${surveys.rewardPoints} > 0
   AND ${surveys.surveyorId} <> ${surveyResponses.respondentId}
   AND ${acceptedResponse} AND NOT ${guestResponse}`;
 

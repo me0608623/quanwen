@@ -186,18 +186,18 @@ export class AdminController {
   /** POST /admin/responses/:id/reject */
   @Post('responses/:id/reject')
   @HttpCode(HttpStatus.OK)
-  rejectResponse(
+  async rejectResponse(
     @Param('id') id: string,
     @Body(new ZodValidationPipe(RejectResponseSchema)) dto: z.infer<typeof RejectResponseSchema>,
   ) {
-    return this.adminService.rejectResponse(id, dto.reason);
+    return (await this.mutualService.reviewIfMutual(id, false, dto.reason)) ?? this.adminService.rejectResponse(id, dto.reason);
   }
 
   /** POST /admin/responses/:id/approve — 人工核准待審填答 */
   @Post('responses/:id/approve')
   @HttpCode(HttpStatus.OK)
-  approveResponse(@Param('id') id: string) {
-    return this.responses.approvePendingResponse(id);
+  async approveResponse(@Param('id') id: string) {
+    return (await this.mutualService.reviewIfMutual(id, true)) ?? this.responses.approvePendingResponse(id);
   }
 
   /** GET /admin/responses/:id/ai-analysis — AI 解讀此筆可疑填答 */

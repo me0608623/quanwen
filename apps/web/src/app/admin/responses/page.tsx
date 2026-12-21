@@ -37,7 +37,7 @@ import {
 } from '@/components/admin/ui';
 
 function canQueue(r: SuspiciousResponse) {
-  return !r.manuallyApproved && (r.status === 'pending_review' || r.stalled)
+  return r.surveyType !== 'mutual' && !r.manuallyApproved && (r.status === 'pending_review' || r.stalled)
     && (!r.auditState || r.auditState === 'manual' || r.auditState === 'done');
 }
 
@@ -222,7 +222,7 @@ function ResponseRow({
   const [confirmReject, setConfirmReject] = useState(false);
   const [reason, setReason] = useState('');
   const busy = rejecting || approving || reAuditing;
-  const canReview = !r.manuallyApproved && (r.status === 'pending_review' || r.status === 'submitted');
+  const canReview = !r.manuallyApproved && (r.status === 'pending_review' || (r.surveyType !== 'mutual' && r.status === 'submitted'));
   const [aiOpen, setAiOpen] = useState(false);
   const { data: ai, isLoading: aiLoading, error: aiError } = useResponseAiAnalysis(r.id, aiOpen);
 
@@ -232,6 +232,7 @@ function ResponseRow({
         <div className="min-w-0 md:flex-1">
           <div className="flex flex-wrap items-center gap-2">
             {selection}
+            {r.surveyType === 'mutual' && <Pill tone="neutral">互惠配對</Pill>}
             {r.auditState === 'running' && <Pill tone="neutral">審核中</Pill>}
             {r.auditState === 'ready' && <Pill tone="neutral">等待審核</Pill>}
             {r.auditState === 'retry' && <Pill tone="amber">等待重試</Pill>}
@@ -244,6 +245,9 @@ function ResponseRow({
           </div>
 
           <ReviewEvidence review={r} />
+          {r.surveyType === 'mutual' && r.status === 'pending_review' && (
+            <p className="mt-2 text-sm text-muted-foreground">核准後更新互惠進度，退件會取消配對。已結束的配對僅記錄複核結果。</p>
+          )}
 
           <p className="mt-2 text-xs text-muted-foreground">
             填答時長 {formatDuration(r.fillDurationSeconds)} · 提交於 {new Date(r.submittedAt).toLocaleString('zh-TW')}

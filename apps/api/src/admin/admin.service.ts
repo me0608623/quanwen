@@ -553,6 +553,7 @@ export class AdminService {
         qualityBreakdown: surveyResponses.qualityBreakdown,
         qualityScore: surveyResponses.qualityScore,
         surveyId: surveyResponses.surveyId,
+        surveyType: surveys.type,
         surveyTitle: surveys.title,
         status: surveyResponses.status,
         antiCheatScore: sql<number>`COALESCE(${surveyResponses.antiCheatScore}, 0)::int`,

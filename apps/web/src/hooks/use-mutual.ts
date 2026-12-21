@@ -25,6 +25,7 @@ export type MutualStatus =
 export type MutualNextAction =
   | 'wait_match'
   | 'fill_other'
+  | 'review_pending'
   | 'wait_other_fill'
   | 'unlocked'
   | 'expired_or_dead';
@@ -200,7 +201,7 @@ export function useMutualPair(id: string | undefined) {
     retry: shouldRetry,
     retryDelay,
     refetchInterval: (query) =>
-      query.state.data?.pair.status === 'waiting' ? 15_000 : false,
+      ['waiting', 'matched', 'a_done', 'b_done'].includes(query.state.data?.pair.status ?? '') ? 15_000 : false,
   });
 }
 
