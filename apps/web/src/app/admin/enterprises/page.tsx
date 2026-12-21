@@ -1,5 +1,6 @@
 'use client';
 
+import { PilotAdmin } from '@/components/promotions/pilot-admin';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -73,6 +74,7 @@ export default function EnterpriseReviews() {
       <Link href="/admin" className="text-sm text-[#126b8a]">← 管理後台</Link>
       <h1 className="text-2xl font-semibold">企業認證審核</h1>
       <p className="text-sm leading-6 text-slate-600">請人工核對公司登記、官網和聯絡信箱，並確認申請人有權代表企業。預覽站只使用虛構資料。</p>
+      {me?.role==='admin' && queue.data && <PilotAdmin companies={queue.data} adminId={me.id}/>}
       <div className="flex items-center justify-between gap-3">
         <label className="flex items-center gap-2 text-sm"><input aria-label="只看待審核" type="checkbox" checked={pendingOnly} onChange={e => setPendingOnly(e.target.checked)} />只看待審核</label>
         <button className={action + ' border'} onClick={() => queue.refetch()}>重新整理</button>

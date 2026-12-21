@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Camera, RefreshCw, TicketCheck } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { extractApiError } from '@/lib/extract-error';
 import { formatDateTime } from '@/lib/datetime';
@@ -59,6 +59,7 @@ function Performance({ report }: {report:Report}) {
 }
 
 export function Merchant({ id }: {id:string}) {
+  const cache = useQueryClient();
   const stats = useQuery({queryKey:['merchant',id],queryFn:async () => (await api.get<Report>(base+'/report')).data});
   const [store,setStore] = useState('');
   const [visit,setVisit] = useState('unknown');
@@ -77,6 +78,7 @@ export function Merchant({ id }: {id:string}) {
       else if (info && store.trim()) {
         await api.post(base+'/redeem',{code,store:store.trim(),visit});
         change(''); setVisit('unknown'); setMessage('已核銷「'+info.title+'」 · '+store.trim());
+        void cache.invalidateQueries({queryKey:['merchant-pilot']});
         void stats.refetch();
       }
     } catch (err) {
@@ -84,7 +86,7 @@ export function Merchant({ id }: {id:string}) {
       void stats.refetch();
     } finally { setBusy(false); }
   }
-  return <section className="min-w-0 space-y-4 rounded-xl border bg-white p-4 text-sm sm:p-6">
+  return <section id="merchant-checkout" className="min-w-0 scroll-mt-24 space-y-4 rounded-xl border bg-white p-4 text-sm sm:p-6">
     <div className="flex items-center justify-between gap-2"><h2 className="flex items-center gap-2 text-base font-semibold"><TicketCheck size={20}/>優惠券核銷與成效</h2>
       <button type="button" className="flex min-h-11 items-center gap-1 text-teal-800" onClick={() => void stats.refetch()}><RefreshCw size={16}/>更新</button></div>
     <div className="grid gap-5 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">

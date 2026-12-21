@@ -44,6 +44,10 @@ export default function NotificationsPage() {
     if (!n.isRead) markRead.mutate(n.id);
     // 導向相關頁面
     const meta = n.metadata as Record<string, string> | undefined;
+    if (meta?.kind === 'merchant_pilot') {
+      router.push('/dashboard/promotions');
+      return;
+    }
     if (meta?.kind === 'draft_expiry' && meta.surveyId) {
       router.push(reminderTarget(meta.surveyId, Number(meta.expiresAt)));
       return;

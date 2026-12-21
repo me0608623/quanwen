@@ -1,5 +1,6 @@
 'use client';
 
+import { PilotShop } from '@/components/promotions/pilot-shop';
 import { StagePayments } from '@/components/promotions/stage-payments';
 import { MerchantLeads } from '@/components/growth/leads';
 import { useState, type FormEvent } from 'react';
@@ -69,6 +70,7 @@ export default function PromotionsPage() {
       {account.isPending && <p>正在載入企業資料…</p>}
       {account.isError && <p role="alert">無法載入企業資料，請稍後重新整理。</p>}
       {account.data && <EnterprisePanel account={account.data} />}
+      {company?.status === 'approved' && <PilotShop key={'pilot-'+company.id} id={company.id} />}
       {company?.status === 'approved' && <StagePayments id={company.id} />}
       {company?.status === 'approved' && <Merchant key={company.id} id={company.id} />}
       {company?.status === 'approved' && <MerchantLeads key={'leads-'+company.id} id={company.id}/>}
