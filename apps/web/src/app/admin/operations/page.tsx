@@ -1,4 +1,6 @@
 'use client';
+import { useHydrated } from '@/hooks/use-hydrated';
+import { Journey } from './journey';
 import { Retention } from './retention';
 import { Pricing } from '@/components/promotions/pricing';
 import { useState } from 'react';
@@ -343,13 +345,18 @@ function Overview({ data: d }: { data: Report }) {
   );
 }
 export default function OperationsPage() {
+  if (!useHydrated()) return <p className="p-6">確認權限中…</p>;
+  return <OperationsContent />;
+}
+
+function OperationsContent() {
   const { data: me, isError } = useMe();
   const [tab, setTab] = useState(0);
   const [days, setDays] = useState(7);
   const q = useQuery<Report>({
     queryKey: ['management', me?.id, days],
     queryFn: async () => (await api.get('/admin/operations', { params: { days } })).data,
-    enabled: me?.role === 'admin' && tab !== 2,
+    enabled: me?.role === 'admin' && tab < 2,
     retry: 1,
     refetchInterval: 60000,
   });
@@ -365,7 +372,7 @@ export default function OperationsPage() {
         <div>
           <h1 className="text-2xl font-bold">營運管理中心</h1>
           <p className="mt-1 text-xs text-slate-600">
-            {tab !== 2 && q.data && date(q.data.since) + ' 至 ' + date(q.data.until) + ' · '}台灣時間 · 無分母以「—」表示
+            {tab < 2 && q.data && date(q.data.since) + ' 至 ' + date(q.data.until) + ' · '}台灣時間 · 無分母以「—」表示
           </p>
         </div>
         {tab !== 2 && <div className="flex flex-wrap items-center gap-2">
@@ -381,7 +388,7 @@ export default function OperationsPage() {
               </option>
             ))}
           </select>
-          <button
+          {tab < 2 && <button
             type="button"
             onClick={() => q.refetch()}
             disabled={q.isFetching}
@@ -389,11 +396,11 @@ export default function OperationsPage() {
           >
             <RefreshCw size={16} />
             {q.isFetching ? '更新中' : '更新'}
-          </button>
+          </button>}
         </div>}
       </div>
       <div role="group" aria-label="報表類型" className="flex flex-wrap gap-2">
-        {['營運概況', '營收與成本', '填答者留存'].map((name, i) => (
+        {['營運概況', '營收與成本', '填答者留存', '行為分析'].map((name, i) => (
           <button
             type="button"
             key={name}
@@ -405,7 +412,7 @@ export default function OperationsPage() {
           </button>
         ))}
       </div>
-      {tab === 2 ? <Retention id={me.id} /> : q.isError ? (
+      {tab === 3 ? <Journey id={me.id} days={days} /> : tab === 2 ? <Retention id={me.id} /> : q.isError ? (
         <p role="alert">無法更新報表，請稍後再試。</p>
       ) : q.data ? (
         tab === 1 ? (

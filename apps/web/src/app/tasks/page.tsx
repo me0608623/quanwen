@@ -1,5 +1,6 @@
 'use client';
 
+import { TaskPicks, ResumeTask, useTaskVisit } from './task-picks';
 import { TaskCoinGoal } from '@/components/feedback/coin-goal';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { useMe } from '@/hooks/use-auth';
@@ -62,17 +63,30 @@ function isRespondentProfile(profile: unknown): profile is RespondentProfile {
   return !!profile && typeof profile === 'object' && 'ageRange' in profile;
 }
 
+type SortOrder = 'recommended' | 'reward' | 'newest';
+function readTaskPreferences(): { sortBy: SortOrder; urgentOnly: boolean } {
+  try {
+    const saved = JSON.parse(localStorage.getItem('qw_task_prefs') || '{}');
+    return {
+      sortBy: saved?.sortBy === 'reward' || saved?.sortBy === 'newest' ? saved.sortBy : 'recommended',
+      urgentOnly: saved?.urgentOnly === true,
+    };
+  } catch { return { sortBy: 'recommended', urgentOnly: false }; }
+}
+
 export default function TasksPage() {
+  if (!useHydrated()) return <LoadingSpinner />;
   return <Suspense fallback={<LoadingSpinner />}><TasksContent /></Suspense>;
 }
 
 function TasksContent() {
   const { data: viewer } = useMe();
-  const hydrated = useHydrated();
+
   const params = useSearchParams();
   const drafts = useUnfinished(false);
   const { data: earnings } = useEarningsSummary();
   const tab = TAB_KEYS.find(key => key === params.get('tab')) ?? 'available';
+  const browsing = tab === 'available' || tab === 'brand';
   function setTab(key: TabKey) {
     const url = new URL(window.location.href);
     if (key === 'available') url.searchParams.delete('tab');
@@ -81,17 +95,21 @@ function TasksContent() {
   }
   const { handleKeyDown: handleTabKeyDown, registerRef: registerTabRef } = useTabsKeyboard(TAB_KEYS, tab, setTab);
   const [category, setCategory] = useState<SurveyCategory | ''>('');
-  const [sortBy, setSortBy] = useState<'recommended' | 'reward' | 'newest'>('recommended');
-  const [urgentOnly, setUrgentOnly] = useState(false);
+  const [preferences] = useState(readTaskPreferences);
+  const [sortBy, setSortBy] = useState(preferences.sortBy);
+  const [urgentOnly, setUrgentOnly] = useState(preferences.urgentOnly);
   const [query, setQuery] = useState('');
   const [nudgeDismissed, setNudgeDismissed] = useState(false);
-  const [availableLimit, setAvailableLimit] = useState(PAGE_SIZE);
+  const [page, setPage] = useState({ filter: '', limit: PAGE_SIZE });
+  const filter = JSON.stringify([category, sortBy, urgentOnly, query]);
+  const availableLimit = page.filter === filter ? page.limit : PAGE_SIZE;
   const [historyLimit, setHistoryLimit] = useState(PAGE_SIZE);
   const { data: myProfile } = useMyProfile();
   const respondentProfile = isRespondentProfile(myProfile) ? myProfile : null;
   const { data: surveys = [], isLoading: surveysLoading, isError: surveysError, refetch: refetchSurveys } = useAvailableSurveys();
   const { data: history = [], isLoading: historyLoading, isError: historyError, refetch: refetchHistory } = useMyResponses();
   const { data: lotteryResults = [], isLoading: lotteryResultsLoading } = useLotteryResults();
+  useTaskVisit(browsing && !surveysLoading && !surveysError && viewer?.role === 'respondent' ? viewer.id : undefined);
   const appeals = useMyAppeals();
   const createAppeal = useCreateAppeal();
   const [breakdownOpen, setBreakdownOpen] = useState<string | null>(null);
@@ -99,19 +117,6 @@ function TasksContent() {
   const [appealReason, setAppealReason] = useState('');
   const byResponse = new Map(appeals.data?.map(a => [a.responseId, a]));
 
-  // 還原/保存任務排序偏好（client-only，避免 hydration 不一致）
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem('qw_task_prefs');
-      if (raw) {
-        const p = JSON.parse(raw);
-        if (p.sortBy === 'reward' || p.sortBy === 'newest' || p.sortBy === 'recommended') setSortBy(p.sortBy);
-        if (typeof p.urgentOnly === 'boolean') setUrgentOnly(p.urgentOnly);
-      }
-    } catch {
-      /* ignore */
-    }
-  }, []);
   useEffect(() => {
     try {
       localStorage.setItem('qw_task_prefs', JSON.stringify({ sortBy, urgentOnly }));
@@ -120,8 +125,6 @@ function TasksContent() {
     }
   }, [sortBy, urgentOnly]);
 
-  // Reset pagination when filters change so the user sees fresh results from the top
-  useEffect(() => { setAvailableLimit(PAGE_SIZE); }, [category, sortBy, urgentOnly, query]);
 
   // KPI 計算
   const availableCount = surveys.length;
@@ -148,7 +151,7 @@ function TasksContent() {
   });
 
   return (
-    <PaperPage paper="tasks" title="填問卷賺獎勵" description="挑選適合你的問卷，認真填答可獲得問幣、優惠券或抽獎機會。">
+    <PaperPage paper="tasks" title="填問卷賺獎勵" description="分享你的觀點，累積問幣兌換獎勵">
       {/* 申訴 modal */}
       {appealTarget && (
         <div
@@ -201,46 +204,12 @@ function TasksContent() {
         </div>
       )}
 
-      <div className={p.tools}>
-        {respondentProfile && <Link href="/profile" className="flex items-center">
-          信譽 {respondentProfile.reputationScore} 分 · {reputationRights(respondentProfile.reputationScore)}
-        </Link>}
-        {hydrated && <Nearby />}
-        <InviteLink />
-        {hydrated && viewer?.role === 'respondent' && <TesterPass key={viewer.id} />}
-      </div>
-
-      {tab !== 'drafts' && drafts.items.length > 0 && (
-        <button type="button" className="mb-5 flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-paper-resume/40 bg-paper-resume-light px-4 py-3 text-left text-sm font-medium text-paper-resume"
-          onClick={() => setTab('drafts')}>
-          <span>有 {drafts.items.length} 份未完成問卷
-            {drafts.urgent > 0 && <span className="ml-2 font-semibold text-paper-brown">{drafts.urgent} 份即將到期</span>}
-          </span>
-          <span>查看草稿 →</span>
-        </button>
+      {tab !== 'drafts' && !drafts.failed && drafts.items[0] && (
+        <ResumeTask item={drafts.items[0]} count={drafts.items.length} now={drafts.now} view={() => setTab('drafts')} />
       )}
-
-      {tab !== 'drafts' && <>
-      <div className={p.metrics}>
-        <Metric
-          label="可填總數"
-          value={availableCount}
-          suffix="份"
-          extra={availableCount > 0 ? `固定獎勵 ${wenCoins(potentialReward)}` : '完善資料以接收更多'}
-        />
-        <Metric label="已完成" tone="complete" value={completedCount} suffix="份" />
-        <Metric
-          label="累計收益"
-          tone="reward"
-          value={earnedReward}
-          suffix="問幣"
-          extra={availableLotteryCount > 0 ? `${availableLotteryCount} 份可參與抽獎` : undefined}
-        />
-      </div>
-
-      {hydrated && viewer?.id && tab === 'available' && <TaskCoinGoal userId={viewer.id} />}
-      <AssistantPanel />
-      </>}
+      {tab === 'available' && viewer?.id && !surveysLoading && !surveysError && (
+        <TaskPicks key={viewer.id} member={viewer.id} tasks={displayedSurveys} drafts={drafts.items} now={drafts.now} />
+      )}
 
       {/* Tabs — horizontally scrollable on mobile to prevent overflow */}
       <div
@@ -288,23 +257,6 @@ function TasksContent() {
       {tab === 'drafts' && (
         <div role="tabpanel" id="tasks-panel-drafts" aria-labelledby="tasks-tab-drafts">
           <UnfinishedList state={drafts} />
-        </div>
-      )}
-
-      {/* 個資完整度提示（available tab、未完善、未關閉時） */}
-      {tab === 'available' && respondentProfile && !nudgeDismissed && profileCompleteness(respondentProfile).percent < 100 && (
-        <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-paper-sage/30 bg-paper-sage/5 px-4 py-2.5">
-          <p className="min-w-0 flex-1 text-xs leading-relaxed text-paper-sage">
-            完善個人資料（目前 {profileCompleteness(respondentProfile).percent}%）可被媒合到更多問卷。
-            <Link href="/profile/edit" className="ml-1 font-semibold underline">去完善 →</Link>
-          </p>
-          <button
-            onClick={() => setNudgeDismissed(true)}
-            className="shrink-0 text-xs text-paper-muted hover:text-paper-ink"
-            aria-label="關閉提示"
-          >
-            <InlineIcon icon={X} size={15} />
-          </button>
         </div>
       )}
 
@@ -524,7 +476,7 @@ function TasksContent() {
           {availableLimit < displayedSurveys.length && (
             <button
               type="button"
-              onClick={() => setAvailableLimit((n) => n + PAGE_SIZE)}
+              onClick={() => setPage({ filter, limit: availableLimit + PAGE_SIZE })}
               className="w-full rounded-xl border border-dashed border-paper-line py-3 text-sm font-medium text-paper-muted hover:bg-paper-sand transition-colors"
             >
               載入更多（還有 {displayedSurveys.length - availableLimit} 份）
@@ -776,6 +728,56 @@ function TasksContent() {
           {lotteryResults.map((result) => <LotteryResultCard key={result.id} result={result} />)}
         </div>
       )}
+      <section aria-label="任務工具與獎勵" className="mt-8">
+      <div className={p.tools}>
+        {respondentProfile && <Link href="/profile" className="flex items-center">
+          信譽 {respondentProfile.reputationScore} 分 · {reputationRights(respondentProfile.reputationScore)}
+        </Link>}
+        <Nearby />
+        <InviteLink />
+        {viewer?.role === 'respondent' && <TesterPass key={viewer.id} />}
+      </div>
+
+      {/* 個資完整度提示（available tab、未完善、未關閉時） */}
+      {tab === 'available' && respondentProfile && !nudgeDismissed && profileCompleteness(respondentProfile).percent < 100 && (
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-paper-sage/30 bg-paper-sage/5 px-4 py-2.5">
+          <p className="min-w-0 flex-1 text-xs leading-relaxed text-paper-sage">
+            完善個人資料（目前 {profileCompleteness(respondentProfile).percent}%）可被媒合到更多問卷。
+            <Link href="/profile/edit" className="ml-1 font-semibold underline">去完善 →</Link>
+          </p>
+          <button
+            onClick={() => setNudgeDismissed(true)}
+            className="shrink-0 text-xs text-paper-muted hover:text-paper-ink"
+            aria-label="關閉提示"
+          >
+            <InlineIcon icon={X} size={15} />
+          </button>
+        </div>
+      )}
+
+      {tab !== 'drafts' && <>
+      <div className={p.metrics}>
+        <Metric
+          label="可填總數"
+          value={availableCount}
+          suffix="份"
+          extra={availableCount > 0 ? `固定獎勵 ${wenCoins(potentialReward)}` : '完善資料以接收更多'}
+        />
+        <Metric label="已完成" tone="complete" value={completedCount} suffix="份" />
+        <Metric
+          label="累計收益"
+          tone="reward"
+          value={earnedReward}
+          suffix="問幣"
+          extra={availableLotteryCount > 0 ? `${availableLotteryCount} 份可參與抽獎` : undefined}
+        />
+      </div>
+
+      {viewer?.id && tab === 'available' && <TaskCoinGoal userId={viewer.id} />}
+      <AssistantPanel />
+      </>}
+
+      </section>
     </PaperPage>
   );
 }

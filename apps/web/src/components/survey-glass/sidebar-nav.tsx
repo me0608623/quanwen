@@ -87,6 +87,14 @@ export function SidebarNav({ model }: SidebarNavProps) {
           break;
         }
       }
+      // SurveyJS sometimes focuses after the final scroll event. Prefer the
+      // input while it remains on screen, even on a short last page.
+      const field = document.activeElement;
+      const active = field?.closest('.sd-question');
+      if (field && active && active.closest('.surveyjs-wrapper')) {
+        const box = field.getBoundingClientRect();
+        if (box.bottom > 70 && box.top < window.innerHeight - 54) winner = active;
+      }
       const name = winner.getAttribute('data-name');
       // Only update when the name resolves to a known dot; keeps the previous highlight
       // during any transient gap between two questions where the reference line lands
@@ -112,23 +120,21 @@ export function SidebarNav({ model }: SidebarNavProps) {
       nodes = found;
       calcCurrent();
       window.addEventListener('scroll', onScroll, { passive: true });
+      document.addEventListener('focusin', onScroll);
       return true;
     };
 
+    let observer: MutationObserver | undefined;
     if (!attach()) {
-      const mo = new MutationObserver(() => {
-        if (attach()) mo.disconnect();
+      observer = new MutationObserver(() => {
+        if (attach()) observer?.disconnect();
       });
-      mo.observe(document.body, { childList: true, subtree: true });
-      return () => {
-        mo.disconnect();
-        window.removeEventListener('scroll', onScroll);
-        if (rafId !== null) cancelAnimationFrame(rafId);
-      };
+      observer.observe(document.body, { childList: true, subtree: true });
     }
-
     return () => {
+      observer?.disconnect();
       window.removeEventListener('scroll', onScroll);
+      document.removeEventListener('focusin', onScroll);
       if (rafId !== null) cancelAnimationFrame(rafId);
     };
   }, [model, dots.length, model?.currentPageNo]);
@@ -165,8 +171,17 @@ export function SidebarNav({ model }: SidebarNavProps) {
         const before = model.currentPageNo;
         if (!model.nextPage() || model.currentPageNo <= before) return;
       }
-      requestAnimationFrame(() => q.focus());
-    } else q.focus();
+    }
+    // SurveyJS may consider an input under the fixed mobile bar visible.
+    // Focus without choosing an option, then align the whole question.
+    const focus = () => {
+      if (!q.isVisible || page !== model.currentPage) return;
+      q.focus(false, true);
+      document.getElementById(q.id)?.scrollIntoView({ block: 'start', behavior: 'instant' });
+      setCurrentScrollName(name);
+    };
+    if (document.getElementById(q.id)) focus();
+    else requestAnimationFrame(focus);
   };
 
   if (total === 0) return null;
@@ -177,27 +192,26 @@ export function SidebarNav({ model }: SidebarNavProps) {
       <aside
         className="hidden md:flex md:flex-col md:items-center md:rounded-[16px] md:border md:p-5"
         style={{
-          background: '#ffffff',
-          backdropFilter: 'blur(20px) saturate(180%)',
-          borderColor: 'rgba(15,23,42,0.1)',
-          boxShadow: '0 1px 3px rgba(15,23,42,0.08), 0 8px 24px rgba(15,23,42,0.06)',
+          background: '#fffefa',
+          borderColor: '#ded8c9',
+          boxShadow: 'none',
           minWidth: 140,
           maxWidth: 170,
           alignSelf: 'flex-start',
           position: 'sticky',
-          top: 64,
-          maxHeight: 'calc(100vh - 5rem)',
+          top: 92,
+          maxHeight: 'calc(100vh - 7rem)',
           overflowY: 'auto',
         }}
       >
         {/* Progress header */}
         <div className="mb-2 text-center">
-          <div className="text-[11px] font-medium tracking-wide text-[#07183d]">
+          <div className="text-[11px] font-medium tracking-wide text-[#334428]">
             作答進度
           </div>
           <div className="mt-0.5 text-lg font-bold text-[#0f172a]">
             {answeredCount}
-            <span className="text-sm font-normal text-[#94a3b8]">/{total}</span>
+            <span className="text-sm font-normal text-[#67645d]">/{total}</span>
           </div>
         </div>
 
@@ -207,8 +221,8 @@ export function SidebarNav({ model }: SidebarNavProps) {
             className="h-full rounded-full"
             style={{
               width: `${pct}%`,
-              background: 'linear-gradient(90deg, #07183d, #2563eb)',
-              boxShadow: '0 2px 8px rgba(37,99,235,0.3)',
+              background: 'linear-gradient(90deg, #334428, #467458)',
+              boxShadow: 'none',
               transition: 'width 0.5s cubic-bezier(0.4,0,0.2,1)',
             }}
           />
@@ -222,6 +236,7 @@ export function SidebarNav({ model }: SidebarNavProps) {
               <button
                 key={d.name}
                 onClick={() => scrollTo(d.name)}
+                aria-current={isCurrent ? 'step' : undefined}
                 onMouseEnter={() => setHovered(i)}
                 onMouseLeave={() => setHovered(null)}
                 className="relative flex items-center justify-center p-0.5"
@@ -234,8 +249,8 @@ export function SidebarNav({ model }: SidebarNavProps) {
                       ? {
                           width: 14,
                           height: 14,
-                          borderColor: '#07183d',
-                          backgroundColor: '#07183d',
+                          borderColor: '#334428',
+                          backgroundColor: '#334428',
                           boxShadow: '0 0 12px rgba(7,24,61,0.3)',
                           transform: 'scale(1.3)',
                         }
@@ -243,9 +258,9 @@ export function SidebarNav({ model }: SidebarNavProps) {
                         ? {
                             width: 10,
                             height: 10,
-                            borderColor: '#2563eb',
-                            backgroundColor: '#2563eb',
-                            boxShadow: '0 0 6px rgba(37,99,235,0.4)',
+                            borderColor: '#467458',
+                            backgroundColor: '#467458',
+                            boxShadow: 'none',
                           }
                         : {
                             width: 10,
@@ -260,7 +275,7 @@ export function SidebarNav({ model }: SidebarNavProps) {
                   <span
                     className="absolute right-[calc(100%+12px)] top-1/2 -translate-y-1/2 whitespace-nowrap rounded-lg border px-3 py-2 text-left pointer-events-none z-50"
                     style={{
-                      background: '#07183d',
+                      background: '#334428',
                       borderColor: 'rgba(7,24,61,0.2)',
                       boxShadow: '0 4px 20px rgba(0,0,0,0.12)',
                     }}
@@ -269,7 +284,7 @@ export function SidebarNav({ model }: SidebarNavProps) {
                       第 {d.number} 題
                     </span>
                     <span
-                      className={`block text-[11px] ${d.answered ? 'text-blue-200' : 'text-[#94a3b8]'}`}
+                      className="block text-xs text-[#f4f2df]"
                     >
                       {d.answered ? d.preview : '尚未作答'}
                     </span>
@@ -283,85 +298,35 @@ export function SidebarNav({ model }: SidebarNavProps) {
         {/* Legend */}
         <div className="mt-5 space-y-1.5 text-[10px]">
           <div className="flex items-center gap-2">
-            <span className="inline-block h-2 w-2 rounded-full border-2 border-[#2563eb] bg-[#2563eb]" />
-            <span className="text-[#94a3b8]">已答</span>
+            <span className="inline-block h-2 w-2 rounded-full border-2 border-[#467458] bg-[#467458]" />
+            <span className="text-[#67645d]">已答</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="inline-block h-2 w-2 rounded-full border-2 border-[#07183d] bg-[#07183d]" />
-            <span className="text-[#94a3b8]">當前</span>
+            <span className="inline-block h-2 w-2 rounded-full border-2 border-[#334428] bg-[#334428]" />
+            <span className="text-[#67645d]">當前</span>
           </div>
           <div className="flex items-center gap-2">
             <span className="inline-block h-2 w-2 rounded-full border-2 border-[rgba(0,0,0,0.2)] bg-transparent" />
-            <span className="text-[#94a3b8]">未答</span>
+            <span className="text-[#67645d]">未答</span>
           </div>
         </div>
       </aside>
 
-      {/* ===== Mobile bottom bar ===== */}
-      <div
-        className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-2 overflow-x-auto px-4 py-3 md:hidden"
-        style={{
-          background: 'rgba(255,255,255,0.95)',
-          backdropFilter: 'blur(20px) saturate(180%)',
-          borderTop: '1px solid rgba(0,0,0,0.08)',
-          boxShadow: '0 -4px 24px rgba(0,0,0,0.06)',
-          scrollSnapType: 'x mandatory',
-          WebkitOverflowScrolling: 'touch',
-        }}
-      >
-        <span className="shrink-0 text-[11px] font-semibold text-[#07183d]">
-          {answeredCount}/{total}
-        </span>
-        <div className="h-[3px] w-10 shrink-0 overflow-hidden rounded-full bg-[rgba(0,0,0,0.08)]">
-          <div
-            className="h-full rounded-full"
-            style={{
-              width: `${pct}%`,
-              background: 'linear-gradient(90deg, #07183d, #2563eb)',
-            }}
-          />
-        </div>
-        {dots.map((d, i) => {
-          const isCurrent = i === currentIdx;
-          return (
-            <button
-              key={d.name}
-              onClick={() => scrollTo(d.name)}
-              className="shrink-0 p-0.5"
-              style={{ scrollSnapAlign: 'center' }}
-              aria-label={`第 ${d.number} 題`}
-            >
-              <span
-                className="block rounded-full border-2 transition-all duration-300"
-                style={
-                  isCurrent
-                    ? {
-                        width: 12,
-                        height: 12,
-                        borderColor: '#07183d',
-                        backgroundColor: '#07183d',
-                        boxShadow: '0 0 8px rgba(7,24,61,0.3)',
-                      }
-                    : d.answered
-                      ? {
-                          width: 8,
-                          height: 8,
-                          borderColor: '#2563eb',
-                          backgroundColor: '#2563eb',
-                          boxShadow: '0 0 4px rgba(37,99,235,0.4)',
-                        }
-                      : {
-                          width: 8,
-                          height: 8,
-                          borderColor: 'rgba(0,0,0,0.2)',
-                          backgroundColor: 'transparent',
-                        }
-                }
-              />
+      {/* Sufficient touch area and an explicit number even without colour. */}
+      <nav aria-label="題號導覽" className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-3 border-t border-[#ded8c9] bg-[#fffdf9] px-4 pt-1 md:hidden"
+        style={{ paddingBottom: 'max(.25rem, env(safe-area-inset-bottom))' }}>
+        <span className="shrink-0 text-sm font-semibold tabular-nums text-[#34442e]">{answeredCount}/{total}</span>
+        <div className="flex min-w-0 gap-1 overflow-x-auto">
+          {dots.map((d, i) => (
+            <button key={d.name} onClick={() => scrollTo(d.name)}
+              aria-label={`第 ${d.number} 題${d.answered ? '（已作答）' : ''}`}
+              aria-current={i === currentIdx ? 'step' : undefined}
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-md text-sm font-semibold text-[#37342b] aria-[current]:bg-[#40532a] aria-[current]:text-white">
+              <span className={d.answered ? 'underline decoration-2 underline-offset-4' : ''}>{d.number}</span>
             </button>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      </nav>
     </>
   );
 }

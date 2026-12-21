@@ -1,5 +1,7 @@
 'use client';
 
+import { ResponsePaper } from '@/components/paper/response';
+
 export const dynamic = 'force-static';
 export const dynamicParams = false;
 
@@ -178,19 +180,10 @@ export default function MutualFillPage() {
   }
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-8 space-y-6">
+    <ResponsePaper survey={survey} count={survey.questions.length}
+      navigation={<Link href="/mutual">← 回互惠列表</Link>}>
       {toastNode}
-      <div>
-        <Link href="/mutual" className="text-sm text-muted-foreground hover:underline">
-          ← 回互惠列表
-        </Link>
-        <h1 className="mt-2 text-2xl font-bold">{survey.title}</h1>
-        {survey.description && (
-          <p className="mt-1 text-sm text-muted-foreground">{survey.description}</p>
-        )}
-        <div className="mt-4"><PairFeedback pair={pair} /></div>
-      </div>
-
+      <div className="mb-4"><PairFeedback pair={pair} /></div>
       <SurveyRendererSurveyJS
         survey={{
           title: survey.title,
@@ -207,7 +200,7 @@ export default function MutualFillPage() {
           }
         }}
       />
-    </main>
+    </ResponsePaper>
   );
 }
 

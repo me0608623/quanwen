@@ -1,9 +1,10 @@
 'use client';
 
+import { ResponsePaper } from '@/components/paper/response';
+
 export const dynamic = 'force-static';
 export const dynamicParams = false;
 
-import { wenCoins } from '@/lib/rewards';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -22,7 +23,7 @@ import { type PublicSurvey, usePublicLinkSurvey, useSubmitPublicResponse } from 
 import { ExternalSurveyLink } from '@/components/survey-glass/external-survey-link';
 import type { FillTimer } from '@/hooks/use-fill-recovery';
 import { SurveyRendererSurveyJS } from '@/components/survey-editor/SurveyRendererSurveyJS';
-import { DEFAULT_ACCENT, DEFAULT_BACKGROUND, darkenHex, fontFamilyClass } from '@/components/survey-editor/survey-style-panel';
+import { DEFAULT_ACCENT, DEFAULT_BACKGROUND, darkenHex } from '@/components/survey-editor/survey-style-panel';
 import { lotteryDisclosure } from '@/lib/lottery-display';
 import { estimateFillMinutes } from '@/lib/fill-time';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
@@ -372,105 +373,36 @@ function GuestSession({ id, anonToken, survey, isLoading }: {
   };
 
   return (
-    <PublicSurveyShell wide={!survey.externalUrl} {...themeProps}>
-      <div className={`flex gap-6 ${fontFamilyClass(survey.theme?.fontFamily)}`}>
-        {/* Left: survey content */}
-        <div className="min-w-0 flex-1">
-          <section className="overflow-hidden rounded-[32px] border border-slate-200 bg-white/88 shadow-[0_24px_80px_rgba(15,23,42,0.08)] backdrop-blur">
-            {survey.coverImageUrl && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={resolveAssetUrl(survey.coverImageUrl)}
-                alt=""
-                className="max-h-72 w-full object-cover"
-              />
-            )}
-            <div className="p-5 sm:p-7">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-semibold uppercase tracking-[0.24em]" style={{ color: 'var(--qw-accent)' }}>QuanWen survey</p>
-                <Link href="/unfinished" className="inline-flex min-h-10 items-center text-sm font-semibold text-teal-800 hover:underline">未完成問卷</Link>
-              </div>
-              <h1 className="text-3xl font-semibold tracking-[-0.035em] text-slate-950 sm:text-4xl">{survey.title}</h1>
-              {survey.description && (
-                <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-slate-500">{survey.description}</p>
-              )}
-              {survey.welcomeImages && survey.welcomeImages.length > 0 && (
-                <div className="mt-5 space-y-3">
-                  {survey.welcomeImages.map((url, i) => (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      key={`${url}-${i}`}
-                      src={resolveAssetUrl(url)}
-                      alt={`歡迎圖 ${i + 1}`}
-                      className="w-full rounded-2xl border border-slate-100 object-contain"
-                    />
-                  ))}
-                </div>
-              )}
-              <div className="mt-6 flex flex-wrap items-center gap-2">
-                {survey.externalUrl ? (
-                  <>
-                    <PublicMetaPill>外部問卷</PublicMetaPill>
-                    {!!survey.estimatedMinutes && <PublicMetaPill>約 {survey.estimatedMinutes} 分鐘</PublicMetaPill>}
-                  </>
-                ) : (
-                  <>
-                    <PublicMetaPill>
-                      <ClipboardList className="h-3.5 w-3.5" strokeWidth={1.8} />
-                      {survey.questions.length} 題
-                    </PublicMetaPill>
-                    {survey.questions.length > 0 && (
-                      <PublicMetaPill>
-                        <Clock3 className="h-3.5 w-3.5" strokeWidth={1.8} />
-                        {survey.estimatedMinutes ? '基本填答時間' : '預估約'} {survey.estimatedMinutes ?? estimateFillMinutes(survey.questions.length)} 分鐘
-                      </PublicMetaPill>
-                    )}
-                  </>
-                )}
-                {survey.isBrandSurvey && survey.couponTitle && (
-                  <PublicMetaPill>優惠券 · {survey.couponTitle}</PublicMetaPill>
-                )}
-                {survey.rewardPoints > 0 && (
-                  <PublicMetaPill tone="accent">
-                    <Gift className="h-3.5 w-3.5" strokeWidth={1.8} />
-                    {wenCoins(survey.rewardPoints)}
-                  </PublicMetaPill>
-                )}
-              </div>
-              {survey.externalUrl && <ExternalSurveyLink url={survey.externalUrl} />}
+    <ResponsePaper survey={survey} count={survey.questions.length}
+      navigation={<><Link href="/">券問 QuanWen</Link><Link href="/unfinished">未完成問卷</Link></>}
+      sidebar={!survey.externalUrl && <SidebarNav model={surveyModel} />}>
+      {survey.externalUrl && <ExternalSurveyLink url={survey.externalUrl} />}
+      {!survey.externalUrl && (
+        <>
+          {(survey.rewardPoints > 0 || (survey.isBrandSurvey && survey.couponTitle)) && (
+            <div className="my-4 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+              <p className="min-w-0 flex-1 basis-52 text-sm leading-6 text-slate-700">
+                訪客可直接填答，但無法領取獎勵。若要領取，請在作答前登入，通過審核後才會發放。
+              </p>
+              <Link href={loginHref} className="inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-white"
+                style={{ background: 'var(--qw-accent)' }}>登入後填答</Link>
             </div>
-          </section>
-          {!survey.externalUrl && (
-            <>
-              {(survey.rewardPoints > 0 || (survey.isBrandSurvey && survey.couponTitle)) && (
-                <div className="my-4 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4">
-                  <p className="min-w-0 flex-1 basis-52 text-sm leading-6 text-slate-700">
-                    訪客可直接填答，但無法領取獎勵。若要領取，請在作答前登入，通過審核後才會發放。
-                  </p>
-                  <Link href={loginHref} className="inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-white"
-                    style={{ background: 'var(--qw-accent)' }}>登入後填答</Link>
-                </div>
-              )}
-              {submit.error && (
-                <p className="my-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
-                  {extractSubmitError(submit.error)}
-                </p>
-              )}
-              <SurveyRendererSurveyJS
-                survey={survey}
-                guestToken={anonToken}
-                onSubmit={handleSubmit}
-                onAlreadySubmitted={() => setDone(current => current ?? { flagged: false, alreadySubmitted: true })}
-                submitting={submit.isPending}
-                onModelReady={setSurveyModel}
-              />
-            </>
           )}
-        </div>
-
-        {/* Right: sticky progress sidebar */}
-        {!survey.externalUrl && <SidebarNav model={surveyModel} />}
-      </div>
-    </PublicSurveyShell>
+          {submit.error && (
+            <p className="my-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+              {extractSubmitError(submit.error)}
+            </p>
+          )}
+          <SurveyRendererSurveyJS
+            survey={survey}
+            guestToken={anonToken}
+            onSubmit={handleSubmit}
+            onAlreadySubmitted={() => setDone(current => current ?? { flagged: false, alreadySubmitted: true })}
+            submitting={submit.isPending}
+            onModelReady={setSurveyModel}
+          />
+        </>
+      )}
+    </ResponsePaper>
   );
 }

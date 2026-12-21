@@ -1,3 +1,4 @@
+import { TaskJourney, stageFor } from '../growth/task-journey';
 import { districts } from '../profile/districts';
 import { readPosition } from '../profile/area';
 import {
@@ -48,6 +49,7 @@ type ReportLotteryIssueDto = z.infer<typeof ReportLotteryIssueSchema>;
 @UseGuards(JwtAuthGuard)
 export class TasksController {
   constructor(
+    private readonly journey: TaskJourney,
     private readonly responsesService: ResponsesService,
     private readonly respondentAssistant: RespondentAssistantService,
     private readonly appeals: AppealsService,
@@ -147,6 +149,12 @@ export class TasksController {
     return this.respondentAssistant.recommend(user.id);
   }
 
+  @Post('visit')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  visit(@Req() req: Request, @Body(new ZodValidationPipe(z.object({}).strict())) _empty: object) {
+    return this.journey.visit(req.user as AuthenticatedUser);
+  }
+
   @Post('drafts')
   @HttpCode(HttpStatus.OK)
   unfinished(@Req() req: Request, @Body(new ZodValidationPipe(ListInput)) input: ListInput) {
@@ -156,16 +164,23 @@ export class TasksController {
   /** GET /tasks/:id — 公開問卷詳情（含題目） */
   @Get(':id')
   @Header('Cache-Control','private, no-store')
-  getPublic(@Param('id') id: string, @Req() req: Request) {
+  async getPublic(@Param('id') id: string, @Req() req: Request) {
     const user = req.user as AuthenticatedUser | undefined;
-    return this.responsesService.getPublicSurvey(id, user?.id, undefined, readPosition(req.get('x-qw-position')));
+    const form = await this.responsesService.getPublicSurvey(id, user?.id, undefined, readPosition(req.get('x-qw-position')));
+    if (user && !form.alreadySubmitted && form.questions.length) void this.journey.record(user, id, 0);
+    return form;
   }
 
   @Post(':id/draft')
   @HttpCode(HttpStatus.OK)
-  draft(@Param('id') id: string, @Req() req: Request,
+  async draft(@Param('id') id: string, @Req() req: Request,
     @Body(new ZodValidationPipe(FillCommand)) command: FillCommand) {
-    return this.responsesService.fillDraft(id, command, (req.user as AuthenticatedUser).id, undefined, readPosition(req.get('x-qw-position')));
+    const user = req.user as AuthenticatedUser;
+    const saved = await this.responsesService.fillDraft(id, command, user.id, undefined, readPosition(req.get('x-qw-position')));
+    if (command.op === 'save' && command.snapshot && 'revision' in saved && saved.revision === command.revision) {
+      void this.journey.record(user, id, stageFor(command.snapshot.progress));
+    }
+    return saved;
   }
 
   /** POST /tasks/:id/submit — 提交填答 */

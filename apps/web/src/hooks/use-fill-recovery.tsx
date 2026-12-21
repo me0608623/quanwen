@@ -137,7 +137,7 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
   }
 
   const notice = preview ? null : (
-    <div className="mb-4 text-sm leading-6 text-slate-600">
+    <div className="mb-2 text-sm leading-6 text-stone-700">
       {offline && <p role="alert" className="mb-2 rounded-xl bg-amber-50 px-4 py-3 text-amber-900">
         目前離線，仍可繼續填答。請保留此分頁，連線恢復後再按「送出填答」。
       </p>}
@@ -218,7 +218,7 @@ function CloudNotice({ sync, view, guest, id, offline, restore }: {
     readingFailed: '暫時無法讀取雲端草稿，請檢查網路連線。',
   };
   return (
-    <section className="space-y-2 rounded-2xl border border-teal-200 bg-teal-50 px-4 py-3 text-teal-950">
+    <section className="space-y-2 rounded-lg border border-[#dedccb] bg-[#f4f4ea] px-4 py-2 text-[#39472c]">
       {view.peerUpdated && <div role="status" className="flex flex-wrap items-center justify-between gap-2">
         <span>其他分頁的填答進度已變更，送出前請先確認。</span>
         <button type="button" className={secondary} disabled={offline || status === 'saving'} onClick={sync.review}>
@@ -251,7 +251,7 @@ function CloudNotice({ sync, view, guest, id, offline, restore }: {
         </button>}
       </div>}
       {status === 'saved' && view.updatedAt && view.expiresAt && (
-        <p className="text-xs leading-5 text-teal-800">最後儲存 {formatDateTime(view.updatedAt)} · 草稿到期 {formatDateTime(view.expiresAt)}</p>
+        <p className="text-xs leading-5 text-[#455333]">最後儲存 {formatDateTime(view.updatedAt)} · 草稿到期 {formatDateTime(view.expiresAt)}</p>
       )}
       {canIssue && view.code && <div>
         <output className="block break-all font-mono text-base font-semibold tracking-wide">{view.code.match(/.{5}/g)?.join('-')}</output>

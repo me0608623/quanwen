@@ -1,5 +1,7 @@
 'use client';
 
+import { ResponsePaper } from '@/components/paper/response';
+
 import { LeadOffer } from '@/components/growth/leads';
 import { rewardReviewId } from '@/lib/reward-review';
 
@@ -23,7 +25,6 @@ import {
   Gift,
   LinkIcon,
   SearchX,
-  ShieldCheck,
   FerrisWheel,
 } from 'lucide-react';
 import type { SurveyModel } from 'survey-core';
@@ -32,13 +33,12 @@ import { BehaviorTracker, detectIntervention } from '@/lib/behavior-tracker';
 import { ExternalSurveyLink } from '@/components/survey-glass/external-survey-link';
 import type { FillTimer } from '@/hooks/use-fill-recovery';
 import { SurveyRendererSurveyJS } from '@/components/survey-editor/SurveyRendererSurveyJS';
-import { DEFAULT_ACCENT, DEFAULT_BACKGROUND, darkenHex, fontFamilyClass } from '@/components/survey-editor/survey-style-panel';
+import { DEFAULT_ACCENT, DEFAULT_BACKGROUND, darkenHex } from '@/components/survey-editor/survey-style-panel';
 import { resolveAssetUrl } from '@/lib/resolve-asset-url';
 import type { AnswerInput } from '@/hooks/use-responses';
 import { lotteryDisclosure } from '@/lib/lottery-display';
 import { Nearby } from '@/components/forms/geo';
 import { extractApiError, extractSubmitError } from '@/lib/extract-error';
-import { estimateFillMinutes } from '@/lib/fill-time';
 import { SidebarNav } from '@/components/survey-glass/sidebar-nav';
 
 // ─── Light Glass design primitives ──────────────────────────────────────────
@@ -213,7 +213,7 @@ export default function SurveyFillPage() {
   if (!survey && /受眾條件|地區限制/.test(reason)) return <main className="mx-auto max-w-lg space-y-4 p-6">
     <h1 className="text-xl font-semibold">確認填答資格</h1><p>{reason}</p>
     {reason.includes('地區') && <Nearby/>}
-    <div className="flex gap-6"><a href="/profile/edit" className="underline">確認個人資料</a><a href="/tasks">回到問卷列表</a></div>
+    <div className="flex gap-6"><a href="/profile/edit" className="underline">確認個人資料</a><Link href="/tasks">回到問卷列表</Link></div>
   </main>;
   return <SurveySession key={survey?.recoveryId ?? id} id={id} survey={survey} isLoading={isLoading} />;
 }
@@ -473,159 +473,56 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
 
   // ── Active survey (main fill view) ──
   return (
-    <GlassShell {...themeProps}>
-      <div className={fontFamilyClass(survey.theme?.fontFamily)}>
-        {/* Header bar */}
-        <header className="mb-6 flex items-center gap-2 sm:gap-4">
-          <div className="flex items-center gap-2">
-            <div
-              className="flex h-8 w-8 items-center justify-center rounded-lg"
-              style={{ background: 'color-mix(in srgb, var(--qw-accent) 10%, transparent)' }}
-            >
-              <span className="text-sm font-bold" style={{ color: 'var(--qw-accent)' }}>券</span>
-            </div>
-            <span className="text-base font-semibold text-[#0f172a]">券問</span>
-          </div>
-          {/* Top progress bar */}
-          <div className="flex flex-1 items-center gap-3">
-            <div className="h-1 flex-1 overflow-hidden rounded-full bg-[rgba(0,0,0,0.08)]">
-              <div
-                className="h-full rounded-full"
-                style={{
-                  width: `${progressPct}%`,
-                  background: 'var(--qw-accent)',
-                  boxShadow: '0 2px 8px color-mix(in srgb, var(--qw-accent) 30%, transparent)',
-                  transition: 'width 0.5s cubic-bezier(0.4,0,0.2,1)',
-                }}
-              />
-            </div>
-            <span className="shrink-0 text-xs font-medium" style={{ color: 'var(--qw-accent)' }}>{progressPct}%</span>
-          </div>
-          <Link className="inline-flex min-h-11 shrink-0 items-center text-sm font-semibold text-[#126b8a]" href="/tasks?tab=drafts">未完成問卷</Link>
-          <button
-            onClick={() => router.back()}
-            className="shrink-0 rounded-lg border border-[rgba(0,0,0,0.12)] bg-white px-3 py-1.5 text-xs font-medium text-[#475569] transition hover:bg-[#f1f5f9] hover:text-[#0f172a]"
-          >
-            返回
-          </button>
-        </header>
-
-        {/* Main content + sidebar layout */}
-        <div className="flex gap-6">
-          {/* Left: survey content */}
-          <div className="min-w-0 flex-1">
-            {/* Survey info card */}
-            <GlassCard>
-              {survey.coverImageUrl && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={resolveAssetUrl(survey.coverImageUrl)}
-                  alt=""
-                  className="mb-5 max-h-72 w-full rounded-xl object-cover"
-                />
-              )}
-              <p className="mb-3 text-xs font-semibold uppercase tracking-[0.28em]" style={{ color: 'var(--qw-accent)' }}>QuanWen survey</p>
-              <h1 className="text-3xl font-semibold tracking-[-0.035em] text-[#0f172a] sm:text-4xl">{survey.title}</h1>
-              {survey.description && (
-                <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-[#475569]">{survey.description}</p>
-              )}
-              {survey.welcomeImages && survey.welcomeImages.length > 0 && (
-                <div className="mt-5 space-y-3">
-                  {survey.welcomeImages.map((url, i) => (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      key={`${url}-${i}`}
-                      src={resolveAssetUrl(url)}
-                      alt={`歡迎圖 ${i + 1}`}
-                      className="w-full rounded-2xl border border-[rgba(0,0,0,0.08)] object-contain"
-                    />
-                  ))}
-                </div>
-              )}
-              <div className="mt-6 flex flex-wrap items-center gap-2">
-                {survey.isBrandSurvey && survey.couponTitle && (
-                  <GlassPill>優惠券 · {survey.couponTitle}</GlassPill>
-                )}
-                {survey.rewardPoints > 0 && (
-                  <GlassPill tone="accent">
-                    <Gift className="h-3.5 w-3.5" strokeWidth={1.8} />
-                    獎勵 {wenCoins(survey.rewardPoints)}
-                  </GlassPill>
-                )}
-                {survey.rewardMode === 'lottery' && (
-                  <GlassPill tone="warm">
-                    <Gift className="h-3.5 w-3.5" strokeWidth={1.8} />
-                    抽獎：{survey.lotteryPrize}
-                  </GlassPill>
-                )}
-                {survey.isAnonymous && (
-                  <GlassPill>
-                    <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.8} />
-                    匿名填答
-                  </GlassPill>
-                )}
-                <GlassPill>
-                  <ClipboardList className="h-3.5 w-3.5" strokeWidth={1.8} />
-                  {survey.questions.length} 題
-                </GlassPill>
-                {survey.questions.length > 0 && (
-                  <GlassPill>
-                    <Clock3 className="h-3.5 w-3.5" strokeWidth={1.8} />
-                    {survey.estimatedMinutes ? '基本填答時間' : '預估約'} {survey.estimatedMinutes ?? estimateFillMinutes(survey.questions.length)} 分鐘
-                  </GlassPill>
-                )}
-              </div>
-            </GlassCard>
-
-            {/* Lottery disclosure */}
-            {survey.rewardMode === 'lottery' && (
-              <div className="my-5 rounded-xl border border-amber-300/40 bg-amber-50 p-4 text-xs leading-6 text-amber-700"
-                style={{ boxShadow: '0 4px 16px rgba(0,0,0,0.04)' }}
-              >
-                <p className="font-semibold">抽獎規則：{lotteryDisclosure(survey)}</p>
-                {survey.lotteryCoinAmount ? <Link target="_blank" rel="noopener" className="mt-2 inline-block underline" href={'/lottery/'+id}>查看獎池與開獎承諾</Link> :
-                <p className="mt-1">平台追蹤：建立者已接受開獎後七日內交付獎品條款。平台會留存通知、中獎者確認與未收到回報，必要時介入處理並核驗履約紀錄。</p>}
-              </div>
-            )}
-
-            {/* Intervention message */}
-            {interventionMsg && (
-              <div className="my-5 flex items-start justify-between gap-3 rounded-xl border border-amber-300/40 bg-amber-50 px-4 py-3">
-                <div className="flex gap-2 text-sm leading-6 text-amber-700">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
-                  <span>{interventionMsg}</span>
-                </div>
-                <button
-                  onClick={() => setInterventionMsg(null)}
-                  className="shrink-0 rounded-full px-2 py-1 text-xs font-medium text-amber-600 transition hover:bg-amber-100"
-                >
-                  知道了
-                </button>
-              </div>
-            )}
-
-            {/* Submit error */}
-            {submitResponse.error && (
-              <p className="my-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600" role="alert">
-                {extractSubmitError(submitResponse.error)}
-              </p>
-            )}
-
-            {submitResponse.error && extractApiError(submitResponse.error).includes('地區限制') && <Nearby/>}
-            {/* SurveyJS Renderer (light glass themed) */}
-            <SurveyRendererSurveyJS
-              survey={survey}
-              onSubmit={handleSubmit}
-              onAlreadySubmitted={() => setSubmitted(current => current ?? 'duplicate')}
-              submitting={submitResponse.isPending}
-              onModelReady={setSurveyModel}
-            />
-          </div>
-
-          {/* Right: Sidebar navigation */}
-          <SidebarNav model={surveyModel} />
+    <ResponsePaper survey={survey} count={survey.questions.length}
+      navigation={<>
+        <button type="button" onClick={() => router.back()}><ArrowLeft size={16} aria-hidden/>返回</button>
+        <span className="tabular-nums" aria-label="填答進度">{progressPct}%</span>
+        <Link href="/tasks?tab=drafts">未完成問卷</Link>
+      </>}
+      sidebar={<SidebarNav model={surveyModel} />}>
+      {/* Lottery disclosure */}
+      {survey.rewardMode === 'lottery' && (
+        <div className="my-5 rounded-xl border border-amber-300/40 bg-amber-50 p-4 text-xs leading-6 text-amber-700"
+          style={{ boxShadow: '0 4px 16px rgba(0,0,0,0.04)' }}
+        >
+          <p className="font-semibold">抽獎規則：{lotteryDisclosure(survey)}</p>
+          {survey.lotteryCoinAmount ? <Link target="_blank" rel="noopener" className="mt-2 inline-block underline" href={'/lottery/'+id}>查看獎池與開獎承諾</Link> :
+          <p className="mt-1">平台追蹤：建立者已接受開獎後七日內交付獎品條款。平台會留存通知、中獎者確認與未收到回報，必要時介入處理並核驗履約紀錄。</p>}
         </div>
-      </div>
-    </GlassShell>
+      )}
+
+      {/* Intervention message */}
+      {interventionMsg && (
+        <div className="my-5 flex items-start justify-between gap-3 rounded-xl border border-amber-300/40 bg-amber-50 px-4 py-3">
+          <div className="flex gap-2 text-sm leading-6 text-amber-700">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
+            <span>{interventionMsg}</span>
+          </div>
+          <button
+            onClick={() => setInterventionMsg(null)}
+            className="shrink-0 rounded-full px-2 py-1 text-xs font-medium text-amber-600 transition hover:bg-amber-100"
+          >
+            知道了
+          </button>
+        </div>
+      )}
+
+      {/* Submit error */}
+      {submitResponse.error && (
+        <p className="my-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600" role="alert">
+          {extractSubmitError(submitResponse.error)}
+        </p>
+      )}
+
+      {submitResponse.error && extractApiError(submitResponse.error).includes('地區限制') && <Nearby/>}
+      {/* SurveyJS Renderer (light glass themed) */}
+      <SurveyRendererSurveyJS
+        survey={survey}
+        onSubmit={handleSubmit}
+        onAlreadySubmitted={() => setSubmitted(current => current ?? 'duplicate')}
+        submitting={submitResponse.isPending}
+        onModelReady={setSurveyModel}
+      />
+    </ResponsePaper>
   );
 }

@@ -1,0 +1,69 @@
+.paper {
+  min-height: 100dvh;
+  background: var(--paper-fill);
+  color: #302920;
+  padding-bottom: max(80px, env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
+}
+.navigation, .layout {
+  width: min(94%, 1090px);
+  margin-inline: auto;
+  display: flex;
+  gap: 1.5rem;
+}
+.navigation {
+  min-height: 48px;
+  justify-content: space-between;
+  align-items: center;
+  font-size: .9rem;
+  gap: .5rem;
+  flex-wrap: wrap;
+  color: #425339;
+}
+.navigation a, .navigation button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: .45rem;
+  font-weight: 600;
+}
+.navigation a:hover, .navigation button:hover { text-decoration: underline; }
+.cover {
+  text-align: center;
+  background: linear-gradient(90deg,transparent,rgba(252,248,237,.85) 24% 76%,transparent),#f5f1dc url('/agora/paper-atlas.webp') center 33.5% / 100% 416% no-repeat;
+  border-block: 1px solid #e5dfcd;
+  padding: clamp(26px,3vw,42px) 12%;
+}
+.cover img { max-height: 18rem; max-width: 100%; object-fit: contain; margin: 0 auto 18px; }
+.cover h1 {
+  font: 700 clamp(1.8rem,3.1vw,2.85rem)/1.35 'Noto Serif TC','Songti TC','Noto Serif CJK TC',serif;
+  letter-spacing: .045em;
+  text-wrap: balance;
+  color: #332617;
+}
+.cover p { margin: .65rem auto 0; max-width: 46rem; text-wrap: pretty; line-height: 1.75; white-space: pre-wrap; }
+.meta {
+  font-size: .94rem;
+  margin-top: 1rem;
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: .55rem 0;
+}
+.meta span { display: inline-flex; gap: .4rem; padding-inline: .95rem; align-items: center; }
+.meta svg { flex-shrink: 0; }
+.meta span + span { border-left: 1px solid #baaa8c; }
+.layout { margin-top: 1.25rem; justify-content: center; }
+.sheet { min-width: 0; width: min(100%, 880px); }
+.paper :global(.surveyjs-wrapper) { margin-top: 0; }
+.paper :global(.surveyjs-wrapper) > div:first-child:empty { margin-bottom: 0; }
+@media (max-width: 767px) {
+  .navigation, .layout { width: calc(100% - 32px); }
+  .navigation { font-size: .82rem; }
+  .layout { margin-top: .9rem; }
+  .cover { padding: 23px 20px; background-size: 100% 100%, 165% 416%; }
+  .cover h1 { font-size: clamp(1.5rem,6.2vw,2rem); }
+  .cover p { font-size: .91rem; margin-top: .45rem; }
+  .meta { font-size: .82rem; margin-top: .85rem; }
+  .meta span { padding-inline: .6rem; }
+}

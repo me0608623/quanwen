@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { extractSubmitError, SurveyChangedError } from '@/lib/extract-error';
 import { api } from '@/lib/api';
-import { usePublicLinkSurvey, useSubmitPublicResponse } from './use-responses';
+import { usePublicLinkSurvey, useSubmitPublicResponse, useSubmitResponse } from './use-responses';
 
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
@@ -185,4 +185,26 @@ it('does not queue another submission behind the current tab or expose a guest c
     client.clear();
     vi.unstubAllGlobals();
   }
+});
+
+it.each([200, 409, 500])('only removes a recommended task on confirmed receipt (HTTP %i)', async status => {
+  const client = new QueryClient();
+  const keys = [['tasks', 'available', 'all'], ['tasks', 'available', 'sport']];
+  const list = [{ id: 'example' }, { id: 'other' }];
+  keys.forEach(key => client.setQueryData(key, list));
+  client.setQueryData(['tasks', 'example'], { alreadySubmitted: false });
+  const form = renderHook(() => useSubmitResponse('example'), {
+    wrapper: ({ children }: { children: ReactNode }) =>
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  if (status === 200) vi.mocked(api.post).mockResolvedValueOnce({ data: { responseId: 'r', flagged: false } });
+  else vi.mocked(api.post).mockRejectedValueOnce({ response: { status } });
+  await act(async () => {
+    const send = form.result.current.mutateAsync({ answers: [] });
+    if (status === 200) await expect(send).resolves.toMatchObject({ responseId: 'r' });
+    else await expect(send).rejects.toMatchObject({ response: { status } });
+  });
+  for (const key of keys) expect(client.getQueryData(key)).toEqual(status === 500 ? list : list.slice(1));
+  form.unmount();
+  client.clear();
 });

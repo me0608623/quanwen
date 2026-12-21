@@ -1,5 +1,19 @@
 // Applied only after the preview identity guard, or to the in-memory database.
 export const GROWTH_DDL = `
+-- First task-list visit and one exact-day return flag, never a browsing log.
+CREATE TABLE IF NOT EXISTS task_visitors (
+  member_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  first_day date NOT NULL, returned boolean NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS task_visitors_day ON task_visitors(first_day);
+CREATE TABLE IF NOT EXISTS task_journeys (
+  member_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  survey_id uuid NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
+  opened_at timestamptz NOT NULL, last_seen timestamptz NOT NULL,
+  stage smallint NOT NULL CHECK(stage BETWEEN 0 AND 3),
+  PRIMARY KEY(member_id,survey_id)
+);
+CREATE INDEX IF NOT EXISTS task_journeys_opened ON task_journeys(opened_at);
 CREATE TABLE IF NOT EXISTS referral_codes (
   user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   code varchar(16) NOT NULL UNIQUE, created_at timestamptz NOT NULL DEFAULT now()

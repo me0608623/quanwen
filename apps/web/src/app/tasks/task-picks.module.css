@@ -1,0 +1,62 @@
+.picks { margin-bottom: 1.15rem; }
+.heading, .pick, .meta, .actions, .resume {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+.heading { margin-bottom: .85rem; }
+.heading h2 {
+  font-size: clamp(1.22rem, 1.7vw, 1.58rem);
+  font-weight: bold;
+  line-height: 1.8;
+  border-bottom: 3px solid #435531;
+}
+.heading label, .meta span, .actions button, .go {
+  display: inline-flex;
+  gap: .5rem;
+  align-items: center;
+  justify-content: center;
+}
+.heading select { min-height: 44px; background: transparent; padding-right: 4px; font-size: 1rem; cursor: pointer; }
+.pick {
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(108deg,#f9f7ed,#f4f2e5 75%,#f7f4eb);
+  border: 1px solid #e3dbc3;
+  border-radius: 10px;
+  padding: clamp(18px,2vw,30px);
+  align-items: flex-end;
+  overflow-wrap: anywhere;
+  color: #2c2118;
+}
+.pick::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(38%,350px);
+  background: url('/agora/ginkgo.svg') right top / cover no-repeat;
+  opacity: .33;
+  mask-image: linear-gradient(135deg,transparent 5%,black 68%,transparent);
+  z-index: -1;
+}
+.pick h3 { font-size: clamp(1.3rem,2vw,1.85rem); line-height: 1.45; font-weight: 700; }
+.pick p { font-size: .95rem; color: #405132; }
+.meta { justify-content: flex-start; flex-wrap: wrap; margin: .7rem 0; row-gap: .3rem; }
+.reward { padding: 2px 12px; border-radius: 99px; background: #f8e5cd; color: #713907; font-weight: 700; }
+.actions { flex-shrink: 0; }
+.actions button { min-height: 44px; font-size: .92rem; color: #37482c; }
+.go { min-height: 46px; padding: 8px 19px; border-radius: 6px; background: #40532a; color: white; font-weight: 700; }
+.go:hover { background: #2b3b19; }
+.resume { background: #e9f3ed; color: #144b3b; border-left: 3px solid #29745e; padding: 10px 20px 14px; margin-bottom: 18px; }
+.resume .go { background: #00654e; }
+@media (max-width: 720px) {
+  .pick { flex-direction: column; align-items: stretch; }
+  .pick::before { width: 42%; height: 100px; background-size: auto 90%; opacity: .21; }
+  .actions { justify-content: flex-end; }
+  .actions button { margin-right: auto; }
+  .meta { font-size: .92rem; margin: .5rem 0; }
+  .resume { padding: 10px 14px; flex-wrap: wrap; }
+  .resume .go { padding: 8px 12px; font-size: .9rem; }
+  .resume > div { flex-basis: 175px; }
+}

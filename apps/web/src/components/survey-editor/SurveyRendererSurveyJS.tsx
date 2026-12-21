@@ -48,7 +48,7 @@ export function SurveyRendererSurveyJS({
   const allowFinishRef = useRef(false);
 
   // 套用問卷樣式主題
-  const accent = survey.theme?.accentColor ?? DEFAULT_ACCENT;
+  const accent = survey.theme?.accentColor ?? (preview ? DEFAULT_ACCENT : '#40532a');
   const accentDark = darkenHex(accent);
   const bg = survey.theme?.backgroundColor ?? DEFAULT_BACKGROUND;
   const fontClass = fontFamilyClass(survey.theme?.fontFamily);
@@ -209,30 +209,29 @@ export function SurveyRendererSurveyJS({
         .surveyjs-wrapper .sd-page__title {
           display: none;
         }
-        /* ===== Question cards — light glassmorphism ===== */
+        /* Use a single reading surface. Keep all answer rows at equal weight. */
+        .surveyjs-wrapper .sd-body.sd-body--static,
+        .surveyjs-wrapper .sd-body,
+        .surveyjs-wrapper .sd-page {
+          width: 100%;
+          max-width: 100%;
+          padding: 0;
+          margin: 0;
+        }
+        .surveyjs-wrapper .sd-page .sd-row { margin-top: 0; }
         .surveyjs-wrapper .sd-question {
-          margin-bottom: 1.5rem;
-          overflow: hidden;
-          border: 1px solid rgba(15,23,42,0.1);
-          border-radius: 20px;
-          background: #ffffff;
-          backdrop-filter: blur(20px) saturate(180%);
-          box-shadow:
-            0 1px 3px rgba(15,23,42,0.08),
-            0 8px 24px rgba(15,23,42,0.06);
-          transition:
-            transform 300ms cubic-bezier(0.4,0,0.2,1),
-            border-color 300ms ease,
-            box-shadow 300ms ease;
+          margin: 0;
+          padding: 1.6rem clamp(.65rem, 2.2vw, 2rem);
+          border: none;
+          border-top: 1px solid #ddd6c9;
+          border-radius: 0;
+          color: #302b26;
+          background: #fffefa;
+          box-shadow: none;
+          scroll-margin-top: 10rem;
+          scroll-margin-bottom: 5rem;
         }
-        .surveyjs-wrapper .sd-question:focus-within {
-          transform: translateY(-1px);
-          border-color: color-mix(in srgb, var(--qw-accent) 30%, transparent);
-          box-shadow:
-            inset 3px 0 0 var(--qw-accent),
-            0 8px 32px color-mix(in srgb, var(--qw-accent) 10%, transparent),
-            inset 0 1px 0 rgba(255,255,255,0.8);
-        }
+        .surveyjs-wrapper .sd-question:focus-within { box-shadow: none; }
         /* SurveyJS positions its desktop popup inside the question card. */
         .surveyjs-wrapper .sd-question:has(.sd-dropdown) {
           overflow: visible;
@@ -247,67 +246,64 @@ export function SurveyRendererSurveyJS({
           padding-bottom: 0.4rem;
         }
         .surveyjs-wrapper .sd-question__title {
-          font-size: 1rem;
+          font-size: 1.12rem;
           font-weight: 650;
-          letter-spacing: -0.01em;
-          color: #0f172a;
+          line-height: 1.65;
+          color: #2c271f;
+          overflow-wrap: anywhere;
         }
-        .surveyjs-wrapper .sd-question__required-text {
-          color: #2563eb;
-        }
-        /* ===== Question number badge — deep blue ===== */
+        .surveyjs-wrapper .sd-question__required-text { color: #944629; }
         .surveyjs-wrapper .sd-question__num,
         .surveyjs-wrapper .sd-element__num {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          min-width: 28px;
-          height: 28px;
-          padding: 0 6px;
-          border-radius: 8px;
-          background: var(--qw-accent);
-          color: #ffffff;
-          font-weight: 600;
-          font-size: 14px;
-          line-height: 1;
-          flex-shrink: 0;
+          position: static;
+          float: none;
+          margin-inline-start: 0;
+          width: auto;
+          padding: 0 .4rem 0 0;
+          line-height: inherit;
+          color: #443420;
+          font-weight: 700;
+          font-size: 1.12rem;
         }
-        .surveyjs-wrapper .sd-description {
-          color: #475569;
-          line-height: 1.65;
-        }
-        /* ===== Option items — light cards ===== */
+        .surveyjs-wrapper .sd-element__num + span { width: auto; float: none; }
+        .surveyjs-wrapper .sd-selectbase__item.sd-item { padding-block: 2px; }
+        .surveyjs-wrapper .sd-description { color: #534f48; line-height: 1.65; }
         .surveyjs-wrapper .sd-item {
-          border-radius: 12px;
-          border: 1px solid rgba(0,0,0,0.08);
-          background: #ffffff;
-          transition:
-            background 300ms cubic-bezier(0.4,0,0.2,1),
-            border-color 300ms ease,
-            box-shadow 300ms ease,
-            transform 300ms cubic-bezier(0.4,0,0.2,1);
+          background: transparent;
+          border: 0;
+          border-radius: 5px;
+          box-shadow: none;
         }
-        .surveyjs-wrapper .sd-item:hover {
-          background: #f1f5f9;
-          border-color: color-mix(in srgb, var(--qw-accent) 20%, transparent);
-          transform: translateY(-1px);
-          box-shadow: 0 8px 32px color-mix(in srgb, var(--qw-accent) 10%, transparent);
-        }
-        .surveyjs-wrapper .sd-item--checked {
-          background: color-mix(in srgb, var(--qw-accent) 8%, transparent);
-          border-color: color-mix(in srgb, var(--qw-accent) 40%, transparent);
-          box-shadow:
-            0 0 20px color-mix(in srgb, var(--qw-accent) 15%, transparent),
-            inset 0 0 12px color-mix(in srgb, var(--qw-accent) 5%, transparent);
-        }
-        .surveyjs-wrapper .sd-item--checked .sd-item__control-label {
-          color: var(--qw-accent);
-        }
-        .surveyjs-wrapper .sd-item__decorator {
-          border-color: rgba(0,0,0,0.2);
-        }
+        .surveyjs-wrapper .sd-selectbase__item .sd-item__control-label,
         .surveyjs-wrapper .sd-item__control-label {
-          color: #0f172a;
+          color: #292722;
+          font-size: 1rem;
+          font-weight: 400;
+          line-height: 1.55;
+        }
+        .surveyjs-wrapper .sd-item__decorator { border: 1px solid #938d80; }
+        .surveyjs-wrapper .sd-item--checked .sd-item__decorator { border-color: var(--qw-accent); }
+        .surveyjs-wrapper .sd-selectbase__item .sd-selectbase__label {
+          display: flex;
+          align-items: center;
+          min-height: 46px;
+          padding: .45rem .55rem;
+        }
+        .surveyjs-wrapper .sd-item--checked { background: #eff2ed; }
+        @media (hover:hover) {
+          .surveyjs-wrapper .sd-item:not(.sd-item--checked):hover { background: #f4f3ef; }
+        }
+        .surveyjs-wrapper .sd-item:has(input:focus-visible) {
+          outline: 2px solid #40532a;
+          outline-offset: -2px;
+        }
+        .surveyjs-wrapper .sd-action-bar.sd-body__navigation {
+          padding: 1.1rem 0 1.5rem;
+          border-top: 1px solid #ddd6c9;
+          justify-content: flex-end;
+          display: flex;
+          flex-wrap: wrap;
+          gap: .75rem;
         }
         /* ===== Buttons — primary dark blue ===== */
         .surveyjs-wrapper .sd-btn {
@@ -347,7 +343,7 @@ export function SurveyRendererSurveyJS({
         .surveyjs-wrapper .sd-input,
         .surveyjs-wrapper .sd-comment {
           border-radius: 8px;
-          border-color: rgba(0,0,0,0.08);
+          border: 1px solid #b9b1a4;
           background: #ffffff;
           color: #0f172a;
           transition:
@@ -361,11 +357,11 @@ export function SurveyRendererSurveyJS({
         }
         .surveyjs-wrapper .sd-input::placeholder,
         .surveyjs-wrapper .sd-comment::placeholder {
-          color: #94a3b8;
+          color: #65635f;
         }
         /* ===== Rating ===== */
         .surveyjs-wrapper .sd-rating {
-          color: #94a3b8;
+          color: #65635f;
         }
         .surveyjs-wrapper .sd-rating fieldset {
           min-width: 0;
@@ -375,7 +371,7 @@ export function SurveyRendererSurveyJS({
         .surveyjs-wrapper .sd-rating__item {
           min-width: 44px;
           min-height: 44px;
-          color: #94a3b8;
+          color: #65635f;
           transition: color 200ms ease, transform 200ms ease;
         }
         /* Empty endpoint captions still consume two flex gaps in SurveyJS. */
@@ -402,11 +398,6 @@ export function SurveyRendererSurveyJS({
         }
         .surveyjs-wrapper .sd-rating__item:hover {
           color: #475569;
-        }
-        @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-          .surveyjs-wrapper .sd-rating__item:hover {
-            transform: scale(1.08);
-          }
         }
         .surveyjs-wrapper .sd-rating__item--selected {
           color: var(--qw-accent);

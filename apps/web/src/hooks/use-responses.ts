@@ -377,9 +377,16 @@ export function useSubmitResponse(surveyId: string, recoveryId?: string) {
 
   function markReceived(original?: PublicSurvey) {
     void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-    if (!original) return;
-    queryClient.setQueryData<PublicSurvey>(detailKey, current =>
-      current === original ? { ...current, alreadySubmitted: true, startToken: undefined } : undefined);
+    if (!original || queryClient.getQueryData(detailKey) !== original) return;
+    // Don't flash a completed recommendation while the invalidated list
+    // refreshes. A late receipt must not alter another account's cache.
+    const lists = { queryKey: ['tasks', 'available'] };
+    void queryClient.cancelQueries(lists);
+    queryClient.setQueriesData<AvailableSurvey[]>(lists, current =>
+      current?.filter(task => task.id !== surveyId));
+    queryClient.setQueryData<PublicSurvey>(detailKey, {
+      ...original, alreadySubmitted: true, startToken: undefined,
+    });
   }
 
   return useMutation({

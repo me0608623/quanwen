@@ -1,3 +1,4 @@
+import { journeyReport } from './journey';
 import { retention } from './retention';
 import { pilotVisible } from '../responses/pilot-access';
 import { monitorStatus } from '../deployment/preview-monitor';
@@ -91,6 +92,12 @@ export async function operations(db: AppDb, days: number, now = new Date()) {
 @UseGuards(JwtAuthGuard, AdminGuard)
 export class OperationsController {
   constructor(@Inject(DB) private readonly db: AppDb) {}
+  @Get('journey')
+  @Header('Cache-Control', 'private, no-store')
+  taskJourney(@Query('days', new ZodValidationPipe(period)) days: string) {
+    return journeyReport(this.db, Number(days));
+  }
+
   @Get('retention')
   @Header('Cache-Control', 'private, no-store')
   retentionReport(@Query('weeks', new ZodValidationPipe(z.enum(['8', '12', '26']).default('8'))) weeks: string) {

@@ -1,3 +1,4 @@
+import { TaskJourney } from '../growth/task-journey';
 import { BusinessController } from './business';
 import { PilotPasses } from './pilot-passes';
 import { PilotController } from './pilot';
@@ -30,7 +31,7 @@ import { SpinModule } from '../spin/spin.module';
   imports: [WalletModule, NotificationsModule, forwardRef(() => SurveysModule), AiAuditModule, SpinModule],
   controllers: [BusinessController, PilotPasses, PilotController, GrowthController, MerchantController, GuestDeliveryController, DraftReminderController, EnterpriseController, PromotionsController, ResponsesController, TasksController, PublicTasksController],
   providers: [
-    Referrals, Leads, LineAlerts,
+    Referrals, Leads, LineAlerts, TaskJourney,
     EnterpriseService,
     PromotionsService,
     FillDraftStore,
