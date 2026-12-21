@@ -384,13 +384,17 @@ export function SurveyRendererSurveyJS({
           .surveyjs-wrapper .sd-question:has(.sd-rating) {
             padding-inline: 12px;
           }
+          /* SurveyJS uses max-content here, which collapses percentage-sized buttons. */
+          .surveyjs-wrapper .sd-rating.sd-scrollable-container {
+            width: 100%;
+          }
           .surveyjs-wrapper .sd-rating fieldset {
             column-gap: 4px;
           }
           .surveyjs-wrapper .sd-rating .sd-rating__item--fixed-size {
             /* Five equal touch targets with four gaps, even on narrow screens. */
             width: min(48px, calc((100% - 16px) / 5));
-            min-width: 0;
+            min-width: 32px;
             height: 44px;
           }
         }
