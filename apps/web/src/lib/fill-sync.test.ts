@@ -282,3 +282,25 @@ it('resolves a lost submission acknowledgement when a clean tab reconnects', asy
   await ready(sync,'submitted');
   expect(post).toHaveBeenCalledTimes(2);
 });
+
+it('keeps the last save time when comparing and never writes a draft just to inspect it', async () => {
+  const updatedAt = '2026-10-02T15:51:01.000Z';
+  const first = { data: { revision: 'old', snapshot, updatedAt } };
+  const latest = { data: { revision: 'new', snapshot, updatedAt: '2026-10-02T15:51:30.000Z' } };
+  post.mockResolvedValueOnce(first).mockResolvedValueOnce(first)
+    .mockRejectedValueOnce(new Error('disconnected')).mockResolvedValueOnce(latest);
+  const s = open();
+  await ready(s, 'choose');
+  s.choose('local');
+  s.review();
+  await ready(s);
+  expect(s.view().status).toBe('saved');
+  s.review();
+  await vi.waitFor(() => expect(s.view().status).toBe('readingFailed'));
+  s.retry();
+  await ready(s, 'conflict');
+  expect(s.view().comparison?.localTime).toBe(Date.parse(updatedAt));
+  expect(s.view().updatedAt).toBe(latest.data.updatedAt);
+  expect(post.mock.calls.map(([,body]) => (body as {op:string}).op)).toEqual(['read','read','read','read']);
+  expect(localStorage.getItem(OUTBOX_PREFIX + scope)).toBeNull();
+});

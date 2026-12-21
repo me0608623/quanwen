@@ -155,12 +155,22 @@ export class FillSync {
     };
   }
 
-  private async read() {
+  private async read(compare = false) {
     const epoch = ++this.epoch;
     try {
       const remote = await this.request<Remote>('read');
       if (!this.active || epoch !== this.epoch) return;
       if (remote.submitted) return this.finish(false);
+      // Checking progress is not an edit. Only build a comparison if the
+      // server really moved, retaining the original save time of this copy.
+      if (compare && !this.pending && this.remote.snapshot) {
+        if (remote.revision === this.remote.revision) {
+          this.update({ phase: 'editing', status: 'saved', peerUpdated: false });
+          return;
+        }
+        this.pending = { ...this.edit(this.remote.snapshot), time: Date.parse(this.state.updatedAt ?? '') };
+        this.localSaved = false;
+      }
       this.remote = remote;
       this.update({ updatedAt: remote.updatedAt, expiresAt: remote.expiresAt, peerUpdated: false });
       const local = this.pending;
@@ -320,7 +330,7 @@ export class FillSync {
   retry = () => {
     if (this.state.status === 'readingFailed' && !this.pending) {
       this.update({ phase: 'checking' });
-      void this.read();
+      void this.read(!!this.remote.snapshot);
     }
     else void this.flush();
   };
@@ -406,12 +416,10 @@ export class FillSync {
       this.pending = queued;
       this.localSaved = true;
       this.superseded = false;
-    } else if (!this.pending && this.remote.snapshot && this.state.phase === 'editing') {
-      this.pending = this.edit(this.remote.snapshot);
-      this.localSaved = false;
     }
+    const compare = this.state.phase === 'editing';
     this.update({ phase: 'checking', peerUpdated: false });
-    void this.read();
+    void this.read(compare);
   };
 
   submitFailed(err: unknown) {

@@ -232,11 +232,11 @@ function CloudNotice({ sync, view, guest, id, offline, restore }: {
           {conflict && view.comparison && <div className="grid gap-2 sm:grid-cols-2">
             {(['remote','local'] as const).map(key => {
               const progress = view.comparison?.[key];
-              const time = key === 'local' ? new Date(view.comparison!.localTime).toISOString() : view.updatedAt;
+              const time = key === 'local' ? view.comparison!.localTime : view.updatedAt;
               return <div key={key} className="rounded-lg border border-stone-200 bg-white p-3">
                 <strong>{key === 'remote' ? '雲端' : '此裝置'}</strong>
                 <p>{progress ? '已答 ' + progress.answered + ' / ' + progress.total + ' 題' : '無進度紀錄'}</p>
-                {time && <p className="text-xs">{new Date(time).toLocaleString('zh-TW', { timeZone: TAIPEI_TZ, dateStyle: 'short', timeStyle: 'medium', hour12: false })}</p>}
+                {!!time && <p className="text-xs">{new Date(time).toLocaleString('zh-TW', { timeZone: TAIPEI_TZ, dateStyle: 'short', timeStyle: 'medium', hour12: false })}</p>}
               </div>;
             })}
           </div>}
