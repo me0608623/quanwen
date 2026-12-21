@@ -110,15 +110,13 @@ export class PilotController {
       } = await tx.execute(sql`INSERT INTO merchant_pilots(enterprise_id,invited_by)
         VALUES(${company.id},${user.id}) ON CONFLICT DO NOTHING RETURNING id`);
       if (!row) throw new ConflictException('這家店已有邀請或已加入');
-      await tx
-        .insert(notifications)
-        .values({
-          userId: String(company.owner_id),
-          type: 'system',
-          title: '券問｜店家封閉試營運邀請',
-          body: '請在 7 天內前往企業廣告回覆邀請。加入後可建立門市問卷，追蹤填答成本與到店核銷。加入不會自動扣款。',
-          metadata: { kind: 'merchant_pilot', pilotId: row.id },
-        });
+      await tx.insert(notifications).values({
+        userId: String(company.owner_id),
+        type: 'system',
+        title: '券問｜店家封閉試營運邀請',
+        body: '請在 7 天內前往企業廣告回覆邀請。加入後可建立門市問卷，追蹤填答成本與到店核銷。加入不會自動扣款。',
+        metadata: { kind: 'merchant_pilot', pilotId: row.id },
+      });
       return { id: row.id };
     });
   }
@@ -194,23 +192,21 @@ export class PilotController {
           })
           .returning({ id: surveys.id });
         surveyId = form.id;
-        await tx
-          .insert(surveyQuestions)
-          .values(
-            [
-              '你對這次到店體驗的整體評價如何？',
-              '你對商品品質滿意嗎？',
-              '你對門市服務滿意嗎？',
-              '你願意再次光顧嗎？',
-              '最希望我們改善什麼？請勿填寫個人資料。',
-            ].map((title, i) => ({
-              surveyId,
-              title,
-              sortOrder: i,
-              type: i === 4 ? ('text' as const) : ('rating' as const),
-              isRequired: i !== 4,
-            })),
-          );
+        await tx.insert(surveyQuestions).values(
+          [
+            '你對這次到店體驗的整體評價如何？',
+            '你對商品品質滿意嗎？',
+            '你對門市服務滿意嗎？',
+            '你願意再次光顧嗎？',
+            '最希望我們改善什麼？請勿填寫個人資料。',
+          ].map((title, i) => ({
+            surveyId,
+            title,
+            sortOrder: i,
+            type: i === 4 ? ('text' as const) : ('rating' as const),
+            isRequired: i !== 4,
+          })),
+        );
       }
       await tx.execute(sql`UPDATE merchant_pilots SET survey_id=${surveyId},changed_at=now() WHERE id=${id}`);
       return { surveyId };
@@ -229,6 +225,7 @@ export class PilotController {
         JOIN promotion_enterprises e ON e.id=p.enterprise_id AND e.status='approved'
         JOIN surveys s ON s.id=p.survey_id AND s.surveyor_id=e.owner_id
         WHERE p.id=${id} AND e.owner_id=${owner} AND p.state='accepted' AND s.id=${input.surveyId}
+          AND (s.published_at IS NULL OR NOT s.is_brand_survey)
           AND NOT EXISTS(SELECT FROM merchant_campaigns m WHERE m.survey_id=s.id AND m.enterprise_id=e.id)
         FOR UPDATE OF p,s`);
       if (!rows.length) throw new ConflictException('已上架的品牌問卷無法解除追蹤');
@@ -271,15 +268,18 @@ export class PilotController {
     @Body(new ZodValidationPipe(contact)) input: z.infer<typeof contact>,
   ) {
     check(user, true);
-    const { rows } = await this.db
-      .execute(sql`UPDATE pilot_intents i SET contacted_at=now(),contacted_by=${user.id}
+    return this.db.transaction(async (tx) => {
+      // Serialize with edits, then read the latest answer in a fresh statement.
+      await tx.execute(sql`SELECT id FROM merchant_pilots WHERE id=${id} FOR UPDATE`);
+      const { rows } = await tx.execute(sql`UPDATE pilot_intents i SET contacted_at=now(),contacted_by=${user.id}
       FROM merchant_pilots p JOIN promotion_enterprises e ON e.id=p.enterprise_id
       WHERE p.id=${id} AND i.pilot_id=p.id AND e.owner_id<>${user.id} AND e.status='approved'
-        AND p.state='accepted' AND i.follow_on IS NOT NULL AND i.contacted_at IS NULL
+        AND p.state='accepted' AND i.follow_on<=(now() AT TIME ZONE 'Asia/Taipei')::date AND i.contacted_at IS NULL
         AND i.revision=${input.revision} AND NOT EXISTS (
           SELECT FROM pilot_intents newer WHERE newer.pilot_id=i.pilot_id AND newer.revision>i.revision)
       RETURNING i.id`);
-    if (!rows.length) throw new ConflictException('沒有可登記的聯絡，或意願已更新');
-    return { recorded: true };
+      if (!rows.length) throw new ConflictException('沒有可登記的聯絡，或意願已更新');
+      return { recorded: true };
+    });
   }
 }

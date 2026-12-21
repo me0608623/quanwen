@@ -185,14 +185,14 @@ function Reply({ p }: { p: Pilot }) {
             );
         }}
       >
-        <fieldset className="flex flex-wrap gap-2">
+        <fieldset className="grid min-w-0 gap-2 sm:flex sm:flex-wrap">
           <legend className="sr-only">續購意願</legend>
           {(Object.keys(choices) as Choice[]).map((value) => (
             <label
               className={
                 secondary +
                 (choice === value ? ' border-teal-700 text-teal-900 ring-1 ring-teal-700' : '') +
-                ' cursor-pointer'
+                ' cursor-pointer max-sm:justify-start'
               }
               key={value}
             >

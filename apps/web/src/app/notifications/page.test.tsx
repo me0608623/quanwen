@@ -30,3 +30,18 @@ it.each([true, false])('synchronizes the bell and only resumes an active deadlin
   view.unmount();
   client.clear();
 });
+
+it('opens the merchant pilot from a system invitation and acknowledges it once', async () => {
+  const client = new QueryClient();
+  const invite = { id:'invite', type:'system', isRead:false, title:'店家封閉試營運邀請',
+    createdAt:new Date().toISOString(), metadata:{kind:'merchant_pilot',pilotId:'trial'} };
+  vi.mocked(api.get).mockResolvedValueOnce({ data:[invite] }).mockResolvedValue({ data:[{...invite,isRead:true}] });
+  vi.mocked(api.put).mockResolvedValue({ data:{} });
+  const view = render(<QueryClientProvider client={client}><NotificationsPage /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole('button', { name:/店家封閉試營運邀請/ }));
+  expect(push).toHaveBeenCalledWith('/dashboard/promotions');
+  await waitFor(() => expect(api.put).toHaveBeenCalledWith('/notifications/invite/read'));
+  expect(api.put).toHaveBeenCalledTimes(1);
+  view.unmount();
+  client.clear();
+});

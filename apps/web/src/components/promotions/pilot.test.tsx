@@ -126,3 +126,27 @@ it('does not invite a sixth store or count an unreported response as negative', 
   expect(screen.queryByText('發送站內邀請')).toBeNull();
   expect(screen.getByText('100.0%')).toBeTruthy();
 });
+
+it('weights cost by replies and redemption by coupons, excluding archived or pending shops', () => {
+  const result = stats([
+    pilot,
+    { ...pilot, valid: 8, issued: 3, redeemed: 0, gross: 33, reimbursed: 0 },
+    { ...pilot, state: 'ended' },
+  ]);
+  expect(result.summary).toEqual({
+    net: 50,
+    valid: 10,
+    per: '5.00 問幣',
+    redeemed: 1,
+    issued: 5,
+    redemption: '20.0%',
+    points: 6,
+  });
+});
+it('marks old callbacks as superseded and disables invitations with no eligible shop', async () => {
+  const rows = [{ ...pilot, history: [{ ...reply, revision: 2, followOn: null }, reply] }];
+  mount(<PilotAdmin companies={[]} adminId="admin" />, rows);
+  expect(await screen.findByText(/已被新回覆取代/)).toBeTruthy();
+  expect(screen.getByLabelText('邀請已認證店家').hasAttribute('disabled')).toBe(true);
+  expect(screen.queryByText(/登記已聯絡/)).toBeNull();
+});

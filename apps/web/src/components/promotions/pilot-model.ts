@@ -72,7 +72,22 @@ export function stats(rows: Pilot[]) {
   const seats = live.length + rows.filter((p) => p.state === 'invited').length;
   const launched = live.filter((p) => p.survey?.tracked);
   const answers = launched.flatMap((p) => p.history.slice(0, 1));
+  const sum = (field: 'gross' | 'reimbursed' | 'valid' | 'issued' | 'redeemed' | 'points') =>
+    launched.reduce((total, shop) => total + shop[field], 0);
+  const valid = sum('valid');
+  const net = sum('gross') - sum('reimbursed');
+  const redeemed = sum('redeemed'),
+    issued = sum('issued');
   return {
+    summary: {
+      net,
+      valid,
+      per: valid ? (net / valid).toFixed(2) + ' 問幣' : '—',
+      issued,
+      redeemed,
+      redemption: ratio(redeemed, issued),
+      points: sum('points'),
+    },
     seats,
     joined: live.length,
     launched: launched.length,

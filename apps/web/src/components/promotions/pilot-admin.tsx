@@ -15,7 +15,7 @@ function Shop({ p }: { p: Pilot }) {
   const active = p.state === 'accepted';
   const canEnd = active && (!p.survey || p.survey.status === 'closed');
   const answer = p.history[0];
-  const contact = active && answer?.followOn && !answer.contactedAt;
+  const contact = active && followStatus(answer) === '待聯絡';
   return (
     <article className="space-y-3 border-t pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -89,7 +89,7 @@ export function PilotAdmin({ companies, adminId }: { companies: Company[]; admin
     (e) => !e.self && e.status === 'approved' && !current.some((p) => p.enterpriseId === e.id),
   );
   const selected = eligible.find((e) => e.id === shop);
-  const { seats, joined, launched, replies, willing, due } = stats(rows);
+  const { seats, joined, launched, replies, willing, due, summary } = stats(rows);
   return (
     <section aria-label="店家封閉試營運" className={box}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -118,6 +118,17 @@ export function PilotAdmin({ companies, adminId }: { companies: Company[]; admin
             {joined < 3 ? '還需 ' + (3 - joined) + ' 家加入。' : '已達最低試營運家數。'}
             續購意願按每家最新回覆計算，願意 {willing} 家，已回覆 {replies} 家。
           </p>
+          {launched > 0 && (
+            <div className="border-l-2 border-teal-600 pl-3 leading-6">
+              <p>
+                本輪有效填答 {summary.valid} 份 · 淨支出 {summary.net} 問幣 · 平均每份 {summary.per}
+              </p>
+              <p>
+                已核銷 {summary.redeemed} / {summary.issued} 張 · 核銷率 {summary.redemption} · 廣告另計{' '}
+                {summary.points} 點
+              </p>
+            </div>
+          )}
           {seats < 5 ? (
             <form
               className="space-y-2"
@@ -135,10 +146,11 @@ export function PilotAdmin({ companies, adminId }: { companies: Company[]; admin
                   <select
                     className={field}
                     aria-label="邀請已認證店家"
+                    disabled={!eligible.length || busy}
                     value={selected?.id ?? ''}
                     onChange={(e) => setShop(e.target.value)}
                   >
-                    <option value="">{eligible.length ? '選擇店家' : '請先完成下方企業認證'}</option>
+                    <option value="">{eligible.length ? '選擇店家' : '目前沒有可邀請的已認證店家'}</option>
                     {eligible.map((e) => (
                       <option key={e.id} value={e.id}>
                         {e.name}

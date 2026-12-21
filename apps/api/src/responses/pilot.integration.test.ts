@@ -30,20 +30,18 @@ beforeAll(async () => {
     .values(
       [admin, ...shops].map(({ user }, i) => ({ ...user, displayName: 'test', email: i + '@pilot.invalid' })),
     );
-  await db
-    .insert(schema.enterprises)
-    .values(
-      shops.map((s, i) => ({
-        id: s.id,
-        ownerId: s.user.id,
-        name: '試營運' + i,
-        contact: 'private-contact',
-        registration: 'private-id',
-        registrationKey: s.id,
-        website: 'example.invalid',
-        status: s === g ? ('pending' as const) : ('approved' as const),
-      })),
-    );
+  await db.insert(schema.enterprises).values(
+    shops.map((s, i) => ({
+      id: s.id,
+      ownerId: s.user.id,
+      name: '試營運' + i,
+      contact: 'private-contact',
+      registration: 'private-id',
+      registrationKey: s.id,
+      website: 'example.invalid',
+      status: s === g ? ('pending' as const) : ('approved' as const),
+    })),
+  );
 }, 90000);
 afterAll(async () => {
   vi.unstubAllEnvs();
@@ -95,6 +93,12 @@ it('draft setup is atomic, private, editable and never publishes or charges on e
   const [form] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, pilot.survey!.id));
   await db.transaction((tx) => publishContract(tx, form, { lockSurveyBudget: vi.fn() } as never));
   expect((await get(a)).survey!.tracked).toBe(true);
+  await expect(api.unlink(a, id, { surveyId: form.id })).rejects.toThrow('無法解除');
+  await db
+    .update(schema.surveys)
+    .set({ audienceCriteria: { requiredTagIds: [], tagMatchMode: 'any' } })
+    .where(eq(schema.surveys.id, form.id));
+  expect((await get(a)).survey).toMatchObject({ restricted: false });
 });
 
 it('counts only audited replies, net actual spend, issued coupons and redemptions without multiplying joins', async () => {
@@ -162,6 +166,10 @@ it('locks feedback to the owner, versions edits and prevents duplicate or stale 
   await api.intent(a, id, answer);
   await expect(api.intent(a, id, answer)).rejects.toThrow();
   await expect(api.contact(b, id, { revision: 1 })).rejects.toThrow();
+  await expect(api.contact(admin, id, { revision: 1 })).rejects.toThrow();
+  await db.execute(
+    sql`UPDATE pilot_intents SET follow_on=(now() AT TIME ZONE 'Asia/Taipei')::date WHERE pilot_id=${id}`,
+  );
   await api.contact(admin, id, { revision: 1 });
   await expect(api.contact(admin, id, { revision: 1 })).rejects.toThrow();
   await api.intent(a, id, { ...answer, revision: 1, choice: 'no', followOn: null });

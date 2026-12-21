@@ -95,8 +95,12 @@ export function IntentLog({ p }: { p: Pilot }) {
         </p>
         {a.reason && <p className="whitespace-pre-line break-words">{a.reason}</p>}
         <p className="text-xs text-slate-600">
-          {followStatus(a)}
-          {a.followOn && ' · 約定 ' + a.followOn}
+          {a.revision !== answer.revision && !a.contactedAt
+            ? '已被新回覆取代'
+            : p.state !== 'accepted' && !a.contactedAt
+              ? '已停止追蹤'
+              : followStatus(a)}
+          {a.followOn && (a.revision === answer.revision ? ' · 約定 ' : ' · 原約定 ') + a.followOn}
           {a.contactedAt && ' · 登記於 ' + formatDateTime(a.contactedAt)}
         </p>
       </div>
