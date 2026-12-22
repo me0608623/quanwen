@@ -62,7 +62,7 @@ function Projection() {
   const volume = count * reward,
     fees = (volume * rate) / 100,
     cost = (volume * share) / 100 + count * processing + fixed;
-  const margin = fees - cost;
+  const margin = Math.abs(fees - cost) < 1e-8 ? 0 : fees - cost;
   return (
     <section className={box} aria-label="營運試算">
       <h2 className="font-semibold">收入與毛利試算</h2>
@@ -104,7 +104,18 @@ function Projection() {
     </section>
   );
 }
-export function Economy({ id, days }: { id: string; days: number }) {
+type Period = { id: string; days: number };
+export function Economy({ id, days }: Period) {
+  // The projection belongs to the current viewer, independently of the ledger's loading state.
+  return (
+    <div className="min-w-0 space-y-4">
+      <Ledger id={id} days={days} />
+      <Projection key={id} />
+    </div>
+  );
+}
+
+function Ledger({ id, days }: Period) {
   const q = useQuery<Report>({
     queryKey: ['coin-economy', id, days],
     queryFn: async () => (await api.get('/external/economy', { params: { days } })).data,
@@ -198,7 +209,6 @@ export function Economy({ id, days }: { id: string; days: number }) {
           </table>
         </div>
       </section>
-      <Projection />
     </div>
   );
 }

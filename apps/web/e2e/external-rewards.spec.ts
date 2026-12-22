@@ -90,8 +90,12 @@ for (const width of [1366, 390]) {
       await page.goto('/admin/operations');
       await page.getByRole('button', { name: '問幣與風險' }).click();
       await expect(page.getByText('全站問幣與待履約餘額')).toBeVisible();
+      await page.getByLabel('手續費率 %').fill('11.5');
+      await expect(page.getByText(/毛利率 0% · 預估可覆蓋成本/)).toBeVisible();
       await page.getByLabel('統計期間').selectOption('1');
       await expect(page.getByRole('region', { name: '每日問幣明細' }).locator('tbody tr')).toHaveCount(1);
+      await expect(page.getByLabel('手續費率 %')).toHaveValue('11.5');
+      await expect(page.getByText(/毛利率 0% · 預估可覆蓋成本/)).toBeVisible();
       await page.getByLabel('手續費率 %').fill('0');
       await expect(page.getByText(/毛利率 — · 預估虧損/)).toBeVisible();
       await fit(page);

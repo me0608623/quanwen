@@ -64,7 +64,7 @@ export async function studyFile(
   const lines = [
     style === 'academic' ? brief.academic : brief.business,
     brief.bias,
-    brief.decision,
+    ...(style === 'business' ? [brief.decision] : []),
     ...readout(d),
     ...brief.warnings,
   ];

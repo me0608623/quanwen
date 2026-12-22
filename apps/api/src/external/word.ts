@@ -57,7 +57,7 @@ export async function wordFile(
     para(academic ? lead.academic : lead.business),
     header('樣本組成與限制'),
     para(
-      `全部來源 ${d.counts.all} 份，券問媒合 ${d.counts.matched} 份，核對有效 ${d.counts.valid} 份。三組互相包含。`,
+      `全部來源 ${d.counts.all} 份，券問媒合 ${d.counts.matched} 份，核對有效 ${d.counts.valid} 份。有效樣本包含在媒合樣本內，媒合樣本包含在全部來源內。`,
     ),
     para(lead.bias),
     ...lead.warnings.map(para),
@@ -72,7 +72,7 @@ export async function wordFile(
         ]),
       ]),
     );
-  content.push(header('檢定與效果量'), para(academic ? lead.decision : lead.academic), ...lines.map(para));
+  content.push(header('統計明細'), ...(academic ? [] : [para(lead.academic)]), ...lines.map(para));
   const c = d.cross;
   if (c && d.questions[c.y - 1].options.length <= 6)
     content.push(
