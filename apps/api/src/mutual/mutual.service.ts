@@ -262,7 +262,7 @@ export class MutualService {
           targetExternal ? undefined : this.unanswered(mutualPairs.aSurveyId, target.aUserId),
         ),
       )
-      .orderBy(mutualPairs.createdAt)
+      .orderBy(mutualPairs.createdAt, mutualPairs.id)
       .limit(1);
     const mine = myWaitingRows[0]?.mutual_pairs;
     if (!mine) {
@@ -1100,7 +1100,7 @@ export class MutualService {
       .from(mutualPairs)
       .innerJoin(surveys, eq(surveys.id, mutualPairs.aSurveyId))
       .where(availablePair)
-      .orderBy(mutualPairs.createdAt);
+      .orderBy(mutualPairs.createdAt, mutualPairs.id);
 
     if (waiting.length < 2) return;
 

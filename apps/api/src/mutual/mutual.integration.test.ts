@@ -100,7 +100,11 @@ describe('MutualService (integration)', () => {
     service = new MutualService(db as unknown as AppDb, notificationsService, qualityAuditService, reputationService, undefined, undefined, new CryptoService());
   });
 
+  let queuedAt = 0;
   beforeEach(async () => {
+    // The first row survives a match. Give ordered fixtures distinct instants
+    // even when PGlite completes both INSERTs within the same millisecond.
+    queuedAt = Date.now() - 1000;
     // 清掉所有 mutual_pairs / responses / profiles 並重設 mock 狀態
     await client.exec(`DELETE FROM response_answers; DELETE FROM survey_responses; DELETE FROM mutual_pairs; DELETE FROM question_options; DELETE FROM survey_questions; DELETE FROM surveys; DELETE FROM reputation_history; DELETE FROM respondent_profiles;`);
     notifications.reset();
@@ -127,8 +131,8 @@ describe('MutualService (integration)', () => {
 
   async function enqueue(userId: string, surveyId: string): Promise<string> {
     const result = await client.query<{ id: string }>(
-      `INSERT INTO mutual_pairs (a_user_id, a_survey_id, status) VALUES ($1, $2, 'waiting') RETURNING id::text`,
-      [userId, surveyId],
+      `INSERT INTO mutual_pairs (a_user_id, a_survey_id, status, created_at) VALUES ($1, $2, 'waiting', $3) RETURNING id::text`,
+      [userId, surveyId, new Date(++queuedAt).toISOString()],
     );
     return result.rows[0].id;
   }
@@ -259,6 +263,20 @@ describe('MutualService (integration)', () => {
 
     const matchedNotifs = notifications.calls.filter((c) => c.title === '互惠配對成功');
     expect(matchedNotifs.length).toBe(2);
+  });
+
+  it('同一時刻進入配對池，以相同 ID 順序決定保留的配對，雙方均能開啟', async () => {
+    const first = await enqueue(U1, await createMutualSurvey(U1, '第一份'));
+    const second = await enqueue(U2, await createMutualSurvey(U2, '第二份'));
+    await client.exec('UPDATE mutual_pairs SET created_at=now()');
+    await service.matchWaitingPairs();
+    const [survivor] = [first, second].sort();
+    const pairs = await db.select().from(schema.mutualPairs);
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0]).toMatchObject({id:survivor, status:'matched'});
+    for (const user of [U1,U2]) {
+      expect((await service.getPairWithSurvey(survivor,user)).survey?.questions).toHaveLength(1);
+    }
   });
 
   it('2. matchWaitingPairs: 同一人兩份問卷 → 不配對到自己', async () => {
