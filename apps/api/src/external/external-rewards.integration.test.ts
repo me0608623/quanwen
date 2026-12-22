@@ -505,6 +505,26 @@ it('sanitizes Google prefill, splits research cohorts and exports validated anon
   expect(jsonChat).toHaveBeenCalledTimes(1);
   const advice = engine.verified(owner, id, study.data.revision, generated.reportId)!;
   expect(advice.items[0].action).toContain('V = 0.5');
+  const segmented = { ...spec, purpose: 'segment' as const };
+  const data = (await readStudy(db, owner, id, segmented)).data;
+  const offline = new ExternalInsights(
+    statistics,
+    { jsonChat } as never,
+    { checkQuota: async () => ({ allowed: false }) } as never,
+  );
+  const call = { ...params, study: segmented, revision: data.revision };
+  const fallback = (await offline.make(owner, id, call)) as { items: { action: string }[] };
+  expect(jsonChat).toHaveBeenCalledTimes(1);
+  expect(new Set(fallback.items.map((t) => t.action)).size).toBe(fallback.items.length);
+  jsonChat.mockResolvedValueOnce({
+    picks: [
+      { number: 1, action: 'method' },
+      { number: 2, action: 'method' },
+    ],
+  });
+  const picks = (await engine.make(owner, id, call)) as { items: { action: string }[] };
+  expect(picks.items).toHaveLength(2);
+  expect(picks.items[0].action).not.toEqual(picks.items[1].action);
   expect(JSON.stringify(jsonChat.mock.calls)).not.toMatch(/親切|店別|飲品|@example|QW[A-F0-9]{24}/);
   expect(() => engine.verified(a, id, study.data.revision, generated.reportId)).toThrow();
   expect(() => engine.verified(owner, id, sampleAll.data.revision, generated.reportId)).toThrow();

@@ -80,7 +80,11 @@ export function SyncDesk({ member, url, closed }: { member: string; url: string;
                 )}
               </>
             ) : (
-              <p>等待首次掃描。舊活動從第一次完成比對時建立基準。</p>
+              <p>
+                {closed
+                  ? '這項活動結算前沒有可供比對的掃描紀錄。'
+                  : '等待首次掃描。舊活動從第一次完成比對時建立基準。'}
+              </p>
             )}
             {!!data.outline?.length && (
               <details>

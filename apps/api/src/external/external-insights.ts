@@ -61,8 +61,19 @@ export function prepareInsights(stats: Report, study?: Study['data']) {
         study &&
         study.analysis.ids.includes(q.number) &&
         ['scale', 'predict', 'segment'].includes(study.analysis.purpose)
-      )
-        fact.actions.plan = study.analysis.focus[0];
+      ) {
+        const { purpose, focus } = study.analysis;
+        const term = focus.find((line) => line.startsWith('Q' + q.number + ' · '));
+        const profile = focus.find(
+          (line) => line.startsWith('第 ') && line.includes('，Q' + q.number + ' 相對整體'),
+        );
+        fact.actions.plan =
+          purpose === 'segment'
+            ? (profile ?? focus[0])
+            : term
+              ? (purpose === 'scale' ? '探索性因素負荷 · ' : '多元迴歸 · ') + term
+              : focus[0];
+      }
       const axis = !!study?.cross && [study.cross.x, study.cross.y].includes(q.number);
       if (axis && guide) fact.actions.method = guide.academic + ' ' + guide.business;
       if (guide && study?.balance?.question === q.number)
@@ -184,25 +195,47 @@ export class ExternalInsights {
   ) {
     const { candidates, prompt } = prepareInsights(stats, study);
     const tokens = AiUsageService.estimateTokens(prompt + system) + 300;
+    // Preserve the server-verified facts and offer a different applicable suggestion
+    // when the same study-level action was picked for more than one question.
+    const distinct = (items: VerifiedAdvice['items']) => {
+      const seen = new Set<string>();
+      return items.flatMap((item) => {
+        const actions = candidates.find((v) => v.fact.number === item.number)!.fact.actions;
+        const action = [
+          item.action,
+          actions.quality,
+          actions.review,
+          actions.skip,
+          actions.method,
+          actions.bias,
+          ...Object.values(actions),
+        ].find((a) => a && !seen.has(a));
+        if (!action) return [];
+        seen.add(action);
+        return [{ ...item, action }];
+      });
+    };
     const local = (reason: string) => ({
       model: 'local',
       reason,
       total: stats.total,
-      items: candidates.slice(0, 3).map(({ fact }) => {
-        const { actions, ...f } = fact;
-        return {
-          ...f,
-          action:
-            actions.quality ??
-            actions.plan ??
-            actions.review ??
-            actions.skip ??
-            actions.method ??
-            actions.bias ??
-            Object.values(actions)[1] ??
-            actions.sample,
-        };
-      }),
+      items: distinct(
+        candidates.slice(0, 3).map(({ fact }) => {
+          const { actions, ...f } = fact;
+          return {
+            ...f,
+            action:
+              actions.quality ??
+              actions.plan ??
+              actions.review ??
+              actions.skip ??
+              actions.method ??
+              actions.bias ??
+              Object.values(actions)[1] ??
+              actions.sample,
+          };
+        }),
+      ),
     });
     const quota = await this.usage.checkQuota(owner, 'analyze_responses');
     if (!quota.allowed || !(await this.usage.checkTokenBudget(owner, tokens)).allowed)
@@ -231,7 +264,7 @@ export class ExternalInsights {
         this.usage.incrementUsage(owner, 'analyze_responses'),
         this.usage.incrementTokenUsage(owner, tokens),
       ]);
-      return { model: response.model, total: stats.total, items: response.value };
+      return { model: response.model, total: stats.total, items: distinct(response.value) };
     } catch {
       return local('未取得可驗證的 AI 結果');
     }

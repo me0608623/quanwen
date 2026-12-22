@@ -133,7 +133,7 @@ export class Campaigns {
   async health(owner: string, id: string) {
     const [row] = (
       await this.db
-        .execute(sql`SELECT source_status AS state,source_layout AS outline,sync_failures AS failures,last_scan AS scanned, 
+        .execute(sql`SELECT source_status AS state,source_layout AS outline,sync_failures AS failures,last_scan AS scanned,
   (SELECT coalesce(jsonb_agg(s ORDER BY s.id DESC),'[]'::jsonb) FROM (SELECT id,observed_at AS at,summary FROM external_sync_log WHERE campaign=c.id ORDER BY id DESC LIMIT 40) s) AS log
   FROM external_campaigns c WHERE id=${id} AND owner_id=${owner} AND google`)
     ).rows;

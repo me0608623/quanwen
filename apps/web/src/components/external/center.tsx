@@ -450,7 +450,11 @@ function Card({
       setMessage(await fn());
       if (reload) await refresh();
     } catch (e) {
-      setError(extractApiError(e, '操作未完成，請更新狀態後再試。'));
+      const reason = extractApiError(e, '操作未完成，請更新狀態後再試。');
+      if (c.google && reason.includes('連線未啟用或正在同步')) {
+        setMessage('本次沒有另開同步，請查看最新進度。若已中斷連線，請重新授權。');
+        await refresh();
+      } else setError(reason);
     } finally {
       setBusy(false);
     }
@@ -577,7 +581,7 @@ function Card({
                 <div className={s.row}>
                   <button
                     className={p.primary}
-                    disabled={busy}
+                    disabled={busy || !!c.sync_detail?.busy}
                     onClick={() =>
                       void act(async () => {
                         const { data } = await api.post(url + '/sync');
@@ -595,7 +599,7 @@ function Card({
                   </button>
                   <button
                     className={p.button}
-                    disabled={busy}
+                    disabled={busy || !!c.sync_detail?.busy}
                     onClick={() =>
                       void act(async () => {
                         const { data } = await api.post(url + '/replay');
