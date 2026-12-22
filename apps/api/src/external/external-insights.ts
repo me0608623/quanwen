@@ -4,11 +4,12 @@ import { ZaiClient } from '../ai-audit/zai.client';
 import { routeFree } from '../ai/model-fallback';
 import { SurveyModelSchema } from '../ai/survey-models';
 import { AiUsageService } from '../common/ai-usage.service';
+import { scopeInput } from './study';
 import { StatisticsStore } from './statistics-store';
 import type { report } from './form-statistics';
 
 export const insightInput = z
-  .object({ model: SurveyModelSchema, total: z.number().int().positive().max(500) })
+  .object({ model: SurveyModelSchema, total: z.number().int().positive(), scope: scopeInput.optional() })
   .strict();
 type Report = ReturnType<typeof report>;
 type Question = Report['questions'][number];
@@ -28,7 +29,9 @@ function finding(q: Question) {
   };
   if (missing) actions.skip = '檢查跳題設定與選填條件，確認有多少人實際看過本題。';
   if (q.unclassified) actions.review = '核對外部表單是否改過選項，先確認未分類回覆的來源。';
-  if (kind === 'multi' && top)
+  if (q.title.endsWith('（主題）'))
+    actions.theme = '此處依關鍵字標示主題，可能同時命中多類。請在原表單抽樣核對分類，再針對常見主題追問。';
+  if (kind === 'multi' && top && !actions.theme)
     actions.multiple = '各選項可能由同一人勾選。若要判斷取捨，可追加一題請填答者選出最重要的一項。';
   if (kind === 'single' && top) actions.choice = '下一輪可追問選擇理由，再比較不同收樣來源的選項排序。';
   if (average !== null) actions.spread = '對照高分與低分的集中程度，避免平均值掩蓋兩端的差異。';
@@ -66,7 +69,7 @@ export function prepareInsights(stats: Report) {
   return { candidates, prompt: JSON.stringify(candidates.map((c) => c.signals)) };
 }
 const system =
-  '你是問卷研究員。按資料品質風險、分布與後續調查價值，挑選最多三個不同題號。每題從其 actions 選一項最有用的建議。skip 查跳題，review 查異常選項，multiple 複選取捨，choice 單選原因，spread 量尺分布，presence 匿名分類，sample 擴大樣本。小樣本不得推論母體。只輸出 JSON {"picks":[{"number":1,"action":"sample"}]}，不得自行新增題號或行動。';
+  '你是問卷研究員。按資料品質風險、分布與後續調查價值，挑選最多三個不同題號。每題從其 actions 選一項最有用的建議。skip 查跳題，review 查異常選項，multiple 複選取捨，choice 單選原因，spread 量尺分布，presence 匿名分類，theme 關鍵字主題複核，sample 擴大樣本。小樣本不得推論母體。只輸出 JSON {"picks":[{"number":1,"action":"sample"}]}，不得自行新增題號或行動。';
 const output = z.object({
   picks: z
     .array(z.object({ number: z.number().int(), action: z.string() }))
@@ -82,10 +85,12 @@ export class ExternalInsights {
     private readonly usage: AiUsageService,
   ) {}
   async make(owner: string, id: string, request: z.infer<typeof insightInput>) {
-    const stats = await this.store.get(owner, id);
+    const stats = request.scope
+      ? (await this.store.study(owner, id, { scope: request.scope })).data
+      : await this.store.get(owner, id);
     if (!stats.questions.length || !stats.total || stats.total !== request.total)
       throw new ConflictException('統計已更新，請重新載入後再產生洞察。');
-    const key = [owner, id, request.total, request.model].join(':');
+    const key = [owner, id, request.scope ?? 'default', request.total, request.model].join(':');
     const pending = this.running.get(key);
     if (pending) return pending;
     const work = this.generate(owner, stats, request.model).finally(() => this.running.delete(key));

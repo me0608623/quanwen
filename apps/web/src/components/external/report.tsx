@@ -12,6 +12,7 @@ import r from './report.module.css';
 type Campaign = {
   id: string;
   google: boolean;
+  research: boolean;
   collecting: boolean;
   connected: boolean;
   verified: number;
@@ -60,12 +61,13 @@ export function ExternalReport({
 function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> }) {
   const { data: me } = useMe();
   const base = '/external/' + c.id;
+  const [table, setTable] = useState('');
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
   const stats = useQuery({
     queryKey: ['external', me?.id, 'statistics', c.id],
-    enabled: !!me && c.collecting,
+    enabled: !!me && c.collecting && !c.research,
     queryFn: async ({ signal }) => (await api.get<Report>(base + '/statistics', { signal })).data,
     refetchInterval: c.google && c.connected ? 60000 : false,
     retry: 1,
@@ -78,7 +80,11 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
     try {
       if (table !== undefined) {
         const { data } = await api.post(base + '/statistics/import', { table });
-        setNotice(`已新增 ${data.added} 份，略過 ${data.ignored} 份未核對或已統計的回覆。`);
+        setNotice(
+          c.research
+            ? `已匯入 ${data.added} 份來源回覆，略過 ${data.ignored} 份已匯入的編號。`
+            : `已新增 ${data.added} 份，略過 ${data.ignored} 份未核對或已統計的回覆。`,
+        );
       } else {
         await api.post(base + '/statistics/enable');
       }
@@ -111,7 +117,7 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
         ))}
       {!c.google && (
         <details className={r.manual}>
-          <summary>從試算表匯入已核對的回覆</summary>
+          <summary>{c.research ? '從試算表匯入來源回覆' : '從試算表匯入已核對的回覆'}</summary>
           <form
             className={r.box}
             onSubmit={(e) => {
@@ -125,9 +131,47 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
             </p>
             <pre>{'外部回覆編號\t評分\t偏好[紅茶|綠茶]\nR-001\t8\t紅茶|綠茶'}</pre>
             <label>
+              從 CSV 或 Excel 載入
+              <input
+                type="file"
+                accept=".csv,.xlsx"
+                disabled={busy}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  setTable('');
+                  setNotice('');
+                  setBusy(true);
+                  setError('');
+                  try {
+                    const { readTable } = await import('./sheet');
+                    const v = await readTable(file);
+                    setTable(v);
+                    setNotice('已在裝置載入 ' + (v.split('\n').length - 1) + ' 列，請檢查欄位再匯入。');
+                  } catch (err) {
+                    setError(
+                      err instanceof Error && /[一-龥]/.test(err.message)
+                        ? err.message
+                        : '讀取失敗，請使用 UTF-8 CSV 或無公式的 XLSX。',
+                    );
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              />
+            </label>
+            <p className={s.hint}>
+              單選欄用「飲品(紅茶|綠茶)」，複選欄用「偏好[紅茶|綠茶]」。矩陣每列一欄。
+              {c.research &&
+                '開放題請以「意見{主題}」命名，只會保留主題分類。可將「券問識別碼」放在第二欄核對媒合來源。'}
+            </p>
+            <label>
               貼上含標題列的資料
               <textarea
                 name="table"
+                value={table}
+                onChange={(e) => setTable(e.target.value)}
                 required
                 spellCheck={false}
                 autoComplete="off"
@@ -136,8 +180,11 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
               />
             </label>
             <p className={s.hint}>
-              一次最多 50 題、500
-              列。請勿貼入個資、識別碼或自由文字。只採用每個已核對編號首次匯入的資料，無法覆寫，不會再次發獎。
+              一次最多 50 題、500 列。請勿貼入個資。
+              {c.research
+                ? '來源分析會納入所有已匯入的不同編號，包含未核對樣本。'
+                : '只採用已核對的回覆，請勿匯入識別碼或自由文字。'}
+              首次匯入後無法覆寫，不會再次發獎。
             </p>
             <button className={p.button} disabled={busy}>
               匯入統計
@@ -150,7 +197,8 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
       )}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
-      {c.collecting && (
+      {c.research && <Research base={base} member={me?.id} connected={c.connected} />}
+      {c.collecting && !c.research && (
         <>
           <div className={s.actions}>
             <strong>
@@ -203,7 +251,7 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
     </div>
   );
 }
-function Insights({ total, base }: { total: number; base: string }) {
+function Insights({ total, base, scope }: { total: number; base: string; scope?: Scope }) {
   const [model, setModel] = useState('glm-4.7-flash'),
     [busy, setBusy] = useState(false);
   const [insight, setInsight] = useState<Insight>(),
@@ -214,7 +262,15 @@ function Insights({ total, base }: { total: number; base: string }) {
     setError('');
     setInsight(undefined);
     try {
-      setInsight((await api.post<Insight>(base + '/insights', { model, total }, { timeout: 115000 })).data);
+      setInsight(
+        (
+          await api.post<Insight>(
+            base + '/insights',
+            { model, total, ...(scope && { scope }) },
+            { timeout: 115000 },
+          )
+        ).data,
+      );
     } catch (e) {
       setError(extractApiError(e, '洞察暫時無法產生，請更新統計後再試。'));
     } finally {
@@ -292,6 +348,220 @@ function QuestionChart({ q }: { q: Question }) {
           </span>
         </div>
       ))}
+    </section>
+  );
+}
+
+const scopes = { valid: '核對有效', matched: '券問媒合', all: '全部來源回覆' };
+type Scope = keyof typeof scopes;
+type Study = Report & {
+  scope: Scope;
+  counts: Record<Scope, number>;
+  findings: string[];
+  cross: {
+    x: number;
+    y: number;
+    n: number;
+    totals: number[];
+    matrix: number[][];
+    means: (number | null)[];
+  } | null;
+};
+function Research({ base, member, connected }: { base: string; member?: string; connected: boolean }) {
+  const [scope, select] = useState<Scope>('valid');
+  const [pair, setPair] = useState<number[]>([]),
+    [scales, choose] = useState<number[]>([]);
+  const [busy, working] = useState(false),
+    [error, fail] = useState('');
+  const params = { scope, x: pair[0], y: pair[1], scales };
+  const q = useQuery({
+    enabled: !!member,
+    queryKey: ['external', member, 'study', base, params],
+    queryFn: async ({ signal }) => (await api.post<Study>(base + '/study', params, { signal })).data,
+    refetchInterval: connected ? 60000 : false,
+    retry: 1,
+  });
+  const d = q.data,
+    c = d?.cross;
+  const axes = d?.questions.filter((t) => t.options.length) ?? [],
+    numeric = axes.filter((t) => t.kind === 'scale');
+  async function save(format: string) {
+    if (busy) return;
+    working(true);
+    fail('');
+    try {
+      const { data } = await api.post<Blob>(
+        base + '/export',
+        { ...params, format },
+        { responseType: 'blob' },
+      );
+      if (!data?.size) throw Error();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(data);
+      a.download = `券問_${scopes[scope]}.${format}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    } catch {
+      fail('匯出失敗，請確認樣本中有可匯出的選擇或數值題。');
+    } finally {
+      working(false);
+    }
+  }
+  return (
+    <section className={r.body} aria-label="進階研究分析">
+      <div className={s.actions}>
+        <h3>研究樣本</h3>
+        <button className={s.back} onClick={() => void q.refetch()}>
+          <RefreshCw size={15} />
+          更新統計
+        </button>
+      </div>
+      <div className={r.scope}>
+        {(Object.keys(scopes) as Scope[]).map((k) => (
+          <button
+            key={k}
+            aria-pressed={scope === k}
+            onClick={() => {
+              select(k);
+              fail('');
+            }}
+          >
+            {scopes[k]}
+            <strong>{d?.counts[k] ?? '—'} 份</strong>
+          </button>
+        ))}
+      </div>
+      <p className={s.hint}>
+        來源按活動期間同步或匯入的回覆編號計算，可能含重複作答。媒合按可對應的領碼人去重，有效限通過核對者。三組樣本互相包含。
+      </p>
+      {q.isError ? (
+        <p role="alert">無法讀取分析，請更新統計。</p>
+      ) : !d ? (
+        <p role="status">計算中…</p>
+      ) : (
+        <>
+          {d.changed && <p role="alert">題目結構有變動或超出上限，已暫停新增統計。</p>}
+          {!d.total ? (
+            <p>這組暫時沒有可分析的回覆。</p>
+          ) : (
+            <>
+              <div className={s.row}>
+                {[
+                  ['pdf', '研究報告 PDF'],
+                  ['xlsx', '統計 Excel'],
+                  ['sav', 'SPSS 資料檔'],
+                ].map(([format, title]) => (
+                  <button className={p.button} disabled={busy} key={format} onClick={() => void save(format)}>
+                    {title}
+                  </button>
+                ))}
+              </div>
+              {error && <p role="alert">{error}</p>}
+              <p className={s.hint}>
+                下載內容依目前樣本和問題設定產生。SPSS
+                包含打亂順序的編碼資料，不含識別碼及開放題原文，請妥善保管。
+              </p>
+              {c && (
+                <div className={r.box}>
+                  <h3>交叉分析與檢定</h3>
+                  <div className={r.tools}>
+                    {(['x', 'y'] as const).map((axis, i) => (
+                      <label key={axis}>
+                        {i ? '結果題' : '分組或預測題'}
+                        <select
+                          value={c[axis]}
+                          onChange={(e) => {
+                            const n = Number(e.target.value),
+                              other = i ? c.x : c.y;
+                            setPair(n === other ? [c.y, c.x] : i ? [c.x, n] : [n, c.y]);
+                          }}
+                        >
+                          {axes.map((t) => (
+                            <option key={t.number} value={t.number}>
+                              Q{t.number} {t.title}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                  <p className={s.hint}>
+                    兩題單選檢查類別關聯。單選搭量尺比較組別平均。兩題量尺計算相關及線性迴歸。
+                  </p>
+                  <div className={r.grid} tabIndex={0} role="region" aria-label="交叉次數表">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>
+                            Q{c.x} ＼ Q{c.y}
+                          </th>
+                          <th>人數</th>
+                          {d.questions[c.y - 1].options.map((o, i) => (
+                            <th key={i}>{o.label}</th>
+                          ))}
+                          {d.questions[c.y - 1].kind === 'scale' && <th>平均</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {c.matrix.map((row, i) => (
+                          <tr key={i}>
+                            <th>{d.questions[c.x - 1].options[i].label}</th>
+                            <td>{c.totals[i]}</td>
+                            {row.map((v, j) => (
+                              <td key={j}>{v}</td>
+                            ))}
+                            {d.questions[c.y - 1].kind === 'scale' && <td>{c.means[i] ?? '—'}</td>}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {numeric.length >= 2 && (
+                    <fieldset className={r.checks}>
+                      <legend>量表信度</legend>
+                      <p className={s.hint}>勾選 2 到 20 道同一概念、同方向的量尺題，僅納入完整作答。</p>
+                      {numeric.map((t) => (
+                        <label key={t.number}>
+                          <input
+                            type="checkbox"
+                            disabled={!scales.includes(t.number) && scales.length >= 20}
+                            checked={scales.includes(t.number)}
+                            onChange={(e) =>
+                              choose(
+                                e.target.checked
+                                  ? [...scales, t.number]
+                                  : scales.filter((n) => n !== t.number),
+                              )
+                            }
+                          />
+                          Q{t.number} {t.title}
+                        </label>
+                      ))}
+                    </fieldset>
+                  )}
+                </div>
+              )}
+              <div className={r.findings}>
+                <h3>
+                  {scopes[d.scope]} · {d.total} 份
+                </h3>
+                {d.findings.map((v, i) => (
+                  <p key={i}>{v}</p>
+                ))}
+              </div>
+              {!!d.questions.length && (
+                <Insights key={scope + d.total} total={d.total} base={base} scope={scope} />
+              )}
+              <p className={s.hint}>
+                比例以每題有作答人數為分母。複選及文字主題可重複計入不同選項。主題為本地關鍵字分類，請抽樣複核。
+              </p>
+              {d.questions.map((t) => (
+                <QuestionChart q={t} key={t.number} />
+              ))}
+            </>
+          )}
+        </>
+      )}
     </section>
   );
 }

@@ -69,7 +69,14 @@ export function open(id: string, box: string) {
 
 async function request(url: string, options: RequestInit) {
   const r = await fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(12000) });
-  if (!r.ok) throw new Error('Google Forms unavailable');
+  if (!r.ok) {
+    if (r.status === 401 || (r.status === 400 && url.startsWith('https://oauth2.googleapis.com/')))
+      throw new BadRequestException('Google 授權已失效，請重新授權。');
+    if (r.status === 403 || r.status === 404)
+      throw new BadRequestException('Google 無法讀取表單，請檢查表單網址、權限與 API 設定。');
+    if (r.status === 429) throw new BadRequestException('Google 目前限制請求次數，將自動重試。');
+    throw new Error('Google Forms unavailable');
+  }
   return r.json() as Promise<unknown>;
 }
 export async function token(grant: Record<string, string>) {
@@ -93,7 +100,13 @@ function read(form: string, access: string, suffix: string) {
     headers: { Authorization: 'Bearer ' + access },
   });
 }
-export async function checkForm(form: string, access: string, link: string, collecting = false) {
+export async function checkForm(
+  form: string,
+  access: string,
+  link: string,
+  collecting = false,
+  research = false,
+) {
   const raw = await read(
     form,
     access,
@@ -108,7 +121,7 @@ export async function checkForm(form: string, access: string, link: string, coll
   const q = matches[0]?.questionItem?.question;
   if (matches.length !== 1 || !q?.required || !q.textQuestion || q.textQuestion.paragraph)
     throw new BadRequestException('請設定唯一一題「券問識別碼」，題型須為必填簡答');
-  return { id: q.questionId, columns: collecting ? googleColumns(data, q.questionId) : [] };
+  return { id: q.questionId, columns: collecting ? googleColumns(data, q.questionId, research) : [] };
 }
 
 const page = z.object({
@@ -145,9 +158,9 @@ export async function readPage(
   const items: Evidence[] = [];
   for (const row of data.responses ?? []) {
     const code = answer.safeParse(row.answers?.[question]);
-    if (code.success)
+    if (code.success || collecting)
       items.push({
-        code: code.data.textAnswers.answers[0].value,
+        code: code.success ? code.data.textAnswers.answers[0].value : '',
         reference: row.responseId,
         created: row.createTime,
         submitted: row.lastSubmittedTime,

@@ -11,6 +11,7 @@ import {
   Query,
   Req,
   UseGuards,
+  StreamableFile,
 } from '@nestjs/common';
 import { z } from 'zod';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -21,8 +22,11 @@ import { AiAuditModule } from '../ai-audit/ai-audit.module';
 import { AiModule } from '../ai/ai.module';
 import { ExternalInsights, insightInput } from './external-insights';
 import { StatisticsStore, importInput } from './statistics-store';
+import { studyInput } from './study';
+import { studyFile, fileInput, readout, contentTypes } from './study-files';
 import { GoogleSync } from './google-sync';
-type Member = { user: { id: string } };
+import { Review, message, ticketInput, verdict } from './review';
+type Member = { user: { id: string; role: string } };
 const editor = z.object({ editor: z.string().trim().max(1500) }).strict();
 const callback = z
   .object({ state: z.string().regex(/^[a-f0-9]{64}$/), code: z.string().min(1).max(4096) })
@@ -36,6 +40,7 @@ export class ExternalController {
     private readonly campaigns: Campaigns,
     private readonly forms: GoogleSync,
     private readonly stats: StatisticsStore,
+    private readonly review: Review,
     private readonly insights: ExternalInsights,
   ) {}
   @Get()
@@ -80,6 +85,29 @@ export class ExternalController {
   ) {
     return this.stats.import(r.user.id, id, d.table);
   }
+  @Post(':id/study')
+  @Header('Cache-Control', 'private, no-store')
+  async study(
+    @Req() r: Member,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(studyInput)) d: z.infer<typeof studyInput>,
+  ) {
+    const { data } = await this.stats.study(r.user.id, id, d);
+    return { ...data, findings: readout(data) };
+  }
+  @Post(':id/export')
+  @Header('Cache-Control', 'private, no-store')
+  async download(
+    @Req() r: Member,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(fileInput)) d: z.infer<typeof fileInput>,
+  ) {
+    const study = await this.stats.study(r.user.id, id, d);
+    return new StreamableFile(await studyFile(study, d.format), {
+      type: contentTypes[d.format],
+      disposition: `attachment; filename="quanwen-${d.scope}.${d.format}"`,
+    });
+  }
   @Post(':id/insights')
   @Header('Cache-Control', 'private, no-store')
   analyze(
@@ -95,8 +123,43 @@ export class ExternalController {
   @Post(':id/disconnect') disconnect(@Req() r: Member, @Param('id', ParseUUIDPipe) id: string) {
     return this.forms.disconnect(r.user.id, id);
   }
-  @Post(':id/ticket') ticket(@Req() r: Member, @Param('id', ParseUUIDPipe) id: string) {
-    return this.campaigns.issue(r.user.id, id);
+  @Get('reviews')
+  @Header('Cache-Control', 'private, no-store')
+  queue(@Req() r: Member) {
+    return this.review.queue(r.user);
+  }
+  @Get(':id/reviews')
+  @Header('Cache-Control', 'private, no-store')
+  cases(@Req() r: Member, @Param('id', ParseUUIDPipe) id: string) {
+    return this.review.queue(r.user, id);
+  }
+  @Post(':id/reviews/:ticket')
+  decide(
+    @Req() r: Member,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('ticket', ParseUUIDPipe) ticket: string,
+    @Body(new ZodValidationPipe(verdict)) d: z.infer<typeof verdict>,
+  ) {
+    return this.review.decide(r.user, id, ticket, d);
+  }
+  @Post(':id/appeal')
+  appeal(
+    @Req() r: Member,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(message)) d: z.infer<typeof message>,
+  ) {
+    return this.review.appeal(r.user.id, id, d.note);
+  }
+  @Post(':id/audit')
+  audit(@Req() r: Member, @Param('id', ParseUUIDPipe) id: string) {
+    return this.review.audit(r.user.id, id);
+  }
+  @Post(':id/ticket') ticket(
+    @Req() r: Member,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(ticketInput)) d: z.infer<typeof ticketInput>,
+  ) {
+    return this.campaigns.issue(r.user.id, id, d.browser);
   }
   @Post(':id/verify') verify(
     @Req() r: Member,
@@ -115,6 +178,6 @@ export class ExternalController {
 @Module({
   imports: [AiAuditModule, AiModule],
   controllers: [ExternalController],
-  providers: [Campaigns, GoogleSync, StatisticsStore, ExternalInsights],
+  providers: [Campaigns, GoogleSync, StatisticsStore, ExternalInsights, Review],
 })
 export class ExternalModule {}

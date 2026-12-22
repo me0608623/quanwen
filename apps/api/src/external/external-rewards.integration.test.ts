@@ -21,6 +21,11 @@ import {
   report,
 } from './form-statistics';
 import { ExternalInsights, prepareInsights } from './external-insights';
+import { Review, maintain } from './review';
+import { responseSignals } from './screen';
+import { formLink } from './setup';
+import { studyFile } from './study-files';
+import { readStudy } from './study';
 import { GoogleSync } from './google-sync';
 import { configured, publicForm } from './google-client';
 
@@ -414,4 +419,214 @@ it('imports only verified manual references once and verifies every AI selection
   expect(await ai.make(owner, id, request)).toMatchObject({ model: 'local' });
   usage.checkQuota.mockResolvedValue({ allowed: false });
   expect(await ai.make(owner, id, request)).toMatchObject({ model: 'local' });
+});
+
+it('sanitizes Google prefill, splits research cohorts and exports validated anonymous data', async () => {
+  const sample = link + '?usp=pp_url&entry.123=QWTEST';
+  expect(formLink(sample, true)).toEqual({ key: 'entry.123', link });
+  expect(() => formLink(link + '?entry.1=email', true)).toThrow();
+  expect(() => formLink(sample + '&entry.2=QWTEST', true)).toThrow();
+  const { id } = await service.create(owner, { ...input(), link: sample, research: true });
+  const t = await service.issue(a, id);
+  await service.manual(owner, id, { code: t.code, reference: 'R1' });
+  const table = [
+    '外部回覆編號\t券問識別碼\t飲品(茶|水)\t店別(甲|乙)\t評分\t意願\t意見{主題}',
+    ...Array.from({ length: 40 }, (_, i) =>
+      [
+        'R' + (i + 1),
+        i < 2 ? t.code : '',
+        i < 20 ? '茶' : '水',
+        i < 15 || (i >= 20 && i < 25) ? '甲' : '乙',
+        String(i % 5),
+        String((i % 5) * 2 + 1),
+        '服務親切 test@example.org',
+      ].join('\t'),
+    ),
+  ].join('\n');
+  expect(await statistics.import(owner, id, table)).toEqual({ added: 40, ignored: 0 });
+  expect(await statistics.import(owner, id, table)).toEqual({ added: 0, ignored: 40 });
+  await expect(readStudy(db, b, id, { scope: 'all' })).rejects.toThrow();
+  const sampleAll = await readStudy(db, owner, id, { scope: 'all', x: 1, y: 2, scales: [3, 4] });
+  expect(sampleAll.data.counts).toEqual({ valid: 1, matched: 1, all: 40 });
+  expect(sampleAll.data.cross).toMatchObject({
+    n: 40,
+    matrix: [
+      [15, 5],
+      [5, 15],
+    ],
+    chi: { stat: 10, df: 1 },
+  });
+  expect(sampleAll.data.cross?.chi?.p).toBeCloseTo(0.0015654, 6);
+  expect(sampleAll.data.reliability.alpha).toBeCloseTo(0.889, 3);
+  expect(sampleAll.data.questions[4].options.find((o) => o.label === '服務')?.count).toBe(40);
+  const linear = await readStudy(db, owner, id, { scope: 'all', x: 3, y: 4 });
+  expect(linear.data.cross).toMatchObject({ r: 1, regression: { rSquared: 1, intercept: 1 } });
+  expect(linear.data.cross?.regression?.coefficients.find((v) => v.index === 0)?.coefficient).toBe(2);
+  expect(JSON.stringify(sampleAll)).not.toContain(t.code);
+  const records = (await db.execute(sql`SELECT * FROM external_samples WHERE campaign=${id}`)).rows;
+  expect(JSON.stringify(records)).not.toMatch(/example.org|親切|QW[A-F0-9]{24}/);
+  for (const [format, header] of [
+    ['pdf', '%PDF'],
+    ['sav', '$FL'],
+    ['xlsx', 'PK'],
+  ] as const) {
+    const bytes = await studyFile(sampleAll, format);
+    expect(bytes.subarray(0, header.length).toString()).toBe(header);
+    expect(bytes.includes(t.code)).toBe(false);
+    if (format === 'xlsx') {
+      const { Workbook } = await import('exceljs');
+      const book = new Workbook();
+      await book.xlsx.load(bytes as never);
+      expect(book.getWorksheet('交叉表')?.getCell('C2').value).toBe(15);
+      expect(book.getWorksheet('逐題統計')?.getCell('I2').value).toBe(0.5);
+    }
+  }
+});
+
+it('reserves a flagged slot, forbids self-review, supports appeal and releases exactly one award under concurrent decisions', async () => {
+  const review = new Review(db);
+  const issuer = { id: owner, role: 'surveyor' },
+    authority = { id: randomUUID(), role: 'admin' };
+  const { id } = await service.create(owner, { ...input(), amount: 1 });
+  const device = randomUUID();
+  const x = await service.issue(a, id, device);
+  await service.manual(owner, id, { ...x, reference: 'A' });
+  const y = await service.issue(b, id, device);
+  const initial = (await balance(b)).cash_balance;
+  expect(await service.manual(owner, id, { ...y, reference: 'B' })).toMatchObject({
+    held: 1,
+    accepted: 0,
+    closed: false,
+  });
+  expect((await balance(b)).cash_balance).toBe(initial);
+  const [r] = await review.queue(issuer, id);
+  expect(r.review_reason).toContain('瀏覽器');
+  const ticket = String(r.id);
+  await expect(review.queue(issuer)).rejects.toThrow();
+  await expect(
+    review.decide({ id: b, role: 'admin' }, id, ticket, { approve: true, note: '測試複核' }),
+  ).rejects.toThrow();
+  await review.decide(issuer, id, ticket, { approve: false, note: '共用裝置待釐清' });
+  await expect(review.appeal(a, id, '他人冒用')).rejects.toThrow();
+  await review.appeal(b, id, '同一部平板由兩位參與者共用');
+  await expect(review.appeal(b, id, '再送一次')).rejects.toThrow();
+  await expect(review.decide(issuer, id, ticket, { approve: true, note: '發卷者' })).rejects.toThrow();
+  await expect(service.finish(id, owner)).rejects.toThrow();
+  expect((await review.queue(authority)).some((r) => r.id === ticket)).toBe(true);
+  const runs = await Promise.allSettled(
+    [1, 2].map(() => review.decide(authority, id, ticket, { approve: true, note: '合成測試通過' })),
+  );
+  expect(runs.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+  expect((await balance(b)).cash_balance).toBe(Number(initial) + 1);
+  expect(await review.audit(owner, id)).toMatchObject({
+    ok: true,
+    prizes: 2,
+    verified: 2,
+    remaining: 0,
+    amount: 2,
+  });
+  await expect(review.audit(b, id)).rejects.toThrow();
+  await db.execute(sql`UPDATE external_tickets SET paid_at=NULL WHERE id=${ticket}`);
+  expect(await review.audit(owner, id)).toMatchObject({ ok: true, restored: 1 });
+  expect(await review.audit(owner, id)).toMatchObject({ ok: true, restored: 0 });
+  expect((await balance(b)).cash_balance).toBe(Number(initial) + 1);
+  await db.execute(sql`UPDATE external_campaigns SET refunded=1,audited_at=NULL WHERE id=${id}`);
+  await maintain(db);
+  expect((await service.list(owner, true, id))[0]).toMatchObject({ audit_result: { ok: false } });
+  await db.execute(sql`UPDATE external_campaigns SET refunded=0 WHERE id=${id}`);
+  expect(await review.audit(owner, id)).toMatchObject({ ok: true });
+});
+it('flags short high-volume responses and consecutive identical scales without treating blanks as answers', () => {
+  const cols = Array.from({ length: 8 }, (_, n) => ({
+    kind: 'scale' as const,
+    title: '分數',
+    key: String(n),
+    values: ['1', '2'],
+  }));
+  const row = {
+    code: '',
+    reference: '',
+    created: new Date(2000).toISOString(),
+    answers: Object.fromEntries(cols.map((col) => [col.key, { textAnswers: { answers: [{ value: '1' }] } }])),
+  };
+  expect(responseSignals(cols, row, new Date(0))).toHaveLength(2);
+  expect(responseSignals(cols, { ...row, answers: {} }, new Date(0))).toHaveLength(0);
+});
+
+it('keeps Google source, matched and approved counts independent across a retry and a shared browser', async () => {
+  vi.stubEnv('GOOGLE_FORMS_CLIENT_ID', 'test');
+  vi.stubEnv('GOOGLE_FORMS_CLIENT_SECRET', 'fake');
+  vi.stubEnv('PII_ENCRYPTION_KEY', 'r'.repeat(64));
+  const { id } = await service.create(owner, {
+    ...input(),
+    research: true,
+    google: true,
+    link: link + '?entry.123=QWTEST',
+  });
+  const { url } = await forms.start(owner, id, 'https://docs.google.com/forms/d/studyTest/edit');
+  const state = new URL(url).searchParams.get('state')!;
+  const browser = randomUUID();
+  let first = '',
+    second = '',
+    interrupted = true;
+  const item = (responseId: string, code: string) => ({
+    responseId,
+    createTime: new Date().toISOString(),
+    lastSubmittedTime: new Date().toISOString(),
+    answers: {
+      q: { textAnswers: { answers: [{ value: code }] } },
+      feedback: { textAnswers: { answers: [{ value: '服務親切 PRIVATE ANSWER' }] } },
+    },
+  });
+  vi.stubGlobal('fetch', async (target: string) => {
+    const u = new URL(target);
+    if (u.hostname === 'oauth2.googleapis.com')
+      return Response.json({ access_token: 'fake', refresh_token: 'fake' });
+    if (u.pathname === '/v1/forms/studyTest')
+      return Response.json({
+        responderUri: link,
+        items: [
+          {
+            title: '券問識別碼',
+            questionItem: { question: { questionId: 'q', required: true, textQuestion: {} } },
+          },
+          {
+            title: '留言',
+            questionItem: { question: { questionId: 'feedback', textQuestion: { paragraph: true } } },
+          },
+        ],
+      });
+    if (u.pathname !== '/v1/forms/studyTest/responses') throw new Error('unexpected request');
+    if (interrupted) return new Response('', { status: 429 });
+    if (u.searchParams.has('pageToken'))
+      return Response.json({ responses: [item('1', first), item('2', second)] });
+    return Response.json({
+      responses: [item('1', first), item('3', first), item('4', '')],
+      nextPageToken: 'page 2',
+    });
+  });
+  await forms.complete(owner, state, 'fixture');
+  first = (await service.issue(a, id, browser)).code;
+  second = (await service.issue(b, id, browser)).code;
+  await expect(forms.sync(id, owner)).rejects.toThrow(/限制請求/);
+  interrupted = false;
+  const queue = new Review(db),
+    actor = { id: owner, role: 'surveyor' };
+  const study = async () => (await readStudy(db, owner, id, { scope: 'all' })).data;
+  expect(await forms.sync(id, owner)).toMatchObject({ accepted: 0, held: 1, more: true });
+  expect((await study()).counts).toEqual({ all: 3, matched: 1, valid: 0 });
+  expect(await forms.sync(id, owner)).toMatchObject({ accepted: 0, held: 1, more: false });
+  expect((await study()).counts).toEqual({ all: 4, matched: 2, valid: 0 });
+  const cases = await queue.queue(actor, id);
+  expect(cases).toHaveLength(2);
+  for (const [i, t] of cases.entries()) {
+    expect(t.review_reason).toContain('瀏覽器');
+    await queue.decide(actor, id, String(t.id), { approve: true, note: '合成測試通過' });
+    expect(await queue.audit(owner, id)).toMatchObject({ ok: true, prizes: i + 1, remaining: i ? 0 : 10 });
+    expect((await study()).counts).toEqual({ all: 4, matched: 2, valid: i + 1 });
+  }
+  expect((await study()).questions[0].title).toContain('主題');
+  expect(JSON.stringify(await study())).not.toContain('PRIVATE ANSWER');
+  await expect(forms.sync(id, owner)).rejects.toThrow();
+  expect(await service.list(owner, true, id)).toMatchObject([{ paid: 2, connected: false }]);
 });

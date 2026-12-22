@@ -49,6 +49,7 @@ export default function AdminAppealsPage() {
       {toastNode}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">申訴管理</h1>
+        <Link href="/dashboard/external" className="text-sm font-semibold underline">外部問卷複核與申訴</Link>
         <div className="flex gap-1 rounded-lg border border-border bg-card p-1">
           {(['pending', 'approved', 'dismissed'] as StatusFilter[]).map((s) => (
             <button

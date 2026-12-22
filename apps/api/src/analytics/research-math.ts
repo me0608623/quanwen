@@ -49,7 +49,7 @@ export function planPower(n: number, d: number, goal: number) {
 }
 
 // Regularized upper incomplete gamma. Evaluate the small tail directly.
-function chiTail(stat: number, df: number) {
+export function chiTail(stat: number, df: number) {
   const a = df / 2,
     x = stat / 2;
   if (x <= 0) return 1;

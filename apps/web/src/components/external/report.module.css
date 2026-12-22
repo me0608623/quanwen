@@ -128,3 +128,74 @@
     font-size: 1rem;
   }
 }
+.scope {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+.scope button {
+  padding: 0.72rem 0.3rem;
+  border: 1px solid #d7cbb8;
+  border-radius: 0.55rem;
+  font-size: 0.95rem;
+}
+.scope button[aria-pressed='true'] {
+  background: rgb(var(--paper-deep));
+  color: #fffdf8;
+}
+.scope strong {
+  display: block;
+  font-size: 1.18rem;
+  font-variant-numeric: tabular-nums;
+}
+.grid {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.grid table {
+  border-collapse: collapse;
+  width: 100%;
+  background: #fffdf8;
+  font-variant-numeric: tabular-nums;
+}
+.grid th,
+.grid td {
+  padding: 0.5rem;
+  border-bottom: 1px solid #dbd2c5;
+  min-width: 4rem;
+  text-align: center;
+}
+.grid th:first-child {
+  position: sticky;
+  left: 0;
+  background: #f3ede4;
+  min-width: 6.4rem;
+  text-align: left;
+}
+.grid th {
+  font-size: 0.9rem;
+}
+.checks {
+  min-width: 0;
+}
+.checks label {
+  display: flex;
+  gap: 0.55rem;
+  min-height: 44px;
+  align-items: center;
+}
+.checks label input[type='checkbox'] {
+  min-height: 20px;
+  width: 20px;
+  flex-shrink: 0;
+  accent-color: rgb(var(--paper-accent));
+}
+@media (max-width: 480px) {
+  .scope button {
+    font-size: 0.82rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+  }
+}

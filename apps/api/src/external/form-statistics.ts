@@ -33,8 +33,9 @@ export type Column = {
   kind: 'single' | 'multi' | 'scale' | 'presence';
   values: string[];
   other?: boolean;
+  theme?: boolean;
 };
-export function googleColumns(data: z.infer<typeof formShape>, code: string) {
+export function googleColumns(data: z.infer<typeof formShape>, code: string, themes = false) {
   const columns: Column[] = [];
   function add(q: z.infer<typeof question>, name: string, choices = q.choiceQuestion) {
     if (q.questionId === code) return;
@@ -43,6 +44,12 @@ export function googleColumns(data: z.infer<typeof formShape>, code: string) {
     const range =
       q.scaleQuestion ?? (q.ratingQuestion && { low: 1, high: q.ratingQuestion.ratingScaleLevel });
     if (!isContactField(title)) {
+      if (themes && q.textQuestion) {
+        col.kind = 'multi';
+        col.values = topics;
+        col.theme = true;
+        col.title += '（主題）';
+      }
       if (
         choices?.options &&
         choices.options.length <= 100 &&
@@ -78,6 +85,18 @@ export function googleColumns(data: z.infer<typeof formShape>, code: string) {
   return columns;
 }
 
+export const topics = ['價格', '服務', '品質', '速度', '操作體驗', '其他'];
+export function classify(v: string) {
+  if (!v.trim()) return [];
+  const labels = [
+    /價格|費用|貴|便宜|划算|折扣|定價|price/i,
+    /服務|態度|店員|客服|親切|service/i,
+    /品質|質感|耐用|口味|新鮮|quality/i,
+    /時間|快速|太慢|等候|速度|排隊|延遲|speed/i,
+    /介面|操作|流程|好用|方便|難用|功能|易用/,
+  ].flatMap((pattern, i) => (pattern.test(v) ? [topics[i]] : []));
+  return labels.length ? labels : ['其他'];
+}
 const safeLabel = (v: string) => maskIdentifiers(v.replace(/QW[A-F0-9]{24}/gi, '[識別碼]')).slice(0, 120);
 type SummaryQuestion = {
   title: string;
@@ -92,7 +111,7 @@ export function prepare(stats: Summary, columns: Column[]) {
   // Never mix incompatible form revisions. Keep the last known counts and continue checking rewards.
   const sig = createHash('sha256').update(JSON.stringify(columns)).digest('hex');
   if (
-    (stats.total && stats.signature !== sig) ||
+    (stats.signature && stats.signature !== sig) ||
     columns.length > 500 ||
     columns.reduce((n, c) => n + c.values.length, 0) > 5000
   ) {
@@ -117,11 +136,12 @@ export function prepare(stats: Summary, columns: Column[]) {
 const text = z.object({ textAnswers: z.object({ answers: z.array(z.object({ value: z.string() })) }) });
 const files = z.object({ fileUploadAnswers: z.object({ answers: z.array(z.unknown()).min(1) }) });
 export function readValues(columns: Column[], answers: Record<string, unknown> = {}) {
-  return columns.map(({ key, kind }) => {
+  return columns.map(({ key, kind, theme }) => {
     const v = answers[key];
     const a = text.safeParse(v);
     if (!a.success) return kind === 'presence' && files.safeParse(v).success ? ['1'] : [];
     const values = a.data.textAnswers.answers.map((item) => item.value).filter((s) => s.trim().length > 0);
+    if (theme) return classify(values.join(' '));
     return kind === 'presence' && values.length ? ['1'] : values;
   });
 }

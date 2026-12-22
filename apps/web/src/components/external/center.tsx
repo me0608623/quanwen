@@ -11,6 +11,8 @@ import { useWallet } from '@/hooks/use-wallet';
 import { api } from '@/lib/api';
 import { extractApiError } from '@/lib/extract-error';
 import s from './center.module.css';
+import { GoogleGuide, participantLink } from './connection';
+import { Reviews, browserSignal } from './review';
 import { ExternalReport } from './report';
 
 type Campaign = {
@@ -27,6 +29,10 @@ type Campaign = {
   refunded: number | null;
   google: boolean;
   connected: boolean;
+  research: boolean;
+  prefill_key: string | null;
+  form_outline: Record<string, number> | null;
+  sync_detail: { next: string; busy: boolean; more: boolean; pages: number; rows: number } | null;
   collecting: boolean;
   last_sync: string | null;
   sync_error: string | null;
@@ -37,6 +43,22 @@ type Campaign = {
   code: string | null;
   verified_at: string | null;
   paid_at: string | null;
+  review_state: 'pending' | 'approved' | 'declined' | 'appealed' | 'rejected' | null;
+  review_reason: string | null;
+  review_at: string | null;
+  decision: string | null;
+  reviewing: number | null;
+  audit_result: {
+    ok: boolean;
+    problems: string[];
+    prizes: number;
+    amount: number;
+    budget: number;
+    remaining: number;
+    refund: number;
+    restored: number;
+  } | null;
+  audited_at: string | null;
   commitment: string;
 };
 type Result = {
@@ -128,6 +150,7 @@ export function ExternalCenter({ manage = false, id }: { manage?: boolean; id?: 
             )}
           </div>
         </nav>
+        {manage && me?.role === 'admin' && <Reviews member={me.id} refresh={refresh} />}
         {notice && (
           <p role="status" className={s.note}>
             {notice}
@@ -172,7 +195,7 @@ export function ExternalCenter({ manage = false, id }: { manage?: boolean; id?: 
                   <small>{items.length} 筆</small>
                 </h2>
                 {items.map((c) => (
-                  <Card key={c.id} c={c} owner={manage} refresh={refresh} />
+                  <Card key={c.id} member={me?.id ?? ''} c={c} owner={manage} refresh={refresh} />
                 ))}
               </section>
             )}
@@ -217,6 +240,7 @@ function Create({ google, refresh }: { google: boolean; refresh: Refresh }) {
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
   const requestId = useRef('');
+  const [source, setSource] = useState('');
   const n = Number(mode === 'fixed' ? capacity : slots),
     budget = n * Number(amount);
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -236,6 +260,7 @@ function Create({ google, refresh }: { google: boolean; refresh: Refresh }) {
         slots: n,
         days: Number(data.get('days')),
         google: auto,
+        research: data.get('research') === 'on',
         requestId: requestId.current,
       });
       await refresh();
@@ -259,6 +284,7 @@ function Create({ google, refresh }: { google: boolean; refresh: Refresh }) {
         外部填答網址
         <input
           name="link"
+          onChange={(e) => setSource(e.target.value)}
           type="url"
           pattern="https://.+"
           maxLength={1500}
@@ -279,6 +305,14 @@ function Create({ google, refresh }: { google: boolean; refresh: Refresh }) {
         {auto
           ? '請貼上完整的 /viewform 網址，建立後再授權。授權完成前不會開放參加。'
           : '請先在原表單加入「券問識別碼」必填簡答。人工模式由你確認交卷，無法自動查驗外部回覆。'}
+      </p>
+      <GoogleGuide source={source} automatic={auto} />
+      <label className={s.consent}>
+        <input type="checkbox" name="research" />
+        啟用進階研究分析（選填）
+      </label>
+      <p className={s.hint}>
+        請確認已告知所有填答者並取得同意。啟用後會按回覆編號摘要保存選項代碼、量尺及文字主題分類，含未領獎的來源回覆，供分組分析與去識別匯出。不保存自由文字原文。活動建立後無法追溯開啟。
       </p>
       <fieldset className={s.choice}>
         <legend>獎勵方式</legend>
@@ -346,17 +380,28 @@ function Create({ google, refresh }: { google: boolean; refresh: Refresh }) {
   );
 }
 
-function Card({ c, owner, refresh }: { c: Campaign; owner: boolean; refresh: Refresh }) {
+function Card({
+  c,
+  owner,
+  refresh,
+  member,
+}: {
+  member: string;
+  c: Campaign;
+  owner: boolean;
+  refresh: Refresh;
+}) {
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(''),
     [error, setError] = useState('');
   const [result, setResult] = useState<Result>();
+  const [flag, mark] = useState(false);
   const url = '/external/' + c.id;
   const join = (typeof window === 'undefined' ? '' : window.location.origin) + '/tasks/external/' + c.id;
   const closed = !!c.settled_at,
     draw = c.mode === 'draw',
     paused = c.google && !c.connected && !closed;
-  const available = !closed && !c.expired && !paused;
+  const available = !closed && !c.expired && !paused && c.verified + (c.reviewing ?? 0) < c.capacity;
   async function act(fn: () => Promise<string>, reload = true) {
     if (busy) return;
     setBusy(true);
@@ -386,6 +431,12 @@ function Card({ c, owner, refresh }: { c: Campaign; owner: boolean; refresh: Ref
     }, false);
   }
   const status = closed ? '已結算' : paused ? '等待授權' : c.expired ? '截止核對中' : '開放中';
+  const reviewLabel =
+    c.review_state && c.review_state !== 'approved'
+      ? { pending: '等待複核', declined: '可提出申訴', appealed: '申訴審理中', rejected: '未通過複核' }[
+          c.review_state
+        ]
+      : null;
   const personal = c.paid_at
     ? draw
       ? '已中獎'
@@ -406,7 +457,13 @@ function Card({ c, owner, refresh }: { c: Campaign; owner: boolean; refresh: Ref
           <Link2 size={16} />
           {new URL(c.link).hostname} · {c.google ? 'Google 自動同步' : '人工核對'}
         </span>
-        <strong className={s.tag}>{owner ? status : personal}</strong>
+        <strong className={s.tag}>
+          {owner
+            ? !closed && c.reviewing && c.verified + c.reviewing >= c.capacity
+              ? '名額待複核'
+              : status
+            : (reviewLabel ?? personal)}
+        </strong>
       </div>
       <h2>{c.title}</h2>
       <div className={s.actions}>
@@ -438,10 +495,29 @@ function Card({ c, owner, refresh }: { c: Campaign; owner: boolean; refresh: Ref
               </a>
             </div>
           )}
+          {c.prefill_key && <p className={s.hint}>已設定識別碼預填，開啟外部表單後請確認填入位置。</p>}
+          {c.form_outline && (
+            <p className={s.hint}>
+              已驗證必填識別碼 · 單選 {c.form_outline.single ?? 0} · 複選 {c.form_outline.multi ?? 0} · 量尺{' '}
+              {c.form_outline.scale ?? 0} · 其他 {c.form_outline.presence ?? 0}（矩陣按列）
+            </p>
+          )}
           {c.google && !closed && (
             <>
               {c.last_sync && <p>上次完整同步於 {date(c.last_sync)}</p>}
-              {c.sync_error && <p role="alert">{c.sync_error}</p>}
+              {c.sync_detail && (
+                <p className={s.hint}>
+                  {c.sync_detail.busy
+                    ? '同步中'
+                    : c.sync_detail.more
+                      ? '分頁同步中'
+                      : c.sync_error
+                        ? '等待重試'
+                        : '下次同步 ' + date(c.sync_detail.next)}{' '}
+                  · 本輪已讀 {c.sync_detail.pages} 頁、{c.sync_detail.rows} 份
+                </p>
+              )}
+              {c.sync_error && <p role="alert">{c.sync_error} 若需重新授權，請先中斷再連接同一份表單。</p>}
               {c.connected ? (
                 <div className={s.row}>
                   <button
@@ -493,8 +569,8 @@ function Card({ c, owner, refresh }: { c: Campaign; owner: boolean; refresh: Ref
                     />
                   </label>
                   <p className={s.hint}>
-                    Google 的唯讀權限涵蓋帳戶可讀取的表單與回覆。券問只同步指定表單，約每 5
-                    分鐘核對一次。逐題統計須另行啟用，結算或中斷時移除憑證。
+                    Google 的唯讀權限涵蓋帳戶可讀取的表單與回覆。券問只同步指定表單，約每 5 分鐘核對一次。
+                    {c.research ? '將同步編碼回覆供研究分析。' : '逐題統計須另行啟用。'}結算或中斷時移除憑證。
                   </p>
                   <button disabled={busy} className={p.primary}>
                     前往 Google 授權
@@ -503,7 +579,7 @@ function Card({ c, owner, refresh }: { c: Campaign; owner: boolean; refresh: Ref
               )}
             </>
           )}
-          {!c.google && !closed && (
+          {!c.google && !closed && c.verified + (c.reviewing ?? 0) < c.capacity && (
             <form
               className={s.sub}
               onSubmit={(e) => {
@@ -511,12 +587,18 @@ function Card({ c, owner, refresh }: { c: Campaign; owner: boolean; refresh: Ref
                 const form = e.currentTarget,
                   data = new FormData(form);
                 void act(async () => {
-                  const msg = await post(
-                    '/verify',
-                    { code: String(data.get('code')), reference: String(data.get('reference')) },
-                    draw ? '已核對，列入抽獎。' : '已核對並發放問幣。',
-                  );
+                  const { data: result } = await api.post(url + '/verify', {
+                    code: String(data.get('code')),
+                    reference: String(data.get('reference')),
+                    flag: data.has('flag'),
+                  });
+                  const msg = result.held
+                    ? '已保留名額並送交複核，尚未發放問幣。'
+                    : draw
+                      ? '已核對，列入抽獎。'
+                      : '已核對並發放問幣。';
                   form.reset();
+                  mark(false);
                   return msg;
                 });
               }}
@@ -540,13 +622,55 @@ function Card({ c, owner, refresh }: { c: Campaign; owner: boolean; refresh: Ref
                   placeholder="例如 R-0001"
                 />
               </label>
-              <button className={p.primary} disabled={busy}>
-                {draw ? '確認抽獎資格' : '確認並發放問幣'}
+              <label className={s.consent}>
+                <input type="checkbox" name="flag" checked={flag} onChange={(e) => mark(e.target.checked)} />
+                交由人工複核，暫緩發放
+              </label>
+              <button className={p.primary} disabled={busy} name="confirm">
+                {flag ? '提交人工複核' : draw ? '確認抽獎資格' : '確認並發放問幣'}
               </button>
             </form>
           )}
+          {!!c.reviewing && (
+            <>
+              <p className={s.note}>複核或申訴中 {c.reviewing} 份，保留名額並暫緩結算。</p>
+              <Reviews member={member} id={c.id} refresh={refresh} />
+            </>
+          )}
+          <section className={s.sub}>
+            <div className={s.actions}>
+              <strong>問幣對帳</strong>
+              <button
+                className={p.button}
+                disabled={busy}
+                onClick={() =>
+                  void act(async () => {
+                    const { data } = await api.post(url + '/audit');
+                    return data.ok ? '預留、入帳與退款已核對。' : '對帳異常，請聯絡平台協助查核。';
+                  })
+                }
+              >
+                立即對帳
+              </button>
+            </div>
+            {c.audit_result && c.audited_at ? (
+              <>
+                <p className={s.hint}>
+                  {date(c.audited_at)} · {c.audit_result.ok ? '帳務相符' : '暫停核對與結算'} · 預留{' '}
+                  {c.audit_result.budget} · 發放 {c.audit_result.prizes} 筆共 {c.audit_result.amount} · 已退{' '}
+                  {c.audit_result.refund} · 餘額 {c.audit_result.remaining} 問幣
+                </p>
+                {!c.audit_result.ok && <p role="alert">{c.audit_result.problems.join('、')}</p>}
+                {!!c.audit_result.restored && (
+                  <p>已依入帳紀錄修復 {c.audit_result.restored} 筆標記，未重複發獎。</p>
+                )}
+              </>
+            ) : (
+              <p className={s.hint}>系統每日核對預留、入帳與退款，亦可手動更新。</p>
+            )}
+          </section>
           <ExternalReport campaign={c} refresh={refresh} />
-          {!closed && (c.expired || !c.issued) && (
+          {!closed && !c.reviewing && (c.expired || !c.issued) && (
             <button
               className={s.back}
               disabled={busy}
@@ -561,18 +685,60 @@ function Card({ c, owner, refresh }: { c: Campaign; owner: boolean; refresh: Ref
         </>
       ) : (
         <>
-          {available && !c.verified_at && (
+          {c.review_state && (
+            <div className={s.sub}>
+              {reviewLabel && <p>複核原因｜{c.review_reason}</p>}
+              {c.decision && <p>處理說明｜{c.decision}</p>}
+              {c.review_state === 'declined' && c.review_at && (
+                <form
+                  className={s.sub}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const note = String(new FormData(e.currentTarget).get('note'));
+                    void act(() => post('/appeal', { note }, '已提交平台複核，保留名額至處理完畢。'));
+                  }}
+                >
+                  <p>
+                    請在 48 小時內（{date(new Date(Date.parse(c.review_at) + 172800000).toISOString())}{' '}
+                    前）提出一次申訴，請勿提供個資。
+                  </p>
+                  <label>
+                    申訴理由
+                    <input name="note" required minLength={3} maxLength={240} />
+                  </label>
+                  <button className={p.button} disabled={busy}>
+                    提出申訴
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+          {available && !c.verified_at && !c.review_state && (
             <>
               <p>
-                {c.collecting && '本活動會彙整已核對回覆的逐題統計，不保存個別答案。'}
-                先領取專屬代碼，貼到外部表單的「券問識別碼」再交卷。
-                {c.google ? '系統會定時同步。' : '發卷者將人工核對。'}領碼不保留名額，每個帳號限一次。
+                {c.research
+                  ? '本活動會以編碼回覆進行研究分析，不保留開放題原文。'
+                  : c.collecting && '本活動會彙整已核對回覆的逐題統計，不保存個別答案。'}
+                {c.prefill_key
+                  ? '領碼後按「開啟外部表單」，核對自動填入的識別碼再交卷。請勿轉傳預填連結。'
+                  : '先領取專屬代碼，貼到外部表單的「券問識別碼」再交卷。'}
+                {c.google ? '系統會定時同步。' : '發卷者將人工核對。'}
+                領碼不保留名額，每個帳號限一次。領碼時會使用 24
+                小時有效的隨機瀏覽器代碼，協助辨認多帳號領碼。異常時由人工複核。
               </p>
               {!c.code ? (
                 <button
                   className={p.primary}
                   disabled={busy}
-                  onClick={() => void act(() => post('/ticket', {}, '請複製識別碼後前往填答。'))}
+                  onClick={() =>
+                    void act(() =>
+                      post(
+                        '/ticket',
+                        browserSignal(),
+                        c.prefill_key ? '開啟表單後請確認識別碼。' : '請複製識別碼後前往填答。',
+                      ),
+                    )
+                  }
                 >
                   領取專屬識別碼
                 </button>
@@ -587,7 +753,12 @@ function Card({ c, owner, refresh }: { c: Campaign; owner: boolean; refresh: Ref
                       <Copy size={16} />
                       複製識別碼
                     </button>
-                    <a className={p.primary} href={c.link} target="_blank" rel="noopener noreferrer">
+                    <a
+                      className={p.primary}
+                      href={participantLink(c.link, c.prefill_key, c.code)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
                       開啟外部表單 <ArrowUpRight size={16} />
                     </a>
                   </div>
@@ -605,7 +776,7 @@ function Card({ c, owner, refresh }: { c: Campaign; owner: boolean; refresh: Ref
             </p>
           )}
           {!c.paid_at && c.verified_at && !closed && <p>已完成核對，額滿或截止結算後可查看抽獎結果。</p>}
-          {!closed && !available && !c.verified_at && (
+          {!closed && !available && !c.verified_at && !c.review_state && (
             <p>{paused ? '同步已暫停，請等候重新連線。' : '已停止收件，等待核對。'}</p>
           )}
         </>

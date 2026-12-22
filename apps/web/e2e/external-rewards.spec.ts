@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { strToU8, zipSync } from 'fflate';
 import { login } from './helpers/auth';
 
 test.skip(process.env.QW_TRUST_FIXTURES !== '1', '只使用本機隔離帳號和合成回覆');
@@ -81,6 +82,110 @@ for (const width of [1366, 390]) {
         await checkGoogleConsentUi(page);
       } finally {
         await participant.close();
+      }
+    });
+    test('預填、暫緩、人工核准、研究分組、CSV 與試算表往返', async ({ page, browser, baseURL }) => {
+      expect(baseURL).toBe('http://127.0.0.63:3460');
+      const person = await browser.newPage({ baseURL, viewport, hasTouch: touch, isMobile: touch });
+      try {
+        await login(page, 'surveyor');
+        await page.goto('/dashboard/external');
+        const add = page.getByRole('button', { name: '新增活動' });
+        await expect(add.or(page.getByLabel('活動名稱'))).toBeVisible();
+        if (await add.isVisible()) await add.click();
+        const title = '進階問卷 ' + width;
+        await page.getByLabel('活動名稱').fill(title);
+        await page
+          .getByLabel('外部填答網址')
+          .fill('https://docs.google.com/forms/d/e/synthetic/viewform?usp=pp_url&entry.123=QWTEST');
+        await expect(page.getByText(/已辨識預填欄位/)).toBeVisible();
+        await page.getByLabel('啟用進階研究分析').check();
+        await page.getByLabel('有效份數上限').fill('1');
+        await page.getByLabel('每份問幣').fill('1');
+        await page.getByRole('button', { name: '預留問幣並建立活動' }).click();
+        const card = page.getByRole('article', { name: title });
+        const link = await card.getByRole('link', { name: '活動網址' }).getAttribute('href');
+        await login(person, 'respondent');
+        await person.goto(link!);
+        await person.getByRole('button', { name: '領取專屬識別碼' }).click();
+        const code = await person.getByLabel('我的識別碼').inputValue();
+        const url = new URL((await person.getByRole('link', { name: '開啟外部表單' }).getAttribute('href'))!);
+        expect(url.searchParams.get('entry.123')).toBe(code);
+        await card.getByLabel('券問識別碼').fill(code);
+        await card.getByLabel('外部回覆編號').fill('REF-001');
+        await card.getByLabel('交由人工複核').check();
+        await card.getByRole('button', { name: '提交人工複核' }).click();
+        await expect(card).toContainText('識別碼末六碼 ' + code.slice(-6));
+        await person.reload();
+        await expect(person.getByText('等待複核', { exact: true })).toBeVisible();
+        await fit(person);
+        await card.getByLabel('複核說明').fill('隔離測試核准');
+        await card.getByRole('button', { name: '通過複核' }).click();
+        await expect(card).toContainText('已發放 1 問幣');
+        await card.getByRole('button', { name: '立即對帳' }).click();
+        await expect(card).toContainText('帳務相符');
+        await person.reload();
+        await expect(person.getByRole('article', { name: title })).toContainText('已入帳 1 問幣');
+        await card.getByRole('button', { name: '逐題統計與 AI 洞察' }).click();
+        await card.getByText('從試算表匯入來源回覆').click();
+        const rows = [
+          ['外部回覆編號', '類別(甲|乙)', '滿意度', '回購意願'],
+          ['REF-001', '甲', '6', '7'],
+          ['REF-002', '乙', '8', '9'],
+        ];
+        const file = card.getByLabel('從 CSV 或 Excel 載入'),
+          submit = card.getByRole('button', { name: '匯入統計' });
+        await file.setInputFiles({
+          name: 'qa.csv',
+          mimeType: 'text/csv',
+          buffer: Buffer.from(rows.map((r) => r.join(',')).join('\n')),
+        });
+        const table = card.getByLabel('貼上含標題列的資料');
+        const tsv = rows.map((r) => r.join('\t')).join('\n');
+        await expect(table).toHaveValue(tsv);
+        await submit.click();
+        await expect(card).toContainText('已匯入 2 份來源回覆');
+        const xml =
+          '<worksheet><sheetData>' +
+          rows
+            .map(
+              (row, i) =>
+                '<row>' +
+                row
+                  .map(
+                    (v, j) =>
+                      '<c r="' +
+                      String.fromCharCode(65 + j) +
+                      (i + 1) +
+                      '" t="inlineStr"><is><t>' +
+                      v +
+                      '</t></is></c>',
+                  )
+                  .join('') +
+                '</row>',
+            )
+            .join('') +
+          '</sheetData></worksheet>';
+        await table.fill('');
+        await file.setInputFiles({
+          name: 'qa.xlsx',
+          mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          buffer: Buffer.from(zipSync({ 'xl/worksheets/sheet1.xml': strToU8(xml) })),
+        });
+        await expect(table).toHaveValue(tsv);
+        await submit.click();
+        await expect(card).toContainText('略過 2 份已匯入的編號');
+        await expect(card.getByRole('button', { name: /核對有效/ })).toContainText('1 份');
+        const all = card.getByRole('button', { name: /全部來源回覆/ });
+        await expect(all).toContainText('2 份');
+        await all.click();
+        await expect(card.getByText('平均 7 分', { exact: true })).toBeVisible();
+        await fit(page);
+        const download = page.waitForEvent('download');
+        await card.getByRole('button', { name: '統計 Excel' }).click();
+        expect((await download).suggestedFilename()).toMatch(/\.xlsx$/);
+      } finally {
+        await person.close();
       }
     });
   });

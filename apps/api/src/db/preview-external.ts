@@ -31,5 +31,30 @@ export const EXTERNAL_DDL = `
     campaign uuid PRIMARY KEY REFERENCES external_campaigns(id), state_hash text NOT NULL UNIQUE,
     form_id text NOT NULL, expires_at timestamptz NOT NULL, verifier text NOT NULL
   );
-  REVOKE ALL ON external_campaigns,external_tickets,external_consent FROM PUBLIC;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS prefill_key text;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS research boolean NOT NULL DEFAULT false;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS sync_pages int NOT NULL DEFAULT 0;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS sync_rows int NOT NULL DEFAULT 0;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS form_outline jsonb;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS audit_result jsonb;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS audited_at timestamptz;
+  ALTER TABLE external_tickets ADD COLUMN IF NOT EXISTS browser_hash text;
+  ALTER TABLE external_tickets ADD COLUMN IF NOT EXISTS review_state text;
+  ALTER TABLE external_tickets ADD COLUMN IF NOT EXISTS review_reason text;
+  ALTER TABLE external_tickets ADD COLUMN IF NOT EXISTS review_ref text;
+  ALTER TABLE external_tickets ADD COLUMN IF NOT EXISTS review_at timestamptz;
+  ALTER TABLE external_tickets ADD COLUMN IF NOT EXISTS appeal text;
+  ALTER TABLE external_tickets ADD COLUMN IF NOT EXISTS decision text;
+  ALTER TABLE external_tickets ADD COLUMN IF NOT EXISTS reviewer uuid;
+  CREATE UNIQUE INDEX IF NOT EXISTS external_review_once ON external_tickets(campaign,review_ref) WHERE review_ref IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS external_recent_member ON external_tickets(member,verified_at) WHERE verified_at IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS external_due_audit ON external_campaigns(audited_at);
+  CREATE INDEX IF NOT EXISTS external_device ON external_tickets(browser_hash,issued_at);
+  CREATE TABLE IF NOT EXISTS external_samples(
+    campaign uuid NOT NULL REFERENCES external_campaigns(id), receipt text NOT NULL,
+    ticket uuid REFERENCES external_tickets(id), cells jsonb NOT NULL,
+    ordinal bigserial NOT NULL,manual boolean NOT NULL,
+    PRIMARY KEY(campaign,receipt)
+  );
+  REVOKE ALL ON external_campaigns,external_tickets,external_consent,external_samples FROM PUBLIC;
 `;

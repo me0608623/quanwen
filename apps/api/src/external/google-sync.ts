@@ -12,6 +12,7 @@ import { sql } from 'drizzle-orm';
 import { DB, type AppDb } from '../db';
 import { Campaigns, digest, locked } from './campaigns';
 import { collectGoogle } from './statistics-store';
+import { maintain } from './review';
 import * as google from './google-client';
 
 type Connection = {
@@ -25,6 +26,7 @@ type Connection = {
   lease: string;
   sync_start: Date;
   collecting: boolean;
+  research: boolean;
 };
 const failure = '同步未完成，系統將重試。請確認表單仍可存取，必要時重新授權。';
 @Injectable()
@@ -76,10 +78,22 @@ export class GoogleSync {
         code_verifier: pending.verifier,
       });
       if (!t.refresh_token) throw new BadRequestException('未取得離線授權，請重新同意讀取表單及回覆');
-      const { id: question } = await google.checkForm(pending.form_id, t.access_token, pending.link);
+      const { id: question, columns } = await google.checkForm(
+        pending.form_id,
+        t.access_token,
+        pending.link,
+        true,
+      );
+      const outline = columns.reduce(
+        (counts, col) => {
+          counts[col.kind] = (counts[col.kind] ?? 0) + 1;
+          return counts;
+        },
+        {} as Record<string, number>,
+      );
       const box = google.seal(pending.id, t.refresh_token);
       const saved = await this.db.execute(sql`UPDATE external_campaigns SET token_box=${box},
-        form_id=${pending.form_id},question_id=${question},next_sync=now(),sync_error=NULL,grant_id=NULL,
+        form_id=${pending.form_id},question_id=${question},form_outline=${JSON.stringify(outline)}::jsonb,next_sync=now(),sync_error=NULL,grant_id=NULL,
         lease=NULL,lease_until=NULL,cursor_token=NULL
         WHERE id=${pending.id} AND grant_id=${grant} AND settled_at IS NULL
         AND (form_id IS NULL OR form_id=${pending.form_id}) RETURNING id`);
@@ -116,7 +130,7 @@ export class GoogleSync {
       WHERE id=${id} AND token_box IS NOT NULL AND settled_at IS NULL
       AND (lease IS NULL OR lease_until<now())
       ${owner ? sql`AND owner_id=${owner}` : sql`AND next_sync<=now()`}
-      RETURNING id,form_id,question_id,token_box,link,cursor_token,page_from,lease,sync_start,statistics IS NOT NULL AS collecting`)
+      RETURNING id,form_id,question_id,token_box,link,cursor_token,page_from,lease,sync_start,research,statistics IS NOT NULL AS collecting`)
     ).rows;
     if (!c) throw new ConflictException('連線未啟用或正在同步');
     try {
@@ -128,7 +142,8 @@ export class GoogleSync {
         c.form_id,
         t.access_token,
         c.link,
-        c.collecting,
+        true,
+        c.research,
       );
       if (question !== c.question_id) throw new BadRequestException('識別碼題目已變更，請重新授權');
       const page = await google.readPage(
@@ -137,15 +152,17 @@ export class GoogleSync {
         question,
         c.page_from,
         c.cursor_token,
-        c.collecting,
+        true,
       );
       return await this.db.transaction(async (tx) => {
         const current = await locked(tx, id);
         if (current.lease !== lease || current.settled_at) throw new ConflictException('同步已取消');
-        const result = await this.campaigns.verify(tx, current, page.items, Boolean(page.cursor));
-        if (current.statistics) await collectGoogle(tx, id, current.statistics, columns, page.items);
+        const result = await this.campaigns.verify(tx, current, page.items, Boolean(page.cursor), columns);
+        if (current.statistics) await collectGoogle(tx, id, current.statistics, columns, page.items, current);
         if (!result.closed)
           await tx.execute(sql`UPDATE external_campaigns SET
+          sync_pages=CASE WHEN cursor_token IS NULL THEN 1 ELSE sync_pages+1 END,
+          sync_rows=CASE WHEN cursor_token IS NULL THEN ${page.items.length}::int ELSE sync_rows+${page.items.length}::int END,
           lease=NULL,lease_until=NULL,sync_error=NULL,cursor_token=${page.cursor},
           last_sync=${page.cursor ? sql`last_sync` : sql`sync_start`},
           next_sync=${page.cursor ? sql`now()` : sql`now()+interval '5 minutes'`}
@@ -167,12 +184,15 @@ export class GoogleSync {
     this.running = true;
     try {
       await this.db.execute(sql`DELETE FROM external_consent WHERE expires_at<=now()`);
+      await maintain(this.db).catch(() => Logger.warn('External reconciliation deferred'));
       const due = await this.db.execute<{ id: string }>(sql`SELECT id FROM external_campaigns
         WHERE settled_at IS NULL AND token_box IS NOT NULL AND next_sync<=now()
         AND (lease IS NULL OR lease_until<now()) ORDER BY next_sync LIMIT 12`);
       for (const c of due.rows) await this.sync(c.id).catch(() => Logger.warn('Google Forms sync deferred'));
       const closing = await this.db.execute<{ id: string }>(sql`SELECT id FROM external_campaigns c
-        WHERE settled_at IS NULL AND deadline<=now() AND (
+        WHERE settled_at IS NULL AND deadline<=now()
+         AND NOT EXISTS(SELECT 1 FROM external_tickets t WHERE t.campaign=c.id AND review_state IN ('pending','appealed','declined'))
+         AND (
           (NOT google AND deadline<=now()-interval '24 hours') OR last_sync>=deadline OR
           NOT EXISTS(SELECT 1 FROM external_tickets WHERE campaign=c.id))
         ORDER BY deadline LIMIT 50`);

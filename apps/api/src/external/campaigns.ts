@@ -9,7 +9,11 @@ import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { DB, type AppDb, type DbExecutor } from '../db';
-import type { Summary } from './form-statistics';
+import { screen, type Issued } from './screen';
+import { refreshSamples } from './samples';
+import type { Column } from './form-statistics';
+import { formLink } from './setup';
+import { emptySummary, type Summary } from './form-statistics';
 import { commitment, lotteryTicket } from '../wallet/lottery-pool';
 import { reserve, release, type Budget, type Payee } from './external-ledger';
 
@@ -33,6 +37,7 @@ export const createInput = z
         }
       }),
     google: z.boolean(),
+    research: z.boolean().optional(),
     mode: z.enum(['fixed', 'draw']),
     amount: z.number().int().min(1).max(1000),
     capacity: z.number().int().min(1).max(500),
@@ -50,9 +55,15 @@ export const manualInput = z
       .transform(normalize)
       .pipe(z.string().regex(/^QW[A-F0-9]{24}$/)),
     reference: z.string().trim().min(1).max(160),
+    flag: z.boolean().optional(),
   })
   .strict();
-type Campaign = Budget & {
+export type Campaign = Budget & {
+  research: boolean;
+  created_at: Date;
+  refunded: number | null;
+  cursor_token: string | null;
+  audit_result: { ok: boolean } | null;
   mode: 'fixed' | 'draw';
   capacity: number;
   seed: string;
@@ -67,6 +78,7 @@ type Campaign = Budget & {
 export type Evidence = {
   code: string;
   reference: string;
+  flag?: boolean;
   created?: string;
   submitted?: string;
   answers?: Record<string, unknown>;
@@ -81,8 +93,14 @@ export async function locked(tx: DbExecutor, id: string, owner?: string) {
   if (!c) throw new NotFoundException('找不到此活動');
   return c;
 }
-const rank = (id: string, seed: string, entry: string) => digest([seed, lotteryTicket(id, entry)].join('|'));
-async function settle(tx: DbExecutor, c: Campaign) {
+export const rank = (id: string, seed: string, entry: string) =>
+  digest([seed, lotteryTicket(id, entry)].join('|'));
+export async function settle(tx: DbExecutor, c: Campaign) {
+  if (c.audit_result?.ok === false) throw new ConflictException('對帳異常，已暫停結算');
+  const unresolved = await tx.execute(
+    sql`SELECT 1 FROM external_tickets WHERE campaign=${c.id} AND review_state IN ('pending','appealed','declined') LIMIT 1`,
+  );
+  if (unresolved.rows.length) throw new ConflictException('仍有待複核或申訴中的回覆，暫緩結算。');
   const pool =
     c.mode === 'draw'
       ? (
@@ -92,7 +110,7 @@ async function settle(tx: DbExecutor, c: Campaign) {
       : [];
   pool.sort((a, b) => rank(c.id, c.seed, a.id).localeCompare(rank(c.id, c.seed, b.id)));
   const refund = await release(tx, c, pool.slice(0, c.slots), true);
-  await tx.execute(sql`UPDATE external_campaigns SET settled_at=now(),refunded=${refund},
+  await tx.execute(sql`UPDATE external_campaigns SET settled_at=now(),refunded=${refund},audit_result=NULL,audited_at=NULL,
     token_box=NULL,lease=NULL,lease_until=NULL,cursor_token=NULL,grant_id=NULL WHERE id=${c.id}`);
   await tx.execute(sql`DELETE FROM external_consent WHERE campaign=${c.id}`);
 }
@@ -103,12 +121,14 @@ export class Campaigns {
   async create(owner: string, d: z.infer<typeof createInput>) {
     const id = randomUUID(),
       seed = randomBytes(32).toString('hex');
+    const source = formLink(d.link, d.google);
     const proof = commitment(id, d.amount, d.slots, seed);
     return this.db.transaction(async (tx) => {
       const created = await tx.execute(sql`INSERT INTO external_campaigns
-        (id,owner_id,request_id,title,link,mode,amount,capacity,slots,seed,commitment,deadline,google)
-        VALUES(${id},${owner},${d.requestId},${d.title},${d.link},${d.mode},${d.amount},${d.capacity},
-          ${d.slots},${seed},${proof},now()+${d.days}::int*interval '1 day',${d.google})
+        (id,owner_id,request_id,title,link,mode,amount,capacity,slots,seed,commitment,deadline,google,prefill_key,research,statistics)
+        VALUES(${id},${owner},${d.requestId},${d.title},${source.link},${d.mode},${d.amount},${d.capacity},
+          ${d.slots},${seed},${proof},now()+${d.days}::int*interval '1 day',${d.google},${source.key},${!!d.research},
+          ${d.research ? JSON.stringify(emptySummary()) : null}::jsonb)
         ON CONFLICT(owner_id,request_id) DO NOTHING RETURNING id`);
       if (!created.rows.length)
         return (
@@ -122,17 +142,25 @@ export class Campaigns {
   async list(member: string, mine: boolean, id?: string) {
     return (
       await this.db.execute(sql`SELECT c.id,c.title,c.link,c.mode,c.amount,c.capacity,c.slots,
-      c.deadline,c.deadline<=now() AS expired,c.settled_at,c.refunded,c.google,c.commitment,
+      c.prefill_key,c.research,c.deadline,c.deadline<=now() AS expired,c.settled_at,c.refunded,c.google,c.commitment,
       c.token_box IS NOT NULL AS connected, c.owner_id=${member} AS owner,
       CASE WHEN c.owner_id=${member} THEN c.last_sync END AS last_sync,
+      CASE WHEN c.owner_id=${member} THEN c.form_outline END AS form_outline,
+      CASE WHEN c.owner_id=${member} AND c.token_box IS NOT NULL THEN
+        json_build_object('next',c.next_sync,'pages',c.sync_pages,'rows',c.sync_rows,
+          'busy',coalesce(c.lease_until>now(),false),'more',c.cursor_token IS NOT NULL) END AS sync_detail,
       c.statistics IS NOT NULL AS collecting,
       CASE WHEN c.owner_id=${member} THEN c.sync_error END AS sync_error,
       CASE WHEN c.owner_id=${member} THEN c.form_id END AS form_id,
       CASE WHEN c.owner_id=${member} THEN stats.issued END AS issued,
-      stats.verified,stats.paid,t.code,t.verified_at,t.paid_at,t.id AS ticket_id
+      CASE WHEN c.owner_id=${member} THEN c.audit_result END AS audit_result,
+      CASE WHEN c.owner_id=${member} THEN c.audited_at END AS audited_at,
+      CASE WHEN c.owner_id=${member} THEN stats.reviewing END AS reviewing,
+      stats.verified,stats.paid,t.code,t.verified_at,t.paid_at,t.id AS ticket_id,
+      t.review_state,t.review_reason,t.decision,t.review_at
       FROM external_campaigns c
       LEFT JOIN external_tickets t ON t.campaign=c.id AND t.member=${member}
-      CROSS JOIN LATERAL (SELECT count(*)::int issued,count(verified_at)::int verified,count(paid_at)::int paid
+      CROSS JOIN LATERAL (SELECT count(*)::int issued,count(verified_at)::int verified,count(paid_at)::int paid,count(*) FILTER(WHERE review_state IN ('pending','declined','appealed'))::int reviewing
         FROM external_tickets WHERE campaign=c.id) stats
       WHERE ${
         mine
@@ -172,7 +200,7 @@ export class Campaigns {
       tickets: tickets.sort((a, b) => a.score.localeCompare(b.score)),
     };
   }
-  async issue(member: string, id: string) {
+  async issue(member: string, id: string, browser?: string) {
     return this.db.transaction(async (tx) => {
       const c = await locked(tx, id);
       if (member === c.owner_id) throw new ConflictException('無法參加自己的活動');
@@ -181,19 +209,19 @@ export class Campaigns {
         AND member=${member}`)
       ).rows[0];
       if (old) return old;
+      if (c.audit_result?.ok === false) throw new ConflictException('對帳作業中，暫時無法領碼');
       if (c.settled_at || +new Date(c.deadline) <= Date.now() || (c.google && !c.token_box))
         throw new ConflictException('目前無法領取識別碼');
       if (
-        c.statistics &&
         (
-          await tx.execute(sql`SELECT 1 FROM external_tickets WHERE campaign=${id} AND verified_at IS NOT NULL
+          await tx.execute(sql`SELECT 1 FROM external_tickets WHERE campaign=${id} AND (verified_at IS NOT NULL OR review_state IN ('pending','declined','appealed'))
         HAVING count(*) >= ${c.capacity}`)
         ).rows.length
       )
         throw new ConflictException('此活動已額滿');
       const code = 'QW' + randomBytes(12).toString('hex').toUpperCase();
       await tx.execute(
-        sql`INSERT INTO external_tickets(campaign,member,code) VALUES(${id},${member},${code})`,
+        sql`INSERT INTO external_tickets(campaign,member,code,browser_hash) VALUES(${id},${member},${code},${browser ? digest('external-device:' + browser) : null})`,
       );
       return { code };
     });
@@ -204,22 +232,25 @@ export class Campaigns {
       const c = await locked(tx, id, owner);
       if (c.google) throw new ConflictException('Google 活動僅接受授權同步');
       const result = await this.verify(tx, c, [e]);
-      if (!result.accepted) throw new ConflictException('識別碼無效、已核對或這筆回覆已使用');
+      if (!result.accepted && !result.held) throw new ConflictException('識別碼無效、已核對或這筆回覆已使用');
       return result;
     });
   }
 
   // Both verification paths use the same row lock, ticket uniqueness and ledger.
   // Ignore unknown codes and repeated response IDs, including edited submissions.
-  async verify(tx: DbExecutor, c: Campaign, items: Evidence[], hasMore = false) {
+  async verify(tx: DbExecutor, c: Campaign, items: Evidence[], hasMore = false, columns: Column[] = []) {
     if (c.settled_at) throw new ConflictException('活動已結算');
+    if (c.audit_result?.ok === false) throw new ConflictException('對帳異常，已暫停核對');
     const [stats] = (
-      await tx.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM external_tickets
-      WHERE campaign=${c.id} AND verified_at IS NOT NULL`)
+      await tx.execute<{ n: number; reserved: number }>(sql`SELECT count(verified_at)::int AS n,
+        count(*) FILTER(WHERE review_state IN ('pending','declined','appealed'))::int reserved
+        FROM external_tickets WHERE campaign=${c.id}`)
     ).rows;
     const verified: Payee[] = [];
+    let held = 0;
     for (const e of items) {
-      if (verified.length + stats.n >= c.capacity) break;
+      if (verified.length + held + stats.reserved + stats.n >= c.capacity) break;
       const code = normalize(e.code);
       if (!/^QW[A-F0-9]{24}$/.test(code) || !e.reference.trim()) continue;
       const receipt = receiptHash(c.id, e.reference, c.google);
@@ -227,21 +258,36 @@ export class Campaigns {
         submitted = Date.parse(e.submitted ?? '');
       if (c.google && !(created <= submitted && submitted <= +new Date(c.deadline))) continue;
       const [row] = (
-        await tx.execute<Payee>(sql`UPDATE external_tickets SET verified_at=now(),receipt=${receipt}
-        WHERE campaign=${c.id} AND code=${code} AND verified_at IS NULL
+        await tx.execute<Issued>(sql`SELECT id,member,issued_at,browser_hash FROM external_tickets
+        WHERE campaign=${c.id} AND code=${code} AND verified_at IS NULL AND review_state IS NULL
         ${c.google ? sql`AND issued_at<=${new Date(created).toISOString()}::timestamptz` : sql.empty()}
-        AND NOT EXISTS (SELECT 1 FROM external_tickets WHERE campaign=${c.id} AND receipt=${receipt})
-        RETURNING id,member`)
+        AND NOT EXISTS(SELECT 1 FROM external_tickets WHERE campaign=${c.id} AND (receipt=${receipt} OR review_ref=${receipt}))
+        FOR UPDATE`)
       ).rows;
-      if (row) verified.push(row);
+      if (!row) continue;
+      const reason = await screen(tx, c, row, e, columns);
+      if (reason) {
+        await tx.execute(sql`UPDATE external_tickets SET review_state='pending',review_ref=${receipt},
+          review_reason=${reason},review_at=now() WHERE id=${row.id}`);
+        held++;
+        continue;
+      }
+      await tx.execute(
+        sql`UPDATE external_tickets SET verified_at=now(),receipt=${receipt} WHERE id=${row.id}`,
+      );
+      verified.push(row);
     }
     if (c.mode === 'fixed' && verified.length) await release(tx, c, verified, false);
     // If a backfill is traversing older pages, a new response can fill the final slot
     // before the previously verified receipts have been read. Keep the grant until then.
-    const waiting = hasMore && c.statistics && c.statistics.total < stats.n;
+    const waiting = hasMore && (c.research || (c.statistics && c.statistics.total < stats.n));
     const closed = stats.n + verified.length === c.capacity && !waiting;
     if (closed) await settle(tx, c);
-    return { accepted: verified.length, closed };
+    if (verified.length && c.research && c.statistics && !c.google)
+      await refreshSamples(tx, c.id, c.statistics);
+    if (held || verified.length)
+      await tx.execute(sql`UPDATE external_campaigns SET audited_at=NULL,audit_result=NULL WHERE id=${c.id}`);
+    return { accepted: verified.length, closed, ...(held ? { held } : {}) };
   }
 
   async finish(id: string, owner?: string) {
