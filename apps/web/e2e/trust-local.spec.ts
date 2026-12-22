@@ -30,6 +30,20 @@ for (const width of [1366, 390]) {
           vendor === 'DeepSeek' ? '已停用' : vendor === '券問本地題庫' ? '可使用' : '未啟用',
         );
       }
+      await page.route('**/external/test/report-model', async (route) => {
+        expect(route.request().postDataJSON()).toEqual({ model: 'glm-4.7-flash', automatic: true });
+        await route.fulfill({ json: {
+          ok: false, model: 'glm-4.5-flash', reason: '逾時', ms: 50000,
+          attempts: [
+            { model: 'glm-4.7-flash', result: '限流（HTTP 429）', ms: 640 },
+            { model: 'glm-4.5-flash', result: '逾時', ms: 49360 },
+          ],
+        } });
+      });
+      await page.getByRole('button', { name: '測試自動切換' }).click();
+      const probe = page.getByRole('status').filter({ hasText: '未扣額度' });
+      await expect(probe).toContainText('GLM-4.7-Flash · 限流（HTTP 429） · 640 ms');
+      await expect(probe).toContainText('GLM-4.5-Flash · 逾時 · 49.4 秒');
       await shot(page, 'performance-' + width);
       await page.getByRole('button', { name: '審核準確度' }).click();
       await expect(page.getByRole('heading', { name: 'GLM-4.5-Flash', exact: true })).toBeVisible();

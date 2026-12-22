@@ -119,12 +119,37 @@ const output = z.object({
     .min(1)
     .max(3),
 });
+// Treat invalid choices as an unusable model response, never as transport retries.
+// Probe and real reports must verify the same constraints before a provider can win.
+function verifiedItems(data: unknown, candidates: ReturnType<typeof prepareInsights>['candidates']) {
+  const parsed = output.safeParse(data);
+  if (!parsed.success) throw new ZaiError('parse', 'Invalid report format', 1);
+  const seen = new Set<number>();
+  return parsed.data.picks.map(({ number, action }) => {
+    const item = candidates.find((c) => c.fact.number === number);
+    if (!item || !item.signals.actions.includes(action) || seen.has(number))
+      throw new ZaiError('parse', 'Invalid report selection', 1);
+    seen.add(number);
+    const { actions, ...fact } = item.fact;
+    return { ...fact, action: actions[action] };
+  });
+}
+
+function probeFailure(error: unknown) {
+  if (error instanceof ConflictException) return '未呼叫，15 分鐘內已測試';
+  if (!(error instanceof ZaiError)) return '測試未完成';
+  if (error.status === 429) return '限流（HTTP 429）';
+  if (error.kind === 'timeout') return '逾時';
+  if (error.kind === 'parse') return '格式或題號與建議未通過核對';
+  return '服務未回應';
+}
+
 @Injectable()
 export class ExternalInsights {
   verified(owner: string, id: string, revision: string, key?: string) {
     return this.store.history.verified(owner, id, revision, key);
   }
-  private readonly running = new Map<string, Promise<unknown>>();
+  private readonly running = new Map<string, ReturnType<StatisticsStore['history']['generate']>>();
   constructor(
     private readonly store: StatisticsStore,
     private readonly client: ZaiClient,
@@ -205,6 +230,7 @@ export class ExternalInsights {
       throw new ForbiddenException('今日 AI 分析額度已用完。');
     const started = Date.now();
     let actual: string = model;
+    const attempts: { model: string; result: string; ms: number }[] = [];
     const attempt = async ({
       model: target,
       totalTimeoutMs = 45000,
@@ -213,29 +239,37 @@ export class ExternalInsights {
       totalTimeoutMs?: number;
     }) => {
       // Both paths use the same provider limits. Only reserve a model we actually try.
-      await this.store.history.reserveProbe(actor.id, target);
-      actual = target;
-      const response = await this.client.jsonChat(system, prompt, {
-        model: target,
-        temperature: 0.1,
-        thinking: 'disabled',
-        cache: false,
-        maxRetries: 0,
-        totalTimeoutMs,
-        maxTokens: 300,
-        promptKey: 'synthetic-report-check',
-        promptVersion: '1',
-      });
-      const picks = output.parse(response).picks;
-      const unique = new Set(picks.map((p) => p.number));
-      if (
-        unique.size !== picks.length ||
-        !picks.every((p) =>
-          candidates.some((c) => c.fact.number === p.number && c.signals.actions.includes(p.action)),
-        )
-      )
-        throw Error('invalid');
-      return picks;
+      const began = Date.now();
+      try {
+        await this.store.history.reserveProbe(actor.id, target);
+        actual = target;
+        const response = await this.client.jsonChat(system, prompt, {
+          model: target,
+          temperature: 0.1,
+          thinking: 'disabled',
+          cache: false,
+          maxRetries: 0,
+          totalTimeoutMs,
+          maxTokens: 300,
+          promptKey: 'synthetic-report-check',
+          promptVersion: '1',
+        });
+        const items = verifiedItems(response, candidates);
+        attempts.push({
+          model: target,
+          result: '通過',
+          ms: Date.now() - began,
+        });
+        return items;
+      } catch (error) {
+        if (error instanceof ConflictException && !attempts.length) throw error;
+        attempts.push({
+          model: target,
+          result: probeFailure(error),
+          ms: Date.now() - began,
+        });
+        throw error;
+      }
     };
     let picks;
     try {
@@ -243,21 +277,23 @@ export class ExternalInsights {
         ? (await withModelFallback(this.client, model, attempt, 50000)).value
         : await attempt({ model });
     } catch (err) {
-      if (err instanceof ConflictException) throw err;
-      const reason =
-        err instanceof ZaiError
-          ? err.status === 429
-            ? '限流'
-            : err.kind === 'timeout'
-              ? '逾時'
-              : err.kind === 'parse'
-                ? '格式錯誤'
-                : '服務未回應'
-          : '選擇未通過核對';
-      return { model: actual, ok: false, reason, ms: Date.now() - started };
+      if (err instanceof ConflictException && !attempts.length) throw err;
+      return {
+        model: actual,
+        ok: false,
+        reason: probeFailure(err),
+        attempts,
+        ms: Date.now() - started,
+      };
     }
     await this.store.history.chargeProbe(actor.id, tokens);
-    return { model: actual, ok: true, ms: Date.now() - started, verified: picks.length };
+    return {
+      model: actual,
+      ok: true,
+      attempts,
+      ms: Date.now() - started,
+      verified: picks.length,
+    };
   }
   private async generate(
     owner: string,
@@ -325,15 +361,7 @@ export class ExternalInsights {
           maxTokens: 300,
           thinking: 'disabled',
         });
-        const seen = new Set<number>();
-        return output.parse(data).picks.map((p) => {
-          const item = candidates.find((c) => c.fact.number === p.number);
-          if (!item || !item.signals.actions.includes(p.action) || seen.has(p.number))
-            throw new Error('Invalid selection');
-          seen.add(p.number);
-          const { actions, ...f } = item.fact;
-          return { ...f, action: actions[p.action] };
-        });
+        return verifiedItems(data, candidates);
       });
       return {
         advice: { model: response.model, total: stats.total, items: distinct(response.value) },

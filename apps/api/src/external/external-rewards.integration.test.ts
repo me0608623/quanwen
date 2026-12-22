@@ -415,7 +415,11 @@ it('imports only verified manual references once and verifies every AI selection
   await expect(ai.make(a, id, request)).rejects.toThrow();
   await expect(ai.make(owner, id, { ...request, total: 1 })).rejects.toThrow();
   expect(jsonChat).not.toHaveBeenCalled();
+  const valid = { number: 2, action: 'multiple' };
+  jsonChat.mockResolvedValueOnce({ picks: [valid, valid] });
   const answers = await Promise.all([ai.make(owner, id, request), ai.make(owner, id, request)]);
+  expect(jsonChat.mock.calls.map((c) => c[2].model)).toEqual(['glm-4.7-flash', 'glm-4.5-flash']);
+  expect(answers[1].reportId).toBe(answers[0].reportId);
   expect((await statistics.history.list(owner, id, 0)).items).toHaveLength(1);
   const charges = async () =>
     Number(
@@ -435,8 +439,8 @@ it('imports only verified manual references once and verifies every AI selection
   await client.exec('ALTER TABLE external_reports DROP CONSTRAINT broken_version');
   expect((await client.query('SELECT id FROM external_reports WHERE advice IS NULL')).rows).toHaveLength(0);
   expect(answers[0]).toMatchObject({
-    model: request.model,
-    items: [{ evidence: expect.stringContaining('紅茶') }],
+    model: 'glm-4.5-flash',
+    items: [{ number: 2, evidence: expect.stringContaining('紅茶') }],
   });
   expect(JSON.stringify(jsonChat.mock.calls)).not.toMatch(/茶飲|紅茶|綠茶|R1|R2|分數/);
   expect(
@@ -445,15 +449,18 @@ it('imports only verified manual references once and verifies every AI selection
       id,
       request,
     ),
-  ).toMatchObject({ cached: true });
-  expect(jsonChat).toHaveBeenCalledTimes(2);
+  ).toMatchObject({ cached: true, reportId: answers[0].reportId });
+  expect(jsonChat).toHaveBeenCalledTimes(3);
   await client.query("UPDATE external_reports SET created_at=now()-interval '1 hour' WHERE campaign=$1", [
     id,
   ]);
   jsonChat.mockResolvedValue({ picks: [{ number: 777, action: 'unverified' }] });
   expect(await ai.make(owner, id, request)).toMatchObject({ model: 'local' });
+  expect(jsonChat.mock.calls.slice(-2).map((c) => c[2].model)).toEqual(['glm-4.7-flash', 'glm-4.5-flash']);
+  expect(await charges()).toBe(1);
   usage.checkQuota.mockResolvedValue({ allowed: false });
   expect(await ai.make(owner, id, request)).toMatchObject({ model: 'local' });
+  expect(await charges()).toBe(1);
 });
 
 it('sanitizes Google prefill, splits research cohorts and exports validated anonymous data', async () => {
@@ -1061,6 +1068,10 @@ it('restricts synthetic model checks to preview admins, disallows repeats and ch
       model: 'glm-4.5-flash',
       ok: true,
       verified: 1,
+      attempts: [
+        { model: 'glm-4.7-flash', result: '逾時', ms: expect.any(Number) },
+        { model: 'glm-4.5-flash', result: '通過', ms: expect.any(Number) },
+      ],
     });
     expect(jsonChat.mock.calls.slice(-2).map((c) => c[2].model)).toEqual(['glm-4.7-flash', 'glm-4.5-flash']);
     expect(
@@ -1071,6 +1082,35 @@ it('restricts synthetic model checks to preview admins, disallows repeats and ch
       ).rows,
     ).toEqual([{ n: 2 }]);
     await expect(check.probe(admin, 'glm-4.5-flash')).rejects.toThrow(/15 分鐘/);
+    await client.exec("UPDATE external_probe_limits SET last_run=now()-interval '20 minutes'");
+    // Simulate the two different errors seen on preview, without the shared client cooldown.
+    const afterRestart = new ExternalInsights(
+      statistics,
+      { jsonChat } as never,
+      {
+        checkQuota: async () => ({ allowed: true }),
+        checkTokenBudget: async () => ({ allowed: true }),
+      } as never,
+    );
+    jsonChat
+      .mockRejectedValueOnce(new ZaiError('http_4xx', 'private upstream message', 1, 429, '1305'))
+      .mockRejectedValueOnce(new ZaiError('timeout', 'private timeout', 1));
+    const failed = await afterRestart.probe(admin, 'glm-4.7-flash', true);
+    expect(failed).toMatchObject({
+      ok: false,
+      attempts: [
+        { model: 'glm-4.7-flash', result: '限流（HTTP 429）' },
+        { model: 'glm-4.5-flash', result: '逾時' },
+      ],
+    });
+    expect(JSON.stringify(failed)).not.toContain('private');
+    expect(
+      (
+        await client.query('SELECT analyze_responses_count AS n FROM daily_usage WHERE user_id=$1', [
+          admin.id,
+        ])
+      ).rows,
+    ).toEqual([{ n: 2 }]);
   } finally {
     vi.unstubAllEnvs();
   }

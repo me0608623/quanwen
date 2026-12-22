@@ -207,6 +207,7 @@ function ReportCheck() {
       model = automatic ? 'glm-4.7-flash' : key;
     if (busy) return;
     run(key);
+    update((r) => ({ ...r, [key]: '' }));
     let text: string;
     try {
       const { data } = await api.post<{
@@ -215,12 +216,17 @@ function ReportCheck() {
         verified: number;
         ms: number;
         reason: string;
+        attempts?: Array<{ model: string; result: string; ms: number }>;
       }>('/external/test/report-model', { model, automatic }, { timeout: 70000 });
-      text =
-        (automatic ? (data.model === model ? '首選 ' : '切換至 ') + modelLabel(data.model) + ' · ' : '') +
-        (data.ok ? '通過 · 核對 ' + data.verified + ' 項' : data.reason + ' · 未扣額度') +
-        ' · ' +
-        duration(data.ms);
+      const path = automatic
+        ? (data.attempts?.map(
+            (entry) => modelLabel(entry.model) + ' · ' + entry.result + ' · ' + duration(entry.ms),
+          ) ?? [modelLabel(data.model)])
+        : [];
+      const summary = data.ok
+        ? '通過 · 核對 ' + data.verified + ' 項 · 使用 1 次額度'
+        : (automatic && data.attempts?.length ? '' : data.reason + ' · ') + '未扣額度';
+      text = [...path, summary + ' · 共 ' + duration(data.ms)].join('\n');
     } catch (err) {
       text = extractApiError(err, '未確認測試結果，請先查詢額度。');
     }
@@ -233,11 +239,11 @@ function ReportCheck() {
       <p className="my-2 text-sm leading-relaxed">
         只傳送固定的 40 份合成統計，分別核對兩款免費模型選出的題號與行動。每個模型每 15
         分鐘限測一次，成功使用管理員 1 次分析額度。不使用快取。單測不切換模型，自動切換測試先嘗試
-        4.7，遇限流、逾時或冷卻才改用 4.5。各測試共用限制。
+        4.7，遇暫時限流、逾時、冷卻或內容未通過核對時，會嘗試 4.5。各測試共用限制。
       </p>
-      <div className="flex flex-wrap gap-3">
+      <div className="grid gap-3 md:grid-cols-3">
         {['glm-4.7-flash', 'glm-4.5-flash', 'auto'].map((m) => (
-          <div key={m}>
+          <div key={m} className="min-w-0">
             <button
               type="button"
               className="min-h-11 rounded-lg border border-[#126b8a] px-3 text-sm font-semibold text-[#126b8a] disabled:opacity-50"
@@ -246,7 +252,7 @@ function ReportCheck() {
             >
               {busy === m ? '核對中…' : m === 'auto' ? '測試自動切換' : '測試 ' + modelLabel(m)}
             </button>
-            <p role="status" className="mt-1 text-sm">
+            <p role="status" className="mt-1 whitespace-pre-line break-words text-sm leading-6">
               {results[m]}
             </p>
           </div>
