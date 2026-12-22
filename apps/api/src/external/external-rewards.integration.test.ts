@@ -20,6 +20,7 @@ import {
   readValues,
   report,
 } from './form-statistics';
+import { ZaiError } from '../ai-audit/zai.client';
 import { ExternalInsights, prepareInsights } from './external-insights';
 import { closeDays, notifyOverdue } from './risk-monitor';
 import { Review, maintain } from './review';
@@ -656,14 +657,12 @@ it('reserves a flagged slot, forbids self-review, supports appeal and releases e
   await expect(review.appeal(b, id, '再送一次')).rejects.toThrow();
   await expect(review.decide(issuer, id, ticket, { approve: true, note: '發卷者' })).rejects.toThrow();
   await expect(service.finish(id, owner)).rejects.toThrow();
-  await db
-    .insert(schema.users)
-    .values({
-      id: authority.id,
-      email: authority.id + '@test.invalid',
-      displayName: '申訴處理',
-      role: 'admin',
-    });
+  await db.insert(schema.users).values({
+    id: authority.id,
+    email: authority.id + '@test.invalid',
+    displayName: '申訴處理',
+    role: 'admin',
+  });
   await db.execute(sql`UPDATE external_tickets SET review_at=now()-interval '13 hours' WHERE id=${ticket}`);
   expect((await review.queue(authority))[0]).toMatchObject({ id: ticket, overdue: true });
   await Promise.all([notifyOverdue(db), notifyOverdue(db)]);
@@ -1053,6 +1052,25 @@ it('restricts synthetic model checks to preview admins, disallows repeats and ch
         ])
       ).rows,
     ).toEqual([{ n: 1 }]);
+    await expect(check.probe(admin, 'glm-4.7-flash', true)).rejects.toThrow(/15 分鐘/);
+    await client.exec("UPDATE external_probe_limits SET last_run=now()-interval '20 minutes'");
+    jsonChat
+      .mockRejectedValueOnce(new ZaiError('timeout', 'synthetic delay', 1))
+      .mockResolvedValueOnce({ picks: [{ number: 1, action: 'choice' }] });
+    expect(await check.probe(admin, 'glm-4.7-flash', true)).toMatchObject({
+      model: 'glm-4.5-flash',
+      ok: true,
+      verified: 1,
+    });
+    expect(jsonChat.mock.calls.slice(-2).map((c) => c[2].model)).toEqual(['glm-4.7-flash', 'glm-4.5-flash']);
+    expect(
+      (
+        await client.query('SELECT analyze_responses_count AS n FROM daily_usage WHERE user_id=$1', [
+          admin.id,
+        ])
+      ).rows,
+    ).toEqual([{ n: 2 }]);
+    await expect(check.probe(admin, 'glm-4.5-flash')).rejects.toThrow(/15 分鐘/);
   } finally {
     vi.unstubAllEnvs();
   }
@@ -1171,5 +1189,40 @@ it('freezes one close per Taipei day, catches late entries, missing journals and
     `UPDATE journal_entries SET credit_amount=50 WHERE transaction_id IN ('${ids[1]}','${ids[2]}') AND credit_amount>0`,
   );
   expect((await econ.report('admin', 1)).books).toMatchObject([{ broken: 0, absent: 1, changed: true }]);
+  expect(await balance(owner)).toEqual(prior);
+});
+
+it('pairs escrow release, reward and fee across transactions, preserves earlier closes, and flags an orphan payable', async () => {
+  const econ = new Economy(db);
+  const day = "(now() AT TIME ZONE 'Asia/Taipei')::date-3";
+  const stamp = '(' + day + ")::timestamp AT TIME ZONE 'Asia/Taipei'";
+  const post = async (left: string, right: string, n: number) => {
+    const key = randomUUID();
+    await client.exec(`INSERT INTO transactions(id,user_id,amount,type,status,created_at,completed_at) VALUES('${key}','${owner}',${n},'reward_in','success',${stamp},${stamp});
+    INSERT INTO journal_entries(transaction_id,account_name,debit_amount,credit_amount,created_at)
+     VALUES('${key}','${left}',${n},0,${stamp}),('${key}','${right}',0,${n},${stamp})`);
+  };
+  await post('survey_escrow', 'reward_payable', 70);
+  await post('reward_payable', 'wallet_' + a, 60);
+  await post('reward_payable', 'platform_revenue', 10);
+  const original = { entries: 3, debit: 140, credit: 140, supply: -10, expected: -10, broken: 3, absent: 0 };
+  await client.exec(
+    `UPDATE external_day_books SET totals='${JSON.stringify(original)}'::jsonb WHERE day=${day}`,
+  );
+  const prior = await balance(owner);
+  const latest = async () => ((await econ.report('admin', 3)).books as object[])[2];
+  expect(await latest()).toMatchObject({
+    entries: 3,
+    broken: 0,
+    clearing: 0,
+    expected: -10,
+    supply: -10,
+    changed: false,
+  });
+  await post('survey_escrow', 'reward_payable', 20);
+  expect(await latest()).toMatchObject({ entries: 4, broken: 0, clearing: 20, changed: true });
+  expect((await client.query(`SELECT totals FROM external_day_books WHERE day=${day}`)).rows[0]).toEqual({
+    totals: original,
+  });
   expect(await balance(owner)).toEqual(prior);
 });

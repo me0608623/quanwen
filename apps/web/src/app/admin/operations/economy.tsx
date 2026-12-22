@@ -31,6 +31,7 @@ type Book = {
   supply: number;
   expected: number;
   broken: number;
+  clearing: number;
   absent: number;
   changed: boolean;
   checked_at: string | null;
@@ -163,7 +164,9 @@ function Projection() {
               const validCount = Math.floor((n * participation * attempts * completion) / 10000 + 1e-8);
               return (
                 <div key={n} className="rounded-md bg-[#f8f6f1] p-3 text-sm">
-                  <span>{num(n)} 人 · {num(validCount)} 份</span>
+                  <span>
+                    {num(n)} 人 · {num(validCount)} 份
+                  </span>
                   <strong className="block break-all">{num(validCount * contribution - fixed)} 問幣</strong>
                 </div>
               );
@@ -198,7 +201,7 @@ function Ledger({ id, days }: Period) {
   const keys = Object.keys(flow) as (keyof typeof flow)[];
   const warn =
     risks.some((k) => d.risk[k] > 0) ||
-    d.books?.some((b) => b.broken || b.absent || b.changed || !b.checked_at) ||
+    d.books?.some((b) => b.broken || b.absent || b.clearing || b.changed || !b.checked_at) ||
     d.reviews?.rapid ||
     d.reviews?.overdue ||
     d.reviews?.linked;
@@ -316,7 +319,7 @@ function ReviewSummary({ d, days }: { d: Report; days: number }) {
   if (!q || !d.books) return <p role="status">等待後端完成日結資料更新。</p>;
   const pct = (n: number, total: number) =>
     total ? num((100 * n) / total) + '%（' + n + '/' + total + '）' : '尚無結案樣本';
-  const problem = (v: Book) => v.broken || v.absent || v.changed || v.checked_at === null;
+  const problem = (v: Book) => v.broken || v.absent || v.clearing || v.changed || v.checked_at === null;
   const faults = d.books.filter(problem);
   return (
     <>
@@ -363,7 +366,7 @@ function ReviewSummary({ d, days }: { d: Report; days: number }) {
           前 {d.books.length} 個完整日 · 需核對 {faults.length} 天
         </p>
         <p className="text-sm">
-          台北時間，依分錄入帳日核對每筆借貸與流通增減。今日尚未結束。首份紀錄保留，後續有變動需人工查核。收支明細另依交易完成時間計算。
+          台北時間，依分錄入帳日核對每筆借貸與流通增減。獎勵中轉依整日合計檢查，淨額應為零。今日尚未結束。首份紀錄保留，後續有變動需人工查核。收支明細另依交易完成時間計算。
         </p>
         <div className="max-h-80 space-y-2 overflow-auto">
           {d.books.map((b) => (
@@ -376,7 +379,8 @@ function ReviewSummary({ d, days }: { d: Report; days: number }) {
                 {num(b.expected)}
               </p>
               <p>
-                差異 {b.broken} 筆 · 缺分錄 {b.absent} 筆{b.changed ? ' · 結日後變動' : ''}
+                差異 {b.broken} 筆 · 缺分錄 {b.absent} 筆 · 獎勵中轉淨額 {num(b.clearing ?? 0)} 問幣
+                {b.changed ? ' · 結日後變動' : ''}
               </p>
               <p>{b.checked_at ? '首次核對 ' + stamp(b.checked_at) : '尚未留下日結紀錄'}</p>
             </details>

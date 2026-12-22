@@ -193,10 +193,14 @@ export class ExternalController {
   @Header('Cache-Control', 'private, no-store')
   probe(
     @Req() r: Member,
-    @Body(new ZodValidationPipe(insightInput.pick({ model: true }).strict()))
-    args: Pick<z.infer<typeof insightInput>, 'model'>,
+    @Body(
+      new ZodValidationPipe(
+        insightInput.pick({ model: true }).extend({ automatic: z.boolean().optional() }).strict(),
+      ),
+    )
+    args: Pick<z.infer<typeof insightInput>, 'model'> & { automatic?: boolean },
   ) {
-    return this.insights.probe(r.user, args.model);
+    return this.insights.probe(r.user, args.model, args.automatic);
   }
   @Post(':id/insights')
   @Header('Cache-Control', 'private, no-store')

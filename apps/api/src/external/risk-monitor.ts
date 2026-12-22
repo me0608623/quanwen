@@ -6,7 +6,9 @@ const today = sql`(now() AT TIME ZONE 'Asia/Taipei')::date`;
 export const dueAt = sql`(t.review_at+CASE WHEN t.review_state='appealed' THEN interval '12 hours' ELSE interval '24 hours' END)`;
 
 // Entry dates, not settlement dates. A lock may post days before a campaign closes.
-// Keep an immutable first close. Compute live totals again for the selected days to spot late changes.
+// Escrow releases post through reward_payable. Individual transactions have opposite
+// movements on that account. Their combined closing balance must be zero.
+// Compare old checkpoints using their original formula, never rewrite journal entries or a close.
 function dayBooks(start: ReturnType<typeof sql>) {
   return sql`
    span AS (SELECT ${start} AS first, ${today} AS stop),
@@ -17,7 +19,9 @@ function dayBooks(start: ReturnType<typeof sql>) {
        sum(CASE WHEN left(account_name,7)='wallet_' OR account_name IN ('survey_escrow','stage_refund_hold')
               THEN credit_amount-debit_amount ELSE 0 END) supply,
        sum(CASE WHEN account_name IN ('escrow_mock','escrow_ecpay','platform_adjustment','platform_revenue','voucher_payable')
-              THEN debit_amount-credit_amount ELSE 0 END) expected
+              THEN debit_amount-credit_amount ELSE 0 END) expected,
+       sum(CASE WHEN account_name='reward_payable' THEN credit_amount-debit_amount ELSE 0 END) clearing,
+       sum(CASE WHEN account_name IN ('withdraw_pending','escrow_esun') THEN debit_amount-credit_amount ELSE 0 END) withdrawals
       FROM journal_entries j CROSS JOIN span
       WHERE j.created_at>= (first::timestamp AT TIME ZONE 'Asia/Taipei') AND j.created_at< (stop::timestamp AT TIME ZONE 'Asia/Taipei')
       GROUP BY 1,2
@@ -31,7 +35,10 @@ function dayBooks(start: ReturnType<typeof sql>) {
    ), books AS (
     SELECT d.day, count(j.transaction_id) AS entries,coalesce(sum(j.debit),0) debit,coalesce(sum(j.credit),0) credit,
       coalesce(sum(j.supply),0) supply,coalesce(sum(j.expected),0) expected,
-      count(*) FILTER(WHERE j.debit<>j.credit OR j.supply<>j.expected) AS broken,coalesce(m.absent,0) AS absent
+      coalesce(sum(j.clearing),0) clearing, coalesce(sum(j.withdrawals),0) withdrawals,
+      count(*) FILTER(WHERE j.debit<>j.credit OR j.supply<>j.expected) AS original_broken,
+      count(*) FILTER(WHERE j.debit<>j.credit OR j.supply+j.clearing<>j.expected+j.withdrawals) AS broken,
+      coalesce(m.absent,0) AS absent
     FROM dates d LEFT JOIN journal j ON j.day=d.day LEFT JOIN missing m ON m.day=d.day GROUP BY d.day,m.absent
    )`;
 }
@@ -43,12 +50,17 @@ export async function closeDays(db: DbExecutor) {
   ).rows;
   if (last.done) return;
   await db.execute(sql`WITH ${dayBooks(sql`coalesce((SELECT max(day)+1 FROM external_day_books),${today}-90)`)}
-   INSERT INTO external_day_books(day,totals) SELECT day,to_jsonb(b)-'day' FROM books b ON CONFLICT DO NOTHING`);
+   INSERT INTO external_day_books(day,totals) SELECT day,to_jsonb(b)-'day'-'original_broken' FROM books b ON CONFLICT DO NOTHING`);
 }
 export function closedDays(days: number) {
   return sql`(WITH ${dayBooks(sql`${today}-${days}::int`)}
     SELECT coalesce(json_agg(x ORDER BY day DESC),'[]') FROM (
-      SELECT b.*,s.checked_at, (s.totals IS DISTINCT FROM (to_jsonb(b)-'day') AND s.day IS NOT NULL) AS changed
+      SELECT b.day,b.entries,b.debit,b.credit,b.supply,b.expected+b.withdrawals AS expected,
+        b.clearing,b.broken,b.absent,s.checked_at,
+        (s.day IS NOT NULL AND s.totals IS DISTINCT FROM
+          CASE WHEN s.totals ? 'clearing' THEN to_jsonb(b)-'day'-'original_broken'
+          ELSE (to_jsonb(b)-'day'-'original_broken'-'clearing'-'withdrawals') || jsonb_build_object('broken',b.original_broken)
+          END) AS changed
       FROM books b LEFT JOIN external_day_books s USING(day)
     ) x)`;
 }

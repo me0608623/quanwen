@@ -25,9 +25,7 @@ export default function AdminAiUsagePage() {
       <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
           <h1 className="text-2xl font-bold">AI 模型比較</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            追蹤免費模型的回應速度、服務可用性與審核表現。
-          </p>
+          <p className="mt-1 text-sm text-muted-foreground">追蹤免費模型的回應速度、服務可用性與審核表現。</p>
         </div>
         {tab !== '審核準確度' && (
           <div className="flex w-fit rounded-md border border-border p-1">
@@ -164,17 +162,12 @@ export default function AdminAiUsagePage() {
                 {data.daily.map((day) => {
                   const width = maxDailyCost > 0 ? Math.max(2, (day.estCostUsd / maxDailyCost) * 100) : 2;
                   return (
-                    <div
-                      key={day.date}
-                      className="grid grid-cols-[92px_1fr_88px] items-center gap-3 text-sm"
-                    >
+                    <div key={day.date} className="grid grid-cols-[92px_1fr_88px] items-center gap-3 text-sm">
                       <span className="text-xs text-muted-foreground">{day.date}</span>
                       <div className="h-5 rounded bg-muted">
                         <div className="h-5 rounded bg-[#126b8a]" style={{ width: `${width}%` }} />
                       </div>
-                      <span className="text-right text-xs tabular-nums">
-                        US${day.estCostUsd.toFixed(4)}
-                      </span>
+                      <span className="text-right text-xs tabular-nums">US${day.estCostUsd.toFixed(4)}</span>
                     </div>
                   );
                 })}
@@ -206,28 +199,61 @@ const modes = {
 const duration = (ms: number | null | undefined) =>
   ms == null ? '—' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' 秒';
 
-function ReportCheck(){
-  const [busy,run]=useState(''),[results,update]=useState<Record<string,string>>({});
-  async function test(model:string){
-    if(busy)return;
-    run(model);
-    let text:string;
-    try{
-      const {data}=await api.post<{ok:boolean;verified:number;ms:number;reason:string}>('/external/test/report-model',{model},{timeout:60000});
-      text=(data.ok?'通過 · 核對 '+data.verified+' 項':data.reason+' · 未扣額度')+' · '+duration(data.ms);
-    }catch(err){text=extractApiError(err,'未確認測試結果，請先查詢額度。')}
-    update(r=>({...r,[model]:text}));run('');
+function ReportCheck() {
+  const [busy, run] = useState(''),
+    [results, update] = useState<Record<string, string>>({});
+  async function test(key: string) {
+    const automatic = key === 'auto',
+      model = automatic ? 'glm-4.7-flash' : key;
+    if (busy) return;
+    run(key);
+    let text: string;
+    try {
+      const { data } = await api.post<{
+        model: string;
+        ok: boolean;
+        verified: number;
+        ms: number;
+        reason: string;
+      }>('/external/test/report-model', { model, automatic }, { timeout: 70000 });
+      text =
+        (automatic ? (data.model === model ? '首選 ' : '切換至 ') + modelLabel(data.model) + ' · ' : '') +
+        (data.ok ? '通過 · 核對 ' + data.verified + ' 項' : data.reason + ' · 未扣額度') +
+        ' · ' +
+        duration(data.ms);
+    } catch (err) {
+      text = extractApiError(err, '未確認測試結果，請先查詢額度。');
+    }
+    update((r) => ({ ...r, [key]: text }));
+    run('');
   }
-  return <section className="rounded-xl border border-[#ded8cd] bg-[#faf8f2] p-4">
-    <h3 className="font-semibold">報告模型實測</h3>
-    <p className="my-2 text-sm leading-relaxed">只傳送固定的 40 份合成統計，分別核對兩款免費模型選出的題號與行動。每個模型每 15 分鐘限測一次，成功使用管理員 1 次分析額度。測試期間不使用快取或備援。</p>
-    <div className="flex flex-wrap gap-3">{['glm-4.7-flash','glm-4.5-flash'].map(m=><div key={m}>
-      <button type="button" className="min-h-11 rounded-lg border border-[#126b8a] px-3 text-sm font-semibold text-[#126b8a] disabled:opacity-50" disabled={!!busy} onClick={()=>void test(m)}>
-        {busy===m?'核對中…':'測試 '+modelLabel(m)}
-      </button>
-      <p role="status" className="mt-1 text-sm">{results[m]}</p>
-    </div>)}</div>
-  </section>;
+  return (
+    <section className="rounded-xl border border-[#ded8cd] bg-[#faf8f2] p-4">
+      <h3 className="font-semibold">報告模型實測</h3>
+      <p className="my-2 text-sm leading-relaxed">
+        只傳送固定的 40 份合成統計，分別核對兩款免費模型選出的題號與行動。每個模型每 15
+        分鐘限測一次，成功使用管理員 1 次分析額度。不使用快取。單測不切換模型，自動切換測試先嘗試
+        4.7，遇限流、逾時或冷卻才改用 4.5。各測試共用限制。
+      </p>
+      <div className="flex flex-wrap gap-3">
+        {['glm-4.7-flash', 'glm-4.5-flash', 'auto'].map((m) => (
+          <div key={m}>
+            <button
+              type="button"
+              className="min-h-11 rounded-lg border border-[#126b8a] px-3 text-sm font-semibold text-[#126b8a] disabled:opacity-50"
+              disabled={!!busy}
+              onClick={() => void test(m)}
+            >
+              {busy === m ? '核對中…' : m === 'auto' ? '測試自動切換' : '測試 ' + modelLabel(m)}
+            </button>
+            <p role="status" className="mt-1 text-sm">
+              {results[m]}
+            </p>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 function Performance({ data }: { data: AiUsageResponse }) {
@@ -238,8 +264,7 @@ function Performance({ data }: { data: AiUsageResponse }) {
         <span className="text-xs text-slate-600">近 {data.days} 天 · 不含快取</span>
       </div>
       <p className="text-sm leading-6 text-slate-600">
-        回應成功率衡量服務是否回傳結果。平均與第 95
-        百分位耗時僅計成功請求。審核是否正確請查看「審核準確度」。
+        回應成功率衡量服務是否回傳結果。平均與第 95 百分位耗時僅計成功請求。審核是否正確請查看「審核準確度」。
       </p>
       <ReportCheck />
       <div className="grid gap-4 md:grid-cols-2">
@@ -247,25 +272,32 @@ function Performance({ data }: { data: AiUsageResponse }) {
           const row = data.byModel.find((m) => m.model === p.model);
           const local = p.mode === 'local';
           const status =
-            p.mode === 'paid-disabled' ? '已停用' : !p.ready ? '未啟用' : local ? '可使用' : p.coolingSeconds ? '冷卻中' : '已設定';
+            p.mode === 'paid-disabled'
+              ? '已停用'
+              : !p.ready
+                ? '未啟用'
+                : local
+                  ? '可使用'
+                  : p.coolingSeconds
+                    ? '冷卻中'
+                    : '已設定';
           return (
-            <article
-              key={p.model}
-              className="min-w-0 rounded-xl border border-[#ded8cd] bg-card p-4 sm:p-5"
-            >
+            <article key={p.model} className="min-w-0 rounded-xl border border-[#ded8cd] bg-card p-4 sm:p-5">
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="text-xs text-slate-600">
                     {p.provider} · {modes[p.mode]}
                   </p>
-                  <h3 className="mt-1 text-base font-semibold">
-                    {modelLabel(p.model).split(' · ').at(-1)}
-                  </h3>
+                  <h3 className="mt-1 text-base font-semibold">{modelLabel(p.model).split(' · ').at(-1)}</h3>
                 </div>
                 <span
                   className={
                     'shrink-0 rounded-full px-2.5 py-1 text-xs ' +
-                    (p.coolingSeconds ? 'bg-amber-50 text-amber-900' : p.ready ? 'bg-teal-50 text-teal-900' : 'bg-stone-100 text-stone-600')
+                    (p.coolingSeconds
+                      ? 'bg-amber-50 text-amber-900'
+                      : p.ready
+                        ? 'bg-teal-50 text-teal-900'
+                        : 'bg-stone-100 text-stone-600')
                   }
                 >
                   {status}

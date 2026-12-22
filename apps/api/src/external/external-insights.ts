@@ -1,7 +1,7 @@
 import { ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { ZaiClient, ZaiError } from '../ai-audit/zai.client';
-import { modelHealth, routeFree } from '../ai/model-fallback';
+import { modelHealth, routeFree, withModelFallback } from '../ai/model-fallback';
 import { SurveyModelSchema } from '../ai/survey-models';
 import { AiUsageService } from '../common/ai-usage.service';
 import { createHash } from 'node:crypto';
@@ -159,10 +159,15 @@ export class ExternalInsights {
     return work;
   }
   // Fixed fixture: never accept client prompts, survey IDs, or provider names here.
-  async probe(actor: { id: string; role: string }, model: z.infer<typeof SurveyModelSchema>) {
+  async probe(
+    actor: { id: string; role: string },
+    model: z.infer<typeof SurveyModelSchema>,
+    automatic = false,
+  ) {
     if (actor.role !== 'admin' || !(process.env.QUANWEN_PREVIEW === '1' || process.env.USE_PG_MEM === 'true'))
       throw new ForbiddenException();
-    if (modelHealth(this.client, model).coolingSeconds)
+    if (automatic && model !== 'glm-4.7-flash') throw new ConflictException('請從首選模型開始測試。');
+    if (!automatic && modelHealth(this.client, model).coolingSeconds)
       throw new ConflictException('模型冷卻中，請稍後再測。');
     const synthetic = report({
       total: 40,
@@ -198,22 +203,30 @@ export class ExternalInsights {
       !(await this.usage.checkTokenBudget(actor.id, tokens)).allowed
     )
       throw new ForbiddenException('今日 AI 分析額度已用完。');
-    await this.store.history.reserveProbe(actor.id, model);
     const started = Date.now();
-    let picks;
-    try {
+    let actual: string = model;
+    const attempt = async ({
+      model: target,
+      totalTimeoutMs = 45000,
+    }: {
+      model: string;
+      totalTimeoutMs?: number;
+    }) => {
+      // Both paths use the same provider limits. Only reserve a model we actually try.
+      await this.store.history.reserveProbe(actor.id, target);
+      actual = target;
       const response = await this.client.jsonChat(system, prompt, {
-        model,
+        model: target,
         temperature: 0.1,
         thinking: 'disabled',
         cache: false,
         maxRetries: 0,
-        totalTimeoutMs: 45000,
+        totalTimeoutMs,
         maxTokens: 300,
         promptKey: 'synthetic-report-check',
         promptVersion: '1',
       });
-      picks = output.parse(response).picks;
+      const picks = output.parse(response).picks;
       const unique = new Set(picks.map((p) => p.number));
       if (
         unique.size !== picks.length ||
@@ -222,7 +235,15 @@ export class ExternalInsights {
         )
       )
         throw Error('invalid');
+      return picks;
+    };
+    let picks;
+    try {
+      picks = automatic
+        ? (await withModelFallback(this.client, model, attempt, 50000)).value
+        : await attempt({ model });
     } catch (err) {
+      if (err instanceof ConflictException) throw err;
       const reason =
         err instanceof ZaiError
           ? err.status === 429
@@ -233,10 +254,10 @@ export class ExternalInsights {
                 ? '格式錯誤'
                 : '服務未回應'
           : '選擇未通過核對';
-      return { model, ok: false, reason, ms: Date.now() - started };
+      return { model: actual, ok: false, reason, ms: Date.now() - started };
     }
     await this.store.history.chargeProbe(actor.id, tokens);
-    return { model, ok: true, ms: Date.now() - started, verified: picks.length };
+    return { model: actual, ok: true, ms: Date.now() - started, verified: picks.length };
   }
   private async generate(
     owner: string,

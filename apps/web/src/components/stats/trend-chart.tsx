@@ -1,14 +1,6 @@
 'use client';
 
-import {
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  CartesianGrid,
-} from 'recharts';
+import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { formatShortDate } from '@/lib/datetime';
 
 export interface TrendPoint {
@@ -32,7 +24,8 @@ export function TrendLineChart({ data }: { data: TrendPoint[] }) {
   }));
 
   return (
-    <div style={{ width: '100%', height: 200 }}>
+    // A hidden Recharts tooltip can retain its last desktop offset on resize.
+    <div className="min-w-0 overflow-clip" style={{ width: '100%', height: 200 }}>
       <ResponsiveContainer height={200}>
         <AreaChart data={formatted} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
           <defs>
@@ -42,12 +35,7 @@ export function TrendLineChart({ data }: { data: TrendPoint[] }) {
             </linearGradient>
           </defs>
           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-          <XAxis
-            dataKey="label"
-            tick={{ fontSize: 11, fill: '#94a3b8' }}
-            axisLine={false}
-            tickLine={false}
-          />
+          <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
           <YAxis
             allowDecimals={false}
             tick={{ fontSize: 11, fill: '#94a3b8' }}

@@ -52,6 +52,21 @@ for (const width of [1366, 390]) {
         expect(file.suggestedFilename()).toContain(ext);
         expect(await file.failure()).toBeNull();
       }
+      if (width === 1366) {
+        const chart = page
+          .locator('section')
+          .filter({ has: page.getByRole('heading', { name: '近 30 天填答趨勢' }) })
+          .locator('.recharts-wrapper');
+        await expect(chart).toBeVisible();
+        const rect = await chart.boundingBox();
+        await chart.hover({ position: { x: Math.floor(rect!.width * 0.88), y: 60 } });
+        await expect(chart.locator('.recharts-tooltip-wrapper')).toBeVisible();
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
+          .toBeLessThanOrEqual(1);
+        await page.setViewportSize({ width, height: 844 });
+      }
       await multiple.scrollIntoViewIfNeeded();
       expect(await questions.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     });
