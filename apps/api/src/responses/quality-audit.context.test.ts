@@ -57,3 +57,13 @@ it('requires both explanations to refer to the same item, not a bare citation in
   expect([...explainedItems(['Q2', '第 4 題 與實際回答前後矛盾'])]).toEqual([4]);
   expect([...explainedItems(['Q2 / Q4', '內容過短'])]).toEqual([]);
 });
+
+import { admittedGuessing } from './review-risk';
+it('flags explicit first-person admissions for review but excludes quotes and denials', () => {
+  for (const text of ['我只是隨便填的。', '其實我亂選了', '我根本沒看題目。'])
+    expect(admittedGuessing(text)).toBe(true);
+  for (const text of ['我不是亂填的', '他說「我隨便填」', '如果我亂填的話', '沒有亂填', '這是我的意見'])
+    expect(admittedGuessing(text)).toBe(false);
+  expect([...explainedItems(['Q1 作答時間過快', '第 2 題 字數太短', 'Q3 未提供細節'])]).toEqual([]);
+  expect([...explainedItems(['Q3 次數與前述記錄有矛盾'])]).toEqual([3]);
+});

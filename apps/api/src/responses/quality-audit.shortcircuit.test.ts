@@ -402,7 +402,8 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
       .where(eq(schema.surveys.id, survey.id));
     const rejection={ sincerity_score: 15, recommendation: 'reject', confidence:95,evidence:['Q1 內容與指定值不符'] };
     chat.mockResolvedValueOnce(rejection).mockResolvedValueOnce(rejection);
-    expect(await run()).toMatchObject({ finalScore: 34, status: 'rejected',secondReview:{model:'glm-4.7-flash',outcome:'confirmed'} });
+    // Even unanimous rejection based solely on one check is not independent evidence.
+    expect(await run()).toMatchObject({ finalScore: 34, status: 'suspicious',secondReview:{model:'glm-4.7-flash',outcome:'insufficient'} });
     expect(chat.mock.calls[2][2]).toMatchObject({model:'glm-4.7-flash', maxRetries:0,cache:false});
     expect(chat.mock.calls[2][1]).toBe(chat.mock.calls[1][1]);
     for (const [second,outcome] of [[{...rejection,recommendation:'approve'},'disagreed'],

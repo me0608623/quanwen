@@ -1,3 +1,4 @@
+import { auditHistory } from './audit-history';
 import { SubmissionWindow } from './submission-window';
 import { isContactField } from '../common/pii';
 import { pilotVisible } from './pilot-access';
@@ -815,7 +816,7 @@ export class ResponsesService {
         if (current.manuallyApproved || paid || current.status === 'rewarded' || locked?.drawn) {
           await tx.update(surveyResponses).set({
             qualityScore: breakdown.finalScore,
-            qualityBreakdown: current.manuallyApproved ? { ...breakdown, manuallyApproved: true } : breakdown,
+            qualityBreakdown: auditHistory(breakdown),
           }).where(eq(surveyResponses.id, responseId));
           return { newStatus: current.status, promotedAcceptedCount: null, scoreOnly: true };
         }
@@ -862,9 +863,7 @@ export class ResponsesService {
           .update(surveyResponses)
           .set({
             qualityScore: breakdown.finalScore,
-            qualityBreakdown: previous.status === 'rejected'
-              ? sql`COALESCE(${surveyResponses.qualityBreakdown}, '{}'::jsonb) || ${JSON.stringify(breakdown)}::jsonb`
-              : breakdown,
+            qualityBreakdown: auditHistory(breakdown, previous.status === 'rejected'),
             status: newStatus,
           })
           .where(eq(surveyResponses.id, responseId));

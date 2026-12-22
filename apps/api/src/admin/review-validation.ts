@@ -1,4 +1,4 @@
-import { batchSize, engines, metrics, type Observation, type Verdict } from './calibration-cases';
+import { batchSize, engines, metrics, type Observation, type Verdict, type Label } from './calibration-cases';
 import { type Group } from '../ai/task-policy';
 import { reviewRisk } from '../responses/review-risk';
 
@@ -50,18 +50,40 @@ export const validationBatch = (batch: number) =>
       seconds,
     }));
 
-export function validatePairs(rows: Group[]) {
+// A complete cohort is a prerequisite, not a command to loosen any rule.
+export function meetsQuality(s: ReturnType<typeof metrics>, total: number) {
+  const n = total - s.manual;
+  return (
+    s.valid + s.invalid === total &&
+    s.valid > 0 &&
+    s.invalid > 0 &&
+    n >= 0.8 * total &&
+    s.falseReject * 100 < 2 * s.valid &&
+    s.falsePass * 100 < 5 * s.invalid &&
+    100 * (n - s.falseReject - s.falsePass) >= 97 * n
+  );
+}
+
+export function validatePairs(rows: Group[], blind = new Map<number, Label>()) {
   const perModel = engines.map((model) => {
     const predictions = new Map<number, Verdict>();
     for (const row of rows) {
       if (
         row.model !== model ||
-        !row.results ||
+        !Number.isInteger(row.batch) ||
+        row.batch < 0 ||
+        row.batch >= validation.length / batchSize ||
+        !Array.isArray(row.results) ||
         row.results.length !== batchSize ||
-        new Set(row.results.map((r) => r.n)).size !== batchSize ||
+        new Set(row.results.map((r) => r?.n)).size !== batchSize ||
         !row.results.every(
           (r) =>
+            r &&
             Number.isInteger(r.n) &&
+            Number.isInteger(r.confidence) &&
+            r.confidence >= 0 &&
+            r.confidence <= 100 &&
+            (r.confidence >= 80 || r.verdict === 'suspicious') &&
             r.n >= 1 &&
             r.n <= batchSize &&
             ['passed', 'suspicious', 'rejected'].includes(r.verdict),
@@ -74,6 +96,7 @@ export function validatePairs(rows: Group[]) {
   });
   const primary: Observation[] = [],
     paired: Observation[] = [],
+    human: Observation[] = [],
     types = new Map<string, Observation[]>();
   for (const [i, c] of validation.entries()) {
     const a = perModel[1].get(i),
@@ -84,18 +107,15 @@ export function validatePairs(rows: Group[]) {
     primary.push({ verdict: a, label: c.label });
     const decision = { verdict, label: c.label };
     paired.push(decision);
+    const label = blind.get(i + 1);
+    if (label === 'valid' || label === 'invalid') human.push({ verdict, label });
     const list = types.get(c.category) ?? [];
     list.push(decision);
     types.set(c.category, list);
   }
   const s = metrics(paired),
-    n = paired.length - s.manual;
-  const met =
-    paired.length === validation.length &&
-    n >= 0.8 * paired.length &&
-    s.falseReject / s.valid < 0.02 &&
-    s.falsePass / s.invalid < 0.05 &&
-    (n - s.falseReject - s.falsePass) / n >= 0.97;
+    reviewed = metrics(human);
+  const met = meetsQuality(s, validation.length);
   return {
     total: validation.length,
     completed: perModel.map((m) => m.size),
@@ -103,6 +123,8 @@ export function validatePairs(rows: Group[]) {
     primary: metrics(primary),
     paired: s,
     met,
+    reviewed,
+    humanMet: meetsQuality(reviewed, validation.length),
     categories: Array.from(types, ([name, list]) => ({ name, ...metrics(list) })),
   };
 }

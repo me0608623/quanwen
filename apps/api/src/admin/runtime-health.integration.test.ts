@@ -1,4 +1,4 @@
-import { CALIBRATION_DDL } from '../db/preview-calibration';
+import { CALIBRATION_METADATA_DDL as CALIBRATION_DDL } from '../db/preview-calibration';
 import { expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';

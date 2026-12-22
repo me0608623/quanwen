@@ -34,6 +34,17 @@ for (const width of [1366, 390]) {
       await page.getByRole('button', { name: '審核準確度' }).click();
       await expect(page.getByRole('heading', { name: 'GLM-4.5-Flash', exact: true })).toBeVisible();
       await expect(page.getByText(/相同的 1020 個合成案例/)).toBeVisible();
+      await expect(page.getByRole('heading',{name:'自動審核維持現況'})).toBeVisible();
+      await page.getByText(/近 30 天本版實際複核/).click();
+      await page.getByRole('button',{name:'取得一筆抽查'}).click();
+      await expect(page.getByText('目前沒有符合抽查條件的答卷。')).toBeVisible();
+      await page.getByText(/獨立案例盲評 · 已確認/).click();
+      const blind = page.locator('details').filter({has:page.getByText(/獨立案例盲評 · 已確認/)});
+      await expect(blind.getByRole('button',{name:'判為正常'})).toBeVisible();
+      await expect(blind.getByRole('button',{name:'判為異常'})).toBeVisible();
+      await blind.getByRole('button',{name:'稍後重看'}).click();
+      await expect(blind.getByText('已儲存本次盲評。')).toBeVisible();
+      await expect(blind.getByText(/已確認 0 \/ 100/)).toBeVisible();
       await page.getByText(/獨立驗證與雙模型複核/).click();
       await expect(page.getByText(/模擬以 4.5 初判/)).toBeVisible();
       await page.getByText(/同批比較與誤判案例庫/).click();

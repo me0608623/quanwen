@@ -4,7 +4,7 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { ZaiError } from '../ai-audit/zai.client';
 import { Calibration } from './calibration';
 import { deck, revision, metrics, decodeBatch, promptCases, batchSize } from './calibration-cases';
-import { CALIBRATION_DDL } from '../db/preview-calibration';
+import { CALIBRATION_METADATA_DDL as CALIBRATION_DDL } from '../db/preview-calibration';
 
 describe('隔離校準', () => {
   const validBatch = {

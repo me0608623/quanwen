@@ -121,9 +121,9 @@ export function promptCases(batch: number) {
     .slice(batch * batchSize, (batch + 1) * batchSize)
     .map((c, i) => ({ n: i + 1, ...publicCase(c) }));
 }
-export function decodeBatch(raw: unknown) {
+export function decodeBatch(raw: unknown, expected = batchSize) {
   const rows = (raw as { results?: unknown })?.results;
-  if (!Array.isArray(rows) || rows.length !== batchSize) throw new Error('incomplete');
+  if (!Array.isArray(rows) || rows.length !== expected) throw new Error('incomplete');
   const seen = new Set<number>();
   return rows.map((row) => {
     if (!Array.isArray(row) || row.length !== 3) throw new Error('format');
@@ -131,7 +131,7 @@ export function decodeBatch(raw: unknown) {
     if (
       !Number.isInteger(n) ||
       n < 1 ||
-      n > batchSize ||
+      n > expected ||
       seen.has(n) ||
       !['A', 'R', 'M'].includes(value) ||
       !Number.isInteger(confidence) ||

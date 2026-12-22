@@ -1,3 +1,13 @@
+export const reviewPolicy = 'evidence-2';
+
+// First-person admissions warrant review, not automatic rejection. Do not
+// treat quotations, a negated claim or a hypothetical as an admission.
+export function admittedGuessing(text: string) {
+  const value = text.normalize('NFKC').trim();
+  if (/假如|如果|別人|人家|有人|朋友|他說|她說|不是|並非|沒有亂|沒亂|不會亂|絕非|「|『|[“”"]/u.test(value)) return false;
+  return /(?:^|[，,。！!\s])(?:其實)?我(?:剛才|剛剛|前面|上題|之前|都|只是|是|全部|根本|完全|的答案|這次){0,3}(?:隨便(?:填|選)|亂(?:填|選)|瞎(?:填|選)|沒(?:有)?(?:看|讀)(?:題目|問題))(?:了|的|答案|一通|[，,。！!\s]|$)/u.test(value);
+}
+
 // Flags may only route to human review. They never confer a rejection.
 export function reviewRisk(input: string) {
   const value = input.normalize('NFKC').trim();
@@ -22,6 +32,8 @@ export function explainedItems(evidence: string[]) {
   const refs = /(?:Q\s*|第\s*)(\d+)(?:\s*題)?/gi;
   return new Set(
     evidence.flatMap((entry) => {
+      // Speed, brevity or an absence of detail alone do not substantiate a rejection.
+      if (/(?:太快|過快|秒數|作答時間|填答時間|過短|太短|字數|簡短|不夠具體|未提供細節|缺乏細節|沒有細節|過於簡略)/.test(entry)) return [];
       if (entry.replace(refs, '').replace(/[^\p{L}\p{N}]/gu, '').length < 3) return [];
       return Array.from(entry.matchAll(refs), (match) => Number(match[1]));
     }),

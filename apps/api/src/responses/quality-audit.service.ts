@@ -1,4 +1,4 @@
-import {explainedItems,frequencyConflict,reviewRisk} from './review-risk';
+import {admittedGuessing,explainedItems,frequencyConflict,reviewRisk,reviewPolicy} from './review-risk';
 import { confident } from '../admin/calibration-cases';
 import { modelHealth, withModelFallback } from '../ai/model-fallback';
 import { isContactField, redactPayload } from '../common/pii';
@@ -61,6 +61,7 @@ export interface QualityBreakdown {
 
   // Layer 3: LLM 分數（只在灰色地帶才有）
   llmScore: number | null;
+  policy?: string;
   originalVerdict?: 'passed'|'suspicious'|'rejected';
   promptVersion?: string;
   modelConfidence?: number;
@@ -221,8 +222,10 @@ export class QualityAuditService {
         ? { ...a, textAnswer: ENCRYPTED_ANSWER_PLACEHOLDER } : a);
     const proseIds = new Set(questions.filter(isProse).map(q => q.id));
     const checks = new Set(questions.filter(q => (q.config as {isAttentionCheck?:boolean}|null)?.isAttentionCheck === true).map(q=>q.number));
-    const hasNonCheck = questions.some(q=>!checks.has(q.number)&&answers.some(a=>a.questionId===q.id&&
-      (a.textAnswer?.trim()||a.ratingValue!=null||(Array.isArray(a.selectedOptionIds)&&a.selectedOptionIds.length))));
+    const observable = new Set(questions.filter(q =>
+      !encrypted.has(q.id) && !isContactField(q.title) && answers.some(a => a.questionId === q.id &&
+      a.textAnswer !== ENCRYPTED_ANSWER_PLACEHOLDER && (a.textAnswer?.trim() || a.ratingValue != null ||
+        (Array.isArray(a.selectedOptionIds) && a.selectedOptionIds.length)))).map(q => q.number));
 
     // ── Layer 1+2：規則式行為訊號評分 ────────────────────────────────────
     const legacy = this.antiCheat.evaluate(
@@ -327,8 +330,8 @@ export class QualityAuditService {
                 .join(' ')
                 .matchAll(/(?:Q\s*|第\s*)(\d+)/gi);
               const firstIds=explainedItems(llmEvidence);
-              const common=[...explainedItems(evidence)].filter(id=>firstIds.has(id));
-              const supported=common.some(id=>!checks.has(id)) || common.length>1 || (!hasNonCheck && common.length>0);
+              const common=[...explainedItems(evidence)].filter(id=>firstIds.has(id) && observable.has(id));
+              const supported=common.some(id=>!checks.has(id)) || common.length>1;
               const reliable = supported &&
                 confident(independent.confidence) &&
                 [...citations].every((m) => scoredNumbers.has(Number(m[1])));
@@ -361,14 +364,14 @@ export class QualityAuditService {
       ? { status: 'suspicious' as const, rescueFlag: reviewReason }
       : resolveQualityVerdict(finalScore, llmRecommendation, signalScores);
     const risk = answers.filter(a=>proseIds.has(a.questionId) && !encrypted.has(a.questionId))
-      .map(a=>reviewRisk(a.textAnswer??'')).find(Boolean) ??
+      .map(a=>reviewRisk(a.textAnswer??'') ?? (admittedGuessing(a.textAnswer??'') ? '疑似自述隨意填答，請人工確認' : null)).find(Boolean) ??
       frequencyConflict(questions,answers,questionOpts,proseIds);
     // Text length and time alone are weak evidence. In particular, the low
     // behavior-score path can bypass both AI judges entirely.
     const weakRejection=decision.status==='rejected' && !secondReview &&
       (signalScores.attentionCheck??100)===100 && (signalScores.reverseConsistency??100)>=60 &&
       signalScores.choicePattern>=60;
-    const onlyCheck = hasNonCheck && checks.size===1 && signalScores.attentionCheck===0 &&
+    const onlyCheck = checks.size===1 && signalScores.attentionCheck===0 &&
       !secondReview && (signalScores.reverseConsistency??100)>=60 && signalScores.choicePattern>=60;
     const caution=decision.status==='passed'?risk:weakRejection?'僅有速度或短答訊號，請人工確認':
       decision.status==='rejected'&&onlyCheck?'單一檢核失誤，請人工確認':undefined;
@@ -383,7 +386,7 @@ export class QualityAuditService {
       ...(secondReview && {secondReview}),
       llmModel,
       llmRequestedModel,
-      ...(llmModel && {originalVerdict:status, modelConfidence,
+      ...(llmModel && {policy:reviewPolicy,originalVerdict:status, modelConfidence,
         promptVersion:resolvePrompt(HOLISTIC_JUDGE).version, recommendation:llmRecommendation ?? 'manual_review'}),
       llmReasoning,
       llmEvidence,

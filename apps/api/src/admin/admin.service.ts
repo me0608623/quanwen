@@ -1,3 +1,4 @@
+import { auditHistory } from '../responses/audit-history';
 import { ReputationService } from '../responses/reputation.service';
 import { publishContract } from '../surveys/publish-contract';
 import { legacyEvidence } from '../db/preview-rewards';
@@ -650,7 +651,7 @@ export class AdminService {
       .update(surveyResponses)
       .set({
         qualityScore: breakdown.finalScore,
-        qualityBreakdown: breakdown,
+        qualityBreakdown: auditHistory(breakdown),
       })
       .where(eq(surveyResponses.id, r.id));
 
