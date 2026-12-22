@@ -38,6 +38,12 @@ type Campaign = {
   sync_detail: { next: string; busy: boolean; more: boolean; pages: number; rows: number } | null;
   collecting: boolean;
   last_sync: string | null;
+  grant_expires?: string | null;
+  grant_at?: string | null;
+  source_count?: number | null;
+  issued_at?: string | null;
+  conflicts?: number;
+  filled?: boolean;
   sync_error: string | null;
   form_id: string | null;
   issued: number | null;
@@ -80,6 +86,56 @@ const date = (v: string) =>
     hour12: false,
   });
 
+function Overview({
+  items,
+  filter,
+  change,
+}: {
+  items: Campaign[];
+  filter: string;
+  change: (key: string) => void;
+}) {
+  const active = items.filter((c) => !c.settled_at);
+  const sum = (f: (c: Campaign) => number) => items.reduce((v, c) => v + f(c), 0).toLocaleString('zh-TW');
+  const metrics = [
+    ['收樣中', active.filter((c) => !c.expired && (!c.google || c.connected) && !c.filled).length + ' 場'],
+    ['研究來源回覆', sum((c) => c.source_count ?? 0) + ' 份'],
+    ['已核對', sum((c) => c.verified) + ' 份'],
+    ['待複核或申訴', sum((c) => c.reviewing ?? 0) + ' 份'],
+    ['已發放', sum((c) => c.paid * c.amount) + ' 問幣'],
+    ['仍預留', sum((c) => (c.settled_at ? 0 : (c.slots - c.paid) * c.amount)) + ' 問幣'],
+  ];
+  return (
+    <section className={s.overview} aria-label="收樣與獎勵總覽">
+      <div className={s.actions}>
+        <h2 className={s.heading}>收樣與獎勵總覽</h2>
+        <label>
+          篩選活動　
+          <select value={filter} onChange={(e) => change(e.target.value)}>
+            <option value="all">全部活動</option>
+            <option value="live">尚未結算</option>
+            <option value="held">待複核或申訴</option>
+            <option value="issues">同步或對帳異常</option>
+            <option value="draw">抽獎活動</option>
+          </select>
+        </label>
+      </div>
+      <dl>
+        {metrics.map(([label, v]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className={s.hint}>
+        總計含全部活動。抽獎 {items.filter((c) => c.mode === 'draw' && c.settled_at).length} 場已結算，
+        {active.filter((c) => c.mode === 'draw').length} 場待開獎。研究來源回覆僅計啟用進階研究的活動。
+      </p>
+    </section>
+  );
+}
+
 export function ExternalCenter({ manage = false, id }: { manage?: boolean; id?: string }) {
   const { data: me } = useMe();
   const client = useQueryClient();
@@ -92,7 +148,14 @@ export function ExternalCenter({ manage = false, id }: { manage?: boolean; id?: 
     queryFn: async ({ signal }) =>
       (await api.get<{ items: Campaign[]; google: boolean }>('/external', { params: { view, id }, signal }))
         .data,
-    refetchInterval: 60000,
+    refetchInterval: (query) =>
+      query.state.data?.items.some(
+        (c) =>
+          !c.settled_at &&
+          (manage ? c.sync_detail?.more || c.sync_detail?.busy : c.code && !c.paid_at && !c.verified_at),
+      )
+        ? 15000
+        : 60000,
     retry: 1,
   });
   async function refresh() {
@@ -125,6 +188,17 @@ export function ExternalCenter({ manage = false, id }: { manage?: boolean; id?: 
       .catch((e) => setNotice(extractApiError(e, '連線失敗，請重新授權。')));
   }, [manage, me?.id, client]);
   const items = q.data?.items ?? [];
+  const [filter, changeFilter] = useState('all');
+  const issues = (c: Campaign) => !!(c.sync_error || c.conflicts || c.audit_result?.ok === false);
+  const shown = items.filter(
+    (c) =>
+      !manage ||
+      filter === 'all' ||
+      (filter === 'live' && !c.settled_at) ||
+      (filter === 'issues' && issues(c)) ||
+      (filter === 'held' && !!c.reviewing) ||
+      (filter === 'draw' && c.mode === 'draw'),
+  );
   const failures = items.filter((c) => !c.settled_at && c.sync_error);
   const formOpen = manage && q.data && (creating || !items.length);
   return (
@@ -154,11 +228,12 @@ export function ExternalCenter({ manage = false, id }: { manage?: boolean; id?: 
             )}
           </div>
         </nav>
+        {manage && !!items.length && <Overview items={items} filter={filter} change={changeFilter} />}
         {manage && me?.role === 'admin' && <Reviews member={me.id} refresh={refresh} />}
         {manage && failures.length > 0 && (
           <p role="alert" className={s.note}>
             {failures.length} 個活動同步異常。
-            <a className={s.back} href={'#campaign-' + failures[0].id}>
+            <a className={s.back} onClick={() => changeFilter('all')} href={'#campaign-' + failures[0].id}>
               查看並修復
             </a>
           </p>
@@ -180,6 +255,7 @@ export function ExternalCenter({ manage = false, id }: { manage?: boolean; id?: 
                 refresh={async () => {
                   await refresh();
                   setCreating(false);
+                  changeFilter('all');
                 }}
               />
             )}
@@ -204,9 +280,17 @@ export function ExternalCenter({ manage = false, id }: { manage?: boolean; id?: 
               <section className={s.list}>
                 <h2 className={s.heading}>
                   {manage ? '我的活動' : id ? '活動詳情' : '可參加與已參加的活動'}{' '}
-                  <small>{items.length} 筆</small>
+                  <small>{shown.length} 筆</small>
                 </h2>
-                {items.map((c) => (
+                {!shown.length && (
+                  <p className={s.hint}>
+                    沒有符合條件的活動。
+                    <button className={s.back} onClick={() => changeFilter('all')}>
+                      顯示所有活動
+                    </button>
+                  </p>
+                )}
+                {shown.map((c) => (
                   <Card key={c.id} member={me?.id ?? ''} c={c} owner={manage} refresh={refresh} />
                 ))}
               </section>
@@ -433,6 +517,7 @@ function Card({
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(''),
     [error, setError] = useState('');
+  const [renew, renewGrant] = useState(false);
   const [result, setResult] = useState<Result>();
   const [flag, mark] = useState(false);
   const url = '/external/' + c.id;
@@ -440,7 +525,8 @@ function Card({
   const closed = !!c.settled_at,
     draw = c.mode === 'draw',
     paused = c.google && !c.connected && !closed;
-  const available = !closed && !c.expired && !paused && c.verified + (c.reviewing ?? 0) < c.capacity;
+  const available =
+    !closed && !c.expired && !paused && !c.filled && c.verified + (c.reviewing ?? 0) < c.capacity;
   async function act(fn: () => Promise<string>, reload = true) {
     if (busy) return;
     setBusy(true);
@@ -534,6 +620,11 @@ function Card({
             已領碼 {c.issued} 人 · 已發放 {c.paid * c.amount} 問幣 ·{' '}
             {closed ? '已退回 ' + c.refunded : '仍預留 ' + (c.slots - c.paid) * c.amount} 問幣
           </p>
+          {c.research && (
+            <p className={s.hint}>
+              已記錄 {c.source_count ?? 0} 份來源回覆，含未媒合與未核對樣本。獎勵依核對結果結算。
+            </p>
+          )}
           {available && (
             <div className={s.row}>
               <button className={p.button} disabled={busy} onClick={() => copy(join)}>
@@ -557,18 +648,33 @@ function Card({
           {c.google && !closed && (
             <>
               {c.last_sync && <p>上次完整同步於 {date(c.last_sync)}</p>}
+              {c.connected && (
+                <div className={s.note}>
+                  <p className={s.hint}>
+                    {c.grant_expires
+                      ? 'Google 授權到期時間 ' + date(c.grant_expires) + '，到期前一天會發出站內提醒。'
+                      : 'Google 未提供確切授權期限。' +
+                        (c.grant_at ? '上次授權於 ' + date(c.grant_at) + '。' : '') +
+                        '可提前重新授權原來源。'}
+                  </p>
+                  <button className={s.back} type="button" onClick={() => renewGrant(!renew)}>
+                    {renew ? '取消重新授權' : '重新授權原來源'}
+                  </button>
+                </div>
+              )}
               {c.sync_detail && (
                 <p className={s.hint}>
-                  {c.sync_detail.busy
-                    ? '同步中'
-                    : c.sync_detail.more
-                      ? '分頁同步中'
-                      : c.sync_error
-                        ? '等待重試'
+                  {c.sync_error
+                    ? '等待重試 · ' + date(c.sync_detail.next)
+                    : c.sync_detail.busy
+                      ? '同步中'
+                      : c.sync_detail.more
+                        ? '分頁同步中'
                         : '下次同步 ' + date(c.sync_detail.next)}{' '}
                   · 本輪已讀 {c.sync_detail.pages} 頁、{c.sync_detail.rows} 份
                 </p>
               )}
+              {!!c.conflicts && <p role="alert">有 {c.conflicts} 筆來源異動，請展開同步紀錄逐筆檢查。</p>}
               {c.sync_error && (
                 <p role="alert">
                   {c.sync_error}{' '}
@@ -577,7 +683,7 @@ function Card({
                     : '請重新授權原來源，系統會從活動開始補同步。'}
                 </p>
               )}
-              {c.connected ? (
+              {c.connected && !renew ? (
                 <div className={s.row}>
                   <button
                     className={p.primary}
@@ -646,6 +752,7 @@ function Card({
                       type="url"
                       required
                       name="editor"
+                      readOnly={!!c.form_id}
                       placeholder={
                         c.sheet
                           ? 'https://docs.google.com/spreadsheets/d/…/edit'
@@ -664,7 +771,7 @@ function Card({
                   </label>
                   <p className={s.hint}>
                     {c.sheet
-                      ? 'Google 試算表唯讀權限涵蓋此帳號可讀取的全部試算表。只會讀取指定檔案的「券問」工作表。自動比對「外部回覆編號」「券問識別碼」「交卷時間」，欄位可換序，也支援 Response ID、QuanWen ID、Timestamp。時間請用純文字（例如 2026-12-22T10:30:00+08:00），再放 1 至 50 題，如「滿意度」「飲品(茶|水)」。限 500 筆，請勿放入個資。'
+                      ? 'Google 試算表唯讀權限涵蓋此帳號可讀取的全部試算表。只會讀取指定檔案的「券問」工作表。自動比對「外部回覆編號」「券問識別碼」「交卷時間」，欄位可換序，也支援 Response ID、QuanWen ID、Timestamp。時間請用純文字（例如 2026-12-22T10:30:00+08:00），再放 1 至 50 題，如「滿意度」「飲品(茶|水)」。上限 10,000 列，每批 250 列，請勿放入個資。'
                       : 'Google 的唯讀權限涵蓋帳戶可讀取的表單與回覆。券問只同步指定表單。'}
                     約每 5 分鐘核對一次。
                     {c.research ? '將同步編碼回覆供研究分析。' : '逐題統計須另行啟用。'}結算或中斷時移除憑證。
@@ -867,6 +974,21 @@ function Card({
                 </div>
               )}
             </>
+          )}
+          {c.issued_at && (
+            <div className={s.note}>
+              <strong>我的進度 · {reviewLabel ?? personal}</strong>
+              <p>
+                領碼 {date(c.issued_at)}
+                {c.verified_at ? ' · 核對 ' + date(c.verified_at) : ''}
+              </p>
+              {!closed && !c.paid_at && !c.verified_at && (
+                <p>
+                  此頁每 15 秒更新。
+                  {!c.review_state ? '若已交卷，請等候比對，不需再次送出。' : '可在這裡查看複核結果。'}
+                </p>
+              )}
+            </div>
           )}
           {c.paid_at && (
             <p className={s.note}>

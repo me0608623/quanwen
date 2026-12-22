@@ -3,17 +3,24 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { it, expect, vi, type Mock } from 'vitest';
 import { FULL_SCHEMA_DDL } from '../test-helpers/pglite-ddl';
 import { CALIBRATION_DDL } from '../db/preview-calibration';
+import { AiPromptDedupeService } from '../common/ai-prompt-dedupe.service';
+import { AiController } from './ai.controller';
+import { AiReportStoreService } from '../surveys/ai-report-store.service';
 import { sharedReport } from './report-lease';
 import type { AppDb } from '../db';
 import type { SurveyInsights } from '../surveys/ai-insights.service';
 
-async function withReportStore(run: (context: {
-  pg: PGlite;
-  call: (key: string, fn?: () => Promise<SurveyInsights>) => ReturnType<typeof sharedReport>;
-  report: SurveyInsights;
-  gen: Mock<() => Promise<SurveyInsights>>;
-  usage: () => Promise<unknown>;
-}) => Promise<void>) {
+async function withReportStore(
+  run: (context: {
+    pg: PGlite;
+    owner: string;
+    survey: string;
+    call: (key: string, fn?: () => Promise<SurveyInsights>) => ReturnType<typeof sharedReport>;
+    report: SurveyInsights;
+    gen: Mock<() => Promise<SurveyInsights>>;
+    usage: () => Promise<unknown>;
+  }) => Promise<void>,
+) {
   const pg = new PGlite();
   try {
     await pg.exec(FULL_SCHEMA_DDL + CALIBRATION_DDL);
@@ -43,7 +50,7 @@ async function withReportStore(run: (context: {
     const usage = async () =>
       (await pg.query('SELECT analyze_responses_count AS n,daily_tokens_used AS tokens FROM daily_usage'))
         .rows;
-    await run({ pg, call, report, gen, usage });
+    await run({ pg, owner, survey, call, report, gen, usage });
   } finally {
     await pg.close();
   }
@@ -80,7 +87,9 @@ it('keeps the newer snapshot when an older generation finishes last without char
     const stored = await pg.query("SELECT payload FROM survey_ai_reports WHERE report_type='simple'");
     expect.soft(stored.rows).toMatchObject([{ payload: { summary: '最新統計', sampleSize: 8 } }]);
     expect.soft(await usage()).toEqual([{ n: 1, tokens: 450 }]);
-    expect.soft((await pg.query("SELECT 1 FROM preview_report_requests WHERE request_key='older'")).rows).toEqual([]);
+    expect
+      .soft((await pg.query("SELECT 1 FROM preview_report_requests WHERE request_key='older'")).rows)
+      .toEqual([]);
     expect(await call('latest', latest)).toMatchObject({ persisted: true, summary: '最新統計' });
     expect(latest).toHaveBeenCalledTimes(1);
 
@@ -91,5 +100,66 @@ it('keeps the newer snapshot when an older generation finishes last without char
     });
     expect(detailed.persisted).toBe(true);
     expect(await usage()).toEqual([{ n: 3, tokens: 1350 }]);
+  });
+}, 90000);
+
+it('rejects superseded report retries on both the original and a fresh worker', async () => {
+  await withReportStore(async ({ pg, owner, survey, call, report, gen, usage }) => {
+    const responses = {
+      getSurveyStats: vi.fn().mockResolvedValue({
+        title: '問卷',
+        totalResponses: 5,
+        questionStats: [
+          { questionId: 'q', type: 'rating', title: '評分', totalAnswers: 5, averageRating: 3 },
+        ],
+      }),
+    };
+    const worker = () =>
+      new AiController(
+        {} as never,
+        responses as never,
+        { analyze: gen } as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        new AiPromptDedupeService(),
+        drizzle(pg) as unknown as AppDb,
+      );
+    const request = (api: AiController) =>
+      api.analyzeResponses({ user: { id: owner } } as never, { surveyId: survey, reportType: 'simple' });
+    vi.stubEnv('USE_PG_MEM', 'true');
+    try {
+      const original = worker();
+      const first = await request(original);
+      expect(await request(worker())).toEqual(first);
+      const latest = await call('newer', async () => ({ ...report, summary: '新版報告', sampleSize: 8 }));
+      await expect.soft(request(original)).rejects.toMatchObject({ status: 409 });
+      await expect.soft(request(worker())).rejects.toMatchObject({ status: 409 });
+      expect(await call('newer')).toEqual(latest);
+      expect(gen).toHaveBeenCalledTimes(1);
+      expect(await usage()).toEqual([{ n: 2, tokens: expect.any(Number) }]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+}, 90000);
+
+it('retains the older redacted report across restarts and protects ownership, slots and quota', async () => {
+  await withReportStore(async ({ pg, owner, survey, call, report, usage }) => {
+    const read = () => new AiReportStoreService(drizzle(pg) as unknown as AppDb);
+    await call('v1', async () => ({ ...report, summary: '第一版 qa.person@example.com' }));
+    await call('v2', async () => ({ ...report, summary: '第二版' }));
+    await call('v2');
+    await call('failed', async () => ({ ...report, fallbackReason: 'unavailable' }));
+    const list = await read().versions(owner, survey, 'simple', 0);
+    expect(list.items).toHaveLength(2);
+    expect(list.items[0].report).toMatchObject({ summary: '第二版' });
+    expect(list.items[1].report).toMatchObject({ summary: expect.stringContaining('第一版') });
+    expect(JSON.stringify(list)).not.toContain('qa.person');
+    expect((await read().versions(owner, survey, 'simple:45', 0)).items).toHaveLength(0);
+    expect((await read().versions(survey, survey, 'simple', 0)).items).toHaveLength(0);
+    expect(await usage()).toEqual([{ n: 2, tokens: 900 }]);
+    await pg.query('DELETE FROM surveys WHERE id=$1', [survey]);
+    expect((await pg.query('SELECT id FROM preview_report_history')).rows).toHaveLength(0);
   });
 }, 90000);

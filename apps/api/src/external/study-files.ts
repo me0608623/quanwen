@@ -27,7 +27,8 @@ export const contentTypes = {
 };
 type Format = keyof typeof contentTypes;
 const pretty = (n: number | null) => (n === null ? '無法估計' : String(n));
-export function readout({ cross: c, reliability: r, total }: Study['data']) {
+import { weightReadout } from './research-seven';
+export function readout({ cross: c, reliability: r, total, weighting }: Study['data']) {
   const out = [total < 30 ? '樣本少於 30 份，僅作探索。' : '結果描述本批樣本，不能推論因果。'];
   if (c) {
     out.push(`Q${c.x} × Q${c.y}，兩題皆有效 ${c.n} 份。`);
@@ -48,7 +49,20 @@ export function readout({ cross: c, reliability: r, total }: Study['data']) {
   }
   if (r.ids.length >= 2)
     out.push(`量尺 Q${r.ids.join('、Q')}，完整作答 ${r.n} 份，Cronbach’s α = ${pretty(r.alpha)}。`);
-  return out;
+  if (r.ids.length >= 2) {
+    if (r.reverse.length) out.push('僅信度分析反向計分 Q' + r.reverse.join('、Q') + '，其他分析保留原分數。');
+    if (r.n < 30) out.push('完整樣本少於 30 份，信度估計可能不穩定。');
+    for (const item of r.items)
+      out.push(
+        'Q' +
+          item.number +
+          ' · 校正題總相關 ' +
+          pretty(item.corrected) +
+          (r.ids.length > 2 ? '，刪題後 α = ' + pretty(item.without) : '') +
+          (item.corrected !== null && item.corrected < 0 ? '。請檢查題意與計分方向。' : ''),
+      );
+  }
+  return [...out, ...weightReadout(weighting)];
 }
 export async function studyFile(
   study: Study,
@@ -57,7 +71,7 @@ export async function studyFile(
   advice?: VerifiedAdvice,
 ) {
   const { title, data: d, rows } = study;
-  if (!rows.length) throw new BadRequestException('沒有可匯出的回覆');
+  if (!d.total || (format === 'sav' && !rows.length)) throw new BadRequestException('沒有可匯出的回覆');
   const questions = d.questions.filter((q) => !isContactField(q.title));
   const desc = scopeNames[d.scope] + ' · ' + d.total + ' 份';
   const brief = interpret(d);
@@ -167,7 +181,12 @@ export async function studyFile(
     { text: title, fontSize: 20, bold: true, margin: [0, 9] },
     desc,
     // The bundled Traditional Chinese subset does not include Greek glyphs.
-    ...lines.map((line) => line.replace('卡方 χ²', '卡方統計量').replace('Cronbach’s α', "Cronbach's alpha")),
+    ...lines.map((line) =>
+      line
+        .replaceAll('α', 'alpha')
+        .replace('卡方 χ²', '卡方統計量')
+        .replace('Cronbach’s α', "Cronbach's alpha"),
+    ),
     '比例以各題作答者為分母，複選可超過 100%。未填包含未顯示。主題按關鍵字分類。',
   ];
   for (const q of questions)

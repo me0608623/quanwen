@@ -30,16 +30,19 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useRef, useState, useMemo, useSyncExternalStore } from 'react';
+import { useEscapeKey } from '@/components/ui/use-escape-key';
+import { useFocusTrap } from '@/components/ui/use-focus-trap';
+import { useLockBodyScroll } from '@/components/ui/use-lock-body-scroll';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FREE_MODEL_HINT, modelSwitchNote, MODEL_NAMES, SURVEY_MODELS } from '@/lib/survey-models';
 import { useTaskModel } from '@/hooks/use-task-model';
 import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
 import { api } from '@/lib/api';
 import { getToken } from '@/lib/token';
-import { useSurvey, useSurveyTrend, useSavedAiInsights, useGenerateAiInsights, useQuestionSentiment, useRespondents, useAiUsage, useSurveyLottery, useDrawSurveyLottery, useFulfillSurveyLottery, useFulfillSurveyLotteryWinner, usePauseSurvey, useCloseSurvey, usePublishSurvey, type ReportType, type SurveyAiInsights } from '@/hooks/use-surveys';
+import { useSurvey, useSurveyTrend, useSavedAiInsights, useGenerateAiInsights, isInsightOutcomeUnknown, useQuestionSentiment, useRespondents, useAiUsage, useSurveyLottery, useDrawSurveyLottery, useFulfillSurveyLottery, useFulfillSurveyLotteryWinner, usePauseSurvey, useCloseSurvey, usePublishSurvey, type ReportType, type SurveyAiInsights } from '@/hooks/use-surveys';
 import { useSaveScaleSettings, useScaleReliability } from '@/hooks/use-analytics';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import type { BatchAnalysisResult } from '@/hooks/use-analytics';
@@ -60,6 +63,7 @@ import { CorrelationSection } from '@/components/stats/correlation-panel';
 import { GroupComparisonSection } from '@/components/stats/group-comparison-panel';
 import { RegressionSection } from '@/components/stats/regression-panel';
 import { SegmentationSection } from '@/components/stats/segmentation-panel';
+import { ReportHistory } from '@/components/stats/report-history';
 import { AiReportExport } from '@/components/stats/ai-report-export';
 import { StatsPageSkeleton, StatsPanelSkeleton, PanelSkeletonContent } from '@/components/stats/panel-skeleton';
 import { EmptyCapabilityCard } from '@/components/stats/empty-capability-card';
@@ -1436,6 +1440,9 @@ function isQuotaError(err: unknown): boolean {
   return resp?.status === 403 && resp?.data?.message === 'AI feature limit reached';
 }
 
+const subscribeOnline = (notify: () => void) => onlineManager.subscribe(notify);
+const isOnline = () => onlineManager.isOnline();
+
 function AiInsightsPanel({
   surveyId,
   surveyTitle,
@@ -1449,11 +1456,21 @@ function AiInsightsPanel({
   const [reportType, setReportType] = useState<ReportType>('simple');
   const [presentationOpen, setPresentationOpen] = useState(false);
   // 已保存報告(DB 持久化,免費讀取);生成/重新生成才耗額度
-  const { data: saved, isLoading: savedLoading } = useSavedAiInsights(surveyId, { reportType, model });
+  const savedQuery = useSavedAiInsights(surveyId, { reportType, model });
+  // Failed background reads retain the old query data, even after a report was superseded.
+  const readFailed = savedQuery.isError || savedQuery.fetchStatus === 'paused';
+  const saved = readFailed ? undefined : savedQuery.data;
   const generate = useGenerateAiInsights(surveyId);
-  const { data: usage } = useAiUsage();
+  const usageQuery = useAiUsage();
 
-  const handleGenerate = () => generate.mutate({ reportType, model });
+  const online = useSyncExternalStore(subscribeOnline, isOnline, () => true);
+  const handleGenerate = () => {
+    // React Query resumes paused mutations on reconnect. Only queue free reads.
+    if (!isOnline()) return;
+    // A late task recommendation must not switch away from the submitted report.
+    setModel(model);
+    generate.mutate({ reportType, model });
+  };
 
   // 切換報告類型:讀取該類型已保存的報告(沒有就顯示「生成報告」提示),不自動耗額度
   const handleSwitchType = (t: ReportType) => {
@@ -1472,6 +1489,20 @@ function AiInsightsPanel({
   const generatedAt = temporary && !keepPrevious ? undefined : switched?.generatedAt ?? saved?.generatedAt;
   const enabled = Boolean(data);
   const error = generate.error;
+  const needsRead = readFailed && !temporary && !switched;
+  const conflict = (error as { response?: { status?: number } } | null)?.response?.status === 409;
+  const uncertain = isInsightOutcomeUnknown(error);
+  // A 4.7 request may have saved its result in the 4.5 slot. The timestamp alone
+  // cannot prove which request produced it, so let the author inspect it separately.
+  const checkBackup = uncertain && model === 'glm-4.7-flash';
+  const backupQuery = useSavedAiInsights(surveyId, { reportType, model: 'glm-4.5-flash' }, checkBackup);
+  const backup = checkBackup && backupQuery.isSuccess && backupQuery.fetchStatus === 'idle'
+    ? backupQuery.data.report : null;
+  const usage = uncertain && (usageQuery.isError || usageQuery.fetchStatus !== 'idle')
+    ? undefined : usageQuery.data;
+  const canRecheck = needsRead || uncertain;
+  const savedLoading = savedQuery.isLoading || (canRecheck && savedQuery.isFetching)
+    || (checkBackup && backupQuery.isFetching);
   const busy = generate.isPending || savedLoading;
   const isLoading = generate.isPending;
   const reportSource = data?.model ? `由 ${MODEL_NAMES[data.model]} 生成` : '舊版報告未記錄模型';
@@ -1491,7 +1522,7 @@ function AiInsightsPanel({
         </div>
         <button
           onClick={handleGenerate}
-          disabled={busy}
+          disabled={busy || !online}
           className="shrink-0 rounded-md bg-[#126b8a] px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#0f5d78] disabled:opacity-60 disabled:hover:translate-y-0"
         >
           {isLoading ? '分析中…' : savedLoading ? '讀取中…' : enabled ? '重新生成' : '生成報告'}
@@ -1548,6 +1579,7 @@ function AiInsightsPanel({
         ))}
       </div>
 
+      <ReportHistory key={surveyId + reportType + model} surveyId={surveyId} surveyTitle={surveyTitle} reportType={reportType} model={model} />
       {noData && (
         <p role="status" className="mb-3 rounded-md bg-white p-3 text-sm text-slate-700">
           {temporary.summary}本次未扣除 AI 額度。
@@ -1562,7 +1594,45 @@ function AiInsightsPanel({
         </p>
       )}
 
-      {!enabled && !busy && !noData && (
+      {!online && !isLoading && !uncertain && (
+        <p role="status" className="mb-3 text-sm text-amber-900">
+          目前離線，請在恢復連線後手動生成報告。
+        </p>
+      )}
+
+      {canRecheck && !isLoading && (
+        <div role="alert" className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          {uncertain && (
+            <p>無法確認這次分析是否完成。請先查看已儲存的報告和剩餘額度，避免重複生成。</p>
+          )}
+          {checkBackup && backupQuery.isError && <p>暫時無法確認備援報告，請稍後重新讀取。</p>}
+          {backup?.requestedModel === model && backup.model === 'glm-4.5-flash' && backup.reportType === reportType && (
+            <button
+              type="button"
+              className="block min-h-11 text-left font-semibold underline"
+              onClick={() => { generate.reset(); setModel('glm-4.5-flash'); }}
+            >
+              查看 GLM-4.5-Flash 備援報告（{formatDateTime(backupQuery.data?.generatedAt ?? backup.generatedAt)}）
+            </button>
+          )}
+          <p>{needsRead && '無法讀取最新報告。'}重新讀取不會扣除 AI 額度。</p>
+          <button
+            type="button"
+            disabled={savedLoading}
+            onClick={() => {
+              if (conflict) generate.reset();
+              if (uncertain) void usageQuery.refetch();
+              if (checkBackup) void backupQuery.refetch();
+              void savedQuery.refetch();
+            }}
+            className="mt-1 min-h-11 font-semibold underline disabled:opacity-60"
+          >
+            {savedLoading ? '讀取中…' : '重新讀取報告'}
+          </button>
+        </div>
+      )}
+
+      {online && !enabled && !busy && !noData && !canRecheck && (
         <div className="relative rounded-md border border-dashed border-[#126b8a]/30 bg-white/40 p-4 text-center">
           <p className="text-sm text-slate-600">
             選擇「簡單 / 詳細」後點「生成報告」，由 AI 分析這 {totalResponses} 份填答
@@ -1582,7 +1652,7 @@ function AiInsightsPanel({
         </div>
       )}
 
-      {error && (
+      {error && !uncertain && !(conflict && needsRead) && (
         <div className="relative rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
           {isQuotaError(error) ? (
             <>
@@ -1594,6 +1664,8 @@ function AiInsightsPanel({
               </Link>{' '}
               取得更多次數。
             </>
+          ) : conflict ? (
+            '報告已更新，本次未扣除 AI 額度。請查看已儲存的報告。'
           ) : (
             '產生洞察失敗，請稍後再試'
           )}
@@ -1709,9 +1781,26 @@ function AiPresentation({
   onClose: () => void;
 }) {
   const [slide, setSlide] = useState(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  useEscapeKey(onClose);
+  useFocusTrap(dialogRef);
+  useLockBodyScroll();
+  useEffect(() => {
+    const opener = document.activeElement;
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, []);
+  useEffect(() => {
+    // The scroll region remounts on each slide and Previous becomes disabled on the first.
+    contentRef.current?.focus({ preventScroll: true });
+  }, [slide]);
+
+  const basic = Boolean(insights.fallbackReason);
   const slides = [
     {
-      eyebrow: 'AI EXECUTIVE SUMMARY',
+      eyebrow: basic ? '基本統計摘要' : 'AI EXECUTIVE SUMMARY',
       title: surveyTitle,
       body: insights.summary,
       items: [`有效樣本 ${insights.sampleSize} 份`, `生成時間 ${formatDateTime(insights.generatedAt)}`],
@@ -1719,7 +1808,7 @@ function AiPresentation({
     {
       eyebrow: 'KEY FINDINGS',
       title: '資料告訴我們什麼？',
-      body: '以下是 AI 從填答中整理出的主要發現。',
+      body: basic ? '以下是填答資料的基本統計結果。' : '以下是 AI 從填答中整理出的主要發現。',
       items: insights.keyFindings,
     },
     {
@@ -1738,44 +1827,61 @@ function AiPresentation({
   const current = slides[slide];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-4xl overflow-hidden rounded-3xl bg-gradient-to-br from-[#0F2A5C] via-[#126b8a] to-[#8B5CF6] p-6 text-white shadow-2xl md:p-10">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-2 backdrop-blur-sm sm:p-4">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="摘要簡報"
+        className="relative flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-gradient-to-br from-[#0F2A5C] via-[#126b8a] to-[#8B5CF6] p-4 text-white shadow-2xl sm:p-6 md:p-10"
+      >
         <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-white/10 blur-3xl" />
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="關閉摘要簡報"
-          className="absolute right-5 top-5 rounded-full bg-white/10 p-2 text-white/80 transition hover:bg-white/20 hover:text-white"
-        >
-          <X className="h-5 w-5" />
-        </button>
-        <div className="relative min-h-[460px]">
+        <div className="relative mb-2 flex shrink-0 items-center justify-between gap-2">
           <p className="text-xs font-bold tracking-[0.2em] text-cyan-100">{current.eyebrow}</p>
-          <h3 className="mt-5 max-w-3xl text-3xl font-bold tracking-tight md:text-5xl">{current.title}</h3>
-          <p className="mt-5 max-w-3xl text-base leading-7 text-white/75">{current.body}</p>
-          <ul className="mt-8 grid gap-3 md:grid-cols-2">
-            {current.items.map((item, index) => (
-              <li key={`${slide}-${index}`} className="rounded-2xl border border-white/15 bg-white/10 p-4 text-sm leading-6 backdrop-blur-sm">
-                {item}
-              </li>
-            ))}
-          </ul>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="關閉摘要簡報"
+            className="grid size-11 shrink-0 place-items-center rounded-full bg-white/10 text-white/80 transition hover:bg-white/20 hover:text-white"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
-        <div className="relative mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/15 pt-5">
-          <p className="text-xs text-white/60">AI 摘要簡報 · {slide + 1} / {slides.length}</p>
+        <div
+          key={slide}
+          ref={contentRef}
+          role="region"
+          aria-label="簡報內容"
+          tabIndex={0}
+          className="relative min-h-0 overflow-y-auto overscroll-contain [overflow-wrap:anywhere]"
+        >
+          <div className="md:min-h-[408px]">
+            <h3 className="max-w-3xl text-2xl sm:text-3xl font-bold tracking-tight md:text-5xl">{current.title}</h3>
+            <p className="mt-5 max-w-3xl text-base leading-7 text-white/75">{current.body}</p>
+            <ul className="mt-6 grid grid-cols-1 gap-3 md:grid-cols-2">
+              {current.items.map((item, index) => (
+                <li key={`${slide}-${index}`} className="rounded-2xl border border-white/15 bg-white/10 p-4 text-sm leading-6 backdrop-blur-sm">
+                  {item}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+        <div className="relative mt-3 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-3 sm:mt-6 sm:pt-5">
+          <p className="text-xs text-white/60">{basic ? '統計摘要簡報' : 'AI 摘要簡報'} · {slide + 1} / {slides.length}</p>
           <div className="flex gap-2">
             <button
               type="button"
               onClick={() => setSlide((value) => Math.max(0, value - 1))}
               disabled={slide === 0}
-              className="rounded-lg border border-white/20 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/10 disabled:opacity-40"
+              className="min-h-11 rounded-lg border border-white/20 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/10 disabled:opacity-40"
             >
               上一頁
             </button>
             <button
               type="button"
               onClick={() => slide === slides.length - 1 ? onClose() : setSlide((value) => value + 1)}
-              className="rounded-lg bg-white px-4 py-2 text-xs font-semibold text-[#0F2A5C] transition hover:bg-cyan-50"
+              className="min-h-11 rounded-lg bg-white px-4 py-2 text-xs font-semibold text-[#0F2A5C] transition hover:bg-cyan-50"
             >
               {slide === slides.length - 1 ? '完成' : '下一頁'}
             </button>

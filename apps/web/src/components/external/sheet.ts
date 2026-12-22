@@ -50,7 +50,7 @@ function excel(bytes: Uint8Array) {
         t === 's' ? (strings[Number(v)] ?? '') : t === 'inlineStr' ? (cell.textContent ?? '') : v;
     }
     if (values.some((v) => v?.trim())) rows.push(values);
-    if (rows.length > 501) throw Error('一次最多 500 列回覆。');
+    if (rows.length > 10001) throw Error('一次最多 10,000 列回覆。');
   }
   return rows;
 }
@@ -64,11 +64,11 @@ export async function readTable(file: File) {
       bom: true,
       skip_empty_lines: true,
       max_record_size: 75000,
-      to: 502,
+      to: 10002,
     });
   } else throw Error('請使用 CSV 或 XLSX。');
-  if (rows.length < 2 || rows.length > 501 || rows[0].length > 52)
-    throw Error('請保留標題、1 至 500 列回覆及最多 50 題。');
+  if (rows.length < 2 || rows.length > 10001 || rows[0].length > 52)
+    throw Error('請保留標題、1 至 10,000 列回覆及最多 50 題。');
   const width = rows[0].length;
   const table = rows
     .map((row) => {
@@ -80,7 +80,6 @@ export async function readTable(file: File) {
       }).join('\t');
     })
     .join('\n');
-  if (new TextEncoder().encode(JSON.stringify({ table })).length > 95000 || table.length > 75000)
-    throw Error('內容太大，請分批匯入。');
+  if (table.length > 2000000) throw Error('資料超過 200 萬字元，請縮小範圍。');
   return table;
 }

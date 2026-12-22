@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { DB, type AppDb, type DbExecutor } from '../db';
 import { maskIdentifiers } from '../common/pii';
 import { checkLedger, limits, largeBudget, requireHistory } from './guards';
+import { dueAt } from './risk-monitor';
 import { requireOriginal } from './source-watch';
 import { locked, settle, type Campaign } from './campaigns';
 import { release } from './external-ledger';
@@ -39,13 +40,14 @@ export class Review {
     return (
       await this.db
         .execute(sql`SELECT c.title,t.id,t.campaign,c.amount,c.mode, t.platform_review,t.approve_after,RIGHT(t.code,6) AS suffix,t.review_reason,t.review_at,t.review_state,t.decision,
+     ${dueAt} AS due_at,${dueAt}<=now() AS overdue,
      ${id ? sql`NULL` : sql`t.appeal`} AS appeal FROM external_tickets t JOIN external_campaigns c ON t.campaign=c.id
     WHERE c.settled_at IS NULL AND ${
       id
         ? sql`c.id=${id} AND c.owner_id=${actor.id} AND t.review_state='pending' AND NOT t.platform_review`
         : sql`t.review_state IN ('appealed','pending') AND t.member<>${actor.id} AND c.owner_id<>${actor.id}`
     }
-    ORDER BY (t.review_state='appealed') DESC,t.review_at LIMIT 100`)
+    ORDER BY overdue DESC, (t.review_state='appealed') DESC,due_at,t.id LIMIT 100`)
     ).rows;
   }
   async appeal(member: string, id: string, text: string) {
@@ -89,6 +91,8 @@ export class Review {
       if (request.approve && (t.delayed || (escalated && t.recent)))
         throw new ConflictException('尚在等待期，請稍後再核准。');
       if (request.approve) await checkLedger(tx, c);
+      if (request.approve && c.google && (c.cursor_token || c.lease))
+        throw new ConflictException('來源仍在分頁同步，請完成核對後再通過。');
       if (request.approve && c.google) await requireOriginal(tx, id, t.review_ref);
       const status = request.approve ? 'approved' : t.review_state === 'appealed' ? 'rejected' : 'declined';
       await tx.execute(sql`UPDATE external_tickets SET reviewer=${actor.id},review_state=${status},decision=${request.note},

@@ -68,12 +68,15 @@ export function open(id: string, box: string) {
   return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8');
 }
 
+export class RestartScan extends BadRequestException {}
 export class NeedsGrant extends BadRequestException {}
 async function request(url: string, options: RequestInit) {
   const r = await fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(12000) });
   if (!r.ok) {
     if (r.status === 401 || (r.status === 400 && url.startsWith('https://oauth2.googleapis.com/')))
       throw new NeedsGrant('Google 授權已失效，請重新授權。');
+    if (r.status === 400 && url.startsWith('https://forms.googleapis.com/') && url.includes('pageToken='))
+      throw new RestartScan('Google 分頁已失效，下次將從活動起點安全重讀。');
     if (r.status === 403 || r.status === 404)
       throw new BadRequestException('Google 無法讀取表單，請檢查表單網址、權限與 API 設定。');
     if (r.status === 429) throw new BadRequestException('Google 目前限制請求次數，將自動重試。');
@@ -90,6 +93,7 @@ export async function token(grant: Record<string, string>, sheet = false) {
     .object({
       access_token: z.string().min(1),
       refresh_token: z.string().min(1).optional(),
+      refresh_token_expires_in: z.number().int().nonnegative().max(3155760000).optional(),
       scope: z.string().optional(),
     })
     .parse(response);
@@ -97,14 +101,22 @@ export async function token(grant: Record<string, string>, sheet = false) {
     throw new NeedsGrant('Google 唯讀權限不完整，請重新授權。');
   return data;
 }
-export function sheetRows(id: string, access: string, headersOnly: boolean) {
-  const range = encodeURIComponent('券問!A1:BB' + (headersOnly ? '1' : '502'));
+export function sheetRows(id: string, access: string) {
+  const range = encodeURIComponent('券問!A1:BB1');
   return request(
     'https://sheets.googleapis.com/v4/spreadsheets/' +
       encodeURIComponent(id) +
       '/values/' +
       range +
       '?majorDimension=ROWS&valueRenderOption=UNFORMATTED_VALUE',
+    { headers: { Authorization: 'Bearer ' + access } },
+  );
+}
+export function sheetBatch(id: string, access: string, ranges: string[]) {
+  const params = new URLSearchParams({ majorDimension: 'ROWS', valueRenderOption: 'UNFORMATTED_VALUE' });
+  for (const range of ranges) params.append('ranges', '券問!' + range);
+  return request(
+    'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(id) + '/values:batchGet?' + params,
     { headers: { Authorization: 'Bearer ' + access } },
   );
 }
@@ -162,7 +174,7 @@ export async function readPage(
   collecting = false,
 ) {
   const query = new URLSearchParams({
-    pageSize: '100',
+    pageSize: '250',
     filter: 'timestamp >= ' + new Date(from).toISOString(),
     fields: 'nextPageToken,responses(responseId,createTime,lastSubmittedTime,answers)',
   });

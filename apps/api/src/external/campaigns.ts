@@ -86,6 +86,7 @@ export type Campaign = Budget & {
   statistics: Summary | null;
 };
 export type Evidence = {
+  sourceRow?: number;
   code: string;
   reference: string;
   flag?: boolean;
@@ -140,6 +141,24 @@ export class Campaigns {
     if (!row) throw new NotFoundException('找不到此連線');
     return row;
   }
+  async conflicts(owner: string, id: string, page: number) {
+    const { rows } = await this.db
+      .execute(sql`SELECT o.issue,o.issue_kind,o.detected_at,o.seen_at,o.source_row,
+      right(t.code,6) AS suffix, t.paid_at IS NOT NULL AS paid, t.verified_at IS NOT NULL AS verified
+      FROM external_observations o JOIN external_campaigns c ON c.id=o.campaign
+      LEFT JOIN external_tickets t ON t.campaign=o.campaign AND (t.receipt=o.receipt OR t.review_ref=o.receipt)
+      WHERE o.campaign=${id} AND c.owner_id=${owner} AND o.issue IS NOT NULL
+      ORDER BY o.detected_at DESC,o.issue LIMIT 11 OFFSET ${page * 10}`);
+    return { items: rows.slice(0, 10), more: rows.length > 10 };
+  }
+  async acknowledge(owner: string, id: string, issue: string) {
+    const result = await this.db
+      .execute(sql`UPDATE external_observations o SET seen_at=coalesce(seen_at,now())
+      FROM external_campaigns c WHERE c.id=${id} AND c.owner_id=${owner} AND o.campaign=c.id
+      AND o.issue=${issue} RETURNING seen_at`);
+    if (!result.rows.length) throw new NotFoundException('異動已處理或已變更，請更新清單。');
+    return { seen: true };
+  }
   async create(owner: string, d: z.infer<typeof createInput>) {
     const id = randomUUID(),
       seed = randomBytes(32).toString('hex');
@@ -167,18 +186,25 @@ export class Campaigns {
       c.prefill_key,c.research,c.deadline,c.deadline<=now() AS expired,c.settled_at,c.refunded,c.google,c.sheet,c.review_all,c.commitment,
       c.token_box IS NOT NULL AS connected, c.owner_id=${member} AS owner,
       CASE WHEN c.owner_id=${member} THEN c.last_sync END AS last_sync,
+      CASE WHEN c.owner_id=${member} AND c.token_box IS NOT NULL THEN c.grant_expires END AS grant_expires,
+      CASE WHEN c.owner_id=${member} AND c.token_box IS NOT NULL THEN c.grant_at END AS grant_at,
       CASE WHEN c.owner_id=${member} THEN c.form_outline END AS form_outline,
       CASE WHEN c.owner_id=${member} AND c.token_box IS NOT NULL THEN
         json_build_object('next',c.next_sync,'pages',c.sync_pages,'rows',c.sync_rows,
           'busy',coalesce(c.lease_until>now(),false),'more',c.cursor_token IS NOT NULL) END AS sync_detail,
       c.statistics IS NOT NULL AS collecting,
+      stats.verified+stats.reviewing>=c.capacity AS filled,
       CASE WHEN c.owner_id=${member} THEN c.sync_error END AS sync_error,
       CASE WHEN c.owner_id=${member} THEN coalesce(c.form_id,c.archived_form_id) END AS form_id,
       CASE WHEN c.owner_id=${member} THEN stats.issued END AS issued,
       CASE WHEN c.owner_id=${member} THEN c.audit_result END AS audit_result,
       CASE WHEN c.owner_id=${member} THEN c.audited_at END AS audited_at,
       CASE WHEN c.owner_id=${member} THEN stats.reviewing END AS reviewing,
-      stats.verified,stats.paid,t.code,t.verified_at,t.paid_at,t.id AS ticket_id,
+      CASE WHEN c.owner_id=${member} AND c.research THEN
+        (SELECT count(*)::int FROM external_samples WHERE campaign=c.id) END AS source_count,
+      CASE WHEN c.owner_id=${member} THEN
+        (SELECT count(*)::int FROM external_observations WHERE campaign=c.id AND issue IS NOT NULL) END AS conflicts,
+      t.issued_at,stats.verified,stats.paid,t.code,t.verified_at,t.paid_at,t.id AS ticket_id,
       t.review_state,t.review_reason,t.decision,t.review_at
       FROM external_campaigns c
       LEFT JOIN external_tickets t ON t.campaign=c.id AND t.member=${member}

@@ -35,3 +35,17 @@ ci = stats.t.interval(.95, len(v)-1, loc=v.mean(), scale=stats.sem(v))
 wi = stats.binomtest(20,40).proportion_ci(.95,method='wilson')
 np.testing.assert_allclose([*ci, *wi], np.loadtxt(root/'intervals.csv',delimiter=','),atol=1.e-6)
 print('Python verified regression, t and Wilson intervals')
+
+strata = np.loadtxt(root/'strata.csv',delimiter=',')
+group, scores = strata[strata[:,1]>=0].T
+w = np.where(group==0,0.4/np.sum(group==0),0.6/np.sum(group==1))
+np.testing.assert_allclose([len(group),scores.mean(),np.average(scores,weights=w),w.sum()**2/(w@w)],
+    np.loadtxt(root/'adjusted.csv',delimiter=','),atol=.00051)
+items = cases[:,:3]
+def alpha(x):
+    k = x.shape[1]
+    return k/(k-1)*(1-np.var(x,axis=0).sum()/np.var(x.sum(axis=1)))
+reduced = [np.delete(items,i,axis=1) for i in range(3)]
+ref = [alpha(items)]+[np.corrcoef(items[:,i],x.sum(axis=1))[0,1] for i,x in enumerate(reduced)]+[alpha(x) for x in reduced]
+np.testing.assert_allclose(ref,np.loadtxt(root/'reliability.csv',delimiter=','),atol=.00051)
+print("Python verified post-stratification, effective N and reliability")

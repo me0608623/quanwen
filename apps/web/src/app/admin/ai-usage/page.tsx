@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { CalibrationPanel } from '@/components/admin/calibration';
+import { api } from '@/lib/api';
 import { modelLabel } from '@/lib/survey-models';
 import { useAiUsage, type AiUsageResponse } from '@/hooks/use-admin-audit';
 import { extractApiError } from '@/lib/extract-error';
@@ -205,6 +206,30 @@ const modes = {
 const duration = (ms: number | null | undefined) =>
   ms == null ? '—' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' 秒';
 
+function ReportCheck(){
+  const [busy,run]=useState(''),[results,update]=useState<Record<string,string>>({});
+  async function test(model:string){
+    if(busy)return;
+    run(model);
+    let text:string;
+    try{
+      const {data}=await api.post<{ok:boolean;verified:number;ms:number;reason:string}>('/external/test/report-model',{model},{timeout:60000});
+      text=(data.ok?'通過 · 核對 '+data.verified+' 項':data.reason+' · 未扣額度')+' · '+duration(data.ms);
+    }catch(err){text=extractApiError(err,'未確認測試結果，請先查詢額度。')}
+    update(r=>({...r,[model]:text}));run('');
+  }
+  return <section className="rounded-xl border border-[#ded8cd] bg-[#faf8f2] p-4">
+    <h3 className="font-semibold">報告模型實測</h3>
+    <p className="my-2 text-sm leading-relaxed">只傳送固定的 40 份合成統計，分別核對兩款免費模型選出的題號與行動。每個模型每 15 分鐘限測一次，成功使用管理員 1 次分析額度。測試期間不使用快取或備援。</p>
+    <div className="flex flex-wrap gap-3">{['glm-4.7-flash','glm-4.5-flash'].map(m=><div key={m}>
+      <button type="button" className="min-h-11 rounded-lg border border-[#126b8a] px-3 text-sm font-semibold text-[#126b8a] disabled:opacity-50" disabled={!!busy} onClick={()=>void test(m)}>
+        {busy===m?'核對中…':'測試 '+modelLabel(m)}
+      </button>
+      <p role="status" className="mt-1 text-sm">{results[m]}</p>
+    </div>)}</div>
+  </section>;
+}
+
 function Performance({ data }: { data: AiUsageResponse }) {
   return (
     <section className="space-y-4">
@@ -216,6 +241,7 @@ function Performance({ data }: { data: AiUsageResponse }) {
         回應成功率衡量服務是否回傳結果。平均與第 95
         百分位耗時僅計成功請求。審核是否正確請查看「審核準確度」。
       </p>
+      <ReportCheck />
       <div className="grid gap-4 md:grid-cols-2">
         {data.providers?.map((p) => {
           const row = data.byModel.find((m) => m.model === p.model);

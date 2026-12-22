@@ -55,6 +55,8 @@ export function interpret(data: Study['data']) {
     else business = '兩項評分呈現線性關聯。請用另一批資料檢驗預測準確度，避免直接當作因果關係。';
   }
   const warnings = ['檢定假設作答獨立，未校正多重比較。結果限本批回覆，無法單憑顯著性推論因果。'];
+  if (c) warnings.push(...c.checks);
+  if (data.weighting) warnings.push('樣本加權僅用於指定結果題。下列檢定與 AI 逐題洞察均依原始樣本計算。');
   if (data.scope === 'all') warnings.push('來源編號可能對應同一填答者，請先檢查重複樣本。');
   if (data.changed) warnings.push('題目結構已變更，報告只涵蓋先前可對應的題目。');
   if (c?.chi?.sparse) warnings.push('至少一格預期次數小於 5，不採用卡方近似 p 值。');

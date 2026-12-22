@@ -31,6 +31,8 @@ type Case = {
   review_state: string;
   review_reason: string;
   review_at: string;
+  due_at: string;
+  overdue: boolean;
   appeal: string | null;
   decision: string | null;
 };
@@ -87,7 +89,8 @@ export function Reviews({
         <p>{id ? '尚在申訴期或等待平台複核，保留名額至處理完畢。' : '目前沒有待處理的案件。'}</p>
       ) : (
         <p className={s.hint}>
-          異常訊號只供參考。請按答卷內容判斷，說明將顯示給填答者，請勿填入個資或識別碼。
+          優先顯示超時及申訴案件，每次最多 100
+          件。異常訊號只供參考。請按答卷內容判斷，說明將顯示給填答者，請勿填入個資或識別碼。
         </p>
       )}
       {q.data?.map((t) => (
@@ -106,6 +109,10 @@ export function Reviews({
           </strong>
           <p>
             {new Date(t.review_at).toLocaleString('zh-TW')} · {t.review_reason}
+          </p>
+          <p className={t.overdue ? 'font-semibold text-rose-800' : ''}>
+            {t.overdue ? '已超時 · ' : ''}建議於{' '}
+            {new Date(t.due_at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' })}（台北）前處理。
           </p>
           <p>
             {t.mode === 'draw' ? '抽獎資格，每名' : '通過後發放'} {t.amount} 問幣

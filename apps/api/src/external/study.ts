@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 import { evidence, researchOptions } from './research-six';
 import { z } from 'zod';
 import type { AppDb } from '../db';
-import { calculateCronbachAlpha } from '../analytics/analytics.service';
+import { diagnostics, postStratify, reliabilityDetails } from './research-seven';
 import { multipleLinearRegression, tDistTwoTailedP, welchTTest, oneWayAnova } from '../analytics/stats-math';
 import { chiTail } from '../analytics/research-math';
 import { report, type Summary } from './form-statistics';
@@ -20,6 +20,7 @@ export const studyInput = z
     benchmark: z
       .object({
         question: ordinal,
+        outcome: ordinal.optional(),
         shares: z
           .array(z.number().min(0).max(100))
           .min(2)
@@ -30,6 +31,7 @@ export const studyInput = z
       .optional(),
     x: ordinal.optional(),
     y: ordinal.optional(),
+    reverse: z.array(ordinal).max(20).optional(),
     scales: z.array(ordinal).max(20).optional(),
   })
   .strict();
@@ -112,6 +114,7 @@ function crossTab(x: Q, y: Q, rows: Cells[]) {
     n,
     matrix,
     totals,
+    checks: diagnostics(x, y, groups, points),
     multi,
     chi: !multi && n && x.kind === 'single' && y.kind === 'single' ? chi(matrix, n) : null,
     means: groups.map((g) => (g.length ? round(g.reduce((a, b) => a + b, 0) / g.length) : null)),
@@ -137,15 +140,25 @@ export function research(stats: StudyReport, rows: Cells[], input: StudyInput) {
   const scaleIds = [...new Set(input.scales ?? [])];
   const scales = scaleIds.map((id) => cols.find((q) => q.number === id && q.kind === 'scale'));
   if (scales.some((s) => !s)) throw new BadRequestException('信度分析只接受量尺題。');
+  const reverse = [...new Set(input.reverse ?? [])];
+  if (reverse.some((id) => !scaleIds.includes(id)))
+    throw new BadRequestException('反向計分只接受勾選的量尺題。');
   const full =
     scales.length >= 2
       ? rows
           .filter((row) => scales.every((q) => usable(row[q!.number - 1])))
-          .map((row) => scales.map((q) => value(q!, row[q!.number - 1][0])))
+          .map((row) =>
+            scales.map((q) => {
+              const score = value(q!, row[q!.number - 1][0]);
+              return reverse.includes(q!.number)
+                ? value(q!, 0) + value(q!, q!.options.length - 1) - score
+                : score;
+            }),
+          )
       : [];
   return {
     cross: x && y ? crossTab(x, y, rows) : null,
-    reliability: { ids: scaleIds, n: full.length, alpha: calculateCronbachAlpha(full) },
+    reliability: reliabilityDetails(scaleIds, full, reverse),
   };
 }
 function profile(q: Q | undefined, baseline: Q | undefined, benchmark: StudyInput['benchmark']) {
@@ -211,6 +224,7 @@ export async function readStudy(db: AppDb, owner: string, id: string, input: Stu
       ...stats,
       ...research(stats, rows, input),
       balance,
+      weighting: postStratify(stats, rows, input.benchmark),
     };
     const revision = createHash('sha256').update(JSON.stringify(facts)).digest('hex');
     return { rows, title: maskIdentifiers(c.title), data: { ...facts, revision } };

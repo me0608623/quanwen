@@ -28,6 +28,15 @@ export const CALIBRATION_METADATA_DDL = `
 
 export const CALIBRATION_DDL = CALIBRATION_METADATA_DDL + `
  DO $$ BEGIN
+   IF to_regclass('survey_ai_reports') IS NOT NULL THEN
+     CREATE TABLE IF NOT EXISTS preview_report_history (
+       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+       parent uuid NOT NULL REFERENCES survey_ai_reports(id) ON DELETE CASCADE,
+       generated_at timestamptz NOT NULL, payload jsonb NOT NULL,
+       UNIQUE(parent,generated_at)
+     );
+     REVOKE ALL ON preview_report_history FROM PUBLIC;
+   END IF;
    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='calibration_spot_checks'::regclass AND conname='spot_response_fk') THEN
      ALTER TABLE calibration_spot_checks ADD CONSTRAINT spot_response_fk FOREIGN KEY(response_id)
        REFERENCES survey_responses(id) ON DELETE CASCADE;

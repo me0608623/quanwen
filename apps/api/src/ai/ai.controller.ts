@@ -1,5 +1,5 @@
 import {
-  Body, Inject, Optional,
+  Body, Inject, Optional, Header,
   Controller,
   Get,
   HttpCode,
@@ -137,22 +137,27 @@ export class AiController {
       dto.reportType,
     );
     const dedupeKey = this.dedupe.makeKey(userId, { ...dto, model });
-    const cached = this.dedupe.get<{ statsKey: string; response: unknown }>(dedupeKey);
-    if (cached?.statsKey === statsKey) return cached.response;
+    // A different worker may have replaced the saved report since our last request.
+    const reportDb = process.env.QUANWEN_PREVIEW === '1' || process.env.USE_PG_MEM === 'true'
+      ? this.database : undefined;
+    if (!reportDb) {
+      const cached = this.dedupe.get<{ statsKey: string; response: unknown }>(dedupeKey);
+      if (cached?.statsKey === statsKey) return cached.response;
+    }
 
     // Share the entire operation, including quota updates and saving, until it settles.
     const pendingKey = `${dedupeKey}:${statsKey}`;
     const pending = this.pendingReports.get(pendingKey);
     if (pending) return pending;
 
-    const work = this.database && (process.env.QUANWEN_PREVIEW==='1' || process.env.USE_PG_MEM==='true')
-      ? sharedReport(this.database,pendingKey,userId,dto.surveyId,model,AiUsageService.estimateTokens(JSON.stringify(dto)),
-          ()=>this.aiInsightsService.analyze(stats,dto.reportType,model))
-      : this.generateReport(userId,dto,model,stats);
+    const work = reportDb
+      ? sharedReport(reportDb, pendingKey, userId, dto.surveyId, model, AiUsageService.estimateTokens(JSON.stringify(dto)),
+          () => this.aiInsightsService.analyze(stats, dto.reportType, model))
+      : this.generateReport(userId, dto, model, stats);
     this.pendingReports.set(pendingKey, work);
     try {
       const response = await work;
-      if (!response.fallbackReason) this.dedupe.set(dedupeKey, { statsKey, response });
+      if (!reportDb && !response.fallbackReason) this.dedupe.set(dedupeKey, { statsKey, response });
       return response;
     } finally {
       this.pendingReports.delete(pendingKey);
@@ -293,8 +298,22 @@ export class AiController {
     }
   }
 
+  @Get('analyze-responses/history')
+  @Header('Cache-Control', 'private, no-store')
+  async reportHistory(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Query(new ZodValidationPipe(AiAnalyzeResponsesSchema.extend({
+      page: z.coerce.number().int().min(0).max(100000).default(0),
+    }).strict())) query: AiAnalyzeResponsesDto & { page:number },
+  ) {
+    if (!(process.env.QUANWEN_PREVIEW === '1' || process.env.USE_PG_MEM === 'true'))
+      return {items: [], more: false};
+    return this.aiReportStore.versions(req.user.id,query.surveyId,reportSlot(query.reportType,query.model),query.page);
+  }
+
   /** 讀取已保存的 AI 分析報告(不耗 AI 額度);未生成過回 {report: null} */
   @Get('analyze-responses/saved')
+  @Header('Cache-Control', 'private, no-store')
   async getSavedReport(
     @Req() req: Request & { user: AuthenticatedUser },
     @Query(new ZodValidationPipe(AiAnalyzeResponsesSchema)) query: AiAnalyzeResponsesDto,

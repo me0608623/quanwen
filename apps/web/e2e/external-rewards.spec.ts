@@ -92,6 +92,11 @@ for (const width of [1366, 390]) {
       await expect(page.getByText('全站問幣與待履約餘額')).toBeVisible();
       await expect(page.getByText('不同參與人數的損益')).toBeVisible();
       await expect(page.getByText('兌券成本與庫存')).toBeVisible();
+      await expect(page.getByRole('region', { name: '日結核對' })).toContainText('完整日');
+      await expect(page.getByRole('region', { name: '關聯與申訴' })).toContainText('申訴改判率');
+      await expect(page.getByText('合計履約成本試算')).toBeVisible();
+      await page.getByLabel('活躍者參與率 %').fill('25');
+      await expect(page.getByText('1,000 人 · 400 份', { exact: true })).toBeVisible();
       await page.getByLabel('履約成本占兌換問幣 %').fill('101');
       await expect(page.getByText('請輸入 0 至 100，最多兩位小數。')).toBeVisible();
       await page.getByLabel('履約成本占兌換問幣 %').fill('80');
@@ -225,6 +230,10 @@ for (const width of [1366, 390]) {
         await all.click();
         await expect(card.getByText('平均 7 分', { exact: true })).toBeVisible();
         await fit(page);
+        await card.getByText('統計方法選擇精靈').click();
+        await card.getByLabel('想回答的問題').selectOption('relate');
+        await card.getByRole('button', { name: '套用建議題組' }).click();
+        await expect(card).toContainText('配對樣本不足');
         await card.getByLabel('研究目的').selectOption('segment');
         await expect(card).toContainText('30 份完整作答');
         await card.getByLabel('統計問題').fill('Q2 的平均分數？');
@@ -240,6 +249,8 @@ for (const width of [1366, 390]) {
         await card.getByLabel('乙 目標 %').fill('40');
         await card.getByRole('button', { name: '套用目標比例' }).click();
         await expect(card).toContainText('最大差距為 10 個百分點');
+        await card.getByLabel('樣本加權結果題').selectOption('2');
+        await expect(card.getByRole('region', { name: '加權結果比較' })).toContainText('6.8分');
         const word = page.waitForEvent('download');
         await card.getByRole('button', { name: '可編輯 Word' }).click();
         expect((await word).suggestedFilename()).toMatch(/\.docx$/);
@@ -273,6 +284,8 @@ async function checkGoogleConsentUi(page: Page) {
     collecting: false,
   };
   let grants = 0;
+  let seen: string | null = null;
+  const issue = '22222222-2222-4222-8222-222222222222';
   let returning = false;
   let release!: () => void;
   const stale = new Promise<void>((resolve) => {
@@ -323,7 +336,30 @@ async function checkGoogleConsentUi(page: Page) {
           failures: 0,
         },
       });
-    if (request.method() === 'GET') {
+    if (path.endsWith('/conflicts/' + issue + '/acknowledge') && request.method() === 'POST') {
+      seen = new Date().toISOString();
+      return route.fulfill({ json: { seen: true } });
+    }
+    if (path.endsWith('/conflicts'))
+      return route.fulfill({
+        json: {
+          more: false,
+          items: [
+            {
+              issue,
+              issue_kind: 'altered',
+              source_row: 3,
+              seen_at: seen,
+              detected_at: new Date().toISOString(),
+              paid: true,
+              verified: true,
+              suffix: null,
+            },
+          ],
+        },
+      });
+    if (path.endsWith('/reports')) return route.fulfill({ json: { items: [], more: false } });
+    if (request.method() === 'GET' && path.endsWith('/external')) {
       const snapshot = { ...item };
       // Keep the pre-grant read in flight until the connected controls are visible.
       if (returning && !grants) await stale;
@@ -361,6 +397,11 @@ async function checkGoogleConsentUi(page: Page) {
   expect(grants).toBe(1);
   await page.getByText('同步紀錄與來源檢查').click();
   await expect(page.getByText(/已改寫 1 筆 · 未找到 2 筆/)).toBeVisible();
+  const incident = page.getByRole('region', { name: '來源衝突處理' });
+  await expect(incident).toContainText('上次所在列 3');
+  await incident.getByRole('button', { name: '標記已查看' }).click();
+  await expect(incident).toContainText('已查看 ·');
+  await expect(incident).toContainText('已入帳，保留既有分錄');
   await page.getByRole('button', { name: '逐題統計與 AI 洞察' }).click();
   await page.getByRole('button', { name: '啟用逐題統計' }).click();
   await expect(page.getByText('已統計 1 份 · 已核對 1 份')).toBeVisible();
@@ -368,6 +409,8 @@ async function checkGoogleConsentUi(page: Page) {
   await page.getByRole('button', { name: '產生 AI 洞察' }).click();
   await expect(page.getByText('使用模型 glm-4.7-flash · 1 份')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Q1 餐點' })).toContainText('100%');
+  await page.getByRole('button', { name: '歷史洞察與下載' }).click();
+  await expect(page.getByText('這一頁尚無洞察。')).toBeVisible();
   await fit(page);
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: '中斷連線' }).click();

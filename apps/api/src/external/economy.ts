@@ -1,4 +1,5 @@
 import { ForbiddenException, Inject, Injectable, Logger } from '@nestjs/common';
+import { closeDays, closedDays, notifyOverdue, watch, reviewTotals } from './risk-monitor';
 import { limits } from './guards';
 import { Interval } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
@@ -67,11 +68,16 @@ export class Economy {
   private running = false;
   private previous = '';
   private readonly log = new Logger(Economy.name);
+  onApplicationBootstrap() {
+    void this.monitor();
+  }
   @Interval(300000)
   async monitor() {
     if (this.running) return;
     this.running = true;
     try {
+      await closeDays(this.db);
+      await notifyOverdue(this.db);
       await this.db.execute(baseline);
       const [row] = (await this.db.execute(sql`WITH ${checks} SELECT * FROM signals`)).rows;
       const values = JSON.stringify(row);
@@ -86,11 +92,12 @@ export class Economy {
   }
   async report(role: string, days: number): Promise<Record<string, unknown>> {
     if (role !== 'admin') throw new ForbiddenException('限管理員查看');
+    await closeDays(this.db);
     await this.db.execute(baseline);
     const [row] = (
       await this.db.execute(sql`WITH ${checks},
       calendar AS (SELECT (now() AT TIME ZONE 'Asia/Taipei')::date-n AS day FROM generate_series(0,${days}::int-1) AS n),
-      movements AS (
+      ${watch}, movements AS (
         SELECT (coalesce(t.completed_at,t.created_at) AT TIME ZONE 'Asia/Taipei')::date AS day,
           coalesce(sum(j.debit_amount) FILTER(WHERE j.account_name IN ('escrow_ecpay','escrow_mock','platform_adjustment')),0) issued,
           coalesce(sum(j.credit_amount) FILTER(WHERE t.type='reward_in' AND left(j.account_name,7)='wallet_'),0) paid,
@@ -118,6 +125,7 @@ export class Economy {
          FROM point_shop_items i LEFT JOIN point_redemptions r ON i.id=r.item_id AND r.cost_coins IS NOT NULL
          GROUP BY i.id,i.name,i.stock_qty,i.active HAVING i.active OR count(r.id) FILTER(WHERE r.status='issued')>0
       ) v) AS inventory,
+      ${closedDays(days)} AS books, ${reviewTotals} AS reviews,
       now() AS checked, (SELECT json_agg(d ORDER BY day DESC) FROM daily d) AS daily,
       (SELECT row_to_json(s) FROM signals s) AS risk,
       (SELECT json_build_object('available',coalesce(sum(cash_balance),0),'locked',coalesce(sum(locked_cash),0)) FROM wallets) AS wallet,

@@ -72,3 +72,32 @@ fs.writeFileSync(
           },
   ),
 );
+
+// A skewed sample with missing outcomes in both strata. No random draws.
+const { postStratify, reliabilityDetails } = require('../src/external/research-seven');
+const codes = Array.from({ length: 120 }, (_, i) => [
+  i < 90 ? 0 : 1,
+  i % 17 === 0 ? -1 : (i % 6) + (i < 90 ? 0 : 4),
+]);
+const weighted = postStratify(
+  {
+    questions: [
+      { kind: 'single', number: 1, options: [{}, {}] },
+      { kind: 'scale', number: 2, options: Array.from({ length: 11 }, (_, i) => ({ label: String(i) })) },
+    ],
+  },
+  codes.map((r) => r.map((v) => [v])),
+  { question: 1, shares: [40, 60], outcome: 2 },
+);
+const scale = reliabilityDetails(
+  [1, 2, 3],
+  data.map((r) => r.slice(0, 3)),
+  [],
+);
+for (const [name, rows] of Object.entries({
+  strata: codes,
+  adjusted: [[weighted.n, weighted.values[0].raw, weighted.values[0].weighted, weighted.effective]],
+  reliability: [[scale.alpha, ...scale.items.map((x) => x.corrected), ...scale.items.map((x) => x.without)]],
+})) {
+  fs.writeFileSync(dir + '/' + name + '.csv', rows.map((r) => r.join(',')).join('\n') + '\n');
+}

@@ -199,3 +199,16 @@
     align-items: center;
   }
 }
+
+.callout {
+  background: #f6f4ec;
+  border-inline-start: 3px solid #496863;
+  color: #243d39;
+  border-radius: 0.25rem 0.8rem 0.8rem 0.25rem;
+  min-width: 0;
+  padding: 0.75rem 1rem;
+  overflow-wrap: anywhere;
+}
+.callout > summary { cursor: pointer; font-weight: 650; padding-block: .35rem; }
+.callout > * + * { margin-top: .55rem; display: block; }
+.callout select { width: 100%; max-width: 100%; min-width: 0; }

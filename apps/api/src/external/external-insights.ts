@@ -1,14 +1,14 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { z } from 'zod';
-import { ZaiClient } from '../ai-audit/zai.client';
-import { routeFree } from '../ai/model-fallback';
+import { ZaiClient, ZaiError } from '../ai-audit/zai.client';
+import { modelHealth, routeFree } from '../ai/model-fallback';
 import { SurveyModelSchema } from '../ai/survey-models';
 import { AiUsageService } from '../common/ai-usage.service';
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { scopeInput, studyInput, type Study } from './study';
 import { interpret, type VerifiedAdvice } from './interpret';
 import { StatisticsStore } from './statistics-store';
-import type { report } from './form-statistics';
+import { report } from './form-statistics';
 
 export const insightInput = z
   .object({
@@ -121,16 +121,8 @@ const output = z.object({
 });
 @Injectable()
 export class ExternalInsights {
-  private readonly reports = new Map<
-    string,
-    { owner: string; id: string; revision: string; until: number; advice: VerifiedAdvice; key: string }
-  >();
   verified(owner: string, id: string, revision: string, key?: string) {
-    if (!key) return;
-    const hit = this.reports.get(key);
-    if (!hit || hit.until < Date.now() || hit.owner !== owner || hit.id !== id || hit.revision !== revision)
-      throw new ConflictException('洞察已過期或統計資料有變動，請重新確認報告。');
-    return hit.advice;
+    return this.store.history.verified(owner, id, revision, key);
   }
   private readonly running = new Map<string, Promise<unknown>>();
   constructor(
@@ -140,52 +132,111 @@ export class ExternalInsights {
   ) {}
   async make(owner: string, id: string, request: z.infer<typeof insightInput>) {
     if (request.study && request.study.scope !== request.scope) throw new ConflictException('樣本範圍不符。');
-    const study = request.scope
-      ? (await this.store.study(owner, id, request.study ?? { scope: request.scope })).data
-      : undefined;
+    const source = request.scope
+      ? await this.store.study(owner, id, request.study ?? { scope: request.scope })
+      : null;
+    const study = source?.data;
     if (request.revision && request.revision !== study?.revision)
       throw new ConflictException('樣本已更新，請更新統計。');
     const stats = study ?? (await this.store.get(owner, id));
     if (!stats.questions.length || !stats.total || stats.total !== request.total)
       throw new ConflictException('統計已更新，請重新載入後再產生洞察。');
-    const key = [owner, id, study?.revision ?? 'default', request.total, request.model].join(':');
-    if (study)
-      for (const [reportId, saved] of this.reports) {
-        if (saved.key === key && saved.until > Date.now() && saved.advice.model !== 'local')
-          return {
-            ...saved.advice,
-            reportId,
-            revision: study.revision,
-            cached: true,
-            expiresAt: saved.until,
-          };
-      }
+    const revision = study?.revision ?? createHash('sha256').update(JSON.stringify(stats)).digest('hex');
+    const key = [owner, id, revision, request.model].join(':');
     const pending = this.running.get(key);
     if (pending) return pending;
-    const work = this.generate(owner, stats, request.model, study)
-      .then((result) => {
-        if (!study) return result;
-        for (const [k, v] of this.reports) if (v.until <= Date.now()) this.reports.delete(k);
-        while (this.reports.size >= 100) this.reports.delete(this.reports.keys().next().value!);
-        const reportId = randomUUID();
-        this.reports.set(reportId, {
-          owner,
-          id,
-          revision: study.revision,
-          until: Date.now() + 1200000,
-          key,
-          advice: result,
-        });
-        return {
-          ...result,
-          reportId,
-          revision: study.revision,
-          expiresAt: this.reports.get(reportId)!.until,
-        };
-      })
+    const work = this.store.history
+      .generate(
+        owner,
+        id,
+        revision,
+        request.model,
+        source ? { title: source.title, data: source.data } : null,
+        () => this.generate(owner, stats, request.model, study),
+      )
       .finally(() => this.running.delete(key));
     this.running.set(key, work);
     return work;
+  }
+  // Fixed fixture: never accept client prompts, survey IDs, or provider names here.
+  async probe(actor: { id: string; role: string }, model: z.infer<typeof SurveyModelSchema>) {
+    if (actor.role !== 'admin' || !(process.env.QUANWEN_PREVIEW === '1' || process.env.USE_PG_MEM === 'true'))
+      throw new ForbiddenException();
+    if (modelHealth(this.client, model).coolingSeconds)
+      throw new ConflictException('模型冷卻中，請稍後再測。');
+    const synthetic = report({
+      total: 40,
+      changed: false,
+      signature: 'fixture',
+      questions: [
+        {
+          kind: 'single',
+          title: '偏好',
+          answered: 40,
+          unclassified: 0,
+          options: [
+            { label: '甲', count: 30 },
+            { label: '乙', count: 10 },
+          ],
+        },
+        {
+          kind: 'multi',
+          title: '考量',
+          answered: 32,
+          unclassified: 0,
+          options: [
+            { label: '速度', count: 24 },
+            { label: '品質', count: 16 },
+          ],
+        },
+      ],
+    });
+    const { prompt, candidates } = prepareInsights(synthetic);
+    const tokens = AiUsageService.estimateTokens(prompt + system) + 300;
+    if (
+      !(await this.usage.checkQuota(actor.id, 'analyze_responses')).allowed ||
+      !(await this.usage.checkTokenBudget(actor.id, tokens)).allowed
+    )
+      throw new ForbiddenException('今日 AI 分析額度已用完。');
+    await this.store.history.reserveProbe(actor.id, model);
+    const started = Date.now();
+    let picks;
+    try {
+      const response = await this.client.jsonChat(system, prompt, {
+        model,
+        temperature: 0.1,
+        thinking: 'disabled',
+        cache: false,
+        maxRetries: 0,
+        totalTimeoutMs: 45000,
+        maxTokens: 300,
+        promptKey: 'synthetic-report-check',
+        promptVersion: '1',
+      });
+      picks = output.parse(response).picks;
+      const unique = new Set(picks.map((p) => p.number));
+      if (
+        unique.size !== picks.length ||
+        !picks.every((p) =>
+          candidates.some((c) => c.fact.number === p.number && c.signals.actions.includes(p.action)),
+        )
+      )
+        throw Error('invalid');
+    } catch (err) {
+      const reason =
+        err instanceof ZaiError
+          ? err.status === 429
+            ? '限流'
+            : err.kind === 'timeout'
+              ? '逾時'
+              : err.kind === 'parse'
+                ? '格式錯誤'
+                : '服務未回應'
+          : '選擇未通過核對';
+      return { model, ok: false, reason, ms: Date.now() - started };
+    }
+    await this.store.history.chargeProbe(actor.id, tokens);
+    return { model, ok: true, ms: Date.now() - started, verified: picks.length };
   }
   private async generate(
     owner: string,
@@ -216,26 +267,29 @@ export class ExternalInsights {
       });
     };
     const local = (reason: string) => ({
-      model: 'local',
-      reason,
-      total: stats.total,
-      items: distinct(
-        candidates.slice(0, 3).map(({ fact }) => {
-          const { actions, ...f } = fact;
-          return {
-            ...f,
-            action:
-              actions.quality ??
-              actions.plan ??
-              actions.review ??
-              actions.skip ??
-              actions.method ??
-              actions.bias ??
-              Object.values(actions)[1] ??
-              actions.sample,
-          };
-        }),
-      ),
+      tokens: 0,
+      advice: {
+        model: 'local',
+        reason,
+        total: stats.total,
+        items: distinct(
+          candidates.slice(0, 3).map(({ fact }) => {
+            const { actions, ...f } = fact;
+            return {
+              ...f,
+              action:
+                actions.quality ??
+                actions.plan ??
+                actions.review ??
+                actions.skip ??
+                actions.method ??
+                actions.bias ??
+                Object.values(actions)[1] ??
+                actions.sample,
+            };
+          }),
+        ),
+      },
     });
     const quota = await this.usage.checkQuota(owner, 'analyze_responses');
     if (!quota.allowed || !(await this.usage.checkTokenBudget(owner, tokens)).allowed)
@@ -260,11 +314,10 @@ export class ExternalInsights {
           return { ...f, action: actions[p.action] };
         });
       });
-      await Promise.allSettled([
-        this.usage.incrementUsage(owner, 'analyze_responses'),
-        this.usage.incrementTokenUsage(owner, tokens),
-      ]);
-      return { model: response.model, total: stats.total, items: distinct(response.value) };
+      return {
+        advice: { model: response.model, total: stats.total, items: distinct(response.value) },
+        tokens,
+      };
     } catch {
       return local('未取得可驗證的 AI 結果');
     }

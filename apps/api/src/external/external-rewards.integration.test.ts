@@ -21,6 +21,7 @@ import {
   report,
 } from './form-statistics';
 import { ExternalInsights, prepareInsights } from './external-insights';
+import { closeDays, notifyOverdue } from './risk-monitor';
 import { Review, maintain } from './review';
 import { evidence, segments } from './research-six';
 import { parseSheet } from './sheets';
@@ -227,7 +228,8 @@ it('binds one-use consent, recovers a failed sync, filters edits and paginates w
   await statistics.enable(owner, id);
   await statistics.enable(owner, id);
   backfill = true;
-  await forms.tick();
+  // Observe the commit boundary explicitly. One scheduler tick can now drain multiple pages.
+  expect(await forms.sync(id)).toMatchObject({ more: true, closed: false });
   expect(await service.list(owner, true, id)).toMatchObject([{ verified: 2, connected: true }]);
   expect((await statistics.get(owner, id)).total).toBe(1);
   await forms.tick();
@@ -413,11 +415,40 @@ it('imports only verified manual references once and verifies every AI selection
   await expect(ai.make(owner, id, { ...request, total: 1 })).rejects.toThrow();
   expect(jsonChat).not.toHaveBeenCalled();
   const answers = await Promise.all([ai.make(owner, id, request), ai.make(owner, id, request)]);
+  expect((await statistics.history.list(owner, id, 0)).items).toHaveLength(1);
+  const charges = async () =>
+    Number(
+      (
+        await client.query<{ n: number }>(
+          'SELECT analyze_responses_count AS n FROM daily_usage WHERE user_id=$1',
+          [owner],
+        )
+      ).rows[0].n,
+    );
+  expect(await charges()).toBe(1);
+  await client.exec(
+    'ALTER TABLE external_reports ADD CONSTRAINT broken_version CHECK(advice IS NULL) NOT VALID',
+  );
+  await expect(ai.make(owner, id, { ...request, model: 'glm-4.5-flash' })).rejects.toThrow();
+  expect(await charges()).toBe(1);
+  await client.exec('ALTER TABLE external_reports DROP CONSTRAINT broken_version');
+  expect((await client.query('SELECT id FROM external_reports WHERE advice IS NULL')).rows).toHaveLength(0);
   expect(answers[0]).toMatchObject({
     model: request.model,
     items: [{ evidence: expect.stringContaining('紅茶') }],
   });
   expect(JSON.stringify(jsonChat.mock.calls)).not.toMatch(/茶飲|紅茶|綠茶|R1|R2|分數/);
+  expect(
+    await new ExternalInsights(new StatisticsStore(db), { jsonChat } as never, usage as never).make(
+      owner,
+      id,
+      request,
+    ),
+  ).toMatchObject({ cached: true });
+  expect(jsonChat).toHaveBeenCalledTimes(2);
+  await client.query("UPDATE external_reports SET created_at=now()-interval '1 hour' WHERE campaign=$1", [
+    id,
+  ]);
   jsonChat.mockResolvedValue({ picks: [{ number: 777, action: 'unverified' }] });
   expect(await ai.make(owner, id, request)).toMatchObject({ model: 'local' });
   usage.checkQuota.mockResolvedValue({ allowed: false });
@@ -481,6 +512,30 @@ it('sanitizes Google prefill, splits research cohorts and exports validated anon
     ],
   });
   expect(study.data.cross?.chi?.v).toBe(0.5);
+  const weighted = { ...spec, benchmark: { ...spec.benchmark, outcome: 2 } };
+  const weightedResult = await readStudy(db, owner, id, weighted);
+  expect(weightedResult.data.weighting).toMatchObject({
+    n: 40,
+    effective: 38.462,
+    range: [0.8, 1.2],
+    values: [
+      { raw: 50, weighted: 55 },
+      { raw: 50, weighted: 45 },
+    ],
+  });
+  expect(weightedResult.data.cross).toEqual(study.data.cross);
+  expect(weightedResult.data.revision).not.toBe(study.data.revision);
+  expect((await readStudy(db, owner, id, { ...weighted, scope: 'valid' })).data.weighting).toMatchObject({
+    effective: null,
+    values: [],
+  });
+  const reversed = await readStudy(db, owner, id, { ...spec, reverse: [4] });
+  expect(reversed.data.reliability.items[0].corrected).toBe(-1);
+  expect(reversed.data.reliability.alpha).toBe(-8);
+  await expect(readStudy(db, owner, id, { ...spec, reverse: [1] })).rejects.toThrow(/反向計分/);
+  await expect(
+    readStudy(db, owner, id, { ...spec, benchmark: { ...spec.benchmark, outcome: 1 } }),
+  ).rejects.toThrow(/不同/);
   const jsonChat = vi.fn().mockResolvedValue({ picks: [{ number: 2, action: 'method' }] });
   const engine = new ExternalInsights(
     statistics,
@@ -503,7 +558,23 @@ it('sanitizes Google prefill, splits research cohorts and exports validated anon
   const generated = (await engine.make(owner, id, params)) as { reportId: string };
   expect(await engine.make(owner, id, params)).toMatchObject({ reportId: generated.reportId, cached: true });
   expect(jsonChat).toHaveBeenCalledTimes(1);
-  const advice = engine.verified(owner, id, study.data.revision, generated.reportId)!;
+  const advice = (await engine.verified(owner, id, study.data.revision, generated.reportId))!;
+  const afterRestart = new StatisticsStore(db);
+  const versions = await afterRestart.history.list(owner, id, 0);
+  expect(versions.items[0].reportId).toBe(generated.reportId);
+  expect((await afterRestart.history.list(a, id, 0)).items).toEqual([]);
+  const snapshot = (
+    await client.query<{ snapshot: object }>('SELECT snapshot FROM external_reports WHERE id=$1', [
+      generated.reportId,
+    ])
+  ).rows[0].snapshot;
+  expect(snapshot).not.toHaveProperty('rows');
+  expect(JSON.stringify(snapshot)).not.toMatch(/test@example|QW[A-F0-9]{24}/);
+  await expect(
+    afterRestart.history.download(a, id, generated.reportId, 'docx', 'business'),
+  ).rejects.toThrow();
+  const download = await afterRestart.history.download(owner, id, generated.reportId, 'docx', 'business');
+  expect(download.bytes.subarray(0, 2).toString()).toBe('PK');
   expect(advice.items[0].action).toContain('V = 0.5');
   const segmented = { ...spec, purpose: 'segment' as const };
   const data = (await readStudy(db, owner, id, segmented)).data;
@@ -526,8 +597,8 @@ it('sanitizes Google prefill, splits research cohorts and exports validated anon
   expect(picks.items).toHaveLength(2);
   expect(picks.items[0].action).not.toEqual(picks.items[1].action);
   expect(JSON.stringify(jsonChat.mock.calls)).not.toMatch(/親切|店別|飲品|@example|QW[A-F0-9]{24}/);
-  expect(() => engine.verified(a, id, study.data.revision, generated.reportId)).toThrow();
-  expect(() => engine.verified(owner, id, sampleAll.data.revision, generated.reportId)).toThrow();
+  await expect(engine.verified(a, id, study.data.revision, generated.reportId)).rejects.toThrow();
+  await expect(engine.verified(owner, id, sampleAll.data.revision, generated.reportId)).rejects.toThrow();
   const word = await studyFile(study, 'docx', 'business', advice);
   expect(word.subarray(0, 2).toString()).toBe('PK');
   expect(sampleAll.data.reliability.alpha).toBeCloseTo(0.889, 3);
@@ -585,7 +656,24 @@ it('reserves a flagged slot, forbids self-review, supports appeal and releases e
   await expect(review.appeal(b, id, '再送一次')).rejects.toThrow();
   await expect(review.decide(issuer, id, ticket, { approve: true, note: '發卷者' })).rejects.toThrow();
   await expect(service.finish(id, owner)).rejects.toThrow();
-  expect((await review.queue(authority)).some((r) => r.id === ticket)).toBe(true);
+  await db
+    .insert(schema.users)
+    .values({
+      id: authority.id,
+      email: authority.id + '@test.invalid',
+      displayName: '申訴處理',
+      role: 'admin',
+    });
+  await db.execute(sql`UPDATE external_tickets SET review_at=now()-interval '13 hours' WHERE id=${ticket}`);
+  expect((await review.queue(authority))[0]).toMatchObject({ id: ticket, overdue: true });
+  await Promise.all([notifyOverdue(db), notifyOverdue(db)]);
+  expect(
+    (
+      await client.query("SELECT 1 FROM notifications WHERE user_id=$1 AND title='外部複核超時'", [
+        authority.id,
+      ])
+    ).rows,
+  ).toHaveLength(1);
   const runs = await Promise.allSettled(
     [1, 2].map(() => review.decide(authority, id, ticket, { approve: true, note: '合成測試通過' })),
   );
@@ -746,14 +834,21 @@ it('separates Sheets consent, pauses on revocation, replays from the start and n
       return active
         ? Response.json({ access_token: 'ok', refresh_token: 'sample' })
         : new Response('', { status: 400 });
-    if (
-      u.hostname !== 'sheets.googleapis.com' ||
-      !decodeURIComponent(u.pathname).includes('/test-sheets/values/券問!A1:BB')
-    )
+    if (u.hostname !== 'sheets.googleapis.com' || !u.pathname.includes('/test-sheets/values'))
       throw Error('unexpected request');
     const rows = [['Timestamp', '姓名', 'response id', '券問代碼', changed ? '評價' : '評分', '飲品(茶|水)']];
-    if (!hidden && u.pathname.endsWith('502'))
-      rows.push([(stamp ||= new Date().toISOString()), '不得保存', 'R-1', code, score, '茶']);
+    if (u.pathname.endsWith('batchGet')) {
+      expect(u.searchParams.getAll('ranges')).toEqual(['券問!A1:BB1', '券問!C2:C', '券問!A2:BB251']);
+      return Response.json({
+        valueRanges: [
+          { values: rows },
+          { values: hidden ? [] : [['R-1']] },
+          hidden
+            ? {}
+            : { values: [[(stamp ||= new Date().toISOString()), '不得保存', 'R-1', code, score, '茶']] },
+        ],
+      });
+    }
     return Response.json({ values: rows });
   });
   await authorize(id);
@@ -781,15 +876,27 @@ it('separates Sheets consent, pauses on revocation, replays from the start and n
   expect(JSON.stringify(health)).not.toContain('不得保存');
   expect(health).toMatchObject({ state: { altered: 1, drift: true, fields: ['Q1 變更'] } });
   const approve = () => review.decide(actor, id, String(cases[0].id), { approve: true, note: '驗收確認' });
+  const issue = (await service.conflicts(owner, id, 0)).items[0];
+  expect(issue).toMatchObject({ issue_kind: 'altered', source_row: 2 });
+  expect((await service.conflicts(a, id, 0)).items).toEqual([]);
+  await expect(service.acknowledge(a, id, String(issue.issue))).rejects.toThrow();
+  await service.acknowledge(owner, id, String(issue.issue));
+  expect((await service.conflicts(owner, id, 0)).items[0].seen_at).toBeTruthy();
   await expect(approve()).rejects.toThrow(/變更/);
   hidden = true;
   changed = false;
   await forms.sync(id, owner);
   expect(await service.health(owner, id)).toMatchObject({ state: { missing: 1 } });
+  await expect(service.acknowledge(owner, id, String(issue.issue))).rejects.toThrow();
+  expect((await service.conflicts(owner, id, 0)).items[0]).toMatchObject({
+    issue_kind: 'missing',
+    seen_at: null,
+  });
   await expect(approve()).rejects.toThrow(/缺漏/);
   hidden = false;
   score = '0';
   await forms.sync(id, owner, true);
+  expect((await service.conflicts(owner, id, 0)).items).toEqual([]);
   await review.decide(actor, id, String(cases[0].id), { approve: true, note: '合成測試已查核' });
   const study = await readStudy(db, owner, id, { scope: 'valid' });
   expect(study.data.changed).toBe(false);
@@ -817,6 +924,8 @@ it('keeps coin ledgers separate and flags stock drift, broken pools, coupon disc
  UPDATE external_tickets SET browser_hash='aggregate-only-test' WHERE verified_at IS NOT NULL;`);
   const first = await monitor.report('admin', 7);
   expect(first.daily).toHaveLength(7);
+  expect(first.books).toHaveLength(7);
+  expect(first.reviews).toMatchObject({ appeals: 1, reversed: 1, linked: 1 });
   expect((first.daily as { issued: number }[])[0].issued).toBeGreaterThanOrEqual(200);
   expect(first.stock).toMatchObject({ count: 1, low: 0 });
   expect(first.risk).toMatchObject({ stock: 0, pools: 0, coupons: 0 });
@@ -909,4 +1018,158 @@ it('rejects ambiguous source columns, verifies multiple regression and suppresse
       2,
     )[0],
   ).toContain('已隱藏');
+});
+
+it('restricts synthetic model checks to preview admins, disallows repeats and charges only verified answers', async () => {
+  vi.stubEnv('USE_PG_MEM', 'true');
+  const admin = { role: 'admin', id: randomUUID() };
+  await db
+    .insert(schema.users)
+    .values({ ...admin, role: 'admin', displayName: '合成', email: admin.id + '@local.test' });
+  const jsonChat = vi
+    .fn()
+    .mockResolvedValueOnce({ picks: [{ number: 1, action: 'choice' }] })
+    .mockResolvedValue({ picks: [{ number: 9, action: 'other' }] });
+  const check = new ExternalInsights(
+    statistics,
+    { jsonChat } as never,
+    {
+      checkQuota: async () => ({ allowed: true }),
+      checkTokenBudget: async () => ({ allowed: true }),
+    } as never,
+  );
+  try {
+    await expect(check.probe({ id: owner, role: 'surveyor' }, 'glm-4.7-flash')).rejects.toThrow();
+    expect(jsonChat).not.toHaveBeenCalled();
+    expect(await check.probe(admin, 'glm-4.7-flash')).toMatchObject({ ok: true, verified: 1 });
+    await expect(check.probe(admin, 'glm-4.7-flash')).rejects.toThrow(/15 分鐘/);
+    expect(await check.probe(admin, 'glm-4.5-flash')).toMatchObject({ ok: false });
+    expect(jsonChat).toHaveBeenCalledTimes(2);
+    expect(jsonChat.mock.calls[0][2]).toMatchObject({ cache: false, maxRetries: 0, model: 'glm-4.7-flash' });
+    expect(
+      (
+        await client.query('SELECT analyze_responses_count AS n FROM daily_usage WHERE user_id=$1', [
+          admin.id,
+        ])
+      ).rows,
+    ).toEqual([{ n: 1 }]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('streams 10,000 Sheets rows, retains a committed cursor, and rechecks identity after edits', async () => {
+  vi.stubEnv('GOOGLE_FORMS_CLIENT_ID', 'test');
+  vi.stubEnv('GOOGLE_FORMS_CLIENT_SECRET', 'test');
+  vi.stubEnv('PII_ENCRYPTION_KEY', 'a'.repeat(64));
+  const { id } = await service.create(owner, {
+    ...input(),
+    google: true,
+    sheet: true,
+    capacity: 2,
+    slots: 2,
+    amount: 1,
+    research: true,
+  });
+  const header = ['Response ID', 'QuanWen ID', 'Timestamp', '分數'];
+  const refs = Array.from({ length: 10000 }, (_, i) => ['row-' + i]);
+  const offsets: number[] = [];
+  let breakOnce = true;
+  let stamp = '',
+    ticket = '';
+  vi.stubGlobal('fetch', async (url: string) => {
+    const u = new URL(url);
+    if (u.hostname === 'oauth2.googleapis.com')
+      return Response.json({ access_token: 'x', refresh_token: 'y', refresh_token_expires_in: 3600 });
+    expect(u.hostname).toBe('sheets.googleapis.com');
+    if (!u.pathname.endsWith('batchGet')) return Response.json({ values: [header] });
+    const [, ref, block] = u.searchParams.getAll('ranges');
+    expect(ref).toBe('券問!A2:A');
+    const offset = Number(block.match(/!A(\d+)/)?.[1]) - 2;
+    offsets.push(offset);
+    if (offset === 250 && breakOnce) {
+      breakOnce = false;
+      return new Response('', { status: 429 });
+    }
+    const values = refs
+      .slice(offset, offset + 250)
+      .map(([s], i) => [s, i === 0 && !offset ? ticket : '', stamp, String(i % 10)]);
+    return Response.json({ valueRanges: [{ values: [header] }, { values: refs }, { values }] });
+  });
+  try {
+    const start = new URL(
+      (await forms.start(owner, id, 'https://docs.google.com/spreadsheets/d/big-sheet/edit')).url,
+    );
+    await forms.complete(owner, start.searchParams.get('state')!, 'x');
+    ticket = (await service.issue(a, id)).code;
+    stamp = new Date().toISOString();
+    await Promise.all([forms.warnGrants(), forms.warnGrants()]);
+    expect(
+      (
+        await client.query(
+          "SELECT 1 FROM notifications WHERE metadata->>'campaign'=$1 AND title='Google 讀取授權即將到期'",
+          [id],
+        )
+      ).rows,
+    ).toHaveLength(1);
+    const first = await forms.sync(id, owner);
+    expect(first).toMatchObject({ more: true, held: 1 });
+    const review = new Review(db),
+      actor = { id: owner, role: 'surveyor' };
+    const [held] = await review.queue(actor, id);
+    const approve = () => review.decide(actor, id, String(held.id), { approve: true, note: '合成測試核准' });
+    await expect(approve()).rejects.toThrow(/分頁/);
+    await expect(forms.sync(id, owner)).rejects.toThrow(/限制/);
+    const restarted = new GoogleSync(db, new Campaigns(db));
+    for (let i = 1; i < 40; i++) expect((await restarted.sync(id, owner)).more).toBe(i !== 39);
+    expect(offsets.slice(0, 3)).toEqual([0, 250, 250]);
+    expect(offsets[offsets.length - 1]).toBe(9750);
+    const [result] = await service.list(owner, true, id);
+    expect(result.sync_detail).toMatchObject({ pages: 40, rows: 10000, more: false });
+    expect(result.grant_expires).toBeTruthy();
+    expect((await readStudy(db, owner, id, { scope: 'all' })).data).toMatchObject({
+      total: 10000,
+      questions: [{ average: 4.5 }],
+    });
+    await approve();
+    expect(await review.audit(owner, id)).toMatchObject({ ok: true, prizes: 1 });
+    expect((await restarted.sync(id, owner, true)).more).toBe(true);
+    refs[0][0] = 'changed';
+    await expect(restarted.sync(id, owner)).rejects.toThrow(/編號順序/);
+    refs[0][0] = refs[9999][0];
+    await expect(restarted.sync(id, owner)).rejects.toThrow(/重複/);
+    refs.push(['overflow']);
+    await expect(restarted.sync(id, owner)).rejects.toThrow(/10,000/);
+    expect(await review.audit(owner, id)).toMatchObject({ ok: true, prizes: 1 });
+    await forms.disconnect(owner, id);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+}, 120000);
+it('freezes one close per Taipei day, catches late entries, missing journals and cancelling errors, without changing balances', async () => {
+  const econ = new Economy(db);
+  const prior = await balance(owner);
+  await client.exec('DELETE FROM external_day_books');
+  const when = "((now() AT TIME ZONE 'Asia/Taipei')::date-1)::timestamp AT TIME ZONE 'Asia/Taipei'";
+  const ids = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  for (const [n, id] of ids.entries()) {
+    await client.exec(
+      `INSERT INTO transactions(id,user_id,amount,type,status,created_at,completed_at) VALUES('${id}','${owner}',50,'deposit','success',${when},${when})`,
+    );
+    if (n < 3)
+      await client.exec(`INSERT INTO journal_entries(transaction_id,account_name,debit_amount,credit_amount,created_at)
+    VALUES('${id}','escrow_mock',50,0,${when}),('${id}','wallet_${owner}',0,${[50, 49, 51][n]},${when})`);
+  }
+  await Promise.all([closeDays(db), closeDays(db)]);
+  expect((await client.query('SELECT day FROM external_day_books')).rows).toHaveLength(90);
+  const first = await econ.report('admin', 1);
+  expect(first.books).toMatchObject([
+    { entries: 3, broken: 2, absent: 1, supply: 150, expected: 150, debit: 150, credit: 150, changed: false },
+  ]);
+  await client.exec(
+    `UPDATE journal_entries SET credit_amount=50 WHERE transaction_id IN ('${ids[1]}','${ids[2]}') AND credit_amount>0`,
+  );
+  expect((await econ.report('admin', 1)).books).toMatchObject([{ broken: 0, absent: 1, changed: true }]);
+  expect(await balance(owner)).toEqual(prior);
 });

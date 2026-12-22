@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import p from '@/components/paper/workspace.module.css';
 import s from './center.module.css';
 import r from './report.module.css';
@@ -43,13 +43,34 @@ export function Mapper({
   research: boolean;
   done: (t: string) => void;
 }) {
-  const [head, ...rows] = source.split('\n').map((r) => r.split('\t'));
+  const [head, ...rows] = useMemo(() => source.split('\n').map((r) => r.split('\t')), [source]);
   const [cols, set] = useState(() => outline(head, provider, research));
   const [err, fail] = useState('');
   const change = (i: number, patch: Partial<Column>) => {
     fail('');
     set((old) => old.map((c, j) => (i === j ? { ...c, ...patch } : c)));
   };
+  function suggest() {
+    fail('');
+    set((old) =>
+      old.map((col, i) => {
+        if (col.blocked || col.kind !== 'skip') return col;
+        const values = rows.map((row) => row[i]?.trim()).filter(Boolean);
+        if (!values.length || values.some((v) => privateText.test(v))) return col;
+        if (values.every((v) => /^(10|[0-9])$/.test(v))) return { ...col, kind: 'scale' };
+        if (!values.some((v) => /[;；|、]/.test(v))) return col;
+        const options = [...new Set(values.flatMap(parts))];
+        if (
+          options.length < 2 ||
+          options.length > 20 ||
+          options.some((o) => o.length > 30) ||
+          values.length < options.length
+        )
+          return col;
+        return { ...col, kind: 'multi', options: options.join('|') };
+      }),
+    );
+  }
   function build() {
     const idx = (k: Kind) => cols.flatMap((c, i) => (c.kind === k ? [i] : []));
     const refs = idx('ref'),
@@ -105,6 +126,22 @@ export function Mapper({
         預設忽略題目。僅勾選必要欄位，檢查代碼、題名和選項。用 |
         分隔選項，複選答案也接受分號及頓號。請先在原檔移除個資。
       </p>
+      <div className={r.tools}>
+        <button type="button" className={p.button} onClick={suggest}>
+          建議量尺與複選欄位
+        </button>
+        <button
+          type="button"
+          className={s.back}
+          onClick={() => {
+            set(outline(head, provider, research));
+            fail('');
+          }}
+        >
+          重設欄位
+        </button>
+      </div>
+      <p className={s.hint}>只在裝置檢查數值與分隔符號。已選欄位保持不變，請先核對題型與選項再預覽。</p>
       {cols.map((c, i) =>
         c.blocked ? (
           <p className={s.hint} key={i}>

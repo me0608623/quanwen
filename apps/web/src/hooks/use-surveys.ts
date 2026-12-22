@@ -1,8 +1,9 @@
 'use client';
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { preferredSlot, type ResultModel, type SurveyModel } from '@/lib/survey-models';
 import { api } from '@/lib/api';
+import { OfflineSurveyStatusError } from '@/lib/extract-error';
 
 // ─── AI Insights ──────────────────────────────────────────────────────────────
 
@@ -66,7 +67,7 @@ export function useAiUsage(enabled = true) {
  * 讀取已保存的 AI 分析報告（DB 持久化，不耗 AI 額度）。
  * 未生成過 → report 為 null。
  */
-export function useSavedAiInsights(surveyId: string, options: InsightOptions) {
+export function useSavedAiInsights(surveyId: string, options: InsightOptions, enabled = true) {
   return useQuery<{ report: SurveyAiInsights | null; generatedAt?: string }>({
     queryKey: insightKey(surveyId, options),
     queryFn: async () => {
@@ -76,9 +77,16 @@ export function useSavedAiInsights(surveyId: string, options: InsightOptions) {
       );
       return data;
     },
-    enabled: !!surveyId,
+    enabled: enabled && !!surveyId,
     staleTime: 60 * 1000,
   });
+}
+
+// A lost response can follow a successful save and quota charge.
+export function isInsightOutcomeUnknown(error: unknown): boolean {
+  const failure = error as { code?: string; response?: { status?: number } } | null;
+  if (failure?.response) return [502, 503, 504].includes(failure.response.status ?? 0);
+  return ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(failure?.code ?? '');
 }
 
 /** 生成（或重新生成）AI 分析報告 — 耗 1 次 AI 額度，成功後後端會持久化 */
@@ -93,9 +101,20 @@ export function useGenerateAiInsights(surveyId: string) {
       );
       return data;
     },
+    onError: (error, options) => {
+      if (isInsightOutcomeUnknown(error)) {
+        void queryClient.invalidateQueries({ queryKey: ['user', 'ai-usage'] });
+      } else if ((error as { response?: { status?: number } })?.response?.status !== 409) return;
+      void queryClient.invalidateQueries({ queryKey: ['surveys',surveyId,'ai-history',options.reportType] });
+      // The result may have switched models. Refresh active readers without resubmitting.
+      return queryClient.invalidateQueries({
+        queryKey: ['surveys', surveyId, 'ai-insights-saved', options.reportType],
+      });
+    },
     onSuccess: (data, options) => {
       queryClient.invalidateQueries({ queryKey: ['user', 'ai-usage'] });
       if (!data.persisted) return;
+      void queryClient.invalidateQueries({ queryKey: ['surveys',surveyId,'ai-history',options.reportType] });
       queryClient.setQueryData(insightKey(surveyId, { ...options, model: preferredSlot(data.model, options.model) }), {
         report: data,
         generatedAt: data.generatedAt,
@@ -418,14 +437,26 @@ export function useUpdateSurvey(id: string) {
   });
 }
 
+// A queued close could run after the author dismisses the confirmation dialog.
+function surveyStatusMutation(action: 'publish' | 'pause' | 'close') {
+  return {
+    networkMode: 'always' as const,
+    retry: false,
+    mutationFn: async (id: string) => {
+      if (!onlineManager.isOnline() || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        throw new OfflineSurveyStatusError();
+      }
+      const { data } = await api.post(`/surveys/${id}/${action}`);
+      return data;
+    },
+  };
+}
+
 export function usePublishSurvey() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (id: string) => {
-      const { data } = await api.post(`/surveys/${id}/publish`);
-      return data;
-    },
+    ...surveyStatusMutation('publish'),
     onSuccess: (_data, id) => {
       queryClient.invalidateQueries({ queryKey: ['surveys', id] });
       queryClient.invalidateQueries({ queryKey: ['surveys', 'mine'] });
@@ -438,10 +469,7 @@ export function usePauseSurvey() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (id: string) => {
-      const { data } = await api.post(`/surveys/${id}/pause`);
-      return data;
-    },
+    ...surveyStatusMutation('pause'),
     onSuccess: (_data, id) => {
       queryClient.invalidateQueries({ queryKey: ['surveys', id] });
       queryClient.invalidateQueries({ queryKey: ['surveys', 'mine'] });
@@ -453,10 +481,7 @@ export function useCloseSurvey() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (id: string) => {
-      const { data } = await api.post(`/surveys/${id}/close`);
-      return data;
-    },
+    ...surveyStatusMutation('close'),
     onSuccess: (_data, id) => {
       queryClient.invalidateQueries({ queryKey: ['surveys', id] });
       queryClient.invalidateQueries({ queryKey: ['surveys', 'mine'] });

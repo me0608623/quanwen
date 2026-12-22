@@ -41,3 +41,14 @@ stopifnot(max(abs(est - c(load.rows("regression")))) < .00051)
 ci <- c(t.test(cases[,1])$conf.int,prop.test(20,40,correct=FALSE)$conf.int)
 stopifnot(max(abs(ci-c(load.rows("intervals")))) < 1e-6)
 cat("R verified regression, t and Wilson intervals\n")
+strata <- load.rows("strata")
+s <- strata[strata[,2]>=0,]
+w <- ifelse(s[,1]==0,0.4/sum(s[,1]==0),0.6/sum(s[,1]==1))
+adjusted <- c(nrow(s),mean(s[,2]),weighted.mean(s[,2],w),sum(w)^2/sum(w^2))
+stopifnot(max(abs(adjusted-c(load.rows("adjusted"))))<0.00051)
+items <- cases[,1:3]
+alpha <- function(x) ncol(x)/(ncol(x)-1)*(1-sum(diag(cov(x)))/var(rowSums(x)))
+rel <- c(alpha(items),sapply(1:3,function(i) cor(items[,i],rowSums(items[,-i]))),
+  sapply(1:3,function(i) alpha(items[,-i])))
+stopifnot(max(abs(rel-c(load.rows("reliability"))))<0.00051)
+cat("R verified post-stratified mean, effective N, alpha, item-rest and leave-one-out diagnostics\n")

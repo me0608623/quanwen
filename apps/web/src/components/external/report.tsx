@@ -1,7 +1,8 @@
 'use client';
+import { importChunks } from './import-chunks';
 import { Mapper } from './mapper';
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChartNoAxesColumn, ChevronDown, NotebookText, RefreshCw } from 'lucide-react';
 import { useMe } from '@/hooks/use-auth';
 import { api } from '@/lib/api';
@@ -35,7 +36,7 @@ type Question = {
 type Report = { total: number; questions: Question[]; changed: boolean };
 type Insight = {
   cached?: boolean;
-  expiresAt?: number;
+  generatedAt?: string;
   reportId?: string;
   revision?: string;
   model: string;
@@ -79,6 +80,7 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
     refetchInterval: c.google && c.connected ? 60000 : false,
     retry: 1,
   });
+  const [checkpoint, progress] = useState<{ table: string; done: number; added: number; ignored: number }>();
   async function update(table?: string) {
     if (busy) return;
     setBusy(true);
@@ -86,7 +88,22 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
     setNotice('');
     try {
       if (table !== undefined) {
-        const { data } = await api.post(base + '/statistics/import', { table });
+        const chunks = importChunks(table);
+        const data =
+          checkpoint?.table === table ? { ...checkpoint } : { table, done: 0, added: 0, ignored: 0 };
+        for (let i = data.done; i < chunks.length; i++) {
+          setNotice('正在匯入第 ' + (i + 1) + ' / ' + chunks.length + ' 批，已新增 ' + data.added + ' 份。');
+          const next = await api.post(
+            base + '/statistics/import',
+            { table: chunks[i], ...(chunks.length > 1 && { batch: true }) },
+            { timeout: 60000 },
+          );
+          data.added += next.data.added;
+          data.ignored += next.data.ignored;
+          data.done = i + 1;
+          progress({ ...data });
+        }
+        progress(undefined);
         setNotice(
           c.research
             ? `已匯入 ${data.added} 份來源回覆，略過 ${data.ignored} 份已匯入的編號。`
@@ -97,7 +114,13 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
       }
       await refresh();
     } catch (e) {
-      setError(extractApiError(e, '無法更新統計，請稍後再試。'));
+      setNotice('');
+      setError(
+        e instanceof Error && /[一-龥]/.test(e.message)
+          ? e.message
+          : extractApiError(e, '無法更新統計，請稍後再試。'),
+      );
+      if (table !== undefined) await refresh().catch(() => undefined);
     } finally {
       setBusy(false);
     }
@@ -210,25 +233,28 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
               貼上含標題列的資料
               <textarea
                 name="table"
-                disabled={!!source}
+                disabled={busy || !!source}
                 value={table}
                 onChange={(e) => setTable(e.target.value)}
                 required
                 spellCheck={false}
                 autoComplete="off"
                 rows={4}
-                maxLength={75000}
+                maxLength={2000000}
               />
             </label>
             <p className={s.hint}>
-              一次最多 50 題、500 列。請勿貼入個資。
+              最多 50 題、10,000 列，每批最多 500
+              列。關閉頁面後可重選同一檔案，已匯入的編號會略過。請勿貼入個資。
               {c.research
                 ? '來源分析會納入所有已匯入的不同編號，包含未核對樣本。'
                 : '只採用已核對的回覆，請勿匯入識別碼或自由文字。'}
               首次匯入後無法覆寫，不會再次發獎。
             </p>
             <button className={p.button} disabled={busy || !!source}>
-              匯入統計
+              {checkpoint?.table === table && !busy
+                ? '繼續匯入（已完成 ' + checkpoint.done + ' 批）'
+                : '匯入統計'}
             </button>
           </form>
         </details>
@@ -238,6 +264,7 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
       )}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
+      {me?.id && <VersionList key={me.id + base} base={base} member={me.id} />}
       {c.research && <Research base={base} member={me?.id} connected={c.connected} />}
       {c.collecting && !c.research && (
         <>
@@ -292,6 +319,148 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
     </div>
   );
 }
+type SavedInsight = Insight & {
+  scope: 'basic' | Scope;
+  revision: string;
+  reportId: string;
+  generatedAt: string;
+};
+function VersionList({ base, member }: { base: string; member: string }) {
+  const [page, setPage] = useState(0),
+    [open, show] = useState(false),
+    [busy, work] = useState(false),
+    [error, fail] = useState('');
+  const [style, setStyle] = useState('academic');
+  const query = useQuery({
+    queryKey: ['external-history', base, member, page],
+    enabled: open,
+    retry: 1,
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get<{ items: SavedInsight[]; more: boolean }>(base + '/reports', {
+        params: { page },
+        signal,
+      });
+      if (
+        !Array.isArray(data?.items) ||
+        data.items.some(
+          (i) =>
+            !i ||
+            typeof i.revision !== 'string' ||
+            typeof i.generatedAt !== 'string' ||
+            !Array.isArray(i.items),
+        )
+      )
+        throw new Error('歷史資料格式錯誤');
+      return data;
+    },
+  });
+  async function save(v: SavedInsight, format: string) {
+    if (busy) return;
+    work(true);
+    fail('');
+    try {
+      const { data } = await api.get<Blob>(base + '/reports/' + v.reportId, {
+        params: { style, format },
+        responseType: 'blob',
+      });
+      if (!data?.size) throw Error();
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(data);
+      link.download = '券問_' + v.generatedAt.slice(0, 10) + '_' + v.revision.slice(0, 8) + '.' + format;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch {
+      fail('下載未完成，請重新整理歷史版本。');
+    } finally {
+      work(false);
+    }
+  }
+  return (
+    <div className={r.callout}>
+      <button
+        type="button"
+        aria-expanded={open}
+        className={s.back}
+        onClick={() => {
+          show(!open);
+          setPage(0);
+        }}
+      >
+        歷史洞察與下載
+      </button>
+      {open && (
+        <section aria-label="已保存的洞察" className={r.body}>
+          <p>每次產生洞察後保存當時的摘要。舊版不含逐人資料，重新下載不扣額度。</p>
+          <div className={r.tools}>
+            <label>
+              歷史報告用途
+              <select value={style} onChange={(e) => setStyle(e.target.value)}>
+                <option value="academic">學術研究</option>
+                <option value="business">企業決策</option>
+              </select>
+            </label>
+            <button className={s.back} onClick={() => void query.refetch()}>
+              更新歷史版本
+            </button>
+          </div>
+          {query.isError ? (
+            <p role="alert">無法讀取已儲存的洞察，請重試。</p>
+          ) : query.isFetching ? (
+            <p>讀取版本中…</p>
+          ) : !query.data?.items.length ? (
+            <p>這一頁尚無洞察。</p>
+          ) : (
+            query.data.items.map((v) => (
+              <details key={v.reportId} className={r.manual}>
+                <summary>
+                  {new Date(v.generatedAt).toLocaleString('zh-TW')} ·{' '}
+                  {v.scope === 'basic' ? '基本統計' : scopes[v.scope]} · {v.total} 份 ·{' '}
+                  {v.model === 'local' ? '本地摘要' : v.model}
+                </summary>
+                <div className={r.box}>
+                  <p>資料版本 {v.revision.slice(0, 12)}</p>
+                  {v.items.map((item) => (
+                    <div key={item.number}>
+                      <strong>
+                        Q{item.number}　{item.title}
+                      </strong>
+                      <p>{item.evidence}</p>
+                      <p>{item.action}</p>
+                    </div>
+                  ))}
+                  <div className={r.tools}>
+                    {(v.scope === 'basic' ? ['txt'] : ['pdf', 'docx', 'xlsx', 'txt']).map((f) => (
+                      <button key={f} className={p.button} disabled={busy} onClick={() => void save(v, f)}>
+                        下載 {f.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </details>
+            ))
+          )}
+          {error && <p role="alert">{error}</p>}
+          {(page > 0 || query.data?.more) && (
+            <div className={r.tools}>
+              <button className={s.back} disabled={!page} onClick={() => setPage(page - 1)}>
+                較新版本
+              </button>
+              <span>第 {page + 1} 頁</span>
+              <button
+                className={s.back}
+                disabled={!query.data?.more || query.isFetching}
+                onClick={() => setPage(page + 1)}
+              >
+                較舊版本
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
 function Insights({
   total,
   base,
@@ -311,6 +480,7 @@ function Insights({
     [busy, setBusy] = useState(false);
   const [insight, setInsight] = useState<Insight>(),
     [error, setError] = useState('');
+  const cache = useQueryClient();
   async function analyze() {
     if (busy) return;
     setBusy(true);
@@ -328,8 +498,9 @@ function Insights({
       setInsight(result);
       attach?.(result);
     } catch (e) {
-      setError(extractApiError(e, '洞察暫時無法產生，請更新統計後再試。'));
+      setError(extractApiError(e, '未確認生成結果，請先查看歷史洞察，避免重複生成。'));
     } finally {
+      void cache.invalidateQueries({ queryKey: ['external-history', base] });
       setBusy(false);
     }
   }
@@ -411,7 +582,19 @@ function QuestionChart({ q }: { q: Question }) {
 
 const scopes = { valid: '核對有效', matched: '券問媒合', all: '全部來源回覆' };
 type Scope = keyof typeof scopes;
+type Benchmark = { question: number; shares: number[]; outcome?: number };
 type Study = Report & {
+  weighting: {
+    group: number;
+    outcome: number;
+    n: number;
+    excluded: number;
+    unit: string;
+    effective: number | null;
+    range: number[] | null;
+    values: { label: string; raw: number; weighted: number }[];
+    notes: string[];
+  } | null;
   analysis: {
     purpose: string;
     route: string;
@@ -458,14 +641,26 @@ function Research({ base, member, connected }: { base: string; member?: string; 
     [scales, choose] = useState<number[]>([]);
   const [busy, working] = useState(false),
     [error, fail] = useState('');
-  const [benchmark, setBenchmark] = useState<{ question: number; shares: number[] }>();
+  const [benchmark, setBenchmark] = useState<Benchmark>();
+  const [reverse, reverseScores] = useState<number[]>([]);
   const [style, setStyle] = useState('academic');
   const [attachment, attach] = useState<Insight>();
   const [purpose, goal] = useState('explore'),
     [effect, size] = useState(0.5),
     [power, target] = useState(0.8),
     [groups, split] = useState(2);
-  const params = { purpose, effect, power, groups, scope, x: pair[0], y: pair[1], scales, benchmark };
+  const params = {
+    purpose,
+    effect,
+    power,
+    groups,
+    scope,
+    x: pair[0],
+    y: pair[1],
+    scales,
+    reverse,
+    benchmark,
+  };
   const q = useQuery({
     enabled: !!member,
     queryKey: ['external', member, 'study', base, params],
@@ -501,7 +696,7 @@ function Research({ base, member, connected }: { base: string; member?: string; 
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 30000);
     } catch {
-      fail('匯出失敗，請更新統計。若洞察已過期，請取消附加或重新產生。');
+      fail('匯出失敗，請更新統計。可從歷史洞察重新下載已保存的版本。');
     } finally {
       working(false);
     }
@@ -557,10 +752,7 @@ function Research({ base, member, connected }: { base: string; member?: string; 
                 {style === 'business' && <p>{d.guide.decision}</p>}
                 <p className={s.hint}>
                   資料版本 {d.revision.slice(0, 12)} ·{' '}
-                  {reportId
-                    ? '已附加同版本洞察，有效至 ' +
-                      new Date(attachment!.expiresAt!).toLocaleTimeString('zh-TW')
-                    : '可直接匯出，或先在下方產生洞察。'}
+                  {reportId ? '已附加同版本洞察。可從歷史洞察重新下載。' : '可直接匯出，或先在下方產生洞察。'}
                 </p>
                 {reportId && (
                   <button className={s.back} onClick={() => attach(undefined)}>
@@ -586,6 +778,16 @@ function Research({ base, member, connected }: { base: string; member?: string; 
                 包含打亂順序的編碼資料，不含識別碼及開放題原文，請妥善保管。
               </p>
               <section className={r.box} aria-label="研究設計">
+                <MethodGuide
+                  axes={axes}
+                  apply={(intent, xy, ids) => {
+                    goal(intent);
+                    setPair(xy);
+                    choose(ids);
+                    reverseScores([]);
+                    attach(undefined);
+                  }}
+                />
                 <div className={r.tools}>
                   <label>
                     研究目的
@@ -659,7 +861,7 @@ function Research({ base, member, connected }: { base: string; member?: string; 
                 </details>
                 <QuestionDesk key={d.revision} d={d} />
               </section>
-              <Composition d={d} apply={setBenchmark} active={!!benchmark} />
+              <Composition d={d} apply={setBenchmark} benchmark={benchmark} />
               {c && (
                 <div className={r.box}>
                   <h3>交叉分析與檢定</h3>
@@ -726,17 +928,38 @@ function Research({ base, member, connected }: { base: string; member?: string; 
                             type="checkbox"
                             disabled={!scales.includes(t.number) && scales.length >= 20}
                             checked={scales.includes(t.number)}
-                            onChange={(e) =>
+                            onChange={(e) => {
                               choose(
                                 e.target.checked
                                   ? [...scales, t.number]
                                   : scales.filter((n) => n !== t.number),
-                              )
-                            }
+                              );
+                              if (!e.target.checked) reverseScores(reverse.filter((n) => n !== t.number));
+                            }}
                           />
                           Q{t.number} {t.title}
                         </label>
                       ))}
+                      {scales.length >= 2 && (
+                        <details>
+                          <summary className={s.back}>反向題與計分方向</summary>
+                          <p>只調整信度計算，其他統計仍採原始分數。</p>
+                          {scales.map((n) => (
+                            <label key={n}>
+                              <input
+                                type="checkbox"
+                                checked={reverse.includes(n)}
+                                onChange={(ev) =>
+                                  reverseScores(
+                                    ev.target.checked ? [...reverse, n] : reverse.filter((v) => v !== n),
+                                  )
+                                }
+                              />
+                              Q{n} 反向計分
+                            </label>
+                          ))}
+                        </details>
+                      )}
                     </fieldset>
                   )}
                 </div>
@@ -779,16 +1002,121 @@ function Research({ base, member, connected }: { base: string; member?: string; 
   );
 }
 
+function MethodGuide({
+  axes,
+  apply,
+}: {
+  axes: Question[];
+  apply: (intent: string, pair: number[], ids: number[]) => void;
+}) {
+  const [intent, setIntent] = useState('means');
+  const numeric = axes.filter((q) => q.kind === 'scale').map((q) => q.number);
+  const groups = axes.filter((q) => q.kind === 'single').map((q) => q.number);
+  const choices = [
+    {
+      id: 'means',
+      title: '不同客群的平均評分有差異嗎？',
+      method: 'Welch t 檢定或單因子變異數分析',
+      goal: 'compare',
+      pair: [groups[0], numeric[0]],
+      needs: '一題單選與一題量尺',
+    },
+    {
+      id: 'ratio',
+      title: '兩個類別的選擇有關聯嗎？',
+      method: '卡方獨立性檢定',
+      goal: 'compare',
+      pair: [groups[0], groups[1]],
+      needs: '兩題單選',
+    },
+    {
+      id: 'relate',
+      title: '兩項評分會一起升降嗎？',
+      method: 'Pearson 相關與簡單線性迴歸',
+      goal: 'compare',
+      pair: [numeric[0], numeric[1]],
+      needs: '兩題量尺',
+    },
+    {
+      id: 'predict',
+      title: '哪些因素有助預測評分？',
+      method: '多元線性迴歸',
+      goal: 'predict',
+      pair: [numeric[0], numeric.at(-1)],
+      needs: '至少三題量尺',
+    },
+    {
+      id: 'scale',
+      title: '一組題目能一致測量同一概念嗎？',
+      method: '內部一致性與探索性因素分析',
+      goal: 'scale',
+      pair: [numeric[0], numeric[1]],
+      needs: '至少兩題同一概念的量尺',
+    },
+    {
+      id: 'segment',
+      title: '能依評分找出不同客群嗎？',
+      method: '標準化 K-means',
+      goal: 'segment',
+      pair: [numeric[0], numeric[1]],
+      needs: '至少兩題量尺',
+    },
+  ];
+  const selected = choices.find((x) => x.id === intent)!;
+  const possible = selected.pair.every(Boolean) && (intent !== 'predict' || numeric.length >= 3);
+  const ids =
+    intent === 'predict'
+      ? [...numeric.slice(0, -1).slice(0, 8), numeric.at(-1)!]
+      : ['scale', 'segment'].includes(intent)
+        ? numeric.slice(0, 9)
+        : [];
+  return (
+    <details className={r.callout}>
+      <summary>統計方法選擇精靈</summary>
+      <label>
+        想回答的問題
+        <select value={intent} onChange={(e) => setIntent(e.target.value)}>
+          {choices.map((c) => (
+            <option value={c.id} key={c.id}>
+              {c.title}
+            </option>
+          ))}
+        </select>
+      </label>
+      <strong>{selected.method}</strong>
+      {possible ? (
+        <>
+          <p>
+            建議先採用 Q{(ids.length ? ids : selected.pair).join('、Q')}
+            。套用後可在下方調整題號，反向計分會重設。
+          </p>
+          <button
+            type="button"
+            className={p.button}
+            onClick={() => apply(selected.goal, selected.pair as number[], ids)}
+          >
+            套用建議題組
+          </button>
+        </>
+      ) : (
+        <p>這個方法需要{selected.needs}，目前沒有合適的題組。</p>
+      )}
+    </details>
+  );
+}
+
 function Composition({
   d,
   apply,
-  active,
+  benchmark,
 }: {
   d: Study;
-  apply: (b?: { question: number; shares: number[] }) => void;
-  active: boolean;
+  apply: (b?: Benchmark) => void;
+  benchmark?: Benchmark;
 }) {
-  const b = d.balance;
+  const active = !!benchmark,
+    b = d.balance,
+    w = d.weighting;
   const [n, set] = useState(b?.question);
   const [err, fail] = useState('');
   if (!b) return <p className={s.hint}>{d.guide.bias}</p>;
@@ -823,6 +1151,73 @@ function Composition({
           </tbody>
         </table>
       </div>
+      {benchmark && (
+        <div className={r.callout}>
+          <label>
+            樣本加權結果題
+            <select
+              value={benchmark.outcome ?? ''}
+              onChange={(ev) => apply({ ...benchmark, outcome: Number(ev.target.value) || undefined })}
+            >
+              <option value="">只比較樣本組成</option>
+              {d.questions
+                .filter(
+                  (t) => t.number !== benchmark.question && t.kind !== 'presence' && t.options.length > 0,
+                )
+                .map((t) => (
+                  <option key={t.number} value={t.number}>
+                    Q{t.number} {t.title}
+                  </option>
+                ))}
+            </select>
+          </label>
+          {w && (
+            <>
+              <strong>
+                依 Q{w.group} 分層 · 有效 {w.n} 份，排除 {w.excluded} 份
+              </strong>
+              {w.range && (
+                <>
+                  <p>
+                    Kish 有效樣本數 {w.effective}，權重範圍 {w.range.join(' 至 ')}。
+                  </p>
+                  <div className={r.grid} tabIndex={0} role="region" aria-label="加權結果比較">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Q{w.outcome}</th>
+                          <th>原始</th>
+                          <th>加權後</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {w.values.map((v, i) => (
+                          <tr key={i}>
+                            <th>{v.label}</th>
+                            <td>
+                              {v.raw}
+                              {w.unit}
+                            </td>
+                            <td>
+                              {v.weighted}
+                              {w.unit}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+              {w.notes.map((note) => (
+                <p key={note} className={s.hint}>
+                  {note}
+                </p>
+              ))}
+            </>
+          )}
+        </div>
+      )}
       {active && (
         <button className={s.back} onClick={() => apply()}>
           移除目標比例

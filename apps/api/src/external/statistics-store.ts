@@ -8,6 +8,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { DB, type AppDb, type DbExecutor } from '../db';
+import { ReportHistory } from './report-history';
 import { readStudy, type StudyInput } from './study';
 import { isContactField } from '../common/pii';
 import { encode, refreshSamples } from './samples';
@@ -139,7 +140,9 @@ export function collectGoogle(
   );
 }
 
-export const importInput = z.object({ table: z.string().max(75000).min(3) }).strict();
+export const importInput = z
+  .object({ batch: z.boolean().optional(), table: z.string().max(75000).min(3) })
+  .strict();
 export function parseTable(table: string, research = false) {
   // Restricted tab-separated data, never arbitrary CSV columns or respondent free text.
   const [header, ...lines] = table
@@ -207,7 +210,10 @@ export function parseTable(table: string, research = false) {
 }
 @Injectable()
 export class StatisticsStore {
-  constructor(@Inject(DB) private readonly db: AppDb) {}
+  readonly history: ReportHistory;
+  constructor(@Inject(DB) private readonly db: AppDb) {
+    this.history = new ReportHistory(db);
+  }
   async enable(owner: string, id: string) {
     await this.db.transaction(async (tx) => {
       const c = await locked(tx, id, owner);
@@ -219,7 +225,7 @@ export class StatisticsStore {
     });
     return { enabled: true };
   }
-  async import(owner: string, id: string, table: string) {
+  async import(owner: string, id: string, table: string, batch = false) {
     return this.db.transaction(async (tx) => {
       const c = await locked(tx, id, owner);
       if (c.google) throw new ConflictException('Google 活動僅接受授權同步。');
@@ -240,7 +246,11 @@ export class StatisticsStore {
       }
       const added = await collect(tx, id, stats, columns, rows, false);
       if (stats.changed) throw new ConflictException('題名、順序與選項須與首次匯入相同。');
-      if (!stats.total) throw new BadRequestException('沒有符合已核對回覆的編號。');
+      if (!stats.total) {
+        if (!batch) throw new BadRequestException('沒有符合已核對回覆的編號。');
+        if (!c.statistics)
+          await tx.execute(sql`UPDATE external_campaigns SET statistics=NULL WHERE id=${id}`);
+      }
       return { added, ignored: rows.length - added };
     });
   }

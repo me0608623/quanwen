@@ -52,3 +52,32 @@ it('reads each model and report type independently without generating on switch'
   unmount();
   client.clear();
 });
+
+it('refreshes the saved report after a conflict without generating it again', async () => {
+  const client = new QueryClient();
+  const options = { reportType: 'simple', model: 'glm-4.7-flash' } as const;
+  vi.mocked(api.get).mockReset()
+    .mockResolvedValueOnce({ data: { report: { summary: '上次的報告' } } })
+    .mockResolvedValueOnce({ data: { report: { summary: '新版報告' } } });
+  const conflict = { response: { status: 409 } };
+  vi.mocked(api.post).mockReset().mockRejectedValueOnce(conflict);
+  const { result, unmount } = renderHook(() => ({
+    saved: useSavedAiInsights('survey', options),
+    generate: useGenerateAiInsights('survey'),
+  }), {
+    wrapper: ({ children }: { children: ReactNode }) =>
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  try {
+    await waitFor(() => expect(result.current.saved.data?.report?.summary).toBe('上次的報告'));
+    await act(async () => {
+      await expect(result.current.generate.mutateAsync(options)).rejects.toBe(conflict);
+    });
+    await waitFor(() => expect(result.current.saved.data?.report?.summary).toBe('新版報告'));
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(api.post).toHaveBeenCalledTimes(1);
+  } finally {
+    unmount();
+    client.clear();
+  }
+});

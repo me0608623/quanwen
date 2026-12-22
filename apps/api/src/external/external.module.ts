@@ -86,6 +86,28 @@ export class ExternalController {
   health(@Req() r: Member, @Param('id', ParseUUIDPipe) id: string) {
     return this.campaigns.health(r.user.id, id);
   }
+  @Get(':id/conflicts')
+  @Header('Cache-Control', 'private, no-store')
+  conflicts(
+    @Req() r: Member,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query(
+      new ZodValidationPipe(
+        z.object({ page: z.coerce.number().int().min(0).max(100000).default(0) }).strict(),
+      ),
+    )
+    q: { page: number },
+  ) {
+    return this.campaigns.conflicts(r.user.id, id, q.page);
+  }
+  @Post(':id/conflicts/:issue/acknowledge')
+  acknowledge(
+    @Req() r: Member,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('issue', ParseUUIDPipe) issue: string,
+  ) {
+    return this.campaigns.acknowledge(r.user.id, id, issue);
+  }
   @Get(':id/statistics')
   @Header('Cache-Control', 'private, no-store')
   statistics(@Req() r: Member, @Param('id', ParseUUIDPipe) id: string) {
@@ -101,7 +123,7 @@ export class ExternalController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(importInput)) d: z.infer<typeof importInput>,
   ) {
-    return this.stats.import(r.user.id, id, d.table);
+    return this.stats.import(r.user.id, id, d.table, d.batch);
   }
   @Post(':id/study')
   @Header('Cache-Control', 'private, no-store')
@@ -123,11 +145,58 @@ export class ExternalController {
     const study = await this.stats.study(r.user.id, id, d);
     if (d.revision && study.data.revision !== d.revision)
       throw new ConflictException('統計已更新，請重新整理後再匯出。');
-    const advice = this.insights.verified(r.user.id, id, study.data.revision, d.reportId);
+    const advice = await this.insights.verified(r.user.id, id, study.data.revision, d.reportId);
     return new StreamableFile(await studyFile(study, d.format, d.style, advice), {
       type: contentTypes[d.format],
       disposition: `attachment; filename="quanwen-${d.scope}.${d.format}"`,
     });
+  }
+  @Get(':id/reports')
+  @Header('Cache-Control', 'private, no-store')
+  reports(
+    @Req() r: Member,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query(
+      new ZodValidationPipe(
+        z.object({ page: z.coerce.number().int().min(0).max(100000).default(0) }).strict(),
+      ),
+    )
+    q: { page: number },
+  ) {
+    return this.stats.history.list(r.user.id, id, q.page);
+  }
+  @Get(':id/reports/:key')
+  @Header('Cache-Control', 'private, no-store')
+  async archived(
+    @Req() r: Member,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('key', ParseUUIDPipe) key: string,
+    @Query(
+      new ZodValidationPipe(
+        z
+          .object({
+            format: z.enum(['txt', 'docx', 'xlsx', 'pdf']),
+            style: z.enum(['academic', 'business']).default('academic'),
+          })
+          .strict(),
+      ),
+    )
+    q: { format: 'txt' | 'docx' | 'xlsx' | 'pdf'; style: 'academic' | 'business' },
+  ) {
+    const f = await this.stats.history.download(r.user.id, id, key, q.format, q.style);
+    return new StreamableFile(f.bytes, {
+      type: f.type,
+      disposition: 'attachment; filename="quanwen-' + key + '.' + q.format + '"',
+    });
+  }
+  @Post('test/report-model')
+  @Header('Cache-Control', 'private, no-store')
+  probe(
+    @Req() r: Member,
+    @Body(new ZodValidationPipe(insightInput.pick({ model: true }).strict()))
+    args: Pick<z.infer<typeof insightInput>, 'model'>,
+  ) {
+    return this.insights.probe(r.user, args.model);
   }
   @Post(':id/insights')
   @Header('Cache-Control', 'private, no-store')

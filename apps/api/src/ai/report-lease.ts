@@ -9,6 +9,7 @@ import { reportSlot } from './survey-models';
 import { SurveyModelSchema, type SurveyModel } from './survey-models';
 
 type Saved = SurveyInsights & { persisted: boolean };
+const superseded = () => new ConflictException('已有更新的報告，請重新讀取。本次未扣除 AI 額度。');
 const busy = () => new ServiceUnavailableException('報告正在處理，請稍後重新讀取。');
 // No database connection is held while a provider is running. Keep only a
 // digest and a pointer, and verify the current owner even when replaying.
@@ -45,19 +46,23 @@ export async function sharedReport(
     }
     const [hit] = (
       await db.execute<{
-        payload: SurveyInsights;
+        payload: SurveyInsights | null;
         report_time: Date | string;
       }>(sql`SELECT a.payload,r.report_time
-      FROM preview_report_requests r JOIN survey_ai_reports a ON a.report_type=r.report_slot AND a.generated_at=r.report_time
-      JOIN surveys s ON a.survey_id=s.id WHERE s.surveyor_id=${owner} AND s.id=${survey}
-        AND r.request_key=${key} AND r.expires_at>now()`)
+      FROM preview_report_requests r
+      JOIN surveys s ON s.id=${survey} AND s.surveyor_id=${owner}
+      LEFT JOIN survey_ai_reports a ON a.survey_id=s.id AND a.report_type=r.report_slot AND a.generated_at=r.report_time
+      WHERE r.request_key=${key} AND r.expires_at>now() AND r.report_time IS NOT NULL`)
     ).rows;
-    if (hit)
+    if (hit) {
+      // A completed request whose slot has changed will never finish a second time.
+      if (!hit.payload) throw superseded();
       return {
         ...redactPayload(hit.payload),
         generatedAt: new Date(hit.report_time).toISOString(),
         persisted: true,
       };
+    }
     if (Date.now() >= deadline) throw busy();
     await pause(delay);
   }
@@ -99,6 +104,12 @@ export async function sharedReport(
       }
       // A slower generation must not replace a newer one in the same report slot.
       const payload = redactPayload({ ...report, generatedAt: new Date(startedAt).toISOString() });
+      // Archive the previous version atomically, including the first pre-upgrade report.
+      const [prior] = (await tx.execute<{ id: string; payload: SurveyInsights; stamp: string }>(
+        sql`SELECT id, payload, generated_at::text AS stamp FROM survey_ai_reports
+           WHERE survey_id=${survey} AND report_type=${slot} FOR UPDATE`)).rows;
+      if (prior) await tx.execute(sql`INSERT INTO preview_report_history(parent, generated_at, payload)
+        VALUES (${prior.id},${prior.stamp}::timestamptz,${JSON.stringify(redactPayload(prior.payload))}::jsonb)`);
       const [saved] = (
         await tx.execute<{ generated_at: Date | string }>(sql`WITH result AS (
         INSERT INTO survey_ai_reports(survey_id,report_type,payload,generated_at)
@@ -111,8 +122,8 @@ export async function sharedReport(
         FROM result WHERE request_key=${key} AND lease=${lease} RETURNING result.generated_at`)
       ).rows;
       // Throw inside the transaction so a superseded report consumes no quota.
-      if (!saved) throw new ConflictException('已有更新的報告，請重新讀取。本次未扣除 AI 額度。');
-      return { ...report, generatedAt: new Date(saved.generated_at).toISOString(), persisted: true };
+      if (!saved) throw superseded();
+      return { ...payload, generatedAt: new Date(saved.generated_at).toISOString(), persisted: true };
     });
   } catch (error) {
     await release().catch(() => undefined);

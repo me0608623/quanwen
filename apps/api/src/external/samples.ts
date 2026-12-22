@@ -70,7 +70,13 @@ export async function loadSamples(tx: DbExecutor, id: string) {
   return cohorts(data.rows);
 }
 export async function refreshSamples(tx: DbExecutor, id: string, shape: Summary) {
-  const { valid } = await loadSamples(tx, id);
+  // The reward summary contains only verified tickets, not the entire research cohort.
+  const valid = (
+    await tx.execute<{ cells: Cells }>(sql`SELECT s.cells FROM external_tickets t
+    JOIN external_samples s ON s.campaign=t.campaign AND s.receipt=t.receipt
+      AND (s.ticket=t.id OR (s.manual AND s.ticket IS NULL))
+    WHERE t.campaign=${id} AND t.verified_at IS NOT NULL ORDER BY s.ordinal`)
+  ).rows.map((r) => r.cells);
   const stats = summarize(shape, valid);
   await tx.execute(
     sql`UPDATE external_campaigns SET statistics=${JSON.stringify(stats)}::jsonb WHERE id=${id}`,

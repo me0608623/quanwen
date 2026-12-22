@@ -110,6 +110,9 @@ export class GoogleSync {
         await tx.execute(sql`UPDATE external_campaigns SET archived_form_id=form_id,form_id=NULL
         WHERE form_id=${pending.form_id} AND id<>${pending.id} AND owner_id=${owner} AND sheet=${pending.sheet} AND settled_at IS NOT NULL`);
         const saved = await tx.execute(sql`UPDATE external_campaigns SET token_box=${box},
+        grant_at=now(),grant_notified=false,
+        grant_expires=now()+${t.refresh_token_expires_in ?? null}::int8*interval '1 second',
+        sync_pages=0,sync_rows=0,
         source_layout=coalesce(source_layout,${JSON.stringify(layout(columns))}::jsonb),sync_failures=0,source_scan=NULL,form_id=${pending.form_id},question_id=${question},form_outline=${JSON.stringify(outline)}::jsonb,last_sync=NULL,next_sync=now(),sync_error=NULL,grant_id=NULL,
         lease=NULL,lease_until=NULL,cursor_token=NULL
         WHERE id=${pending.id} AND grant_id=${grant} AND settled_at IS NULL
@@ -165,7 +168,9 @@ export class GoogleSync {
         },
         c.sheet,
       );
-      const sheet = c.sheet ? await loadSheet(c.form_id, t.access_token, c.research) : null;
+      const sheet = c.sheet
+        ? await loadSheet(c.form_id, t.access_token, c.research, false, c.cursor_token)
+        : null;
       const { id: question, columns } =
         sheet ?? (await google.checkForm(c.form_id, t.access_token, c.link, true, c.research));
       if (question !== c.question_id) throw new BadRequestException('識別碼題目已變更，請重新授權');
@@ -187,11 +192,11 @@ export class GoogleSync {
         current.source_status = state;
         const result = await this.campaigns.verify(tx, current, page.items, Boolean(page.cursor), columns);
         if (current.statistics) await collectGoogle(tx, id, current.statistics, columns, page.items, current);
-        if (!result.closed)
-          await tx.execute(sql`UPDATE external_campaigns SET
-          sync_pages=CASE WHEN cursor_token IS NULL THEN 1 ELSE sync_pages+1 END,
-          sync_rows=CASE WHEN cursor_token IS NULL THEN ${page.items.length}::int ELSE sync_rows+${page.items.length}::int END,
-          lease=NULL,lease_until=NULL,sync_error=NULL,cursor_token=${page.cursor},
+        // settle() clears the database cursor on the final page.
+        await tx.execute(sql`UPDATE external_campaigns SET
+          sync_pages=CASE WHEN ${Boolean(current.cursor_token)} THEN sync_pages+1 ELSE 1 END,
+          sync_rows=CASE WHEN ${Boolean(current.cursor_token)} THEN sync_rows+${page.items.length}::int ELSE ${page.items.length}::int END,
+          lease=NULL,lease_until=NULL,sync_error=NULL,cursor_token=${result.closed ? null : page.cursor},
           last_sync=${page.cursor ? sql`last_sync` : sql`sync_start`},
           next_sync=${page.cursor ? sql`now()` : sql`now()+interval '5 minutes'`}
           WHERE id=${id}`);
@@ -210,12 +215,14 @@ export class GoogleSync {
         return { ...result, more: !result.closed && !!page.cursor };
       });
     } catch (e) {
+      const reset = e instanceof google.RestartScan || e instanceof google.NeedsGrant;
       const message = e instanceof BadRequestException ? e.message : failure;
       await this.db.transaction(async (tx) => {
         const [failed] = (
           await tx.execute<{ n: number }>(sql`UPDATE external_campaigns SET lease=NULL,lease_until=NULL,
         token_box=CASE WHEN ${e instanceof google.NeedsGrant} THEN NULL ELSE token_box END,
-        sync_error=${message},cursor_token=NULL,sync_failures=sync_failures+1,
+        sync_error=${message},cursor_token=CASE WHEN ${reset} THEN NULL ELSE cursor_token END,
+        last_sync=CASE WHEN ${reset} THEN NULL ELSE last_sync END,sync_failures=sync_failures+1,
         next_sync=now()+least(60,power(2,least(sync_failures,6))) * interval '1 minute'
         WHERE id=${id} AND lease=${lease} RETURNING sync_failures AS n`)
         ).rows;
@@ -230,6 +237,15 @@ export class GoogleSync {
       throw new ServiceUnavailableException(message);
     }
   }
+  async warnGrants() {
+    await this.db.execute(sql`WITH upcoming AS (
+      UPDATE external_campaigns SET grant_notified=true WHERE token_box IS NOT NULL AND NOT grant_notified
+        AND settled_at IS NULL AND grant_expires<=now()+interval '24 hours'
+        RETURNING id,owner_id
+    ) INSERT INTO notifications(user_id,type,title,body,metadata)
+      SELECT owner_id,'system','Google 讀取授權即將到期','請至外部問卷重新授權原來源，以便繼續同步。',
+       jsonb_build_object('campaign',id,'href','/dashboard/external') FROM upcoming`);
+  }
   private running = false;
   @Interval(60000)
   async tick() {
@@ -237,11 +253,22 @@ export class GoogleSync {
     this.running = true;
     try {
       await this.db.execute(sql`DELETE FROM external_consent WHERE expires_at<=now()`);
+      await this.warnGrants().catch(() => Logger.warn('Google expiry check deferred'));
       await maintain(this.db).catch(() => Logger.warn('External reconciliation deferred'));
       const due = await this.db.execute<{ id: string }>(sql`SELECT id FROM external_campaigns
         WHERE settled_at IS NULL AND token_box IS NOT NULL AND next_sync<=now()
         AND (lease IS NULL OR lease_until<now()) ORDER BY next_sync LIMIT 12`);
-      for (const c of due.rows) await this.sync(c.id).catch(() => Logger.warn('Google Forms sync deferred'));
+      // Give each campaign one turn before draining a short burst of additional pages.
+      const queue = [...due.rows],
+        stop = Date.now() + 40000;
+      for (let calls = 0; queue.length && calls < 16 && Date.now() < stop; calls++) {
+        const c = queue.shift()!;
+        try {
+          if ((await this.sync(c.id)).more) queue.push(c);
+        } catch {
+          Logger.warn('Google sync deferred');
+        }
+      }
       const closing = await this.db.execute<{ id: string }>(sql`SELECT id FROM external_campaigns c
         WHERE settled_at IS NULL AND deadline<=now()
          AND NOT EXISTS(SELECT 1 FROM external_tickets t WHERE t.campaign=c.id AND review_state IN ('pending','appealed','declined'))

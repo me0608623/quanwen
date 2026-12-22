@@ -24,6 +24,7 @@ export type SourceState = {
   altered: number;
   missing: number;
   duplicates: number;
+  repeated?: number;
   drift: boolean;
   fields: string[];
   version: string;
@@ -71,6 +72,8 @@ export async function observe(
     .filter((i) => before[i]?.signature !== now[i]?.signature)
     .map((i) => 'Q' + (i + 1) + (before[i] ? (now[i] ? ' 變更' : ' 移除') : ' 新增'));
   const entries = new Map<string, string>();
+  const sheetRows = new Map<string, number>();
+  const tags = new Map<string, string>();
   let duplicates = 0;
   const conflicts = new Set<string>();
   const claims = new Map<string, number>();
@@ -100,21 +103,32 @@ export async function observe(
     if (!Number.isFinite(original) || original < +new Date(c.created_at) || original > +new Date(c.deadline))
       continue;
     entries.set(key, print);
+    if (e.sourceRow) sheetRows.set(key, e.sourceRow);
+    if (/^QW[A-F0-9]{24}$/.test(code)) tags.set(key, digest(c.id + '|claim|' + code));
     if (code) claims.set(code, (claims.get(code) ?? 0) + 1);
   }
   const values = [...entries].map(
-    ([key, print]) => sql`(${c.id},${key},${print},${scan}::uuid,${conflicts.has(key)})`,
+    ([key, print]) =>
+      sql`(${c.id},${key},${print},${scan}::uuid,${conflicts.has(key)},${sheetRows.get(key) ?? null},${tags.get(key) ?? null})`,
   );
   if (values.length)
-    await tx.execute(sql`INSERT INTO external_observations AS o(campaign,receipt,snapshot,scan,altered) VALUES ${sql.join(values, sql`,`)}
- ON CONFLICT(campaign,receipt) DO UPDATE SET scan=excluded.scan,missing=false,altered=excluded.altered OR o.snapshot<>excluded.snapshot`);
+    await tx.execute(sql`INSERT INTO external_observations AS o(campaign,receipt,snapshot,scan,altered,source_row,claim_tag) VALUES ${sql.join(values, sql`,`)}
+ ON CONFLICT(campaign,receipt) DO UPDATE SET scan=excluded.scan,missing=false,source_row=excluded.source_row,claim_tag=excluded.claim_tag,
+  altered=excluded.altered OR o.snapshot<>excluded.snapshot OR (excluded.scan IS NOT NULL AND o.scan=excluded.scan AND o.altered)`);
   if (scan && last)
     await tx.execute(
       sql`UPDATE external_observations SET missing=true WHERE campaign=${c.id} AND scan IS DISTINCT FROM ${scan}::uuid`,
     );
+  // Acknowledging a case never clears a conflict. The next verified scan alone may do so.
+  await tx.execute(sql`WITH changed AS (
+    SELECT receipt,CASE WHEN missing THEN 'missing' WHEN altered THEN 'altered' END AS kind
+      FROM external_observations WHERE campaign=${c.id} AND (missing OR altered OR issue IS NOT NULL)
+  ) UPDATE external_observations o SET issue=CASE WHEN d.kind IS NOT NULL THEN gen_random_uuid() END,
+    issue_kind=d.kind,detected_at=CASE WHEN d.kind IS NOT NULL THEN now() END,seen_at=NULL
+    FROM changed d WHERE o.campaign=${c.id} AND d.receipt=o.receipt AND o.issue_kind IS DISTINCT FROM d.kind`);
   const [summary] = (
-    await tx.execute<{ altered: number; missing: number }>(
-      sql`SELECT count(*) FILTER(WHERE altered AND NOT missing)::int altered,count(*) FILTER(WHERE missing)::int missing FROM external_observations WHERE campaign=${c.id}`,
+    await tx.execute<{ altered: number; missing: number; repeated: number }>(
+      sql`SELECT count(*) FILTER(WHERE altered AND NOT missing)::int altered,count(*) FILTER(WHERE missing)::int missing, (count(claim_tag) FILTER(WHERE NOT missing) - count(DISTINCT claim_tag) FILTER(WHERE NOT missing))::int repeated FROM external_observations WHERE campaign=${c.id}`,
     )
   ).rows;
   const state: SourceState = {

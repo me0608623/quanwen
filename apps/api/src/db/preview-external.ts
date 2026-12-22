@@ -19,6 +19,18 @@ export const EXTERNAL_DDL = `
     sync_start timestamptz, page_from timestamptz
   );
   CREATE INDEX IF NOT EXISTS external_due ON external_campaigns(next_sync) WHERE settled_at IS NULL;
+  CREATE TABLE IF NOT EXISTS external_reports (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    campaign uuid NOT NULL REFERENCES external_campaigns(id) ON DELETE CASCADE,
+    revision text NOT NULL, requested text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    scope text NOT NULL, advice jsonb, snapshot jsonb
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS external_report_lock ON external_reports(campaign,revision,requested)
+    WHERE advice IS NULL;
+  CREATE INDEX IF NOT EXISTS external_report_recent ON external_reports(campaign,created_at DESC);
+  CREATE TABLE IF NOT EXISTS external_probe_limits(model text PRIMARY KEY, last_run timestamptz NOT NULL);
+  REVOKE ALL ON external_reports, external_probe_limits FROM PUBLIC;
   CREATE TABLE IF NOT EXISTS external_tickets (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     campaign uuid NOT NULL REFERENCES external_campaigns(id), member uuid NOT NULL REFERENCES users(id),
@@ -38,6 +50,9 @@ export const EXTERNAL_DDL = `
   ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS sheet boolean NOT NULL DEFAULT false;
   ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS archived_form_id text;
   ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS research boolean NOT NULL DEFAULT false;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS grant_at timestamptz;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS grant_expires timestamptz;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS grant_notified boolean NOT NULL DEFAULT false;
   ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS sync_pages int NOT NULL DEFAULT 0;
   ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS sync_rows int NOT NULL DEFAULT 0;
   ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS form_outline jsonb;
@@ -76,11 +91,29 @@ export const EXTERNAL_DDL = `
     observed_at timestamptz NOT NULL DEFAULT now(), summary jsonb NOT NULL
   );
   CREATE INDEX IF NOT EXISTS external_sync_recent ON external_sync_log(campaign,id DESC);
+  CREATE TABLE IF NOT EXISTS external_day_books(
+    day date PRIMARY KEY, totals jsonb NOT NULL, checked_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE TABLE IF NOT EXISTS external_review_alerts(
+    ticket uuid REFERENCES external_tickets(id) ON DELETE CASCADE, stage text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(ticket,stage)
+  );
+  CREATE INDEX IF NOT EXISTS external_recent_payment ON external_tickets(paid_at) WHERE paid_at IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS external_book_time ON journal_entries(created_at);
+  REVOKE ALL ON external_review_alerts,external_day_books FROM PUBLIC;
   CREATE TABLE IF NOT EXISTS external_observations(
     campaign uuid NOT NULL REFERENCES external_campaigns(id) ON DELETE CASCADE,
     receipt text NOT NULL, snapshot text NOT NULL, scan uuid, altered boolean NOT NULL DEFAULT false,
     missing boolean NOT NULL DEFAULT false, PRIMARY KEY(campaign,receipt)
   );
+  ALTER TABLE external_observations ADD COLUMN IF NOT EXISTS source_row int;
+  ALTER TABLE external_observations ADD COLUMN IF NOT EXISTS claim_tag text;
+  ALTER TABLE external_observations ADD COLUMN IF NOT EXISTS issue uuid;
+  ALTER TABLE external_observations ADD COLUMN IF NOT EXISTS issue_kind text;
+  ALTER TABLE external_observations ADD COLUMN IF NOT EXISTS detected_at timestamptz;
+  ALTER TABLE external_observations ADD COLUMN IF NOT EXISTS seen_at timestamptz;
+  CREATE UNIQUE INDEX IF NOT EXISTS external_issue_id ON external_observations(issue) WHERE issue IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS external_claim_tags ON external_observations(campaign,claim_tag) WHERE claim_tag IS NOT NULL;
   REVOKE ALL ON external_sync_log,external_observations FROM PUBLIC;
   REVOKE ALL ON external_campaigns,external_tickets,external_consent,external_samples FROM PUBLIC;
 `;
