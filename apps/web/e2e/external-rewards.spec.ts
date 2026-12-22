@@ -185,6 +185,7 @@ async function checkGoogleConsentUi(page: Page) {
   await page.getByRole('button', { name: '逐題統計與 AI 洞察' }).click();
   await page.getByRole('button', { name: '啟用逐題統計' }).click();
   await expect(page.getByText('已統計 1 份 · 已核對 1 份')).toBeVisible();
+  await expect(page.getByText(/等待下次自動同步/)).toHaveCount(0);
   await page.getByRole('button', { name: '產生 AI 洞察' }).click();
   await expect(page.getByText('使用模型 glm-4.7-flash · 1 份')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Q1 餐點' })).toContainText('100%');

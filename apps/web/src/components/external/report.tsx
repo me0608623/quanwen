@@ -15,6 +15,8 @@ type Campaign = {
   collecting: boolean;
   connected: boolean;
   verified: number;
+  last_sync: string | null;
+  sync_error: string | null;
   settled_at: string | null;
 };
 const kinds = { single: '單選', multi: '可複選', scale: '量尺', presence: '僅計份數' };
@@ -79,7 +81,6 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
         setNotice(`已新增 ${data.added} 份，略過 ${data.ignored} 份未核對或已統計的回覆。`);
       } else {
         await api.post(base + '/statistics/enable');
-        setNotice('已啟用統計，等待下次自動同步。也可以按「立即同步」回補已核對的回覆。');
       }
       await refresh();
     } catch (e) {
@@ -143,6 +144,9 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
             </button>
           </form>
         </details>
+      )}
+      {c.collecting && c.google && c.connected && !c.sync_error && !c.last_sync && data?.total === 0 && (
+        <p role="status">已啟用統計，等待下次自動同步。也可以按「立即同步」回補已核對的回覆。</p>
       )}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
