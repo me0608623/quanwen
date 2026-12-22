@@ -62,6 +62,22 @@ for (const width of [1366, 390]) {
           await expect(participant.getByText(/我的票 · 中獎/)).toBeVisible();
         }
         await fit(participant);
+        await expect(participant.getByRole('button', { name: '逐題統計與 AI 洞察' })).toHaveCount(0);
+        await card.getByRole('button', { name: '逐題統計與 AI 洞察' }).click();
+        await card.getByText('從試算表匯入已核對的回覆').click();
+        await card
+          .getByLabel('貼上含標題列的資料')
+          .fill('外部回覆編號\t滿意度\t因素[價格|口味|包裝]\nR-001\t8\t口味|價格');
+        await card.getByRole('button', { name: '匯入統計' }).click();
+        await expect(card.getByText('平均 8 分')).toBeVisible();
+        await expect(card.getByText('1 人 · 100%', { exact: true })).toHaveCount(3);
+        await card.getByRole('button', { name: '匯入統計' }).click();
+        await expect(card).toContainText('已新增 0 份，略過 1 份');
+        await card.getByLabel('洞察模型').selectOption('glm-4.5-flash');
+        await card.getByRole('button', { name: '產生 AI 洞察' }).click();
+        await expect(card.getByText(/顯示本地摘要/)).toBeVisible();
+        await expect(card).toContainText('已發放 5 問幣');
+        await fit(page);
         await checkGoogleConsentUi(page);
       } finally {
         await participant.close();
@@ -86,6 +102,7 @@ async function checkGoogleConsentUi(page: Page) {
     deadline: new Date(Date.now() + 86400000).toISOString(),
     google: true,
     connected: false,
+    collecting: false,
   };
   let grants = 0;
   let returning = false;
@@ -97,6 +114,38 @@ async function checkGoogleConsentUi(page: Page) {
   await page.route(/^http:\/\/127\.0\.0\.63:3461\/api\/v1\/external/, async (route) => {
     const request = route.request(),
       path = new URL(request.url()).pathname;
+    if (path.endsWith('/statistics/enable')) {
+      item.collecting = true;
+      return route.fulfill({ json: { enabled: true } });
+    }
+    if (path.endsWith('/statistics'))
+      return route.fulfill({
+        json: {
+          total: 1,
+          changed: false,
+          questions: [
+            {
+              title: '餐點',
+              kind: 'single',
+              number: 1,
+              answered: 1,
+              missing: 0,
+              average: null,
+              options: [{ label: '麵', count: 1, percent: 100 }],
+            },
+          ],
+        },
+      });
+    if (path.endsWith('/insights')) {
+      expect(request.postDataJSON()).toEqual({ model: 'glm-4.7-flash', total: 1 });
+      return route.fulfill({
+        json: {
+          model: 'glm-4.7-flash',
+          total: 1,
+          items: [{ number: 1, title: '餐點', evidence: '1 份有作答。', action: '繼續收集回覆。' }],
+        },
+      });
+    }
     if (request.method() === 'GET') {
       const snapshot = { ...item };
       // Keep the pre-grant read in flight until the connected controls are visible.
@@ -133,6 +182,12 @@ async function checkGoogleConsentUi(page: Page) {
   await page.getByRole('button', { name: '立即同步' }).click();
   await expect(page.getByText(/本次新增 1 份/)).toBeVisible();
   expect(grants).toBe(1);
+  await page.getByRole('button', { name: '逐題統計與 AI 洞察' }).click();
+  await page.getByRole('button', { name: '啟用逐題統計' }).click();
+  await expect(page.getByText('已統計 1 份 · 已核對 1 份')).toBeVisible();
+  await page.getByRole('button', { name: '產生 AI 洞察' }).click();
+  await expect(page.getByText('使用模型 glm-4.7-flash · 1 份')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Q1 餐點' })).toContainText('100%');
   await fit(page);
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: '中斷連線' }).click();

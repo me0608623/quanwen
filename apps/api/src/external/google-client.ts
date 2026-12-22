@@ -1,6 +1,7 @@
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { formShape, googleColumns } from './form-statistics';
 import type { Evidence } from './campaigns';
 
 const redirect =
@@ -92,38 +93,22 @@ function read(form: string, access: string, suffix: string) {
     headers: { Authorization: 'Bearer ' + access },
   });
 }
-export async function checkForm(form: string, access: string, link: string) {
+export async function checkForm(form: string, access: string, link: string, collecting = false) {
   const raw = await read(
     form,
     access,
-    '?fields=responderUri,items(title,questionItem(question(questionId,required,textQuestion)))',
+    collecting
+      ? '?fields=responderUri,items(title,questionItem(question(questionId,required,textQuestion,choiceQuestion(type,options(value,isOther)),scaleQuestion(low,high),ratingQuestion(ratingScaleLevel))),questionGroupItem(questions(questionId,rowQuestion(title)),grid(columns(type,options(value,isOther)))))'
+      : '?fields=responderUri,items(title,questionItem(question(questionId,required,textQuestion)))',
   );
-  const data = z
-    .object({
-      responderUri: z.string().url(),
-      items: z.array(
-        z.object({
-          title: z.string().optional(),
-          questionItem: z
-            .object({
-              question: z.object({
-                questionId: z.string(),
-                required: z.boolean().optional(),
-                textQuestion: z.object({ paragraph: z.boolean().optional() }).optional(),
-              }),
-            })
-            .optional(),
-        }),
-      ),
-    })
-    .parse(raw);
+  const data = formShape.parse(raw);
   if (publicForm(data.responderUri) !== publicForm(link))
     throw new BadRequestException('編輯網址與活動填答網址不是同一份表單');
   const matches = data.items.filter((item) => item.title?.trim() === '券問識別碼');
   const q = matches[0]?.questionItem?.question;
   if (matches.length !== 1 || !q?.required || !q.textQuestion || q.textQuestion.paragraph)
     throw new BadRequestException('請設定唯一一題「券問識別碼」，題型須為必填簡答');
-  return q.questionId;
+  return { id: q.questionId, columns: collecting ? googleColumns(data, q.questionId) : [] };
 }
 
 const page = z.object({
@@ -148,6 +133,7 @@ export async function readPage(
   question: string,
   from: Date,
   cursor: string | null,
+  collecting = false,
 ) {
   const query = new URLSearchParams({
     pageSize: '100',
@@ -165,6 +151,7 @@ export async function readPage(
         reference: row.responseId,
         created: row.createTime,
         submitted: row.lastSubmittedTime,
+        ...(collecting && { answers: row.answers }),
       });
   }
   return { items, cursor: data.nextPageToken || null };

@@ -11,6 +11,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { DB, type AppDb } from '../db';
 import { Campaigns, digest, locked } from './campaigns';
+import { collectGoogle } from './statistics-store';
 import * as google from './google-client';
 
 type Connection = {
@@ -23,6 +24,7 @@ type Connection = {
   page_from: Date;
   lease: string;
   sync_start: Date;
+  collecting: boolean;
 };
 const failure = '同步未完成，系統將重試。請確認表單仍可存取，必要時重新授權。';
 @Injectable()
@@ -74,7 +76,7 @@ export class GoogleSync {
         code_verifier: pending.verifier,
       });
       if (!t.refresh_token) throw new BadRequestException('未取得離線授權，請重新同意讀取表單及回覆');
-      const question = await google.checkForm(pending.form_id, t.access_token, pending.link);
+      const { id: question } = await google.checkForm(pending.form_id, t.access_token, pending.link);
       const box = google.seal(pending.id, t.refresh_token);
       const saved = await this.db.execute(sql`UPDATE external_campaigns SET token_box=${box},
         form_id=${pending.form_id},question_id=${question},next_sync=now(),sync_error=NULL,grant_id=NULL,
@@ -114,7 +116,7 @@ export class GoogleSync {
       WHERE id=${id} AND token_box IS NOT NULL AND settled_at IS NULL
       AND (lease IS NULL OR lease_until<now())
       ${owner ? sql`AND owner_id=${owner}` : sql`AND next_sync<=now()`}
-      RETURNING id,form_id,question_id,token_box,link,cursor_token,page_from,lease,sync_start`)
+      RETURNING id,form_id,question_id,token_box,link,cursor_token,page_from,lease,sync_start,statistics IS NOT NULL AS collecting`)
     ).rows;
     if (!c) throw new ConflictException('連線未啟用或正在同步');
     try {
@@ -122,13 +124,26 @@ export class GoogleSync {
         grant_type: 'refresh_token',
         refresh_token: google.open(id, c.token_box),
       });
-      const question = await google.checkForm(c.form_id, t.access_token, c.link);
+      const { id: question, columns } = await google.checkForm(
+        c.form_id,
+        t.access_token,
+        c.link,
+        c.collecting,
+      );
       if (question !== c.question_id) throw new BadRequestException('識別碼題目已變更，請重新授權');
-      const page = await google.readPage(c.form_id, t.access_token, question, c.page_from, c.cursor_token);
+      const page = await google.readPage(
+        c.form_id,
+        t.access_token,
+        question,
+        c.page_from,
+        c.cursor_token,
+        c.collecting,
+      );
       return await this.db.transaction(async (tx) => {
         const current = await locked(tx, id);
         if (current.lease !== lease || current.settled_at) throw new ConflictException('同步已取消');
-        const result = await this.campaigns.verify(tx, current, page.items);
+        const result = await this.campaigns.verify(tx, current, page.items, Boolean(page.cursor));
+        if (current.statistics) await collectGoogle(tx, id, current.statistics, columns, page.items);
         if (!result.closed)
           await tx.execute(sql`UPDATE external_campaigns SET
           lease=NULL,lease_until=NULL,sync_error=NULL,cursor_token=${page.cursor},

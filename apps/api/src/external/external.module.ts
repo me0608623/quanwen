@@ -17,6 +17,10 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import { Campaigns, createInput, manualInput } from './campaigns';
 import { configured, publicForm } from './google-client';
+import { AiAuditModule } from '../ai-audit/ai-audit.module';
+import { AiModule } from '../ai/ai.module';
+import { ExternalInsights, insightInput } from './external-insights';
+import { StatisticsStore, importInput } from './statistics-store';
 import { GoogleSync } from './google-sync';
 type Member = { user: { id: string } };
 const editor = z.object({ editor: z.string().trim().max(1500) }).strict();
@@ -31,6 +35,8 @@ export class ExternalController {
   constructor(
     private readonly campaigns: Campaigns,
     private readonly forms: GoogleSync,
+    private readonly stats: StatisticsStore,
+    private readonly insights: ExternalInsights,
   ) {}
   @Get()
   @Header('Cache-Control', 'private, no-store')
@@ -57,6 +63,32 @@ export class ExternalController {
   ) {
     return this.forms.start(r.user.id, id, d.editor);
   }
+  @Get(':id/statistics')
+  @Header('Cache-Control', 'private, no-store')
+  statistics(@Req() r: Member, @Param('id', ParseUUIDPipe) id: string) {
+    return this.stats.get(r.user.id, id);
+  }
+  @Post(':id/statistics/enable')
+  enable(@Req() r: Member, @Param('id', ParseUUIDPipe) id: string) {
+    return this.stats.enable(r.user.id, id);
+  }
+  @Post(':id/statistics/import')
+  import(
+    @Req() r: Member,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(importInput)) d: z.infer<typeof importInput>,
+  ) {
+    return this.stats.import(r.user.id, id, d.table);
+  }
+  @Post(':id/insights')
+  @Header('Cache-Control', 'private, no-store')
+  analyze(
+    @Req() r: Member,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(insightInput)) d: z.infer<typeof insightInput>,
+  ) {
+    return this.insights.make(r.user.id, id, d);
+  }
   @Post(':id/sync') sync(@Req() r: Member, @Param('id', ParseUUIDPipe) id: string) {
     return this.forms.sync(id, r.user.id);
   }
@@ -80,5 +112,9 @@ export class ExternalController {
     return this.campaigns.results(r.user.id, id);
   }
 }
-@Module({ controllers: [ExternalController], providers: [Campaigns, GoogleSync] })
+@Module({
+  imports: [AiAuditModule, AiModule],
+  controllers: [ExternalController],
+  providers: [Campaigns, GoogleSync, StatisticsStore, ExternalInsights],
+})
 export class ExternalModule {}

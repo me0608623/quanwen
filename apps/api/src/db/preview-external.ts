@@ -25,6 +25,8 @@ export const EXTERNAL_DDL = `
     CHECK ((receipt IS NULL) = (verified_at IS NULL)),
     CHECK (paid_at IS NULL OR verified_at IS NOT NULL)
   );
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS statistics jsonb;
+  ALTER TABLE external_tickets ADD COLUMN IF NOT EXISTS counted_at timestamptz;
   CREATE TABLE IF NOT EXISTS external_consent (
     campaign uuid PRIMARY KEY REFERENCES external_campaigns(id), state_hash text NOT NULL UNIQUE,
     form_id text NOT NULL, expires_at timestamptz NOT NULL, verifier text NOT NULL

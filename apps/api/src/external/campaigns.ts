@@ -9,6 +9,7 @@ import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { DB, type AppDb, type DbExecutor } from '../db';
+import type { Summary } from './form-statistics';
 import { commitment, lotteryTicket } from '../wallet/lottery-pool';
 import { reserve, release, type Budget, type Payee } from './external-ledger';
 
@@ -61,8 +62,17 @@ type Campaign = Budget & {
   token_box: string | null;
   lease: string | null;
   last_sync: Date | null;
+  statistics: Summary | null;
 };
-export type Evidence = { code: string; reference: string; created?: string; submitted?: string };
+export type Evidence = {
+  code: string;
+  reference: string;
+  created?: string;
+  submitted?: string;
+  answers?: Record<string, unknown>;
+};
+export const receiptHash = (id: string, reference: string, google: boolean) =>
+  digest(id + '|' + (google ? reference : reference.trim().normalize('NFKC').toLowerCase()));
 export async function locked(tx: DbExecutor, id: string, owner?: string) {
   const [c] = (
     await tx.execute<Campaign>(sql`SELECT * FROM external_campaigns WHERE id=${id}
@@ -115,6 +125,7 @@ export class Campaigns {
       c.deadline,c.deadline<=now() AS expired,c.settled_at,c.refunded,c.google,c.commitment,
       c.token_box IS NOT NULL AS connected, c.owner_id=${member} AS owner,
       CASE WHEN c.owner_id=${member} THEN c.last_sync END AS last_sync,
+      c.statistics IS NOT NULL AS collecting,
       CASE WHEN c.owner_id=${member} THEN c.sync_error END AS sync_error,
       CASE WHEN c.owner_id=${member} THEN c.form_id END AS form_id,
       CASE WHEN c.owner_id=${member} THEN stats.issued END AS issued,
@@ -172,6 +183,14 @@ export class Campaigns {
       if (old) return old;
       if (c.settled_at || +new Date(c.deadline) <= Date.now() || (c.google && !c.token_box))
         throw new ConflictException('目前無法領取識別碼');
+      if (
+        c.statistics &&
+        (
+          await tx.execute(sql`SELECT 1 FROM external_tickets WHERE campaign=${id} AND verified_at IS NOT NULL
+        HAVING count(*) >= ${c.capacity}`)
+        ).rows.length
+      )
+        throw new ConflictException('此活動已額滿');
       const code = 'QW' + randomBytes(12).toString('hex').toUpperCase();
       await tx.execute(
         sql`INSERT INTO external_tickets(campaign,member,code) VALUES(${id},${member},${code})`,
@@ -192,7 +211,7 @@ export class Campaigns {
 
   // Both verification paths use the same row lock, ticket uniqueness and ledger.
   // Ignore unknown codes and repeated response IDs, including edited submissions.
-  async verify(tx: DbExecutor, c: Campaign, items: Evidence[]) {
+  async verify(tx: DbExecutor, c: Campaign, items: Evidence[], hasMore = false) {
     if (c.settled_at) throw new ConflictException('活動已結算');
     const [stats] = (
       await tx.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM external_tickets
@@ -203,9 +222,7 @@ export class Campaigns {
       if (verified.length + stats.n >= c.capacity) break;
       const code = normalize(e.code);
       if (!/^QW[A-F0-9]{24}$/.test(code) || !e.reference.trim()) continue;
-      const receipt = digest(
-        c.id + '|' + (c.google ? e.reference : e.reference.trim().normalize('NFKC').toLowerCase()),
-      );
+      const receipt = receiptHash(c.id, e.reference, c.google);
       const created = Date.parse(e.created ?? ''),
         submitted = Date.parse(e.submitted ?? '');
       if (c.google && !(created <= submitted && submitted <= +new Date(c.deadline))) continue;
@@ -219,7 +236,10 @@ export class Campaigns {
       if (row) verified.push(row);
     }
     if (c.mode === 'fixed' && verified.length) await release(tx, c, verified, false);
-    const closed = stats.n + verified.length === c.capacity;
+    // If a backfill is traversing older pages, a new response can fill the final slot
+    // before the previously verified receipts have been read. Keep the grant until then.
+    const waiting = hasMore && c.statistics && c.statistics.total < stats.n;
+    const closed = stats.n + verified.length === c.capacity && !waiting;
     if (closed) await settle(tx, c);
     return { accepted: verified.length, closed };
   }

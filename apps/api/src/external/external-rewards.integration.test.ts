@@ -10,6 +10,17 @@ import { EXTERNAL_DDL } from '../db/preview-external';
 import { FULL_SCHEMA_DDL } from '../test-helpers/pglite-ddl';
 import { ReconciliationService } from '../wallet/reconciliation.service';
 import { Campaigns, createInput, digest } from './campaigns';
+import { StatisticsStore, parseTable } from './statistics-store';
+import {
+  emptySummary,
+  formShape,
+  googleColumns,
+  prepare,
+  tally,
+  readValues,
+  report,
+} from './form-statistics';
+import { ExternalInsights, prepareInsights } from './external-insights';
 import { GoogleSync } from './google-sync';
 import { configured, publicForm } from './google-client';
 
@@ -17,6 +28,7 @@ const client = new PGlite();
 const db = drizzle(client, { schema }) as unknown as AppDb;
 const service = new Campaigns(db);
 const forms = new GoogleSync(db, service);
+const statistics = new StatisticsStore(db);
 const [owner, a, b] = [randomUUID(), randomUUID(), randomUUID()];
 const link = 'https://docs.google.com/forms/d/e/publicId/viewform';
 const input = () => ({
@@ -132,6 +144,7 @@ it('binds one-use consent, recovers a failed sync, filters edits and paginates w
     first = '',
     second = '';
   const stamp = () => new Date().toISOString();
+  let backfill = false;
   const row = (responseId: string, value: string, createTime = stamp()) => ({
     responseId,
     createTime,
@@ -139,6 +152,7 @@ it('binds one-use consent, recovers a failed sync, filters edits and paginates w
     answers: {
       q: { textAnswers: { answers: [{ value }] } },
       other: { textAnswers: { answers: [{ value: 'PRIVATE ANSWER' }] } },
+      drink: { textAnswers: { answers: [{ value: responseId === '1' ? '茶' : '水' }] } },
     },
   });
   const remote = vi.fn(async (target: string) => {
@@ -153,10 +167,29 @@ it('binds one-use consent, recovers a failed sync, filters edits and paginates w
             title: '券問識別碼',
             questionItem: { question: { questionId: 'q', required: true, textQuestion: {} } },
           },
+          {
+            title: '飲品',
+            questionItem: {
+              question: {
+                questionId: 'drink',
+                choiceQuestion: { type: 'RADIO', options: [{ value: '茶' }, { value: '水' }] },
+              },
+            },
+          },
+          {
+            title: '留言',
+            questionItem: { question: { questionId: 'other', textQuestion: { paragraph: true } } },
+          },
         ],
       });
     if (addr.pathname !== '/v1/forms/editId/responses') throw new Error('unexpected request');
     if (fail) return new Response('', { status: 503 });
+    if (backfill)
+      return Response.json(
+        addr.searchParams.has('pageToken')
+          ? { responses: [row('1', first), row('1', second), row('2', second)] }
+          : { responses: [row('2', second), row('3', first)], nextPageToken: 'next' },
+      );
     if (addr.searchParams.has('pageToken'))
       return Response.json({ responses: [row('1', second), row('2', second)] });
     return Response.json({
@@ -180,8 +213,33 @@ it('binds one-use consent, recovers a failed sync, filters edits and paginates w
   const rows = await db.execute(sql`SELECT * FROM external_campaigns WHERE id=${id}`);
   for (const privateValue of ['fake-refresh', 'fake-access', 'PRIVATE ANSWER'])
     expect(JSON.stringify(rows.rows)).not.toContain(privateValue);
+  await expect(statistics.enable(a, id)).rejects.toThrow();
+  await expect(statistics.get(a, id)).rejects.toThrow();
+  expect((await statistics.get(owner, id)).total).toBe(0);
+  await statistics.enable(owner, id);
+  await statistics.enable(owner, id);
+  backfill = true;
   await forms.tick();
+  expect(await service.list(owner, true, id)).toMatchObject([{ verified: 2, connected: true }]);
+  expect((await statistics.get(owner, id)).total).toBe(1);
   await forms.tick();
+  const summary = await statistics.get(owner, id);
+  expect(summary.total).toBe(2);
+  expect(summary.questions).toMatchObject([
+    {
+      title: '飲品',
+      answered: 2,
+      options: [
+        { count: 1, percent: 50 },
+        { count: 1, percent: 50 },
+      ],
+    },
+    { title: '留言', answered: 2, options: [] },
+  ]);
+  expect(JSON.stringify(summary)).not.toContain('PRIVATE ANSWER');
+  expect(
+    JSON.stringify((await db.execute(sql`SELECT statistics FROM external_campaigns WHERE id=${id}`)).rows),
+  ).not.toContain('PRIVATE ANSWER');
   expect(await service.list(owner, true, id)).toMatchObject([{ verified: 2, paid: 2, connected: false }]);
   expect(await balance(owner)).toEqual({ cash_balance: 160, locked_cash: 0 });
   const recon = await new ReconciliationService(db, { create: vi.fn() } as never).runDaily(false);
@@ -243,4 +301,117 @@ it('fences a worker after disconnect, survives an expired lease and refuses prem
   expect(await service.list(owner, true, id)).toMatchObject([
     { verified: 0, refunded: 20, connected: false },
   ]);
+});
+
+it('tabulates skipped rows, checkbox grids, ratings and zero-based scales without leaking private data', () => {
+  const data = formShape.parse({
+    responderUri: link,
+    items: [
+      { title: '券問識別碼', questionItem: { question: { questionId: 'q', textQuestion: {} } } },
+      {
+        title: '服務',
+        questionGroupItem: {
+          questions: [
+            { questionId: 's', rowQuestion: { title: '內用' } },
+            { questionId: 'f', rowQuestion: { title: '外帶' } },
+          ],
+          grid: {
+            columns: { type: 'CHECKBOX', options: [{ value: '親切' }, { value: '快速' }, { isOther: true }] },
+          },
+        },
+      },
+      { title: '推薦', questionItem: { question: { questionId: 'n', scaleQuestion: { high: 10 } } } },
+      {
+        title: '評價',
+        questionItem: { question: { questionId: 'r', ratingQuestion: { ratingScaleLevel: 5 } } },
+      },
+      {
+        title: '聯絡人',
+        questionItem: {
+          question: { questionId: 'p', choiceQuestion: { type: 'RADIO', options: [{ value: '王小明' }] } },
+        },
+      },
+    ],
+  });
+  const cols = googleColumns(data, 'q');
+  const stats = emptySummary();
+  expect(prepare(stats, cols)).toBe(true);
+  const v = (...vs: string[]) => ({ textAnswers: { answers: vs.map((value) => ({ value })) } });
+  for (const a of [
+    { s: v('親切', '親切', '快速'), n: v('0'), r: v('4'), p: v('王小明') },
+    { s: v('其他答案'), n: v('10'), r: v('5') },
+    { n: v('77'), r: v(' ') },
+  ])
+    tally(stats, cols, readValues(cols, a));
+  expect(report(stats).questions).toMatchObject([
+    {
+      number: 1,
+      title: '服務 · 內用',
+      answered: 2,
+      missing: 1,
+      options: [
+        { count: 1, percent: 50 },
+        { count: 1, percent: 50 },
+        { count: 1, percent: 50 },
+      ],
+    },
+    { answered: 0, missing: 3, options: [{ percent: null }, { percent: null }, { percent: null }] },
+    { average: 5, unclassified: 1 },
+    { average: 4.5 },
+    { kind: 'presence', answered: 1, options: [] },
+  ]);
+  expect(JSON.stringify(stats)).not.toMatch(/王小明|其他答案|券問識別碼/);
+  expect(prepare(stats, cols.reverse())).toBe(false);
+  expect(stats.changed).toBe(true);
+  expect(prepareInsights(report(stats)).prompt).not.toMatch(
+    /王小明|內用|親切|選項|平均|私人|快速|推薦|服務|聯絡/,
+  );
+});
+it('imports only verified manual references once and verifies every AI selection against owner data', async () => {
+  const { id } = await service.create(owner, input());
+  const first = await service.issue(a, id),
+    second = await service.issue(b, id);
+  const head = '外部回覆編號\t分數\t茶飲[紅茶|綠茶]';
+  const table = head + '\nr1\t0\t紅茶|綠茶\nr2\t3\t紅茶';
+  expect(() => parseTable(head + '\nr1\t12\t紅茶')).toThrow();
+  expect(() => parseTable(head + '\nr1\t0\tPERSONAL')).toThrow();
+  expect(() => parseTable(table + '\nR1\t1\t綠茶')).toThrow();
+  await service.manual(owner, id, { code: first.code, reference: 'R1' });
+  await expect(statistics.import(a, id, table)).rejects.toThrow();
+  expect(await statistics.import(owner, id, table)).toEqual({ added: 1, ignored: 1 });
+  await service.manual(owner, id, { code: second.code, reference: 'R2' });
+  await expect(statistics.import(owner, id, table.replace('分數', '新分數'))).rejects.toThrow();
+  expect(await statistics.import(owner, id, table)).toEqual({ added: 1, ignored: 1 });
+  expect(await statistics.import(owner, id, table)).toEqual({ added: 0, ignored: 2 });
+  expect((await statistics.get(owner, id)).questions).toMatchObject([
+    { average: 1.5 },
+    {
+      options: [
+        { count: 2, percent: 100 },
+        { count: 1, percent: 50 },
+      ],
+    },
+  ]);
+  const usage = {
+    checkQuota: vi.fn().mockResolvedValue({ allowed: true }),
+    checkTokenBudget: vi.fn().mockResolvedValue({ allowed: true }),
+    incrementUsage: vi.fn(),
+    incrementTokenUsage: vi.fn(),
+  };
+  const jsonChat = vi.fn().mockResolvedValue({ picks: [{ number: 2, action: 'multiple' }] });
+  const ai = new ExternalInsights(statistics, { jsonChat } as never, usage as never);
+  const request = { model: 'glm-4.7-flash' as const, total: 2 };
+  await expect(ai.make(a, id, request)).rejects.toThrow();
+  await expect(ai.make(owner, id, { ...request, total: 1 })).rejects.toThrow();
+  expect(jsonChat).not.toHaveBeenCalled();
+  const answers = await Promise.all([ai.make(owner, id, request), ai.make(owner, id, request)]);
+  expect(answers[0]).toMatchObject({
+    model: request.model,
+    items: [{ evidence: expect.stringContaining('紅茶') }],
+  });
+  expect(JSON.stringify(jsonChat.mock.calls)).not.toMatch(/茶飲|紅茶|綠茶|R1|R2|分數/);
+  jsonChat.mockResolvedValue({ picks: [{ number: 777, action: 'unverified' }] });
+  expect(await ai.make(owner, id, request)).toMatchObject({ model: 'local' });
+  usage.checkQuota.mockResolvedValue({ allowed: false });
+  expect(await ai.make(owner, id, request)).toMatchObject({ model: 'local' });
 });

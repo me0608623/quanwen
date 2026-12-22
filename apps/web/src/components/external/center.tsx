@@ -11,6 +11,7 @@ import { useWallet } from '@/hooks/use-wallet';
 import { api } from '@/lib/api';
 import { extractApiError } from '@/lib/extract-error';
 import s from './center.module.css';
+import { ExternalReport } from './report';
 
 type Campaign = {
   id: string;
@@ -26,6 +27,7 @@ type Campaign = {
   refunded: number | null;
   google: boolean;
   connected: boolean;
+  collecting: boolean;
   last_sync: string | null;
   sync_error: string | null;
   form_id: string | null;
@@ -491,8 +493,8 @@ function Card({ c, owner, refresh }: { c: Campaign; owner: boolean; refresh: Ref
                     />
                   </label>
                   <p className={s.hint}>
-                    Google 會要求讀取表單與回覆的權限。券問只同步這份表單，約每 5
-                    分鐘核對「券問識別碼」，不保存其他答案。結算或中斷後移除憑證。
+                    Google 的唯讀權限涵蓋帳戶可讀取的表單與回覆。券問只同步指定表單，約每 5
+                    分鐘核對一次。逐題統計須另行啟用，結算或中斷時移除憑證。
                   </p>
                   <button disabled={busy} className={p.primary}>
                     前往 Google 授權
@@ -543,6 +545,7 @@ function Card({ c, owner, refresh }: { c: Campaign; owner: boolean; refresh: Ref
               </button>
             </form>
           )}
+          <ExternalReport campaign={c} refresh={refresh} />
           {!closed && (c.expired || !c.issued) && (
             <button
               className={s.back}
@@ -561,6 +564,7 @@ function Card({ c, owner, refresh }: { c: Campaign; owner: boolean; refresh: Ref
           {available && !c.verified_at && (
             <>
               <p>
+                {c.collecting && '本活動會彙整已核對回覆的逐題統計，不保存個別答案。'}
                 先領取專屬代碼，貼到外部表單的「券問識別碼」再交卷。
                 {c.google ? '系統會定時同步。' : '發卷者將人工核對。'}領碼不保留名額，每個帳號限一次。
               </p>
