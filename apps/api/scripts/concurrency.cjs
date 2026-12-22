@@ -199,6 +199,7 @@ async function run() {
     .returning();
   await wallet.mockDeposit(owner.id, 11 * count);
   let acknowledged;
+  let resumed;
   if (pilot) {
     const {
       rows: [link],
@@ -231,6 +232,13 @@ async function run() {
     const { recoveryId: scope } = await other.getPublicSurvey(form.id, second.id);
     const saved = await other.fillDraft(form.id, { op: 'read', scope }, second.id);
     assert.equal(saved.snapshot.answers[q.id], 4);
+    // A client missing the saved version cannot silently discard a live draft.
+    await assert.rejects(other.submitResponse(form.id, second.id, {
+      fingerprintId: randomBytes(14).toString('hex'), answers: [{ questionId:q.id, ratingValue:1 }],
+    }), {status:412});
+    const current = await other.fillDraft(form.id, { op:'read', scope }, second.id);
+    assert.equal(current.revision, saved.revision);
+    resumed = { userId:second.id, draft:{ scope, revision:current.revision }, value:current.snapshot.answers[q.id] };
     await assert.rejects(
       other.fillDraft(
         form.id,
@@ -262,7 +270,8 @@ async function run() {
     return (instance) =>
       instance.submitResponse(form.id, u.id, {
         fingerprintId,
-        answers: [{ questionId: q.id, ratingValue: (i % 5) + 1 }],
+        ...(resumed?.userId === u.id && {draft: resumed.draft}),
+        answers: [{ questionId: q.id, ratingValue: resumed?.userId === u.id ? resumed.value : (i % 5) + 1 }],
       });
   });
   const start = performance.now();
@@ -273,6 +282,14 @@ async function run() {
     retries.length + Number(Boolean(acknowledged)),
   );
   assert.equal((await rows('SELECT count(*)::int AS n FROM fill_drafts'))[0].n, 0);
+  if (resumed) {
+    const savedAnswers = await pool.query(
+      'SELECT rating_value FROM response_answers a JOIN survey_responses r ON a.response_id=r.id WHERE r.respondent_id=$1',
+      [resumed.userId],
+    );
+    assert.deepEqual(savedAnswers.rows, [{rating_value:resumed.value}]);
+    console.log(JSON.stringify({restoredDraftSubmittedOnce:true}));
+  }
   assert.equal(+(await rows('SELECT count(*) n FROM response_answers'))[0].n, count);
   const until = Date.now() + Math.max(90000, count * 400);
   while (Date.now() < until) {
@@ -320,6 +337,23 @@ async function run() {
   await expireRewards();
   const interrupted = await jobs.claim('reward');
   assert(interrupted);
+  // Lose the connection after an UPDATE and before COMMIT. Only this disposable
+  // pool connection is discarded. The next worker must see the original lease.
+  const broken = await pool.connect();
+  try {
+    await broken.query('BEGIN');
+    assert.equal((await broken.query(
+      "UPDATE recovery_jobs SET state='done', reason='uncommitted' WHERE kind='reward' AND ref=$1 AND lease=$2",
+      [interrupted.ref, interrupted.lease],
+    )).rowCount, 1);
+  } finally {
+    broken.release(true);
+  }
+  const reverted = await pool.query(
+    "SELECT state, lease FROM recovery_jobs WHERE kind='reward' AND ref=$1 FOR UPDATE", [interrupted.ref],
+  );
+  assert.deepEqual(reverted.rows, [{ state:'running', lease:interrupted.lease }]);
+  console.log(JSON.stringify({connectionDropped: true, uncommittedJobRolledBack: true}));
   await expireRewards();
   for (let i = 0; i < Math.ceil(count / 20); i++) await settlement.tick();
   await jobs.finish(interrupted, 'stale', 0);

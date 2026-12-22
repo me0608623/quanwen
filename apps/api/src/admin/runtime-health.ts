@@ -8,6 +8,7 @@ const web = 'https://quanwen-git-codex-repair-local-surveys-409500476s-projects.
 type Check = 'checking' | 'waiting' | 'mismatch' | 'ok' | 'error' | 'local';
 let deployment: { state: Check; at: number | null; tries: number } = { state: 'local', at: null, tries: 0 };
 let expected: string | undefined;
+let boot = 0;
 let webState: 'waiting' | 'ok' | 'mismatch' = 'waiting';
 
 function report(state: Check, tries: number) {
@@ -31,19 +32,24 @@ export function checkAfterBoot(db: DbExecutor) {
   if (!sha || process.env.QUANWEN_PREVIEW !== '1' || process.env.RENDER_GIT_BRANCH !== 'codex/repair-local-surveys' ||
     process.env.RENDER_SERVICE_ID !== 'srv-dcigej4ipgvc7391fb30' ||
     process.env.QW_TEST_PROJECT_REF !== 'ocjpoevqxedjglxarteh') return;
+  const runId = ++boot;
   expected = sha;
   webState = 'waiting';
   deployment = { state: 'checking', at: null, tries: 0 };
   async function run() {
+    if (runId !== boot) return;
     const tries = deployment.tries + 1;
     try {
       await db.execute(sql`SELECT s.id,r.status,d.revision,j.state,t.started_at FROM surveys s
         LEFT JOIN survey_responses r ON false LEFT JOIN fill_drafts d ON false
         LEFT JOIN recovery_jobs j ON false LEFT JOIN task_recommendations t ON false LIMIT 1`);
-      report(webState, tries);
+      if (runId === boot) report(webState, tries);
     } catch {
+      if (runId !== boot) return;
       report(tries >= 6 ? 'error' : 'checking', tries);
-      if (tries < 6) setTimeout(run, tries * 15000).unref();
+      // An extended outage should remain visible, then clear after a fresh
+      // schema check. Keep probing independently of user traffic.
+      setTimeout(run, tries < 6 ? tries * 15000 : 300_000).unref();
     }
   }
   void run();

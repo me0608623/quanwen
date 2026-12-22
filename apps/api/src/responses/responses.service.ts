@@ -11,8 +11,9 @@ import { Cron } from '@nestjs/schedule';
 import { WorkQueue, type Job } from '../db/work-queue';
 import { guestResponse } from '../wallet/reward-eligibility';
 import { canReceive, releaseQuota } from './quota';
+import { questionCoverage } from './question-coverage';
 import { questionSummary } from './question-summary';
-import { reportQuestionLabel } from './export.service';
+import { loadExportAnswers, reportQuestionLabel } from './export.service';
 import { respondentRules } from './editor-skip';
 import { respondentConfig } from '../surveys/respondent-config';
 import { qualityQuestionIds, validateSubmission } from './validate-submission';
@@ -1483,6 +1484,7 @@ export class ResponsesService {
     // 取所有已提交的 answers
     const answers = await this.db
       .select({
+        responseId: responseAnswers.responseId,
         questionId: responseAnswers.questionId,
         textAnswer: responseAnswers.textAnswer,
         selectedOptionIds: responseAnswers.selectedOptionIds,
@@ -1527,6 +1529,8 @@ export class ResponsesService {
     const questionStats = questions.map(q => ({
       questionId: q.id, type: q.type, title: redactPii(q.title),
       typeLabel: reportQuestionLabel(q.type, (q.config ?? {}) as Record<string, unknown>),
+      sentimentEligible: isProse(q),
+      excludeFromInsights: !!privateField(q) || (q.config as { isAttentionCheck?: boolean } | null)?.isAttentionCheck === true,
       ...questionSummary(q, grouped.get(q.id) ?? [], options.filter(o => o.questionId === q.id)),
     }));
 
@@ -1545,11 +1549,14 @@ export class ResponsesService {
         ),
       );
     const qualityDistribution = qualityDistributionFor(qualityRows);
+    const ids = qualityRows.filter(row => row.status === 'submitted' || row.status === 'rewarded').map(row => row.id);
+    const rules = await this.db.select().from(surveyLogicRules).where(eq(surveyLogicRules.surveyId, surveyId));
+    const coverage = questionCoverage(questions, options, rules, ids, answers);
 
     return {
       surveyId,
       title: redactPii(survey.title),
-      totalResponses: qualityRows.filter(row => row.status === 'submitted' || row.status === 'rewarded').length,
+      totalResponses: ids.length,
       targetCount: survey.targetCount,
       rewardMode: survey.rewardMode,
       lotteryCoinAmount: survey.lotteryCoinAmount,
@@ -1558,7 +1565,7 @@ export class ResponsesService {
       lotteryDrawMode: survey.lotteryDrawMode,
       lotteryDrawAt: survey.lotteryDrawAt,
       lotteryDrawnAt: survey.lotteryDrawnAt,
-      questionStats,
+      questionStats: questionStats.map(q => ({ ...q, ...coverage(q.questionId, q.totalAnswers) })),
       qualityDistribution,
     };
   }
@@ -1604,8 +1611,8 @@ export class ResponsesService {
       );
 
     return rows
-      // 個資加密題：排除，不把密文/PII 送進情緒分析（AI）
-      .filter((r) => r.textAnswer && r.textAnswer.trim().length > 0 && !privateField(r) && !looksEncryptedCipher(r.textAnswer))
+      // 矩陣、日期等也以文字儲存，逐筆與整題情緒分析只採用開放回答。
+      .filter((r) => isProse(r) && r.textAnswer?.trim() && !looksEncryptedCipher(r.textAnswer))
       .map((r) => ({ responseId: r.responseId, text: redactExportAnswer(r.textAnswer, r) }));
   }
 
@@ -1811,9 +1818,7 @@ export class ResponsesService {
     }
 
     const responseIds = responses.map((r) => r.responseId);
-    const allAnswers = responseIds.length
-      ? await this.db.select().from(responseAnswers).where(inArray(responseAnswers.responseId, responseIds))
-      : [];
+    const allAnswers = await loadExportAnswers(this.db, surveyId, responseIds);
     const qIds = questions.map((q) => q.id);
     const options = qIds.length
       ? await this.db.select().from(questionOptions).where(inArray(questionOptions.questionId, qIds))
@@ -1896,10 +1901,7 @@ export class ResponsesService {
     if (responses.length === 0) return header;
 
     const responseIds = responses.map((r) => r.responseId);
-    const allAnswers = await this.db
-      .select()
-      .from(responseAnswers)
-      .where(inArray(responseAnswers.responseId, responseIds));
+    const allAnswers = await loadExportAnswers(this.db, surveyId, responseIds);
 
     const qIds = questions.map((q) => q.id);
     const options =

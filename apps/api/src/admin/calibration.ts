@@ -19,7 +19,8 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AdminGuard } from './admin.guard';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import { comparisonModels, COMPARISON } from '../ai/provider-catalog';
-import { ZaiClient } from '../ai-audit/zai.client';
+import { modelHealth } from '../ai/model-fallback';
+import { ZaiClient, ZaiError } from '../ai-audit/zai.client';
 import { resolvePrompt, HOLISTIC_JUDGE } from '../ai-audit/prompts';
 import {
   batchSize,
@@ -60,6 +61,7 @@ type Batch = {
 export class Calibration {
   private busy = false;
   private finished = false;
+  private readonly pausedUntil = new Map<string, number>();
   private readonly logger = new Logger('Calibration');
   constructor(
     @Inject(DB) private readonly db: AppDb,
@@ -92,7 +94,9 @@ export class Calibration {
 
   async runNext() {
     // Prefer user traffic. A partial or malformed batch is never scored.
-    const models = [...(process.env.ZAI_API_KEY || process.env.USE_PG_MEM === 'true' ? engines : []), ...comparisonModels()];
+    const enabled = [...(process.env.ZAI_API_KEY || process.env.USE_PG_MEM === 'true' ? engines : []), ...comparisonModels()];
+    const models = enabled.filter(m => (this.pausedUntil.get(m) ?? 0) <= Date.now()
+      && !modelHealth(this.zai, m).coolingSeconds);
     if (!models.length) return;
     const pool = sql.join(models.map(m => sql`(${m}::text)`), sql`,`);
     const [lease] = (
@@ -122,7 +126,7 @@ export class Calibration {
         }>(sql`SELECT count(*)::int n FROM calibration_batches
         WHERE revision=${version} AND model IN (VALUES ${pool}) AND (results IS NOT NULL OR attempts>=${maxAttempts})`)
       ).rows[0];
-      this.finished = stats.n === models.length * totalBatches;
+      this.finished = models.length === enabled.length && stats.n === models.length * totalBatches;
       return;
     }
     const { model, batch, attempts } = lease;
@@ -150,6 +154,10 @@ export class Calibration {
       );
       results = decodeBatch(output);
     } catch (error) {
+      if (error instanceof ZaiError && (error.status === 429 || error.retryable || error.kind === 'http_401')) {
+        // Calibration must not exhaust the rest of a model's batches while rate limited.
+        this.pausedUntil.set(model, Date.now() + Math.max(90_000, error.retryAfterMs));
+      }
       // Never log completions or provider messages. Keep the lease retryable after a cold start.
       const reason =
         error instanceof Error && ['incomplete', 'format', 'invalid'].includes(error.message)
@@ -184,11 +192,12 @@ export class Calibration {
     const models = [...available].map((model) => {
       const own = batches.filter((b) => b.model === model);
       const reference: Observation[] = [],
-        human: Observation[] = [];
+        human: Observation[] = [], strict: Observation[] = [];
       for (const b of own)
         for (const r of b.results ?? []) {
           const sample = deck[b.batch * batchSize + r.n - 1];
           reference.push({ verdict: r.verdict, label: sample.label });
+          strict.push({ verdict: r.confidence >= 90 ? r.verdict : 'suspicious', label: sample.label });
           const label = labels.get(sample.id);
           if (label) human.push({ verdict: r.verdict, label });
         }
@@ -196,6 +205,7 @@ export class Calibration {
         model,
         reference: metrics(reference),
         human: metrics(human),
+        strict: metrics(strict),
         exhausted: own.filter((b) => !b.results && b.attempts >= maxAttempts && b.expired).length,
       };
     });

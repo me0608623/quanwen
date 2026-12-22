@@ -329,7 +329,7 @@ export class ResponsesController {
     const stats = await this.responsesService.getSurveyStats(surveyId, user.id);
     const q = stats.questionStats.find((x: { questionId: string }) => x.questionId === questionId);
     if (!q) throw new ForbiddenException('題目不存在或無權存取');
-    const texts = (q.sampleTexts ?? []).filter((t: string | null): t is string => !!t && t.trim().length > 0);
+    const texts = q.sentimentEligible ? (q.sampleTexts ?? []).filter(t => t.trim()) : [];
     return this.aiInsights.analyzeTextSentiment(q.title, texts);
   }
 

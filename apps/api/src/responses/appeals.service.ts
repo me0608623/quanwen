@@ -85,7 +85,7 @@ export class AppealsService {
 
   /** 受試者：查看自己的申訴狀態列表 */
   async getMyAppeals(respondentId: string) {
-    return this.db
+    const rows = await this.db
       .select({
         id: responseAppeals.id,
         responseId: responseAppeals.responseId,
@@ -98,6 +98,8 @@ export class AppealsService {
       .from(responseAppeals)
       .where(eq(responseAppeals.respondentId, respondentId))
       .orderBy(desc(responseAppeals.createdAt));
+    // 舊紀錄可能含未遮蔽的管理員說明，受試者自己的申訴原文保持不變。
+    return rows.map(row => ({ ...row, adminNote: row.adminNote && maskIdentifiers(row.adminNote) }));
   }
 
   /** Admin：列出申訴 */
@@ -146,6 +148,8 @@ export class AppealsService {
   /** Admin：通過申訴 — 補回配額、恢復有效填答、補發固定獎勵、恢復實際扣分 */
   async approveAppeal(appealId: string, adminId: string, adminNote?: string) {
     const appeal = await this.loadAppealForResolve(appealId);
+
+    const safeNote = adminNote ? maskIdentifiers(adminNote).slice(0, 500) : null;
 
     // 1) 改判 response 狀態為 rewarded（直接給獎勵）
     const respRows = await this.db
@@ -227,7 +231,7 @@ export class AppealsService {
         .update(responseAppeals)
         .set({
           status: 'approved',
-          adminNote: adminNote?.slice(0, 500) ?? null,
+          adminNote: safeNote,
           resolvedBy: adminId,
           resolvedAt: now,
         })
@@ -292,8 +296,8 @@ export class AppealsService {
     await this.notifications.create({
       userId: resp.respondentId,
       type: 'system',
-      title: `申訴成功：「${survey.title}」`,
-      body: `${resultMessage}${adminNote ? `\n管理員說明：${adminNote}` : ''}`,
+      title: `申訴成功：「${maskIdentifiers(survey.title)}」`,
+      body: `${resultMessage}${safeNote ? `\n管理員說明：${safeNote}` : ''}`,
       metadata: { appealId, responseId: resp.id },
     }).catch(() => this.logger.warn(`申訴通過通知失敗 appealId=${appealId}`));
 
@@ -309,11 +313,12 @@ export class AppealsService {
     const appeal = await this.loadAppealForResolve(appealId);
 
     const now = new Date();
+    const safeNote = maskIdentifiers(adminNote.trim()).slice(0, 500);
     const [dismissed] = await this.db
       .update(responseAppeals)
       .set({
         status: 'dismissed',
-        adminNote: adminNote.trim().slice(0, 500),
+        adminNote: safeNote,
         resolvedBy: adminId,
         resolvedAt: now,
       })
@@ -339,8 +344,8 @@ export class AppealsService {
       await this.notifications.create({
         userId: respRows[0].respondentId,
         type: 'system',
-        title: `申訴駁回：「${surveyTitleRows[0]?.title ?? '填答紀錄'}」`,
-        body: `管理員審核結果：${adminNote.trim()}`,
+        title: `申訴駁回：「${maskIdentifiers(surveyTitleRows[0]?.title ?? '填答紀錄')}」`,
+        body: `管理員審核結果：${safeNote}`,
         metadata: { appealId },
       }).catch(() => this.logger.warn(`申訴駁回通知失敗 appealId=${appealId}`));
     }

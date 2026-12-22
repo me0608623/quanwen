@@ -2,7 +2,7 @@ import { confident } from '../admin/calibration-cases';
 import { withModelFallback } from '../ai/model-fallback';
 import { isContactField, redactPayload } from '../common/pii';
 import { BadRequestException, Injectable, Logger, Inject } from '@nestjs/common';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { DB } from '../db';
 import type { AppDb } from '../db';
 import {
@@ -18,6 +18,7 @@ import { reviewModel } from '../ai/survey-models';
 import { ZaiClient, ZaiError } from '../ai-audit/zai.client';
 import { parseHolisticJudge } from '../ai-audit/schemas';
 import { HOLISTIC_JUDGE, resolvePrompt } from '../ai-audit/prompts';
+import { scaleBounds } from '../surveys/scale';
 import { validateAnswerFormat } from './answer-format';
 import { qualityQuestionIds } from './validate-submission';
 import { applyEditorSkips } from './editor-skip';
@@ -226,6 +227,8 @@ export class QualityAuditService {
     );
 
     const signalScores = this.computeSignalScores({
+      // 保留完整題序定位反向題，僅用前面篩選過的可評分答案。
+      reverseConsistency: this.scoreReversePairs(data.questions, answers),
       baselineSeconds: visibleBaselineSeconds(survey.estimatedMinutes, questions.length, data.questions.length),
       behavior,
       legacy,
@@ -275,8 +278,13 @@ export class QualityAuditService {
           reviewReason = 'AI 引用了未列入評分的題號，轉人工複核';
         } else if (!confident(modelConfidence)) {
           reviewReason = 'AI 證據信心不足或缺少信心評分，轉人工複核';
-        } else if (llmRecommendation === 'reject' && !llmEvidence.some(item => /(?:Q\s*|第\s*)\d+/i.test(item))) {
-          reviewReason = 'AI 退件未提供可核對的題號，轉人工複核';
+        } else if (llmRecommendation === 'reject' && !llmEvidence.some(item => {
+          // A bare question number is not an explanation for withholding a reward.
+          const ref = /(?:Q\s*|第\s*)\d+(?:\s*題)?/i;
+          return ref.test(item) && item.replace(/(?:Q\s*|第\s*)\d+(?:\s*題)?/gi, '')
+            .replace(/[^\p{L}\p{N}]/gu, '').length >= 3;
+        })) {
+          reviewReason = 'AI 退件未提供可核對的題號及理由，轉人工複核';
         } else if (llmRecommendation === 'reject' && behaviorScore >= 50
           && (signalScores.attentionCheck === null || signalScores.attentionCheck === 100)) {
           reviewReason = 'AI 退件建議缺少獨立佐證，轉人工複核';
@@ -344,7 +352,10 @@ export class QualityAuditService {
     const answers = await this.db
       .select()
       .from(responseAnswers)
-      .where(eq(responseAnswers.responseId, responseId));
+      .where(and(
+        eq(responseAnswers.responseId, responseId),
+        eq(responseAnswers.surveyId, survey.id),
+      ));
 
     // Phase 5: 載入 question options 用於 attention check label 比對
     const questionIds = questions.map((q) => q.id);
@@ -372,6 +383,7 @@ export class QualityAuditService {
   // ─── 行為訊號計算 ────────────────────────────────────────────────────────
 
   private computeSignalScores(input: {
+    reverseConsistency: number | null;
     baselineSeconds: number | null;
     behavior: BehaviorMetrics;
     legacy: { score: number; flags: string[] };
@@ -435,14 +447,10 @@ export class QualityAuditService {
     // 讀題目 config.isAttentionCheck = true 的題，比對受試者答案是否符合 correctValue
     const attentionCheck = this.scoreAttentionChecks(questions, answers, options);
 
-    // ── Phase 5.3: Reverse Pair 一致性 ────────────────────────────────────
-    // 量表題若 config.reverseOf 指向另一題，正反加總應接近量尺起點 + 終點。
-    const reverseConsistency = this.scoreReversePairs(questions, answers);
-
     return {
       timing,
       attentionCheck,
-      reverseConsistency,
+      reverseConsistency: input.reverseConsistency,
       textQuality,
       choicePattern,
     };
@@ -508,31 +516,41 @@ export class QualityAuditService {
     questions: Array<{ id: string; type: string; config: unknown; sortOrder?: number }>,
     answers: Array<{ questionId: string; ratingValue: number | null }>,
   ): number | null {
-    // 只看 rating 題 + 有 reverseOfIndex（sortOrder）或 reverseOf（id）
     const pairs: Array<{ a: number; b: number; minRating: number; maxRating: number }> = [];
     const seen = new Set<string>();
 
     for (const q of questions) {
       if (q.type !== 'rating') continue;
-      const cfg = q.config as { reverseOf?: string; reverseOfIndex?: number; maxRating?: number; scaleStart?: number } | null;
+      const cfg = q.config as { reverseOf?: string; reverseOfIndex?: number } | null;
       let partner: typeof q | undefined;
       if (cfg?.reverseOfIndex != null) {
-        partner = questions.find((x) => x.sortOrder === cfg.reverseOfIndex && x.type === 'rating');
+        const index = cfg.reverseOfIndex;
+        if (!Number.isInteger(index) || index < 0) continue;
+        // 舊問卷優先按 sortOrder 配對。排序值不連續且無對應值時，依編輯器的原始索引定位。
+        partner = questions.find(x => x.sortOrder === index) ?? questions[index];
       } else if (cfg?.reverseOf) {
-        partner = questions.find((x) => x.id === cfg.reverseOf && x.type === 'rating');
+        partner = questions.find(x => x.id === cfg.reverseOf);
       }
-      if (!partner) continue;
+      if (partner?.type !== 'rating' || partner.id === q.id) continue;
       if (seen.has(q.id) || seen.has(partner.id)) continue;
 
       const ansA = answers.find((a) => a.questionId === q.id)?.ratingValue;
       const ansB = answers.find((a) => a.questionId === partner.id)?.ratingValue;
       if (ansA == null || ansB == null) continue;
 
-      const partnerCfg = partner.config as { maxRating?: number; scaleStart?: number } | null;
-      const maxRating = cfg?.maxRating ?? partnerCfg?.maxRating ?? 5;
-      const minRating = (cfg?.scaleStart ?? partnerCfg?.scaleStart) === 0 ? 0 : 1;
-
-      pairs.push({ a: ansA, b: ansB, minRating, maxRating });
+      // 用兩個量尺跨度的乘積作共同上限，保留整數精度，避免直接加總不同單位的分數。
+      const scaleA = scaleBounds((q.config ?? {}) as Record<string, unknown>);
+      const scaleB = scaleBounds((partner.config ?? {}) as Record<string, unknown>);
+      if (ansA < scaleA.min || ansA > scaleA.max || (ansA - scaleA.min) % scaleA.step ||
+          ansB < scaleB.min || ansB > scaleB.max || (ansB - scaleB.min) % scaleB.step) continue;
+      const spanA = scaleA.max - scaleA.min;
+      const spanB = scaleB.max - scaleB.min;
+      pairs.push({
+        a: (ansA - scaleA.min) * spanB,
+        b: (ansB - scaleB.min) * spanA,
+        minRating: 0,
+        maxRating: spanA * spanB,
+      });
       seen.add(q.id);
       seen.add(partner.id);
     }

@@ -842,6 +842,7 @@ export class AdminService {
     }
 
     this.logger.warn(`Admin force-cancelled mutual pair ${pairId} by ${adminId.slice(0, 8)}`);
+    const safeReason = maskIdentifiers(reason);
     for (const userId of [pair.aUserId, pair.bUserId]) {
       if (!userId) continue;
       try {
@@ -849,7 +850,7 @@ export class AdminService {
           userId,
           type: 'system',
           title: '互惠配對被取消 (admin)',
-          body: `管理員手動取消配對：${reason}`,
+          body: `管理員手動取消配對：${safeReason}`,
           metadata: { pairId },
         });
       } catch {

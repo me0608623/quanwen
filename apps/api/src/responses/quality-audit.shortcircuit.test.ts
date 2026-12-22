@@ -267,6 +267,71 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     expect(score([valid, binary], [answer('floor', 'first'), answer('confirm', 'no')], options)).toBe(50);
   });
 
+  it.each([
+    { config: { variant: 'nps' }, forward: 10, reverse: 1, expected: 100 },
+    { config: { variant: 'nps' }, forward: 0, reverse: 1, expected: 0 },
+    { config: { variant: 'slider', scaleStart: 20, maxRating: 80, step: 5 }, forward: 65, reverse: 2, expected: 100 },
+    { config: { variant: 'slider', scaleStart: 20, maxRating: 80, step: 5 }, forward: 50, reverse: 2, expected: 75 },
+  ])('scores $config.variant at $forward against a reverse 1–5 rating of $reverse', async ({
+    config, forward, reverse, expected,
+  }) => {
+    const [survey] = await db.insert(schema.surveys).values({
+      surveyorId: SURVEYOR_ID, title: '跨量尺反向題', aiReviewEnabled: false,
+    }).returning();
+    const surveyId = survey.id;
+    const [a, b] = await db.insert(schema.surveyQuestions).values([
+      { surveyId, type: 'rating', title: '滿意程度', sortOrder: 0, config },
+      { surveyId, type: 'rating', title: '不滿程度', sortOrder: 1, config: { maxRating: 5, reverseOfIndex: 0 } },
+    ]).returning();
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId, respondentId: RESPONDENT_ID, status: 'submitted',
+    }).returning();
+    await db.insert(schema.responseAnswers).values([
+      { surveyId, responseId: response.id, questionId: a.id, ratingValue: forward },
+      { surveyId, responseId: response.id, questionId: b.id, ratingValue: reverse },
+    ]);
+    const result = await service.audit(response.id, { fillDurationSeconds: 10 });
+    expect(result.signalScores.reverseConsistency).toBe(expected);
+  });
+
+  it.each([
+    { reference: 2, expected: 100 }, // Q3 in the editor, even after skipping Q2
+    { reference: 20, expected: 100 }, // legacy sortOrder
+    { reference: 'id', expected: 100 },
+    { reference: 1, expected: null }, // skipped Q2 with a stale answer
+    { reference: 2, skippedOrder: 2, expected: null }, // a hidden legacy target takes precedence over Q3
+    { reference: 30, expected: null }, // a question cannot corroborate itself
+  ])('scores reverse reference $reference as $expected after skipping a sparse survey question', async ({
+    reference, skippedOrder = 10, expected,
+  }) => {
+    const [survey] = await db.insert(schema.surveys).values({
+      surveyorId: SURVEYOR_ID, title: '跳題後的反向題', aiReviewEnabled: false,
+    }).returning();
+    const surveyId = survey.id;
+    const [trigger, skipped, forward] = await db.insert(schema.surveyQuestions).values([
+      { surveyId, type: 'rating', title: '分流', sortOrder: 0,
+        config: { skipLogic: [{ selectedRating: 4, skipToQuestionIndex: 2 }] } },
+      { surveyId, type: 'rating', title: '略過', sortOrder: skippedOrder },
+      { surveyId, type: 'rating', title: '滿意程度', sortOrder: 20 },
+    ]).returning();
+    const [reverse] = await db.insert(schema.surveyQuestions).values({
+      surveyId, type: 'rating', title: '不滿程度', sortOrder: 30,
+      config: reference === 'id' ? { reverseOf: forward.id } : { reverseOfIndex: reference },
+    }).returning();
+    const [response] = await db.insert(schema.surveyResponses).values({
+      surveyId, respondentId: RESPONDENT_ID, status: 'submitted',
+    }).returning();
+    const ids = { surveyId, responseId: response.id };
+    await db.insert(schema.responseAnswers).values([
+      { ...ids, questionId: trigger.id, ratingValue: 4 },
+      { ...ids, questionId: skipped.id, ratingValue: 1 },
+      { ...ids, questionId: forward.id, ratingValue: 5 },
+      { ...ids, questionId: reverse.id, ratingValue: 1 },
+    ]);
+    const result = await service.audit(response.id, { fillDurationSeconds: 12 });
+    expect(result.signalScores.reverseConsistency).toBe(expected);
+  });
+
   it('does not penalize a complete ranking after converting a single-choice attention check', async () => {
     const [survey] = await db.insert(schema.surveys).values({
       surveyorId: SURVEYOR_ID, title: '排序', aiReviewEnabled: false,
@@ -337,7 +402,7 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
       .where(eq(schema.surveys.id, survey.id));
     chat.mockResolvedValueOnce({ sincerity_score: 15, recommendation: 'reject', confidence:95,evidence:['Q1 內容與指定值不符'] });
     expect(await run()).toMatchObject({ finalScore: 34, status: 'rejected' });
-    for (const signal of [{confidence:79,evidence:['Q1']},{confidence:98},{}]) {
+    for (const signal of [{confidence:79,evidence:['Q1 內容與指定值不符']},{confidence:98,evidence:['Q1']},{confidence:98},{}]) {
       chat.mockResolvedValueOnce({sincerity_score:15,recommendation:'reject',...signal});
       expect(await run()).toMatchObject({status:'suspicious',originalVerdict:'suspicious',promptVersion:'1.1.0'});
     }
@@ -345,7 +410,7 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     await db.update(schema.surveys).set({ aiReviewEnabled: false })
       .where(eq(schema.surveys.id, survey.id));
     expect(await run()).toMatchObject({ finalScore: 62, status: 'suspicious', llmScore: null });
-    expect(chat).toHaveBeenCalledTimes(5);
+    expect(chat).toHaveBeenCalledTimes(6);
 
     await db.update(schema.surveys).set({ aiReviewEnabled: true, aiReviewModel: 'glm-4.7-flash' })
       .where(eq(schema.surveys.id, survey.id));
@@ -446,6 +511,48 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     await db.update(schema.responseAnswers).set({ textAnswer: '2' }).where(eq(schema.responseAnswers.questionId, check.id));
     expect((await run()).signalScores.attentionCheck).toBe(100);
   });
+
+  it.each(['standard', 'mutual'] as const)(
+    'excludes mismatched survey IDs from %s routing, scoring and AI review', async type => {
+      const [survey] = await db.insert(schema.surveys).values({
+        surveyorId: SURVEYOR_ID, title: '資料隔離', type, aiReviewEnabled: true,
+      }).returning();
+      const surveyId = survey.id;
+      const [trigger, check, comment, last] = await db.insert(schema.surveyQuestions).values([
+        { surveyId, type: 'rating', title: '選填分流', sortOrder: 0, isRequired: false,
+          config: { skipLogic: [{ selectedRating: 4, skipToQuestionIndex: 2 }] } },
+        { surveyId, type: 'text', title: '請填入 2', sortOrder: 1, isRequired: true,
+          config: { isAttentionCheck: true, correctValue: '2' } },
+        { surveyId, type: 'text', title: '選填建議', sortOrder: 2, isRequired: false },
+        { surveyId, type: 'rating', title: '體驗評分', sortOrder: 3, isRequired: true },
+      ]).returning();
+      const [response] = await db.insert(schema.surveyResponses).values({
+        surveyId, respondentId: RESPONDENT_ID, status: 'submitted',
+      }).returning();
+      const responseId = response.id;
+      // Two rows refer to the right response and questions but carry another survey's ID.
+      await db.insert(schema.responseAnswers).values([
+        { responseId, surveyId: SURVEY_ID, questionId: trigger.id, ratingValue: 4 },
+        { responseId, surveyId, questionId: check.id, textAnswer: '2' },
+        { responseId, surveyId: SURVEY_ID, questionId: comment.id, textAnswer: 'unrelated-answer' },
+        { responseId, surveyId, questionId: last.id, ratingValue: 5 },
+      ]);
+      const zai = new ZaiClient();
+      const chat = vi.spyOn(zai, 'jsonChat').mockResolvedValue({ sincerity_score: 68 });
+      const audit = new QualityAuditService(db as never, zai, antiCheat, new CryptoService());
+      const behavior = { fillDurationSeconds: 10 };
+      expect.soft((await audit.audit(responseId, behavior)).signalScores).toMatchObject({
+        attentionCheck: 100, textQuality: 70,
+      });
+      vi.spyOn(audit as unknown as { weightedBehavior(): number }, 'weightedBehavior').mockReturnValue(60);
+      chat.mockClear();
+      await audit.audit(responseId, behavior, { force: true });
+      const prompt = chat.mock.calls[0][1];
+      expect.soft(prompt).not.toMatch(/unrelated-answer|選填分流|選填建議/);
+      expect(prompt).toContain('Q2 (text): 請填入 2');
+      expect(prompt).toContain('Q4 (rating): 體驗評分');
+    },
+  );
 
   it('mixed skip rules keep a visible attention check in the audit after skipping its legacy trigger', async () => {
     const [survey] = await db.insert(schema.surveys).values({

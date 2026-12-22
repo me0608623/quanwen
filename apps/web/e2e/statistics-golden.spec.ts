@@ -12,8 +12,10 @@ for (const width of [1366, 390]) {
       const questions = page.locator('#questions');
       // Five complete cases, one partial case with a rating, one rejected submission.
       await expect(questions.getByText(/共 6 份有效答卷/)).toBeVisible();
+      await expect(questions.getByText(/有效樣本少於 30 份/)).toBeVisible();
       const multiple = questions.locator('section').filter({ hasText: '您經常使用的外送平台' });
       await expect(multiple).toContainText('5 人回答 · 1 份未作答 · 作答率 83.3%');
+      await expect(multiple).toContainText('適用 6 份 · 跳題 0 份 · 無效回答 0 份');
       await expect(multiple.getByRole('listitem').filter({ hasText: 'Uber Eats' })).toContainText(
         '3 人 · 60%',
       );

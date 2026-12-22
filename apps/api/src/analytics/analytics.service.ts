@@ -2,7 +2,7 @@ import { maskIdentifiers } from '../common/pii';
 import { scaleBounds } from '../surveys/scale';
 import { BadRequestException, ForbiddenException, Injectable, Inject, Logger, NotFoundException } from '@nestjs/common';
 import { DB, type AppDb } from '../db';
-import { eq, and, inArray, sql, isNotNull } from 'drizzle-orm';
+import { eq, and, inArray, sql, or } from 'drizzle-orm';
 import { surveys, surveyQuestions, questionOptions, surveyResponses, responseAnswers } from '../db/schema';
 import { displayProbability, welchTTest, oneWayAnova, multipleLinearRegression } from './stats-math';
 
@@ -253,6 +253,20 @@ export function calculatePearsonCorrelation(left: number[], right: number[]): nu
   return Math.round((numerator / denominator) * 1000) / 1000;
 }
 
+function validRating(config: unknown, column = sql`${responseAnswers.ratingValue}`) {
+  const { min, max, step } = scaleBounds(questionConfig(config));
+  return sql`(${column} BETWEEN ${min} AND ${max} AND mod(${column} - ${min}, ${step}) = 0)`;
+}
+
+// 答案與填答紀錄各自保存問卷編號，兩者都必須符合正在分析的問卷。
+function eligibleSurveyAnswer(surveyId: string) {
+  return and(
+    eq(responseAnswers.surveyId, surveyId),
+    eq(surveyResponses.surveyId, surveyId),
+    inArray(surveyResponses.status, ['submitted', 'rewarded']),
+  );
+}
+
 @Injectable()
 export class AnalyticsService {
   private readonly logger = new Logger(AnalyticsService.name);
@@ -279,7 +293,7 @@ export class AnalyticsService {
   async getDescriptiveStats(surveyId: string, surveyorId: string, questionId: string): Promise<DescriptiveStats> {
     await this.verifyAccess(surveyId, surveyorId);
     const [question] = await this.db
-      .select({ type: surveyQuestions.type })
+      .select({ type: surveyQuestions.type, config: surveyQuestions.config })
       .from(surveyQuestions)
       .where(and(eq(surveyQuestions.id, questionId), eq(surveyQuestions.surveyId, surveyId)))
       .limit(1);
@@ -300,11 +314,9 @@ export class AnalyticsService {
       .innerJoin(surveyResponses, eq(responseAnswers.responseId, surveyResponses.id))
       .where(
         and(
-          eq(responseAnswers.surveyId, surveyId),
-          eq(surveyResponses.surveyId, surveyId),
+          eligibleSurveyAnswer(surveyId),
           eq(responseAnswers.questionId, questionId),
-          inArray(surveyResponses.status, ['submitted', 'rewarded']),
-          isNotNull(responseAnswers.ratingValue),
+          validRating(question.config),
         ),
       );
 
@@ -402,9 +414,8 @@ export class AnalyticsService {
         .innerJoin(surveyResponses, eq(responseAnswers.responseId, surveyResponses.id))
         .where(
           and(
-            eq(surveyResponses.surveyId, surveyId),
-            inArray(surveyResponses.status, ['submitted', 'rewarded']),
-            inArray(responseAnswers.questionId, items.map((item) => item.id)),
+            eligibleSurveyAnswer(surveyId),
+            or(...items.map(item => and(eq(responseAnswers.questionId, item.id), validRating(item.config)))),
           ),
         ),
     ]);
@@ -553,9 +564,8 @@ export class AnalyticsService {
       .innerJoin(surveyResponses, eq(responseAnswers.responseId, surveyResponses.id))
       .where(
         and(
-          eq(surveyResponses.surveyId, surveyId),
+          eligibleSurveyAnswer(surveyId),
           eq(responseAnswers.questionId, questionAId),
-          inArray(surveyResponses.status, ['submitted', 'rewarded']),
         ),
       );
 
@@ -565,9 +575,8 @@ export class AnalyticsService {
       .innerJoin(surveyResponses, eq(responseAnswers.responseId, surveyResponses.id))
       .where(
         and(
-          eq(surveyResponses.surveyId, surveyId),
+          eligibleSurveyAnswer(surveyId),
           eq(responseAnswers.questionId, questionBId),
-          inArray(surveyResponses.status, ['submitted', 'rewarded']),
         ),
       );
 
@@ -656,9 +665,9 @@ export class AnalyticsService {
       .innerJoin(surveyResponses, eq(responseAnswers.responseId, surveyResponses.id))
       .where(
         and(
-          eq(surveyResponses.surveyId, surveyId),
+          eligibleSurveyAnswer(surveyId),
           eq(responseAnswers.questionId, questionId),
-          inArray(surveyResponses.status, ['submitted', 'rewarded']),
+          validRating(qRow[0].config),
         ),
       );
 
@@ -734,8 +743,8 @@ export class AnalyticsService {
         AND a.question_id = ${questionAId}
         AND b.question_id = ${questionBId}
         AND sr.status IN ('submitted', 'rewarded')
-        AND a.rating_value IS NOT NULL
-        AND b.rating_value IS NOT NULL
+        AND ${validRating(qA[0].config, sql`a.rating_value`)}
+        AND ${validRating(qB[0].config, sql`b.rating_value`)}
     `);
 
     const row = corrResult.rows[0];
@@ -892,6 +901,7 @@ export class AnalyticsService {
       .from(responseAnswers)
       .where(
         and(
+          eq(responseAnswers.surveyId, surveyId),
           inArray(responseAnswers.responseId, sampledIds),
           inArray(responseAnswers.questionId, allQIds),
         ),
@@ -916,7 +926,8 @@ export class AnalyticsService {
       const qIdx = qIds.indexOf(a.questionId);
       if (qIdx !== -1) {
         if (a.value === null) continue;
-        const { min, max } = ratingScaleRange(ratingQuestions[qIdx].config);
+        const { min, max, step } = scaleBounds(questionConfig(ratingQuestions[qIdx].config));
+        if (a.value < min || a.value > max || (a.value - min) % step !== 0) continue;
         ensureVector(a.responseId)[qIdx] = normalizeScaleValue(a.value, min, max);
         continue;
       }
@@ -1127,12 +1138,12 @@ export class AnalyticsService {
         .select({ responseId: responseAnswers.responseId, value: responseAnswers.ratingValue })
         .from(responseAnswers)
         .innerJoin(surveyResponses, eq(responseAnswers.responseId, surveyResponses.id))
-        .where(and(eq(surveyResponses.surveyId, surveyId), eq(responseAnswers.questionId, ratingQuestionId), inArray(surveyResponses.status, ['submitted', 'rewarded']))),
+        .where(and(eligibleSurveyAnswer(surveyId), eq(responseAnswers.questionId, ratingQuestionId), validRating(ratingQ[0].config))),
       this.db
         .select({ responseId: responseAnswers.responseId, selectedOptionIds: responseAnswers.selectedOptionIds })
         .from(responseAnswers)
         .innerJoin(surveyResponses, eq(responseAnswers.responseId, surveyResponses.id))
-        .where(and(eq(surveyResponses.surveyId, surveyId), eq(responseAnswers.questionId, groupQuestionId), inArray(surveyResponses.status, ['submitted', 'rewarded']))),
+        .where(and(eligibleSurveyAnswer(surveyId), eq(responseAnswers.questionId, groupQuestionId))),
     ]);
 
     const ratingByResponse = new Map<string, number>();
@@ -1185,7 +1196,7 @@ export class AnalyticsService {
       const significant = result.p < 0.05;
       return {
         ...base,
-        test: { type: 't', statistic: result.t, df1: result.df, df2: null, p: result.p, effectSize: null, effectSizeLabel: null },
+        test: { type: 't', statistic: result.t, df1: result.df, df2: null, p: result.p, effectSize: result.cohensD, effectSizeLabel: 'Cohen’s d（第一組減第二組）' },
         interpretation: significant
           ? `兩組平均差異達統計顯著（t=${result.t}, ${displayProbability(result.p)}）：「${groups[0].label}」平均 ${groups[0].mean}，「${groups[1].label}」平均 ${groups[1].mean}。`
           : `兩組平均差異未達統計顯著（t=${result.t}, ${displayProbability(result.p)}），尚不能斷定有差異。`,
@@ -1219,7 +1230,7 @@ export class AnalyticsService {
 
     const allIds = [dependentId, ...uniqueIndependents];
     const questions = await this.db
-      .select({ id: surveyQuestions.id, title: surveyQuestions.title, type: surveyQuestions.type })
+      .select({ id: surveyQuestions.id, title: surveyQuestions.title, type: surveyQuestions.type, config: surveyQuestions.config })
       .from(surveyQuestions)
       .where(and(eq(surveyQuestions.surveyId, surveyId), inArray(surveyQuestions.id, allIds)));
     const byId = new Map(questions.map((q) => [q.id, q]));
@@ -1233,7 +1244,7 @@ export class AnalyticsService {
       .select({ responseId: responseAnswers.responseId, questionId: responseAnswers.questionId, value: responseAnswers.ratingValue })
       .from(responseAnswers)
       .innerJoin(surveyResponses, eq(responseAnswers.responseId, surveyResponses.id))
-      .where(and(eq(surveyResponses.surveyId, surveyId), inArray(responseAnswers.questionId, allIds), inArray(surveyResponses.status, ['submitted', 'rewarded'])));
+      .where(and(eligibleSurveyAnswer(surveyId), or(...questions.map(q => and(eq(responseAnswers.questionId, q.id), validRating(q.config))))));
 
     const byResponse = new Map<string, Map<string, number>>();
     for (const a of answers) {
@@ -1304,7 +1315,7 @@ export class AnalyticsService {
     await this.verifyAccess(surveyId, surveyorId);
 
     const questions = await this.db
-      .select({ id: surveyQuestions.id })
+      .select({ id: surveyQuestions.id, config: surveyQuestions.config })
       .from(surveyQuestions)
       .where(
         and(
@@ -1320,8 +1331,6 @@ export class AnalyticsService {
     }
 
     if (questions.length === 0) return result;
-
-    const qIds = questions.map((q) => q.id);
 
     // 單一 GROUP BY 查詢取代 N+1 次 getDescriptiveStats 呼叫
     const rows = await this.db
@@ -1339,11 +1348,8 @@ export class AnalyticsService {
       .innerJoin(surveyResponses, eq(responseAnswers.responseId, surveyResponses.id))
       .where(
         and(
-          eq(responseAnswers.surveyId, surveyId),
-          eq(surveyResponses.surveyId, surveyId),
-          inArray(responseAnswers.questionId, qIds),
-          inArray(surveyResponses.status, ['submitted', 'rewarded']),
-          isNotNull(responseAnswers.ratingValue),
+          eligibleSurveyAnswer(surveyId),
+          or(...questions.map(q => and(eq(responseAnswers.questionId, q.id), validRating(q.config)))),
         ),
       )
       .groupBy(responseAnswers.questionId);

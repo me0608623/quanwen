@@ -54,3 +54,28 @@ it('releases only expired work, fences the old worker and checks the matching we
     expect((await runtimeHealth(db)).jobs).toBeNull();
   } finally { await pg.close(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
 });
+
+it('recovers after an extended database outage but waits for a matching proxy revision', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubEnv('USE_PG_MEM','true');
+    vi.stubEnv('QUANWEN_PREVIEW','1');
+    vi.stubEnv('RENDER_SERVICE_ID','srv-dcigej4ipgvc7391fb30');
+    vi.stubEnv('RENDER_GIT_BRANCH','codex/repair-local-surveys');
+    vi.stubEnv('QW_TEST_PROJECT_REF','ocjpoevqxedjglxarteh');
+    vi.stubEnv('RENDER_GIT_COMMIT','a'.repeat(40));
+    const url = 'https://quanwen-git-codex-repair-local-surveys-409500476s-projects.vercel.app';
+    const execute = vi.fn().mockRejectedValue(new Error('unavailable'));
+    const db = {execute} as unknown as AppDb;
+    checkAfterBoot(db);
+    await vi.advanceTimersByTimeAsync(225000);
+    expect(execute).toHaveBeenCalledTimes(6);
+    observePreviewBuild(url,'b'.repeat(40));
+    expect((await runtimeHealth(db)).deployment.state).toBe('error');
+    execute.mockResolvedValue({rows:[]});
+    await vi.advanceTimersByTimeAsync(300000);
+    expect((await runtimeHealth(db)).deployment).toMatchObject({state:'mismatch',tries:7});
+    observePreviewBuild(url,'a'.repeat(40));
+    expect((await runtimeHealth(db)).deployment.state).toBe('ok');
+  } finally { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllEnvs(); }
+});

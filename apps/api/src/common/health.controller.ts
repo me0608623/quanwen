@@ -40,7 +40,7 @@ export class HealthController {
 
   @Get('ready')
   async ready() {
-    const [db, redis] = await Promise.all([this.checkDb(), this.checkRedis()]);
+    const [db, redis] = await Promise.all([this.probe('db'), this.probe('redis')]);
     const ok = db.status === 'up' && redis.status !== 'down';
 
     const body = {
@@ -55,13 +55,32 @@ export class HealthController {
     return body;
   }
 
+  private readonly active = new Map<'db' | 'redis', Promise<DepCheck>>();
+
+  private probe(kind: 'db' | 'redis'): Promise<DepCheck> {
+    // Share the deadline as well as the request. A stalled query must not block later probes.
+    const active = this.active.get(kind);
+    if (active) return active;
+    const check = kind === 'db' ? this.checkDb() : this.checkRedis();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<DepCheck>((resolve) => {
+      timer = setTimeout(() => resolve({ status: 'down', error: 'timeout' }), 3000);
+    });
+    const pending = Promise.race([check, deadline]).finally(() => {
+      clearTimeout(timer);
+      this.active.delete(kind);
+    });
+    this.active.set(kind, pending);
+    return pending;
+  }
+
   private async checkDb(): Promise<DepCheck> {
     const start = Date.now();
     try {
       await this.db.execute(sql`SELECT 1`);
       return { status: 'up', latencyMs: Date.now() - start };
-    } catch (err) {
-      return { status: 'down', error: (err as Error)?.message ?? 'unknown' };
+    } catch {
+      return { status: 'down', error: 'unavailable' };
     }
   }
 
@@ -75,8 +94,8 @@ export class HealthController {
       return up
         ? { status: 'up', latencyMs: Date.now() - start }
         : { status: 'down', error: this.redis.configured ? 'ping failed' : 'REDIS_URL not configured' };
-    } catch (err) {
-      return { status: 'down', error: (err as Error)?.message ?? 'unknown' };
+    } catch {
+      return { status: 'down', error: 'unavailable' };
     }
   }
 }

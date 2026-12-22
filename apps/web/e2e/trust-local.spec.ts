@@ -33,7 +33,7 @@ for (const width of [1366, 390]) {
       await shot(page, 'performance-' + width);
       await page.getByRole('button', { name: '審核準確度' }).click();
       await expect(page.getByRole('heading', { name: 'GLM-4.5-Flash', exact: true })).toBeVisible();
-      await expect(page.getByText(/相同的 300 個合成案例/)).toBeVisible();
+      await expect(page.getByText(/相同的 1020 個合成案例/)).toBeVisible();
       await shot(page, 'accuracy-' + width);
       await page.getByRole('button', { name: '運行效能' }).click();
       await expect(page.getByRole('heading', { name: '供應商與備援' })).toBeVisible();
@@ -151,7 +151,7 @@ test('管理員複核互惠不得送入一般問卷重審佇列', async ({ page 
   await page.getByRole('button', { name: /比較模型與盲評/ }).click();
   await expect(page.getByRole('heading', { name: 'GLM-4.7-Flash', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '不確定', exact: true }).click();
-  await expect(page.getByText(/人工盲評 · 已標註 1 \/ 300/)).toBeVisible();
+  await expect(page.getByText(/人工盲評 · 已標註 1 \/ 1020/)).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: '人工盲評標籤' }).click();
   await shot(page, 'calibration-390');

@@ -18,7 +18,7 @@ type Report = {
   total: number;
   labeled: number;
   uncertain: number;
-  models: { model: string; reference: Stats; human: Stats; exhausted: number }[];
+  models: { model: string; reference: Stats; human: Stats; strict?: Stats; exhausted: number }[];
   real: (Stats & { model: string; prompt: string })[];
   next: {
     sample: number;
@@ -132,6 +132,15 @@ export function CalibrationPanel({ initiallyOpen = false }: { initiallyOpen?: bo
                       {m.exhausted > 0 ? ' · ' + m.exhausted + ' 批未取得完整結果' : ''}
                     </p>
                     <Summary s={m[source]} />
+                    {source === 'reference' && m.strict && m.reference.valid + m.reference.invalid > 0 && (
+                      <details className="mt-3 border-t pt-2">
+                        <summary className="cursor-pointer py-2 text-sm font-medium">比較信心門檻提高到 90 分</summary>
+                        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                          將同一批 80 至 89 分的自動判定改列人工複核，增加 {m.strict.manual - m.reference.manual} 筆。此試算不改動實際審核或獎勵。
+                        </p>
+                        <Summary s={m.strict} />
+                      </details>
+                    )}
                   </article>
                 ))}
               </div>

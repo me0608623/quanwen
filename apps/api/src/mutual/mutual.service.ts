@@ -460,7 +460,14 @@ export class MutualService {
             ratingValue: responseAnswers.ratingValue,
           })
           .from(responseAnswers)
-          .where(eq(responseAnswers.responseId, otherResponseId));
+          .innerJoin(surveyResponses, eq(surveyResponses.id, responseAnswers.responseId))
+          .where(and(
+            eq(responseAnswers.responseId, otherResponseId),
+            eq(responseAnswers.surveyId, mySurveyId),
+            eq(surveyResponses.surveyId, mySurveyId),
+            eq(surveyResponses.respondentId, otherUserId),
+            inArray(surveyResponses.status, ['submitted', 'rewarded']),
+          ));
       }
       if (mySurvey) {
         const answerByQ = new Map(answerRows.map(a => [a.questionId, a]));

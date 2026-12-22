@@ -238,6 +238,20 @@ describe('AdminService (mutual) integration', () => {
     expect(userIds).toContain(U2);
   });
 
+  it('取消配對時雙方的通知都保留原因並遮蔽聯絡資料', async () => {
+    const aSurveyId = await createSurvey(U1, 'TEST A');
+    const bSurveyId = await createSurvey(U2, 'TEST B');
+    const pairId = await createPair({ aUserId: U1, aSurveyId, bUserId: U2, bSurveyId, status: 'matched' });
+
+    await service.forceCancelMutualPair(pairId, '違規索取聯絡資料：u1@test.local、０９１２－３４５－６７８', ADMIN);
+
+    expect(notifCalls).toHaveLength(2);
+    for (const notification of notifCalls) {
+      expect(notification.body).toBe('管理員手動取消配對：違規索取聯絡資料：[已遮蔽]、[已遮蔽]');
+      expect(notification.metadata).toEqual({ pairId });
+    }
+  });
+
   it.each(['both_done', 'expired'] as const)('並行取消不可覆蓋搶先寫入的 %s 或發出錯誤通知', async status => {
     const aSurveyId = await createSurvey(U1, 'TEST A');
     const bSurveyId = await createSurvey(U2, 'TEST B');

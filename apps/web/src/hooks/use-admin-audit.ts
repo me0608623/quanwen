@@ -72,7 +72,7 @@ export interface AiUsageResponse {
     estCostUsd: number;
     estCostTwd: number;
   };
-  providers: Array<{ provider: string; model: string; mode: 'preferred' | 'free' | 'evaluation' | 'local' | 'paid-disabled'; ready: boolean }>;
+  providers: Array<{ provider: string; model: string; coolingSeconds?: number; recentFailures?: number; mode: 'preferred' | 'free' | 'evaluation' | 'local' | 'paid-disabled'; ready: boolean }>;
   byModel: Array<{
     model: string;
     live: number;
@@ -159,6 +159,7 @@ export function useAiUsage(days: number) {
       return data;
     },
     staleTime: 30_000,
+    refetchInterval: query => query.state.data?.providers?.some(p => p.coolingSeconds) ? 15_000 : false,
   });
 }
 

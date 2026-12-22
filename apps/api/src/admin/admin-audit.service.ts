@@ -1,3 +1,5 @@
+import { modelHealth } from '../ai/model-fallback';
+import { ZaiClient } from '../ai-audit/zai.client';
 import { CF, OR, NV, LOCAL, providerStatus } from '../ai/provider-catalog';
 import { Injectable, Inject } from '@nestjs/common';
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
@@ -37,7 +39,7 @@ export interface AdminTransactionParams {
 
 @Injectable()
 export class AdminAuditService {
-  constructor(@Inject(DB) private readonly db: AppDb) {}
+  constructor(@Inject(DB) private readonly db: AppDb, private readonly zai?: ZaiClient) {}
 
   // ─── 交易稽核 ─────────────────────────────────────────────────────────────
 
@@ -191,7 +193,7 @@ export class AdminAuditService {
 
     return {
       days,
-      providers: providerStatus(),
+      providers: providerStatus().map(p => ({...p, ...modelHealth(this.zai, p.model)})),
       totals: {
         ...totalsRaw,
         estCostUsd: round4(totalCostUsd),

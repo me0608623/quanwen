@@ -669,6 +669,45 @@ describe('MutualService (integration)', () => {
     expect(detail.unlocked!.questions[0].answer?.textAnswer).toContain('比較長');
   });
 
+  it.each(['respondent', 'survey', 'in_progress', 'pending_review', 'rejected', 'rewarded'] as const)(
+    '互惠解鎖只顯示配對對象在本人問卷的有效填答（%s）', async change => {
+      const { id, a, b } = await matchForSubmission(false);
+      const { responseId } = await service.submitMutualResponse(id, U1, [
+        { questionId: await getQuestionId(b), textAnswer: '第一位的回答' },
+      ]);
+      await service.submitMutualResponse(id, U2, [
+        { questionId: await getQuestionId(a), textAnswer: '第二位的回答' },
+      ]);
+
+      // 配對仍是 both_done，但關聯填答的歸屬或審核狀態已改變。
+      const patch = change === 'respondent' ? { respondentId: U3 }
+        : change === 'survey' ? { surveyId: await createMutualSurvey(U3, '第三份') }
+        : { status: change };
+      await db.update(schema.surveyResponses).set(patch).where(eq(schema.surveyResponses.id, responseId));
+      const view = await service.getPairWithSurvey(id, U2);
+      const answer = view.unlocked?.questions[0].answer;
+      if (change === 'rewarded') expect(answer?.textAnswer).toBe('第一位的回答');
+      else expect(answer).toBeNull();
+      expect((await service.getPairWithSurvey(id, U1)).unlocked?.questions[0].answer?.textAnswer).toBe('第二位的回答');
+    },
+  );
+
+  it('互惠解鎖只顯示問卷編號一致的答案，保留同份填答的其他題目', async () => {
+    const { id, a, b } = await matchForSubmission(false);
+    const first = await getQuestionId(a);
+    const [second] = await db.insert(schema.surveyQuestions).values({
+      surveyId: a, type: 'text', title: '其他建議', sortOrder: 1,
+    }).returning();
+    await service.submitMutualResponse(id, U1, [{ questionId: await getQuestionId(b), textAnswer: '正常回答' }]);
+    await service.submitMutualResponse(id, U2, [
+      { questionId: first, textAnswer: '錯置答案' },
+      { questionId: second.id, textAnswer: '保留這一題' },
+    ]);
+    await db.update(schema.responseAnswers).set({ surveyId: b }).where(eq(schema.responseAnswers.questionId, first));
+    const view = await service.getPairWithSurvey(id, U1);
+    expect(view.unlocked?.questions.map(q => q.answer)).toMatchObject([null, { textAnswer: '保留這一題' }]);
+  });
+
   it('互惠解鎖時遮蔽雙方答案中的姓名、電話與選項補充信箱，保留一般內容和選項', async () => {
     const { id, a, b } = await matchForSubmission(false);
     const name = await getQuestionId(a);

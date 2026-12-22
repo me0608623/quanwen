@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import type { AppDb } from '../db';
@@ -215,6 +216,11 @@ describe('固定統計驗算 · 實際資料庫查詢、逐題結果與報表', 
     expect(stats.questionStats.map((q) => q.questionId)).toEqual(ids);
     expect(stats.questionStats.map((q) => q.totalAnswers)).toEqual(expectedCounts);
     expect(report.total).toBe(8);
+    expect(report.questionStats[13].npsScore).toBe(25);
+    expect(stats.questionStats[13].npsScore).toBe(25);
+    expect(report.questionStats[16].matrixRows).toEqual(stats.questionStats[16].matrixRows);
+    expect(report.questionStats[16].blankCount).toBe(6);
+    expect(report.questionStats[9].descriptive?.mean).toBe(0.5);
     expect(report.questionStats.map((q) => q.responseCount)).toEqual(expectedCounts);
     expect(report.questionStats.slice(0, 6).map((q) => q.optionCounts.map((o) => o.count))).toEqual(
       expectedChoices,
@@ -344,12 +350,83 @@ describe('固定統計驗算 · 實際資料庫查詢、逐題結果與報表', 
         { n: 4, mean: 2 },
         { n: 4, mean: 4 },
       ],
-      test: { type: 't', statistic: -3.464, df1: 6 },
+      test: { type: 't', statistic: -3.464, df1: 6, effectSize: -2.449 },
     });
     expect(t.test?.p).toBeCloseTo(0.0133999647123, 8);
     const f = await analytics.getGroupComparison(survey, owner, question(13), question(5));
     expect(f).toMatchObject({ test: { type: 'anova', statistic: 13.864, df1: 2, df2: 5 } });
     expect(f.test?.p).toBeCloseTo(0.00912326882, 8);
+  });
+
+  it('分流與失效量尺分開計數，圖表、進階分析、PDF 使用同一分母', async () => {
+    await pg.exec('BEGIN');
+    try {
+      await db.insert(schema.surveyLogicRules).values({
+        surveyId: survey, triggerQuestionId: question(6), targetQuestionId: question(7),
+        condition: 'eq', action: 'show', value: 'yes',
+      });
+      await pg.query('UPDATE response_answers SET rating_value=15 WHERE question_id=$1 AND rating_value=10', [question(15)]);
+      const stats = await reader.getSurveyStats(survey, owner);
+      const pdf = await exports['computeStats'](survey);
+      for (const qs of [stats.questionStats, pdf.questionStats]) {
+        expect(qs[6]).toMatchObject({ eligibleCount: 4, skippedCount: 4, blankCount: 3, invalidCount: 0 });
+        expect(qs[14]).toMatchObject({ eligibleCount: 8, skippedCount: 0, blankCount: 1, invalidCount: 1 });
+      }
+      expect(stats.questionStats[14].totalAnswers).toBe(6);
+      expect((await analytics.getAllDescriptiveStats(survey, owner))[question(15)].count).toBe(6);
+      expect((await analytics.getCorrelation(survey, owner, question(13), question(15))).n).toBe(6);
+      expect((await analytics.getRegression(survey, owner, question(15), [question(13)])).n).toBe(6);
+      const bytes = await exports.generateStatsPdf(survey, owner);
+      expect(bytes.subarray(0,4).toString()).toBe('%PDF');
+      const text = spawnSync('pdftotext', ['-','-'], {input:bytes, encoding:'utf8'});
+      if ((text.error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
+        expect(text.status).toBe(0);
+        const normalized = text.stdout.replace(/\s+/gu, '');
+        expect(normalized).toContain('跳題4');
+        expect(normalized).toContain('NPS25');
+        expect(normalized).toContain('Q17');
+        expect(normalized).not.toContain('private-fixture');
+      }
+    } finally {
+      await pg.exec('ROLLBACK');
+    }
+  });
+
+  it.each([1, 14])('Q%i 答案問卷編號錯置時，各項分析只排除該題答案', async index => {
+    await pg.exec('BEGIN');
+    try {
+      const [other] = await db.insert(schema.surveys).values({
+        surveyorId: owner, title: '另一份問卷', status: 'published', rewardPoints: 0, targetCount: 10,
+      }).returning();
+      // 第一份答卷選北、願意回訪、推薦分數 0，只有指定題的問卷編號不符。
+      const changed = await pg.query(
+        'UPDATE response_answers SET survey_id=$1 WHERE question_id=$2 AND response_id IN ' +
+          '(SELECT id FROM survey_responses WHERE survey_id=$3 AND quality_score=100) RETURNING id',
+        [other.id, question(index), survey],
+      );
+      expect(changed.rows).toHaveLength(1);
+
+      const regionCount = index === 1 ? 7 : 8;
+      const ratingCount = index === 14 ? 7 : 8;
+      const { segments, totalRespondents } = await analytics.getSegmentation(survey, owner, 2);
+      expect(totalRespondents).toBe(8);
+      expect.soft(segments.reduce((n, s) => n + (s.choiceProfiles[question(1)]?.answeredCount ?? 0), 0)).toBe(regionCount);
+      expect.soft(segments.reduce((n, s) => n + s.avgRatings[question(14)].answeredCount, 0)).toBe(ratingCount);
+      for (const [a, b] of [[1, 6], [6, 1]]) {
+        const cross = await analytics.getCrossTab(survey, owner, question(a), question(b));
+        expect.soft(cross.matrix[0][0]).toBe(index === 1 ? 2 : 3);
+      }
+      const groups = await analytics.getGroupComparison(survey, owner, question(14), question(1));
+      expect.soft(groups.groups.map(g => g.n)).toEqual([3, 4]);
+      const nps = await analytics.getNps(survey, owner, question(14));
+      expect.soft(nps).toMatchObject({ total: ratingCount, detractors: index === 14 ? 1 : 2 });
+      const scale = await analytics.getScaleReliability(survey, owner, [question(13), question(14)]);
+      expect.soft(scale.completeResponseCount).toBe(ratingCount);
+      const regression = await analytics.getRegression(survey, owner, question(14), [question(13)]);
+      expect.soft(regression.n).toBe(ratingCount);
+    } finally {
+      await pg.exec('ROLLBACK');
+    }
   });
 
   it('零樣本、空白、私密數字與不明選項都不製造有效數值', () => {

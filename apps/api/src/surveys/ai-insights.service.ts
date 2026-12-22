@@ -84,6 +84,14 @@ export interface ResponseSentimentsResult {
 }
 
 interface QuestionStatInput {
+  excludeFromInsights?: boolean;
+  questionNumber?: number;
+  npsScore?: number | null;
+  eligibleCount?: number;
+  blankCount?: number;
+  invalidCount?: number;
+  skippedCount?: number;
+  unknownCount?: number;
   questionId: string;
   title: string;
   type: string;
@@ -92,9 +100,23 @@ interface QuestionStatInput {
   matrixRows?: Array<{ label: string; answered: number; cells: Array<{ label: string; count: number }> }>;
   multiple?: boolean;
   variant?: unknown;
+  descriptive?: { mean: number; median: number; stddev: number } | null;
   averageRating?: number | null;
   ratingMax?: number;
   sampleTexts?: Array<string | null>;
+}
+
+function temporalLabel(q: QuestionStatInput) {
+  if (q.type !== 'text') return null;
+  return q.variant === 'date' ? '日期題' : q.variant === 'time' ? '時間題' : null;
+}
+
+// Reuse the dashboard's valid numeric answers without exposing individual values.
+function numericSummary(q: QuestionStatInput): string | null {
+  if (q.type !== 'text' || q.variant !== 'numeric' || !q.descriptive || !q.totalAnswers) return null;
+  const { mean, median, stddev } = q.descriptive;
+  if (![mean, median, stddev].every(Number.isFinite)) return null;
+  return redactPii(`平均數 ${mean.toFixed(2)}、中位數 ${median.toFixed(2)}、標準差 ${stddev.toFixed(2)}`);
 }
 
 interface SurveyStatsInput {
@@ -131,13 +153,19 @@ export class AiInsightsService {
     const stats: SurveyStatsInput = {
       ...input,
       title: redactPii(input.title),
-      questionStats: input.questionStats.map(q => ({
-        ...q,
-        title: redactPii(q.title),
-        matrixRows: redactPayload(q.matrixRows),
-        optionCounts: q.optionCounts?.map(o => ({ ...o, label: redactPii(o.label) })),
-        sampleTexts: q.type === 'text' && isContactField(q.title) ? [] : q.sampleTexts?.map(redactPii),
-      })),
+      questionStats: input.questionStats.flatMap((q, index) => {
+        // 排除檢核與個資題，保留原題號，避免引文或百分比查核引用被排除的答案。
+        if (q.excludeFromInsights || (q.type === 'text' && isContactField(q.title))) return [];
+        return [{
+          ...q,
+          questionNumber: index + 1,
+          title: redactPii(q.title),
+          matrixRows: redactPayload(q.matrixRows),
+          optionCounts: q.optionCounts?.map(o => ({ ...o, label: redactPii(o.label) })),
+          sampleTexts: q.type === 'text' && q.variant !== 'numeric' && !temporalLabel(q)
+            ? q.sampleTexts?.map(redactPii) : [],
+        }];
+      }),
     };
     const sampleSize = stats.totalResponses;
 
@@ -213,6 +241,9 @@ export class AiInsightsService {
         generatedAt: new Date().toISOString(),
       };
 
+      if (sampleSize < 30) {
+        base.concerns.unshift('有效樣本少於 30 份，只描述本次答卷，無法據此推論全體。');
+      }
       if (detailed) {
         base.questionBreakdown = this.toBreakdown(parsed.questionBreakdown)
           .map(item => ({ ...item, insight: cleanClaim(item.insight) }))
@@ -264,6 +295,13 @@ export class AiInsightsService {
       caveats: [],
       generatedAt: new Date().toISOString(),
     });
+    const rawStats = (result ?? {}) as Record<string, unknown>;
+    const size = rawStats.n ?? rawStats.completeResponseCount ?? rawStats.total ?? rawStats.totalRespondents ??
+      (Array.isArray(rawStats.groups) && rawStats.groups.every(g => typeof g?.n === 'number')
+        ? rawStats.groups.reduce((sum, group) => sum + group.n, 0) : undefined);
+    if ((typeof size === 'number' && size < 3) || ['test','pearsonR','cronbachAlpha','rSquared'].some(k => rawStats[k] === null))
+      return fallback('有效樣本或變異不足，請先查看原始統計並增加有效答卷。');
+    const warnings = typeof size === 'number' && size < 30 ? ['有效樣本少於 30 份，結果僅供探索。'] : [];
     try {
       const system = '你是資深問卷統計分析師，為非統計背景的問卷建立者解讀「已經算好的」統計結果。' +
         '所有數字都是後端精確計算的事實，你不可重算、不可更改、不可編造任何數字。' +
@@ -296,7 +334,7 @@ export class AiInsightsService {
       return {
         ...source,
         interpretation: redactPii(r.interpretation).slice(0, 800),
-        caveats: (Array.isArray(r.caveats) ? r.caveats.filter(c => typeof c === 'string').map(c => redactPii(c)) : [])
+        caveats: warnings.concat(Array.isArray(r.caveats) ? r.caveats.filter(c => typeof c === 'string').map(c => redactPii(c)) : [])
           .filter(c => c && !(/差異|檢定|ANOVA/.test(analysisLabel) && /(?:這|本次|此)(?:是|為|屬於)?(?:相關性?|相關係數)分析/.test(c)))
           .slice(0, 4),
         generatedAt: new Date().toISOString(),
@@ -479,8 +517,13 @@ export class AiInsightsService {
     lines.push('題目統計：');
 
     stats.questionStats.forEach((q, i) => {
-      lines.push(`Q${i + 1}（${this.translateType(q.type)}）：${q.title}`);
+      const type = q.variant === 'numeric' ? '數字題' : temporalLabel(q) ?? this.translateType(q.type);
+      lines.push(`Q${q.questionNumber ?? i + 1}（${type}）：${q.title}`);
       lines.push(`  作答人數：${q.totalAnswers}`);
+      if (q.eligibleCount != null) lines.push(`  適用 ${q.eligibleCount}，跳題 ${q.skippedCount}，留白 ${q.blankCount}，無效 ${q.invalidCount}，顯示狀況不明 ${q.unknownCount}`);
+      if (q.npsScore != null) lines.push('  淨推薦值 NPS ' + q.npsScore + '（不是平均分數）');
+      const numeric = numericSummary(q);
+      if (numeric) lines.push('  ' + numeric);
       if (q.variant === 'ranking') lines.push('  排序題僅統計第一名次數。');
       if (q.matrixRows?.length) {
         lines.push(q.multiple ? '  複選矩陣，列內選項人數可以重疊。' : '  單選矩陣');
@@ -623,8 +666,35 @@ export class AiInsightsService {
           qInsight = `${finding}，共 ${q.totalAnswers} 人作答`;
         }
       }
-      // 評分題：平均分
-      if (typeof q.averageRating === 'number') {
+      const numeric = numericSummary(q);
+      if (numeric) {
+        findings.push(`「${q.title}」${numeric}`);
+        qInsight = `${numeric}（${q.totalAnswers} 人作答）`;
+      }
+      const temporal = temporalLabel(q);
+      if (temporal && q.totalAnswers > 0) {
+        qInsight = `${temporal}共 ${q.totalAnswers} 人作答`;
+        findings.push(`「${q.title}」${qInsight}`);
+      }
+      if (q.type === 'matrix' && q.totalAnswers > 0 && q.matrixRows?.length) {
+        const rows = q.matrixRows.filter(row => row.answered > 0);
+        const summary = `${q.multiple ? '複選' : '單選'}矩陣共 ${q.totalAnswers} 人作答，${q.matrixRows.length} 列中有 ${rows.length} 列收到回答`;
+        findings.push(`「${q.title}」${summary}`);
+        if (reportType === 'detailed') {
+          const details = rows.slice(0, 12).map(row => {
+            const choices = row.cells.filter(cell => cell.count > 0);
+            const counts = choices.slice(0, 12).map(cell => `「${cell.label}」${cell.count} 人`).join('、');
+            const more = choices.length > 12 ? `，另有 ${choices.length - 12} 個選項未列出` : '';
+            return `「${row.label}」${row.answered} 人作答，${counts}${more}`;
+          });
+          if (rows.length > 12) details.push(`另有 ${rows.length - 12} 列未列出`);
+          qInsight = summary + (q.multiple ? '，同一人可勾選多項' : '') + '。' + details.join('。');
+        }
+      }
+      if (q.npsScore != null) {
+        qInsight = '淨推薦值 NPS ' + q.npsScore + '（' + q.totalAnswers + ' 人作答）';
+        findings.push('「' + q.title + '」' + qInsight);
+      } else if (typeof q.averageRating === 'number') {
         findings.push(`「${q.title}」平均分 ${q.averageRating.toFixed(1)} / ${q.ratingMax ?? 5}`);
         qInsight = `平均分 ${q.averageRating.toFixed(1)} / ${q.ratingMax ?? 5}（${q.totalAnswers} 人評分）`;
       }

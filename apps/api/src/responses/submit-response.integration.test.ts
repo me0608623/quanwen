@@ -1,3 +1,6 @@
+import type { Request } from 'express';
+import { ResponsesController } from './responses.controller';
+import { AiInsightsService } from '../surveys/ai-insights.service';
 import { SurveysService } from '../surveys/surveys.service';
 import { PREVIEW_WALLET_DDL } from '../db/preview-wallet';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -1294,6 +1297,95 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
     expect(json.responses[0].answers).toMatchObject([
       { order: 1, value: ['乙', '甲'] }, { order: 2, value: null }, { order: 3, value: 85 }, { order: 4, value: 0 },
     ]);
+  });
+
+  it('keeps dates, times, private fields and attention checks out of insight samples and evidence', async () => {
+    const [{ id: surveyId }] = await db.insert(schema.surveys).values({
+      title: '到店調查', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 5, rewardPoints: 0,
+    }).returning();
+    const [{ id: responseId }] = await db.insert(schema.surveyResponses).values({
+      surveyId, respondentId: RESPONDENT_ID, status: 'submitted',
+    }).returning();
+    const fields = [
+      { title: '指定指令', config: { isAttentionCheck: true }, value: '指定答案' },
+      { title: '到店日', config: { inputType: 'date' }, value: '2026-09-18' },
+      { title: '抵達時刻', config: { inputType: 'time' }, value: '16:43' },
+      { title: '私密欄位', config: { encrypted: true }, value: '私密資料' },
+      { title: '服務建議', config: { inputType: 'short' }, value: '座位舒適' },
+    ];
+    const questions = await db.insert(schema.surveyQuestions).values(fields.map(({ title, config }, sortOrder) => ({
+      surveyId, type: 'text' as const, title, config, sortOrder,
+    }))).returning();
+    await db.insert(schema.responseAnswers).values(questions.map(q => ({
+      surveyId, responseId, questionId: q.id, textAnswer: fields[q.sortOrder].value,
+    })));
+    const chat = vi.fn().mockResolvedValue(JSON.stringify({ summary: '已整理', keyFindings: ['指定內容', '座位評價'] }));
+    const insights = new AiInsightsService({ chat } as never);
+    const excluded = /指定指令|指定答案|2026-09-18|16:43|私密欄位|私密資料/;
+    const stats = await service.getSurveyStats(surveyId, SURVEYOR_ID);
+    const fallback = await insights.analyze(stats, 'detailed');
+    expect(chat).not.toHaveBeenCalled();
+    expect.soft(JSON.stringify(fallback)).not.toMatch(excluded);
+    expect.soft(fallback.keyFindings).toEqual([
+      '「到店日」日期題共 1 人作答', '「抵達時刻」時間題共 1 人作答', expect.stringContaining('座位舒適'),
+    ]);
+    expect(stats.questionStats[1].sampleTexts).toEqual(['2026-09-18']);
+    const users = await db.insert(schema.users).values([1, 2].map(i => ({
+      role: 'respondent' as const, email: `insights-${i}@test.local`, displayName: `Insights ${i}`,
+    }))).returning();
+    await db.insert(schema.surveyResponses).values(users.map(user => ({
+      surveyId, respondentId: user.id, status: 'submitted' as const,
+    })));
+    const full = await service.getSurveyStats(surveyId, SURVEYOR_ID);
+    for (const report of ['simple', 'detailed'] as const) {
+      chat.mockClear();
+      const result = await insights.analyze(full, report);
+      const prompt = chat.mock.calls[0][0][1].content;
+      expect.soft(prompt).not.toMatch(excluded);
+      expect.soft(prompt).toContain('Q2（日期題）：到店日');
+      expect.soft(prompt).toContain('Q3（時間題）：抵達時刻');
+      expect(prompt).toContain('座位舒適');
+      expect.soft(result.keyFindings).toEqual(['指定內容', expect.stringContaining('座位舒適')]);
+    }
+  });
+
+  it('limits both sentiment endpoints to open feedback and skips structured and private answers', async () => {
+    const [{ id: surveyId }] = await db.insert(schema.surveys).values({
+      title: '情緒分析範圍', surveyorId: SURVEYOR_ID, status: 'published', targetCount: 2, rewardPoints: 0,
+    }).returning();
+    const [{ id: responseId }] = await db.insert(schema.surveyResponses).values({
+      surveyId, respondentId: RESPONDENT_ID, status: 'submitted',
+    }).returning();
+    const jsonChat = vi.fn().mockResolvedValue([]);
+    const controller = new ResponsesController(service, new AiInsightsService({ jsonChat } as never), {} as never);
+    const req = { user: { id: SURVEYOR_ID } } as unknown as Request;
+    const cases = [
+      { type: 'text', config: { inputType: 'numeric' }, value: '375' },
+      { type: 'text', config: { inputType: 'date' }, value: '2026-01-02' },
+      { type: 'text', config: { inputType: 'time' }, value: '14:35' },
+      { type: 'text', config: { isAttentionCheck: true }, value: '指定答案' },
+      { type: 'text', config: { encrypted: true }, value: '私密資料' },
+      { type: 'text', title: '請輸入姓名', config: {}, value: '林測試' },
+      { type: 'matrix', config: { matrix: { rows: ['服務'], columns: ['佳'] } }, value: '{"服務":"佳"}' },
+      { type: 'text', config: { inputType: 'short' }, value: '很棒', feedback: true },
+      { type: 'text', config: {}, value: '非常喜歡 test@example.test', feedback: true },
+    ] as const;
+    for (const [sortOrder, field] of cases.entries()) {
+      const [{ id }] = await db.insert(schema.surveyQuestions).values({
+        surveyId, title: 'title' in field ? field.title : '體驗' + sortOrder, type: field.type, config: field.config, sortOrder,
+      }).returning();
+      await db.insert(schema.responseAnswers).values({ surveyId, responseId, questionId: id, textAnswer: field.value });
+      jsonChat.mockClear();
+      const aggregate = await controller.getQuestionSentiment(surveyId, id, req);
+      const individual = await controller.getResponseSentiments(surveyId, id, req);
+      const expected = 'feedback' in field ? 1 : 0;
+      const stats = await service.getSurveyStats(surveyId, SURVEYOR_ID);
+      expect(stats.questionStats[sortOrder].sentimentEligible).toBe(!!expected);
+      expect.soft(aggregate.sampleSize, field.value).toBe(expected);
+      expect.soft(individual.sentiments, field.value).toHaveLength(expected);
+      expect.soft(jsonChat, field.value).toHaveBeenCalledTimes(2 * expected);
+      expect(JSON.stringify(jsonChat.mock.calls)).not.toContain('test@example.test');
+    }
   });
 
   it('masks titles, labels, unencrypted names and legacy private fields in statistics, JSON, CSV and sentiments', async () => {

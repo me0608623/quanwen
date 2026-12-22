@@ -57,6 +57,7 @@ describe('AppealsService + ReputationService (integration)', () => {
   let appeals: AppealsService;
   let admin: AdminService;
   let reputation: ReputationService;
+  const notices: Array<{ title: string; body: string; metadata?: { appealId?: string } }> = [];
 
   beforeAll(async () => {
     client = new PGlite();
@@ -252,7 +253,9 @@ describe('AppealsService + ReputationService (integration)', () => {
     `);
 
     db = drizzle(client, { schema });
-    const notifications = { create: async () => undefined } as never;
+    const notifications = {
+      create: async (notice: typeof notices[number]) => { notices.push(notice); },
+    } as never;
     const qualityAudit = {} as never;
     const ecpay = new EcpayService();
     const crypto = new CryptoService();
@@ -616,4 +619,31 @@ describe('AppealsService + ReputationService (integration)', () => {
     await expect(appeals.approveAppeal(appeal!.id, ADMIN_ID)).rejects.toThrow();
   });
 
+  it.each(['approve', 'dismiss'])('申訴個資遮蔽 %s 保留說明並遮蔽通知標題、內文及紀錄', async action => {
+    const { id, responseId } = await newCase(0);
+    await db.update(schema.surveys).set({ title: '體驗回饋 owner@example.test' }).where(eq(schema.surveys.id, id));
+    const { appeal } = await appeals.createAppeal(responseId, RESPONDENT_ID, '請複核這份回答');
+    const note = '已核對 reviewer@example.test、０９１２－３４５－６７８';
+    if (action === 'approve') await appeals.approveAppeal(appeal.id, ADMIN_ID, note);
+    else await appeals.dismissAppeal(appeal.id, ADMIN_ID, note);
+
+    const expected = '已核對 [已遮蔽]、[已遮蔽]';
+    const sent = notices.filter(item => item.metadata?.appealId === appeal.id);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].title).toContain('體驗回饋 [已遮蔽]');
+    expect(sent[0].body).toContain(expected);
+    const [stored] = await db.select({ note: schema.responseAppeals.adminNote }).from(schema.responseAppeals)
+      .where(eq(schema.responseAppeals.id, appeal.id));
+    expect(stored.note).toBe(expected);
+  });
+
+  it('申訴個資遮蔽 讀取舊紀錄時遮蔽管理員說明並保留本人申訴原文', async () => {
+    const { responseId } = await newCase(0);
+    const reason = '請核對我本人提供的 me@example.test';
+    const { appeal } = await appeals.createAppeal(responseId, RESPONDENT_ID, reason);
+    await db.update(schema.responseAppeals).set({ status: 'dismissed', adminNote: '已核對 reviewer@example.test' })
+      .where(eq(schema.responseAppeals.id, appeal.id));
+    const mine = (await appeals.getMyAppeals(RESPONDENT_ID)).find(item => item.id === appeal.id);
+    expect(mine).toMatchObject({ reason, adminNote: '已核對 [已遮蔽]' });
+  });
 });

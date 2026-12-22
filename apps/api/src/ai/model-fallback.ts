@@ -8,6 +8,34 @@ const primary = 'glm-4.7-flash';
 const backup = 'glm-4.5-flash';
 const log = new Logger('SurveyModel');
 const retryAt = new WeakMap<ZaiClient, number>();
+// No raw errors, payloads or keys. Only consecutive, recent provider failures trip the circuit.
+const health = new WeakMap<ZaiClient, Map<string, { streak: number; at: number; until: number }>>();
+export function modelHealth(client: ZaiClient | undefined, model: string) {
+  const item = client && health.get(client)?.get(model);
+  const now = Date.now();
+  const until = Math.max(item?.until ?? 0, client && model === primary ? retryAt.get(client) ?? 0 : 0);
+  return {
+    coolingSeconds: Math.max(0, Math.ceil((until - now) / 1000)),
+    recentFailures: item && now - item.at < 300_000 ? item.streak : 0,
+  };
+}
+function recordHealth(client: ZaiClient, model: string, error?: ZaiError) {
+  const items = health.get(client) ?? new Map();
+  health.set(client, items);
+  const now = Date.now();
+  const prev = items.get(model);
+  if (!error) {
+    if (!prev || prev.until <= now) items.delete(model);
+    return;
+  }
+  const immediate = error.status === 429 || error.kind === 'timeout' || error.kind === 'http_401' || error.status === 402;
+  if (!immediate && !recoverable(error)) return;
+  const streak = (prev && now - prev.at < 300_000 ? prev.streak : 0) + 1;
+  const delay = immediate ? Math.max(45_000, error.retryAfterMs) : streak >= 3 ? 60_000 : 0;
+  const until = Math.max(prev?.until ?? 0, delay ? now + delay : 0);
+  items.set(model, {streak, at: now, until});
+  if (model === primary && until > now) retryAt.set(client, Math.max(until, retryAt.get(client) ?? 0));
+}
 
 type Attempt = { model: string; totalTimeoutMs?: number; maxRetries?: number };
 type ModelResult<M extends string, T> = {
@@ -34,9 +62,11 @@ export async function withModelFallback<M extends string, T>(
     const fallback = options.model !== requested;
     try {
       const value = await invoke(options);
+      if (options.model === primary) recordHealth(client, primary);
       runtime.attempt(options.model, 'ok', fallback);
       return value;
     } catch (error) {
+      if (options.model === primary && recoverable(error)) recordHealth(client, primary, error);
       runtime.attempt(options.model, error instanceof ZaiError && error.status === 429 ? 'limited'
         : error instanceof ZaiError && error.kind === 'timeout' ? 'timeout' : 'failed', fallback);
       throw error;
@@ -55,16 +85,8 @@ export async function withModelFallback<M extends string, T>(
   const tryPrimary = async () => {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new ZaiError('timeout', 'request deadline exceeded', 1);
-    try {
-      const value = await run({ model: primary, totalTimeoutMs: Math.min(primaryBudget, remaining), maxRetries: 0 });
-      return { value, model: requested };
-    } catch (err) {
-      if (recoverable(err) && (err.status === 429 || err.kind === 'timeout')) {
-        // Avoid a new burst from overlapping survey operations. Never store prompts here.
-        retryAt.set(client, Math.max(retryAt.get(client) ?? 0, Date.now() + Math.max(45_000, err.retryAfterMs)));
-      }
-      throw err;
-    }
+    const value = await run({ model: primary, totalTimeoutMs: Math.min(primaryBudget, remaining), maxRetries: 0 });
+    return { value, model: requested };
   };
   if (!cooling) {
     try {
@@ -83,7 +105,9 @@ export async function withModelFallback<M extends string, T>(
     const value = await run({ model: backup, totalTimeoutMs: totalTimeoutMs - reserve });
     return { value, model: backup, requestedModel: primary };
   } catch (err) {
-    if (!cooling || !recoverable(err)) throw err;
+    // A malformed response is not a transient transport failure. Do not hold the
+    // user for a full cooldown just to retry an invalid result on another model.
+    if (!cooling || !recoverable(err) || err.kind === 'parse') throw err;
     const readyAt = Math.max(retryAt.get(client) ?? 0, Date.now() + err.retryAfterMs);
     if (reserve <= 0 || readyAt + Math.min(reserve, 5_000) > deadline) throw err;
     const wait = readyAt - Date.now();
@@ -95,7 +119,7 @@ export async function withModelFallback<M extends string, T>(
 }
 
 type Plan = 'check' | 'author' | 'analysis';
-const cooldowns = new WeakMap<ZaiClient, Map<string, number>>();
+
 
 /** Only design and aggregate analysis use external providers. Never route individual verdicts here. */
 export async function routeFree<T>(
@@ -108,8 +132,6 @@ export async function routeFree<T>(
   const router = !!providerConfig(OR);
   if (!cloud && !router && plan !== 'check') return withModelFallback(client, requested, invoke);
 
-  const until = cooldowns.get(client) ?? new Map<string, number>();
-  cooldowns.set(client, until);
   const now = Date.now();
   const short = plan === 'check';
   const deadline = now + (short ? 19_000 : 100_000);
@@ -117,8 +139,7 @@ export async function routeFree<T>(
   if (cloud) order.push(CF);
   if (requested === primary) order.push(backup);
   if (router) order.push(OR);
-  const candidates = order.filter(m => (until.get(m) ?? 0) <= now &&
-    (m !== primary || (retryAt.get(client) ?? 0) <= now));
+  const candidates = order.filter(m => !modelHealth(client, m).coolingSeconds);
   let last = new ZaiError('timeout', 'No provider available', 0);
   for (const [index, model] of candidates.entries()) {
     const remaining = deadline - Date.now();
@@ -129,6 +150,7 @@ export async function routeFree<T>(
     const fallback = model !== requested;
     try {
       const value = await invoke({ model, totalTimeoutMs, maxRetries: 0 });
+      recordHealth(client, model);
       runtime.attempt(model, 'ok', fallback);
       return { value, model, ...(fallback && { requestedModel: requested }) };
     } catch (err) {
@@ -137,10 +159,7 @@ export async function routeFree<T>(
       const limited = err.status === 429;
       const timedOut = err.kind === 'timeout';
       runtime.attempt(model, limited ? 'limited' : timedOut ? 'timeout' : 'failed', fallback);
-      if (limited || timedOut || err.kind === 'http_401' || err.status === 402) {
-        const next = Date.now() + Math.max(45_000, err.retryAfterMs);
-        until.set(model, Math.max(next, until.get(model) ?? 0));
-      }
+      recordHealth(client, model, err);
       if (!limited && err.kind !== 'http_401' && err.status !== 402 && err.status !== 404 && !recoverable(err)) throw err;
       log.warn('free_route ' + JSON.stringify({ plan, model, reason: err.status ?? err.kind }));
     }

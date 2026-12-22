@@ -221,7 +221,7 @@ function Performance({ data }: { data: AiUsageResponse }) {
           const row = data.byModel.find((m) => m.model === p.model);
           const local = p.mode === 'local';
           const status =
-            p.mode === 'paid-disabled' ? '已停用' : !p.ready ? '未啟用' : local ? '可使用' : '已設定';
+            p.mode === 'paid-disabled' ? '已停用' : !p.ready ? '未啟用' : local ? '可使用' : p.coolingSeconds ? '冷卻中' : '已設定';
           return (
             <article
               key={p.model}
@@ -239,12 +239,17 @@ function Performance({ data }: { data: AiUsageResponse }) {
                 <span
                   className={
                     'shrink-0 rounded-full px-2.5 py-1 text-xs ' +
-                    (p.ready ? 'bg-teal-50 text-teal-900' : 'bg-stone-100 text-stone-600')
+                    (p.coolingSeconds ? 'bg-amber-50 text-amber-900' : p.ready ? 'bg-teal-50 text-teal-900' : 'bg-stone-100 text-stone-600')
                   }
                 >
                   {status}
                 </span>
               </div>
+              {p.ready && !!p.coolingSeconds && (
+                <p className="mt-3 text-sm leading-6 text-amber-900">
+                  暫停調度，約 {p.coolingSeconds} 秒後可再試。其他可用模型繼續服務。
+                </p>
+              )}
               {local ? (
                 <p className="mt-4 text-sm">
                   已使用 {row?.live ?? 0} 次，題庫在伺服器產生檢核題，不呼叫外部 AI。

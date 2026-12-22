@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { eq } from 'drizzle-orm';
@@ -27,9 +27,17 @@ describe('survey model selection', () => {
   const client = new PGlite();
   const db = drizzle(client, { schema }) as unknown as AppDb;
   const jsonChat = vi.fn();
-  const zai = { jsonChat, auditModel: 'platform' } as unknown as ZaiClient;
-  const audit = new AiAuditService(db, zai, { create: vi.fn() } as never);
-  const service = new SurveysService(db, zai, audit, {} as never, {} as never);
+  function createServices() {
+    const zai = { jsonChat, auditModel: 'platform' } as unknown as ZaiClient;
+    const audit = new AiAuditService(db, zai, { create: vi.fn() } as never);
+    return { audit, service: new SurveysService(db, zai, audit, {} as never, {} as never) };
+  }
+  let { audit, service } = createServices();
+  beforeEach(() => {
+    // Provider health is scoped to the client, not to unrelated test scenarios.
+    jsonChat.mockReset();
+    ({ audit, service } = createServices());
+  });
   let id: string;
 
   beforeAll(async () => {
@@ -284,7 +292,8 @@ describe('survey model selection', () => {
 
   it('switches free models for each design operation without resending contact info', async () => {
     const call = vi.fn();
-    const instance = new SurveysService(db, { jsonChat: call } as never, audit, {} as never, {} as never);
+    const fresh = () => new SurveysService(db, { jsonChat: call } as never, audit, {} as never, {} as never);
+    const instance = fresh();
     for (const response of [{ title: topic, questions: [question] }, question, { checks: [check] }, preReview]) {
       call.mockRejectedValueOnce(new ZaiError('http_5xx', '503', 1, 503)).mockResolvedValueOnce(response);
     }
@@ -292,10 +301,15 @@ describe('survey model selection', () => {
     expect(await instance.generateAiDraft(AiDraftSchema.parse({ topic: topic + ' user@example.test' }))).toMatchObject(fromBackup);
     expect(await instance.regenerateQuestion(RegenerateQuestionSchema.parse({ topic, currentTitle: '舊題' }))).toMatchObject(fromBackup);
     expect(await instance.suggestAttentionChecks(id, owner)).toMatchObject(fromBackup);
-    expect(await instance.preReview(id, owner)).toMatchObject(fromBackup);
+    // After three errors the next operation skips the unavailable primary.
+    // Keep the independent pre-review failover check on a fresh client too.
+    expect(await fresh().preReview(id, owner)).toMatchObject(fromBackup);
     expect(call.mock.calls.map(c => c[2].model)).toEqual(Array(4).fill(SURVEY_MODELS).flat());
     expect(call.mock.calls[0][1]).toBe(call.mock.calls[1][1]);
     expect(call.mock.calls[1][1]).not.toMatch(/@example/);
+    call.mockClear().mockResolvedValueOnce(preReview);
+    expect(await instance.preReview(id, owner)).toMatchObject(fromBackup);
+    expect(call.mock.calls.map(c => c[2].model)).toEqual(['glm-4.5-flash']);
   });
 
   it('persists changes, locks them after publication and keeps admin review separate', async () => {

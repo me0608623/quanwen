@@ -33,6 +33,7 @@ type Summary = {
   sampleTexts?: string[];
   optionCounts?: { optionId: string; label: string; count: number }[];
   descriptive?: ReturnType<typeof describeValues>;
+  npsScore?: number | null;
   ratingMin?: number;
   ratingMax?: number;
   averageRating?: number | null;
@@ -84,6 +85,9 @@ export function questionSummary(q: Question, answers: Answer[], options: Option[
     const descriptive = describeValues(ratings);
     return {
       totalAnswers: ratings.length,
+      ...(cfg.variant === 'nps' && { npsScore: ratings.length
+        ? Math.round(100 * (ratings.filter(v => v >= 9).length - ratings.filter(v => v <= 6).length) / ratings.length)
+        : null }),
       variant: cfg.variant,
       averageRating: descriptive?.mean ?? null,
       ratingMin,
@@ -101,5 +105,6 @@ export function questionSummary(q: Question, answers: Answer[], options: Option[
     const numbers = texts.filter((t) => t.trim() !== '' && Number.isFinite(Number(t))).map(Number);
     return { totalAnswers: numbers.length, variant: 'numeric', descriptive: describeValues(numbers) };
   }
-  return { totalAnswers: texts.length, sampleTexts: texts.slice(0, 20) };
+  const variant = cfg.inputType === 'date' || cfg.inputType === 'time' ? cfg.inputType : undefined;
+  return { totalAnswers: texts.length, variant, sampleTexts: texts.slice(0, 20) };
 }

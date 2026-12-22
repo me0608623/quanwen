@@ -9,12 +9,19 @@ describe('隔離校準', () => {
   const validBatch = {
     results: Array.from({ length: batchSize }, (_, i) => [i + 1, i % 2 ? 'A' : 'R', i < 5 ? 79 : 80]),
   };
-  it('300 個不重複案例，不將標籤交給模型', () => {
-    expect(deck).toHaveLength(300);
-    const cases = Array.from({ length: 15 }, (_, i) => promptCases(i)).flat();
-    expect(new Set(cases.map(({ n, ...c }) => JSON.stringify(c))).size).toBe(300);
+  it('1020 個不重複案例，不將標籤交給模型', () => {
+    expect(deck).toHaveLength(1020);
+    const cases = Array.from({ length: 51 }, (_, i) => promptCases(i)).flat();
+    expect(new Set(cases.map(({ n, ...c }) => JSON.stringify(c))).size).toBe(1020);
     expect(JSON.stringify(cases)).not.toMatch(/label|valid|sample|reviewer/);
-    expect(deck.filter((c) => c.label === 'valid')).toHaveLength(150);
+    expect(deck.filter((c) => c.label === 'valid')).toHaveLength(510);
+    expect(deck.slice(0,300).map(c => c.id)).toEqual(Array.from({length:300}, (_,i) => (i*137+23)%300+1));
+    expect(new Set(deck.map(c => c.id)).size).toBe(1020);
+    for (const s of [4,210]) {
+      const pair = deck.slice(300).filter(c => c.seconds === s);
+      expect(pair.filter(c => c.label === 'valid')).toHaveLength(30);
+      expect(pair.filter(c => c.label === 'invalid')).toHaveLength(30);
+    }
   });
   it('低信心不判錯、重複編號與缺漏不能計分', () => {
     expect(decodeBatch(validBatch).filter((r) => r.verdict === 'suspicious')).toHaveLength(5);
@@ -71,7 +78,7 @@ describe('隔離校準', () => {
       expect((await makeService().report()).models[0].reference.valid).toBe(0);
       // All other batches have exhausted their attempts. An active lease must still be respected.
       await pg.query(
-        `INSERT INTO calibration_batches SELECT $1,m,b,3,now(),null FROM unnest(ARRAY['glm-4.7-flash','glm-4.5-flash']) as m CROSS JOIN generate_series(0,14) as b ON CONFLICT DO NOTHING`,
+        `INSERT INTO calibration_batches SELECT $1,m,b,3,now(),null FROM unnest(ARRAY['glm-4.7-flash','glm-4.5-flash']) as m CROSS JOIN generate_series(0,50) as b ON CONFLICT DO NOTHING`,
         [opts.promptVersion],
       );
       await makeService().runNext();
@@ -84,7 +91,10 @@ describe('隔離校準', () => {
       expect(jsonChat.mock.calls[1]).toEqual(jsonChat.mock.calls[0]);
       const done = await makeService().report();
       expect(done.models[0].reference.valid).toBe(10);
-      expect(done.models[0].exhausted).toBe(14);
+      expect(done.models[0].reference.manual).toBe(5);
+      expect(done.models[0].strict.manual).toBe(20);
+      expect(done.models[0].strict.falsePass + done.models[0].strict.falseReject).toBe(0);
+      expect(done.models[0].exhausted).toBe(50);
     } finally {
       vi.unstubAllEnvs();
       await pg.close();

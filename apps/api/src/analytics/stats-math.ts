@@ -115,6 +115,7 @@ export interface WelchTTestResult {
   df: number;
   p: number;
   meanDiff: number;
+  cohensD: number;
 }
 
 /** Welch 兩樣本 t 檢定（不假設等變異數） */
@@ -130,7 +131,9 @@ export function welchTTest(a: number[], b: number[]): WelchTTestResult | null {
   const df =
     seSq ** 2 /
     ((va / a.length) ** 2 / (a.length - 1) + (vb / b.length) ** 2 / (b.length - 1));
-  return { t: round(t), df: round(df, 2), p: tDistTwoTailedP(t, df), meanDiff: round(ma - mb) };
+  // The difference is ordered first minus second. Pool SD only for d, not the Welch test.
+  const pooled = Math.sqrt(((a.length - 1) * va + (b.length - 1) * vb) / (a.length + b.length - 2));
+  return { t: round(t), df: round(df, 2), p: tDistTwoTailedP(t, df), meanDiff: round(ma - mb), cohensD: round((ma - mb) / pooled) };
 }
 
 export interface AnovaResult {

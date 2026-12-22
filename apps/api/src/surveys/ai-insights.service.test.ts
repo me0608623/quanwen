@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { questionSummary } from '../responses/question-summary';
 import { AiInsightsService } from './ai-insights.service';
 import { ZaiError, type ZaiClient } from '../ai-audit/zai.client';
 import { clearInsightsCache } from './analysis/insights-cache';
@@ -179,6 +180,95 @@ describe('AiInsightsService — 簡單/詳細報告分級', () => {
     expect(r.reportType).toBe('simple');
   });
 
+  function numericStats(values: string[]) {
+    const q = { questionId: 'delta', type: 'text', title: '數量變化', config: { inputType: 'numeric' } };
+    const answers = values.map(textAnswer => ({ textAnswer, ratingValue: null, selectedOptionIds: null }));
+    return {
+      title: '數字調查', totalResponses: values.length,
+      questionStats: [{ ...q, ...questionSummary(q, answers, []) }],
+    };
+  }
+
+  it.each(['simple', 'detailed'] as const)('數字題在 %s 提示中使用逐題統計並排除原始答案', async report => {
+    const { svc, zai } = makeService(async () => JSON.stringify({ summary: '已統計' }));
+    const input = numericStats(['0', '-2', '8', '', '0912345678']);
+    const numeric = input.questionStats[0];
+    input.questionStats.push({ ...numeric, questionId: 'personal', title: '手機號碼',
+      descriptive: { ...numeric.descriptive!, mean: 87321 } });
+    await svc.analyze(input, report);
+    const prompt = vi.mocked(zai.chat).mock.calls[0][0][1].content;
+    expect(prompt).toContain('Q1（數字題）：數量變化');
+    expect(prompt).toContain('作答人數：3');
+    expect(prompt).toContain('平均數 2.00、中位數 0.00、標準差 4.32');
+    expect(prompt).not.toMatch(/文字回答樣本|0912345678|87321/);
+  });
+
+  it.each([2, 4])('數字題備援報告保留零值與有效作答人數（%i 份）', async total => {
+    const { svc, zai } = makeService(async () => { throw new Error('offline'); });
+    const result = await svc.analyze(numericStats(['-2', '2', '', '0912345678'].slice(0, total)), 'detailed');
+    expect(zai.chat).toHaveBeenCalledTimes(total < 3 ? 0 : 1);
+    expect(result.keyFindings[0]).toContain('平均數 0.00、中位數 0.00、標準差 2.00');
+    expect(result.questionBreakdown?.[0].insight).toContain('2 人作答');
+    expect(JSON.stringify(result)).not.toMatch(/尚無有效作答|0912345678/);
+  });
+
+  function matrixStatsInput(multiple: boolean, values: unknown[]) {
+    const matrix = { rows: ['環境', '服務', '未填列'], columns: ['好', '普通'], multiple };
+    const q = { questionId: 'matrix', type: 'matrix', title: '消費體驗', config: { matrix } };
+    const answers = values.map(value => ({
+      textAnswer: JSON.stringify(value), ratingValue: null, selectedOptionIds: null,
+    }));
+    return {
+      title: '體驗調查', totalResponses: values.length,
+      questionStats: [{ ...q, ...questionSummary(q, answers, []) }],
+    };
+  }
+
+  it.each(['simple', 'detailed'] as const)('矩陣題備援 %s 保留單選並列與複選逐列人數', async report => {
+    const { svc, zai } = makeService(async () => { throw new Error('offline'); });
+    const single = await svc.analyze(matrixStatsInput(false, [
+      { 環境: '好', 服務: '好' }, { 環境: '普通' },
+    ]), report);
+    expect(zai.chat).not.toHaveBeenCalled();
+    expect(single.keyFindings[0]).toContain('單選矩陣共 2 人作答');
+    const multi = await svc.analyze(matrixStatsInput(true, [
+      { 環境: { 好: true, 普通: true }, 服務: { 好: true } },
+      { 環境: { 好: true }, 服務: { 好: false } }, {}, {},
+    ]), report);
+    expect(zai.chat).toHaveBeenCalledTimes(1);
+    expect(multi.keyFindings[0]).toContain('複選矩陣共 2 人作答');
+    expect(JSON.stringify([single, multi])).not.toMatch(/尚無有效作答|未填列/);
+    if (report === 'detailed') {
+      expect(single.questionBreakdown?.[0].insight).toContain('「環境」2 人作答，「好」1 人、「普通」1 人');
+      expect(multi.questionBreakdown?.[0].insight).toContain('「環境」2 人作答，「好」2 人、「普通」1 人');
+      expect(multi.questionBreakdown?.[0].insight).toContain('「服務」1 人作答，「好」1 人');
+    }
+  });
+
+  it('矩陣題備援的長表摘要說明省略範圍並遮蔽聯絡資訊', async () => {
+    const { svc } = makeService(async () => { throw new Error('offline'); });
+    const cells = Array.from({ length: 13 }, (_, i) => ({ label: `選項${i + 1}`, count: 1 }));
+    const matrixRows = Array.from({ length: 14 }, (_, i) => ({
+      label: i ? `項目${i + 1}` : 'test@example.com', answered: 1, cells,
+    }));
+    const result = await svc.analyze({
+      title: '長表', totalResponses: 1,
+      questionStats: [{ questionId: 'm', title: '意見', type: 'matrix', totalAnswers: 1, multiple: true, matrixRows }],
+    }, 'detailed');
+    const insight = result.questionBreakdown?.[0].insight;
+    expect(insight).toContain('另有 1 個選項未列出');
+    expect(insight).toContain('另有 2 列未列出');
+    expect(insight).not.toMatch(/test@example.com|選項13|項目13/);
+  });
+
+  it('矩陣題備援不把已取消的勾選當成作答', async () => {
+    const { svc } = makeService(async () => { throw new Error('offline'); });
+    const result = await svc.analyze(matrixStatsInput(true, [{ 環境: { 好: false } }, {}]), 'detailed');
+    expect(result.keyFindings).toEqual([]);
+    expect(result.questionBreakdown).toEqual([]);
+    expect(result.concerns.join('')).toContain('尚無有效作答');
+  });
+
   it.each([2, 4])('多選題備援報告以該題作答人數計算比例（整份問卷 %i 人）', async totalResponses => {
     const { svc, zai } = makeService(async () => { throw new Error('offline'); });
     const result = await svc.analyze({
@@ -290,4 +380,17 @@ it('switches reports and statistics to the free backup, preserving masked input 
   expect(jsonChat.mock.calls[1][1]).toContain('0.5');
   expect(report.fallbackReason).toBeUndefined();
   clearInsightsCache();
+});
+
+it('does not bill an inconclusive interpretation and appends sample limits independently of the model', async () => {
+  const jsonChat = vi.fn().mockResolvedValue({ interpretation: '觀測樣本有差異。' });
+  const service = new AiInsightsService({ jsonChat } as never);
+  for (const result of [{n:2}, {n:80,pearsonR:null}, {test:null}, {completeResponseCount:1}]) {
+    expect((await service.interpretStatistics('信度','範例',result)).unavailable).toBe(true);
+  }
+  expect(jsonChat).not.toHaveBeenCalled();
+  const summary = await service.interpretStatistics('組間差異','範例',{groups:[{n:3},{n:2}]});
+  expect(summary.caveats[0]).toContain('30');
+  const {svc} = makeService(async () => JSON.stringify({summary:'本次觀測值'}));
+  expect((await svc.analyze(stats)).concerns[0]).toContain('30');
 });

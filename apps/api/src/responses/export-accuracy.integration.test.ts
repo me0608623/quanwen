@@ -17,6 +17,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { PassThrough, Writable } from 'node:stream';
 import * as schema from '../db/schema';
 import { FULL_SCHEMA_DDL } from '../test-helpers/pglite-ddl';
+import { ResponsesService } from './responses.service';
 import { ExportService, reportQuestionLabel } from './export.service';
 
 /**
@@ -200,6 +201,22 @@ describe('ExportService accuracy (QUA-45 AC3)', () => {
     expect(JSON.stringify(cells)).not.toMatch(/sample@example|0912-345-678/);
   });
 
+  async function readExportRows(format: string): Promise<unknown[][]> {
+    let buf: Buffer;
+    if (format === 'xlsx') buf = await service.generateResponsesExcel(SURVEY_ID, SURVEYOR_ID);
+    else if (format === 'ods') buf = await service.generateResponsesOds(SURVEY_ID, SURVEYOR_ID);
+    else if (format === 'stat') buf = await service.generateStatSoftwareExcel(SURVEY_ID, SURVEYOR_ID);
+    else {
+      const out = new SlowWritable();
+      if (format === 'stream-xlsx') await service.streamResponsesXlsx(SURVEY_ID, SURVEYOR_ID, out);
+      else await service.streamResponsesCsv(SURVEY_ID, SURVEYOR_ID, out);
+      buf = out.result;
+    }
+    const XLSX = require('xlsx');
+    const book = XLSX.read(buf, { type: 'buffer', raw: true });
+    return XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { header: 1, defval: '' });
+  }
+
   it.each(['xlsx', 'ods', 'stat', 'stream-xlsx', 'stream-csv'])('keeps blank private answers missing in %s', async format => {
     await client.exec('BEGIN');
     try {
@@ -209,19 +226,7 @@ describe('ExportService accuracy (QUA-45 AC3)', () => {
         ['   ', Q_TEXT, RESP_2]);
       await client.query('UPDATE response_answers SET text_answer=$1 WHERE question_id=$2 AND response_id=$3',
         ['synthetic-private', Q_OPTIONAL_TEXT, RESP_1]);
-      const out = new SlowWritable();
-      let buf: Buffer;
-      if (format === 'xlsx') buf = await service.generateResponsesExcel(SURVEY_ID, SURVEYOR_ID);
-      else if (format === 'ods') buf = await service.generateResponsesOds(SURVEY_ID, SURVEYOR_ID);
-      else if (format === 'stat') buf = await service.generateStatSoftwareExcel(SURVEY_ID, SURVEYOR_ID);
-      else {
-        if (format === 'stream-xlsx') await service.streamResponsesXlsx(SURVEY_ID, SURVEYOR_ID, out);
-        else await service.streamResponsesCsv(SURVEY_ID, SURVEYOR_ID, out);
-        buf = out.result;
-      }
-      const XLSX = require('xlsx');
-      const book = XLSX.read(buf, { type: 'buffer', raw: true });
-      const rows: unknown[][] = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { header: 1, defval: '' });
+      const rows = await readExportRows(format);
       const first = format.startsWith('stream') ? 4 : 5;
       const values = (id: string) => rows.find(row => row[0] === id)?.slice(first, first + 3);
       expect(values(RESP_1)).toEqual(['[已遮蔽]', expect.anything(), expect.stringContaining('已加密')]);
@@ -230,6 +235,35 @@ describe('ExportService accuracy (QUA-45 AC3)', () => {
       await client.exec('ROLLBACK');
     }
   });
+
+  it.each(['json', 'csv', 'xlsx', 'ods', 'stat', 'stream-xlsx', 'stream-csv'])(
+    'omits answers tagged with a different survey from %s exports', async format => {
+      await client.exec('BEGIN');
+      try {
+        // Simulate inconsistent imported data: the response and question belong here, the answer does not.
+        const [other] = await db.insert(schema.surveys).values({
+          title: 'Other survey', surveyorId: SURVEYOR_ID, status: 'published', rewardPoints: 0, targetCount: 10,
+        }).returning();
+        await client.query('UPDATE response_answers SET survey_id=$1, text_answer=$2 WHERE response_id=$3 AND question_id=$4',
+          [other.id, 'unrelated-answer', RESP_1, Q_TEXT]);
+        let data: string;
+        if (format === 'json' || format === 'csv') {
+          const stub = {} as never;
+          const reader = new ResponsesService(db as never, stub, stub, stub, stub, stub, stub, stub, stub);
+          data = format === 'json'
+            ? JSON.stringify(await reader.exportSurveyResponsesJson(SURVEY_ID, SURVEYOR_ID))
+            : await reader.exportSurveyResponsesCsv(SURVEY_ID, SURVEYOR_ID);
+        } else {
+          data = JSON.stringify(await readExportRows(format));
+        }
+        expect(data).toContain(RESP_1);
+        expect(data).toContain('Bad'); // The second respondent's answer is valid.
+        expect(data).not.toContain('unrelated-answer');
+      } finally {
+        await client.exec('ROLLBACK');
+      }
+    },
+  );
 
   it('masks metadata and legacy private fields in every sheet, stream and summary', async () => {
     const XLSX = require('xlsx');

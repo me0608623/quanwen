@@ -70,6 +70,12 @@ interface QuestionStat {
   typeLabel?: string;
   descriptive?: Descriptive | null;
   totalAnswers: number;
+  eligibleCount?: number;
+  skippedCount?: number;
+  blankCount?: number;
+  invalidCount?: number;
+  unknownCount?: number;
+  npsScore?: number | null;
   optionCounts?: OptionCount[];
   multiple?: boolean;
   matrixRows?: Array<{ label: string; answered: number; cells: Array<{ label: string; count: number }> }>;
@@ -78,6 +84,7 @@ interface QuestionStat {
   ratingMax?: number;
   ratingBuckets?: Array<{ value: number; count: number }>;
   sampleTexts?: (string | null)[];
+  sentimentEligible?: boolean;
 }
 interface QualityDistribution {
   total: number;
@@ -704,14 +711,22 @@ export default function SurveyStatsPage() {
         </div>
       )}
       {stats.questionStats.length>0 && <p className="text-sm leading-6 text-slate-600">
-        共 {stats.totalResponses} 份有效答卷，只計入已提交或已領獎的答卷。待複核及退件只列入品質分布。未作答包含跳題及留白，不列入該題比例與平均。
+        共 {stats.totalResponses} 份有效答卷，只計入已提交或已領獎的答卷。待複核及退件只列入品質分布。作答率以適用該題的答卷為分母，排除跳題及無法判定是否顯示的答卷。選項比例與平均只計有效回答。
+        {stats.totalResponses < 30 && <span className="block font-medium text-amber-900">有效樣本少於 30 份，結果僅供探索，請勿推論至全體。</span>}
       </p>}
       {stats.questionStats.map((q, i) => (
         <section key={q.questionId} className="min-w-0 rounded-lg border border-border p-4 space-y-3 sm:p-5">
           <div>
             <p className="text-xs text-muted-foreground">Q{i + 1} · {q.typeLabel ?? QUESTION_TYPE_LABELS[q.variant ?? ''] ?? QUESTION_TYPE_LABELS[q.type] ?? q.type}</p>
             <p className="font-medium mt-0.5 break-words">{q.title}</p>
-            <p className="text-xs text-muted-foreground mt-1">{q.totalAnswers} 人回答 · {Math.max(0,stats.totalResponses-q.totalAnswers)} 份未作答 · 作答率 {percentage(q.totalAnswers,stats.totalResponses)}</p>
+            <p className="text-xs text-muted-foreground mt-1">{q.totalAnswers} 人回答 · {q.blankCount ?? Math.max(0,stats.totalResponses-q.totalAnswers)} 份未作答 · 作答率 {percentage(q.totalAnswers,q.eligibleCount ?? stats.totalResponses)}</p>
+            {q.eligibleCount != null && (
+              <p className="mt-1 text-xs leading-5 text-slate-600">
+                適用 {q.eligibleCount} 份 · 跳題 {q.skippedCount} 份 · 無效回答 {q.invalidCount} 份
+                {!!q.unknownCount && <> · 無法判定是否顯示 {q.unknownCount} 份</>}
+                {q.npsScore != null && <strong> · NPS {q.npsScore}</strong>}
+              </p>
+            )}
           </div>
 
           {q.totalAnswers === 0 && (
@@ -767,7 +782,7 @@ export default function SurveyStatsPage() {
                   </li>
                 ))}
               </ul>
-              {q.type === 'text' && (!q.typeLabel || ['簡答','長答'].includes(q.typeLabel)) && (
+              {(q.sentimentEligible ?? (q.type === 'text' && (!q.typeLabel || ['簡答','長答'].includes(q.typeLabel)))) && (
                 <SentimentPanel surveyId={id} questionId={q.questionId} />
               )}
             </>

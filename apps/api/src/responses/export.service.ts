@@ -8,6 +8,7 @@ import { DB } from '../db';
 import type { AppDb } from '../db';
 import {
   surveys,
+  surveyLogicRules,
   surveyQuestions,
   questionOptions,
   surveyResponses,
@@ -19,6 +20,7 @@ import {
   type PivotQuestion,
   type OptionLabelMap,
 } from '../surveys/export/response-pivoter';
+import { questionCoverage } from './question-coverage';
 import { questionSummary } from './question-summary';
 import { meetsQualityMinimum, qualityDistributionFor } from './quality-distribution';
 import { redactPii } from '../surveys/analysis/anonymizer';
@@ -34,6 +36,15 @@ const dynamicImport = new Function(
   'modulePath',
   'return import(modulePath)',
 ) as (modulePath: string) => Promise<unknown>;
+
+// The answer's survey ID is stored independently. Match both IDs just as the dashboard does.
+export async function loadExportAnswers(db: AppDb, surveyId: string, responseIds: string[]) {
+  if (!responseIds.length) return [];
+  return db.select().from(responseAnswers).where(and(
+    eq(responseAnswers.surveyId, surveyId),
+    inArray(responseAnswers.responseId, responseIds),
+  ));
+}
 
 export function reportQuestionLabel(type: string, config: Record<string, unknown>): string {
   switch (type) {
@@ -235,7 +246,7 @@ export class ExportService {
                 {
                   width: 'auto' as const,
                   canvas: [
-                    { type: 'rect' as const, x: 0, y: 2, w: Math.max(2, (it.value / max) * BAR_MAX_W), h: 11, r: 2, color: it.color },
+                    { type: 'rect' as const, x: 0, y: 2, w: it.value > 0 ? Math.max(2, (it.value / max) * BAR_MAX_W) : 0, h: 11, r: 2, color: it.color },
                   ],
                 },
                 { width: 'auto' as const, text: ` ${it.value}`, fontSize: 9, bold: true, margin: [5, 2, 0, 0] as [number, number, number, number] },
@@ -285,18 +296,27 @@ export class ExportService {
           { label: '未審核', value: stats.unaudited, color: '#94a3b8' },
         ]),
         { text: '題目分析', style: 'sectionHeader' },
+        { text: '分母為適用該題的有效答卷。複選依實答人數統計，矩陣各列獨立計數。' +
+          (stats.total < 30 ? '樣本少於 30 份，僅供探索。' : ''), fontSize: 10 },
         ...stats.questionStats.map((q, i) => ({
           stack: [
             { text: `Q${i + 1}（${q.typeLabel}）：${q.title}`, bold: true, margin: [0, 8, 0, 4] as [number, number, number, number] },
+            { text: [
+              '有效回答 ' + q.responseCount + ' / ' + q.eligibleCount,
+              '跳題 ' + q.skippedCount, '留白 ' + q.blankCount, '無效 ' + q.invalidCount,
+              ...(q.unknownCount ? ['無法判定是否顯示 ' + q.unknownCount] : []),
+              ...(q.npsScore != null ? ['NPS ' + q.npsScore] : []),
+            ].join('  ·  '), fontSize: 9, color: '#555', margin: [0,0,0,5] },
+            ...(q.descriptive ? [{text: '平均數 ' + q.descriptive.mean.toFixed(2) + '  ·  中位數 ' +
+              q.descriptive.median + '  ·  母體標準差 ' + q.descriptive.stddev.toFixed(2), fontSize: 10 }] : []),
+            ...(q.matrixRows ?? []).map(row => ({text: row.label + '（' + row.answered + ' 人） ' +
+              row.cells.map(cell => cell.label + ' ' + cell.count + ' 人').join('、'), fontSize: 10})),
             q.type === 'single_choice' || q.type === 'multiple_choice'
               ? (q.optionCounts.length > 0
                   ? barChart(q.optionCounts.map((o, idx) => ({ label: o.label, value: o.count, color: palette[idx % palette.length] })))
                   : { text: '尚無作答', color: '#999', fontSize: 9 })
-              : q.type === 'rating'
-              ? { text: `平均評分：${q.avgRating?.toFixed(2) ?? '-'}　/　回覆數：${q.responseCount}`, color: '#444' }
-              : { text: `共 ${q.responseCount} 則回覆${q.encrypted ? '（加密原文不開放匯出）' : ''}`, color: '#444' },
+              : { text: q.encrypted ? '加密原文不開放匯出' : '', color: '#444' },
           ],
-          unbreakable: true,
         })),
         { text: '備註：本報表為統計摘要；逐筆回覆可匯出至 Excel，加密原文除外。', fontSize: 8, italics: true, color: '#999', margin: [0, 20, 0, 0] as [number, number, number, number] },
       ].filter(Boolean),
@@ -358,9 +378,7 @@ export class ExportService {
     }
 
     const respIds = responses.map((r) => r.id);
-    const answers = respIds.length > 0
-      ? await this.db.select().from(responseAnswers).where(inArray(responseAnswers.responseId, respIds))
-      : [];
+    const answers = await loadExportAnswers(this.db, surveyId, respIds);
     const answerByResponseQuestion = this.buildAnswerByResponseQuestion(answers);
 
     // Header row
@@ -460,9 +478,7 @@ export class ExportService {
     }
 
     const respIds = responses.map((r) => r.id);
-    const answers = respIds.length > 0
-      ? await this.db.select().from(responseAnswers).where(inArray(responseAnswers.responseId, respIds))
-      : [];
+    const answers = await loadExportAnswers(this.db, surveyId, respIds);
     const answerByResponseQuestion = this.buildAnswerByResponseQuestion(answers);
 
     const headers: (string | number)[] = [
@@ -648,7 +664,9 @@ export class ExportService {
       .from(surveyResponses)
       .where(and(eq(surveyResponses.surveyId, surveyId), inArray(surveyResponses.status, ['submitted', 'rewarded'])));
     const respIds = responses.map((r) => r.id);
-    const answers = respIds.length > 0 ? await this.db.select().from(responseAnswers).where(and(eq(responseAnswers.surveyId, surveyId), inArray(responseAnswers.responseId, respIds))) : [];
+    const answers = await loadExportAnswers(this.db, surveyId, respIds);
+    const rules = await this.db.select().from(surveyLogicRules).where(eq(surveyLogicRules.surveyId, surveyId));
+    const coverage = questionCoverage(questions, opts, rules, respIds, answers);
     const answersByQuestion = this.groupAnswersByQuestion(answers);
     const optionsByQuestion = this.groupOptionsByQuestion(opts);
 
@@ -672,6 +690,10 @@ export class ExportService {
         typeLabel: reportQuestionLabel(q.type, config),
         encrypted: config.encrypted === true,
         responseCount,
+        ...coverage(q.id, responseCount),
+        descriptive: summary.descriptive,
+        npsScore: summary.npsScore,
+        matrixRows: summary.matrixRows,
         optionCounts,
         avgRating,
       };
@@ -753,9 +775,7 @@ export class ExportService {
     }
 
     const responseIds = responses.map((response) => response.id);
-    const answers = responseIds.length > 0
-      ? await this.db.select().from(responseAnswers).where(inArray(responseAnswers.responseId, responseIds))
-      : [];
+    const answers = await loadExportAnswers(this.db, surveyId, responseIds);
 
     return {
       questions: statQuestions,
@@ -985,10 +1005,7 @@ export class ExportService {
       if (batch.length === 0) break;
 
       const ids = batch.map((r) => r.id);
-      const answers = await this.db
-        .select()
-        .from(responseAnswers)
-        .where(inArray(responseAnswers.responseId, ids));
+      const answers = await loadExportAnswers(this.db, surveyId, ids);
       const byResp = new Map<string, typeof answers>();
       for (const a of answers) {
         const arr = byResp.get(a.responseId) ?? [];
@@ -1137,10 +1154,7 @@ export class ExportService {
       if (batch.length === 0) break;
 
       const ids = batch.map((r) => r.id);
-      const answers = await this.db
-        .select()
-        .from(responseAnswers)
-        .where(inArray(responseAnswers.responseId, ids));
+      const answers = await loadExportAnswers(this.db, surveyId, ids);
       const byResp = new Map<string, typeof answers>();
       for (const a of answers) {
         const arr = byResp.get(a.responseId) ?? [];

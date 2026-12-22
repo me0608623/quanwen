@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ZaiError, ZaiClient } from '../ai-audit/zai.client';
 import { CF, OR, NV, COMPARISON, providerStatus } from './provider-catalog';
-import { routeFree } from './model-fallback';
+import { routeFree, modelHealth } from './model-fallback';
 import { SurveyModelSchema } from './survey-models';
 import { AiInsightsService } from '../surveys/ai-insights.service';
 
@@ -123,4 +123,21 @@ it('can use Workers without a Z.ai key and never shares answer samples with it',
   expect(result).toMatchObject({ model: CF, requestedModel: primary, summary: '彙總報告' });
   expect(network).toHaveBeenCalledTimes(1);
   expect(network.mock.calls[0][1].body).not.toContain('private answer');
+});
+
+it('isolates repeated gateway failures and restores a recovered model without retaining content', async () => {
+  vi.useFakeTimers();
+  const client = new ZaiClient();
+  const call = vi.fn(async ({model}: {model: string}) => {
+    if (model === primary) throw new ZaiError('http_5xx', 'private', 1, 503);
+    return 'ok';
+  });
+  for (let i=0; i<3; i++) expect((await routeFree(client, primary, 'analysis', call)).model).toBe(CF);
+  expect(modelHealth(client, primary)).toEqual({ coolingSeconds:60, recentFailures:3 });
+  expect(modelHealth(client, CF).coolingSeconds).toBe(0);
+  expect((await routeFree(client, primary, 'check', call)).model).toBe(CF);
+  expect(call.mock.calls.filter(([o]) => o.model === primary)).toHaveLength(3);
+  await vi.advanceTimersByTimeAsync(60000);
+  expect((await routeFree(client, primary, 'author', async () => 'ok')).model).toBe(primary);
+  expect(modelHealth(client, primary)).toEqual({ coolingSeconds:0, recentFailures:0 });
 });

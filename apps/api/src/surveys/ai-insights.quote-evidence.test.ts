@@ -30,7 +30,13 @@ describe('AiInsightsService quote evidence', () => {
   it('leaves unrelated and numerical findings free of arbitrary quotes', async () => {
     const keyFindings = ['訂購頻率為 80%', '配送速度有待改善', '90% like checkout speed', '「原文」'];
     const svc = makeService(async () => JSON.stringify({ summary: '摘要', keyFindings }));
-    expect((await svc.analyze(stats, 'simple')).keyFindings).toEqual(keyFindings);
+    // The percentages must be supported by option counts to reach the quote selection step.
+    const choices = {
+      questionId: 'q2', type: 'multiple_choice', title: '調查項目', totalAnswers: 10,
+      optionCounts: [{ label: '訂購頻率', count: 8 }, { label: 'checkout speed', count: 9 }],
+    };
+    const input = { ...stats, questionStats: [...stats.questionStats, choices] };
+    expect((await svc.analyze(input, 'simple')).keyFindings).toEqual(keyFindings);
   });
 
   it('adds quote evidence to findings when model output has no quote', async () => {

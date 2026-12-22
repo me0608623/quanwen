@@ -183,6 +183,21 @@ describe('ZaiClient', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('returns a malformed backup result to the caller without waiting out the cooldown', async () => {
+    vi.useFakeTimers();
+    try {
+      const invalid = new ZaiError('parse', 'invalid format', 1);
+      const run = vi.fn().mockRejectedValueOnce(new ZaiError('timeout', 'slow', 1))
+        .mockResolvedValueOnce('first').mockRejectedValueOnce(invalid);
+      await withModelFallback(client, 'glm-4.7-flash', run);
+      const result = withModelFallback(client, 'glm-4.7-flash', run).catch(error => error);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(await result).toBe(invalid);
+      expect(run.mock.calls.map(([o]) => o.model)).toEqual(['glm-4.7-flash', 'glm-4.5-flash', 'glm-4.5-flash']);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('keeps the final attempt inside the deadline after a backup timeout', async () => {
     vi.useFakeTimers();
     try {
