@@ -88,16 +88,27 @@ async function checkGoogleConsentUi(page: Page) {
     connected: false,
   };
   let grants = 0;
+  let returning = false;
+  let release!: () => void;
+  const stale = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const state = '1'.repeat(64);
   await page.route(/^http:\/\/127\.0\.0\.63:3461\/api\/v1\/external/, async (route) => {
     const request = route.request(),
       path = new URL(request.url()).pathname;
-    if (request.method() === 'GET') return route.fulfill({ json: { google: true, items: [item] } });
+    if (request.method() === 'GET') {
+      const snapshot = { ...item };
+      // Keep the pre-grant read in flight until the connected controls are visible.
+      if (returning && !grants) await stale;
+      return route.fulfill({ json: { google: true, items: [snapshot] } });
+    }
     if (path.endsWith('/google/complete')) {
       expect(request.postDataJSON()).toEqual({ code: 'fake', state });
       grants++;
       item.connected = true;
     } else if (path.endsWith('/google')) {
+      returning = true;
       return route.fulfill({
         json: { url: 'http://127.0.0.63:3460/dashboard/external?fixture=1#code=fake&state=' + state },
       });
@@ -112,7 +123,12 @@ async function checkGoogleConsentUi(page: Page) {
   await page.reload();
   await page.getByLabel('Google 表單編輯網址').fill('https://docs.google.com/forms/d/example/edit');
   await page.getByRole('button', { name: '前往 Google 授權' }).click();
-  await expect(page.getByText('授權完成，系統將自動同步。')).toBeVisible();
+  try {
+    await expect(page.getByText('授權完成，系統將自動同步。')).toBeVisible();
+    await expect(page.getByRole('button', { name: '立即同步' })).toBeVisible();
+  } finally {
+    release();
+  }
   expect(new URL(page.url()).hash).toBe('');
   await page.getByRole('button', { name: '立即同步' }).click();
   await expect(page.getByText(/本次新增 1 份/)).toBeVisible();

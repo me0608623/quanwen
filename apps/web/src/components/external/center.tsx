@@ -62,8 +62,9 @@ export function ExternalCenter({ manage = false, id }: { manage?: boolean; id?: 
   const q = useQuery({
     queryKey: ['external', me?.id, view, id],
     enabled: !!me,
-    queryFn: async () =>
-      (await api.get<{ items: Campaign[]; google: boolean }>('/external', { params: { view, id } })).data,
+    queryFn: async ({ signal }) =>
+      (await api.get<{ items: Campaign[]; google: boolean }>('/external', { params: { view, id }, signal }))
+        .data,
     refetchInterval: 60000,
     retry: 1,
   });
@@ -86,9 +87,13 @@ export function ExternalCenter({ manage = false, id }: { manage?: boolean; id?: 
     setNotice('正在確認表單與識別碼欄位…');
     void api
       .post('/external/google/complete', { state: params.get('state'), code: params.get('code') })
-      .then(() => {
+      .then(async () => {
+        // The initial list can still be loading from before the grant. Invalidation alone
+        // can reuse its in-flight promise and render the disconnected snapshot for a minute.
+        const key = ['external', me.id, 'mine'];
+        await client.cancelQueries({ queryKey: key });
+        await client.invalidateQueries({ queryKey: key });
         setNotice('授權完成，系統將自動同步。');
-        return client.invalidateQueries({ queryKey: ['external'] });
       })
       .catch((e) => setNotice(extractApiError(e, '連線失敗，請重新授權。')));
   }, [manage, me?.id, client]);
