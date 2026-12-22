@@ -114,6 +114,7 @@ export class Calibration {
         CROSS JOIN generate_series(0,${totalBatches - 1}::int) AS n(batch)
         LEFT JOIN calibration_batches b ON b.revision=${revisionKey} AND b.model=m.model AND b.batch=n.batch
         WHERE (b.attempts IS NULL OR (b.results IS NULL AND b.attempts<${maxAttempts} AND b.retry_at<=now()))
+          AND NOT EXISTS(SELECT FROM calibration_limits c WHERE c.model=m.model AND c.retry_at>now())
           AND NOT EXISTS(SELECT FROM recovery_jobs WHERE kind='audit' AND (state='running' OR (state='ready' AND due_at<=now())))
         ORDER BY coalesce(b.attempts,0), n.batch,m.model DESC LIMIT 1
       )
@@ -187,6 +188,23 @@ export class Calibration {
         // Calibration must not exhaust the rest of a model's batches while rate limited.
         this.pausedUntil.set(model, Date.now() + Math.max(90_000, error.retryAfterMs));
       }
+      if (error instanceof ZaiError && error.status === 429) {
+        // A provider refusing admission is not a classifier result. Persist a
+        // model-wide cooldown across cohorts and restarts. Return only this
+        // attempt, retaining any earlier malformed-result attempts.
+        const floorMs = Math.max(90_000, error.retryAfterMs || 0);
+        await this.db.execute(sql`WITH limited AS (
+          INSERT INTO calibration_limits(model,retry_at,consecutive)
+          VALUES (${model},now()+${floorMs}::float8*interval '1 millisecond',1)
+          ON CONFLICT(model) DO UPDATE SET
+            consecutive=least(calibration_limits.consecutive+1,7),
+            retry_at=greatest(calibration_limits.retry_at,excluded.retry_at,
+              now()+least(3600,90*power(2,calibration_limits.consecutive))*interval '1 second')
+          RETURNING retry_at
+        ) UPDATE calibration_batches b SET retry_at=l.retry_at, attempts=attempts-1
+          FROM limited l WHERE b.revision=${revisionKey} AND b.model=${model} AND b.batch=${batch}
+          AND b.results IS NULL AND b.attempts=${attempts}`);
+      }
       // Never log completions or provider messages. Keep the lease retryable after a cold start.
       const reason =
         error instanceof Error && ['incomplete', 'format', 'invalid'].includes(error.message)
@@ -198,6 +216,8 @@ export class Calibration {
     }
     await this.db.execute(sql`UPDATE calibration_batches SET results=${JSON.stringify(results)}::jsonb
       WHERE revision=${revisionKey} AND model=${model} AND batch=${batch} AND attempts=${attempts} AND results IS NULL`);
+    // Do not clear a newer throttle received by another worker.
+    await this.db.execute(sql`DELETE FROM calibration_limits WHERE model=${model} AND retry_at<=now()`);
     if(holdout)return;
     const summary = await this.report();
     for (const stat of summary.models.filter((m) => m.model === model))

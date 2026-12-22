@@ -1,4 +1,4 @@
-import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { setTimeout as pause } from 'node:timers/promises';
 import { AiUsageService } from '../common/ai-usage.service';
@@ -26,17 +26,21 @@ export async function sharedReport(
     AND expires_at<=now()`);
   const deadline = Date.now() + 15000;
   let lease: string;
+  // Keep the database clock's full precision to order generations across workers.
+  let startedAt: string;
   for (let delay = 120; ; delay = Math.min(1500, delay * 2)) {
     const [claimed] = (
       await db.execute<{
         lease: string;
+        started_at: string;
       }>(sql`INSERT INTO preview_report_requests(request_key,lease,expires_at)
       VALUES (${key},gen_random_uuid(),now()+interval '150 seconds')
       ON CONFLICT(request_key) DO UPDATE SET lease=excluded.lease,expires_at=excluded.expires_at,report_slot=NULL,report_time=NULL
-      WHERE preview_report_requests.expires_at<=now() RETURNING lease`)
+      WHERE preview_report_requests.expires_at<=now() RETURNING lease,clock_timestamp()::text AS started_at`)
     ).rows;
     if (claimed) {
       lease = claimed.lease;
+      startedAt = claimed.started_at;
       break;
     }
     const [hit] = (
@@ -93,16 +97,21 @@ export async function sharedReport(
         await usage.incrementUsage(owner, 'analyze_responses');
         await usage.incrementTokenUsage(owner, tokens);
       }
+      // A slower generation must not replace a newer one in the same report slot.
+      const payload = redactPayload({ ...report, generatedAt: new Date(startedAt).toISOString() });
       const [saved] = (
         await tx.execute<{ generated_at: Date | string }>(sql`WITH result AS (
         INSERT INTO survey_ai_reports(survey_id,report_type,payload,generated_at)
-        VALUES (${survey},${slot},${JSON.stringify(redactPayload(report))}::jsonb,clock_timestamp())
+        VALUES (${survey},${slot},${JSON.stringify(payload)}::jsonb,${startedAt}::timestamptz)
         ON CONFLICT (survey_id,report_type) DO UPDATE SET payload=excluded.payload,generated_at=excluded.generated_at
+        WHERE survey_ai_reports.generated_at < excluded.generated_at
         RETURNING generated_at)
         UPDATE preview_report_requests SET report_slot=${slot},report_time=result.generated_at,
           expires_at=clock_timestamp()+interval '60 seconds'
         FROM result WHERE request_key=${key} AND lease=${lease} RETURNING result.generated_at`)
       ).rows;
+      // Throw inside the transaction so a superseded report consumes no quota.
+      if (!saved) throw new ConflictException('已有更新的報告，請重新讀取。本次未扣除 AI 額度。');
       return { ...report, generatedAt: new Date(saved.generated_at).toISOString(), persisted: true };
     });
   } catch (error) {

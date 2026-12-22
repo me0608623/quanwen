@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
+import { ZaiError } from '../ai-audit/zai.client';
 import { Calibration } from './calibration';
 import { deck, revision, metrics, decodeBatch, promptCases, batchSize } from './calibration-cases';
 import { CALIBRATION_DDL } from '../db/preview-calibration';
@@ -9,6 +10,30 @@ describe('隔離校準', () => {
   const validBatch = {
     results: Array.from({ length: batchSize }, (_, i) => [i + 1, i % 2 ? 'A' : 'R', i < 5 ? 79 : 80]),
   };
+  it('限流不耗評分重試次數，跨程序及評測集等待，讓另一模型繼續工作',async()=>{
+    const pg=new PGlite();
+    vi.stubEnv('USE_PG_MEM','true');
+    try {
+      await pg.exec('CREATE TABLE users(id uuid primary key);CREATE TABLE recovery_jobs(kind text,state text,due_at timestamptz);'+CALIBRATION_DDL);
+      const chat=vi.fn().mockRejectedValue(new ZaiError('http_4xx','busy',1,429,'1305',120000));
+      const next=(validation=true)=>new Calibration(drizzle(pg) as never,{jsonChat:chat} as never).runNext(validation);
+      await next();
+      await next(false);
+      await next();
+      expect(chat).toHaveBeenCalledTimes(2);
+      expect(chat.mock.calls[0][2].model).not.toEqual(chat.mock.calls[1][2].model);
+      expect((await pg.query("SELECT count(*)::int AS n FROM calibration_batches WHERE attempts=0 AND results IS NULL AND retry_at>now()+interval '110 seconds'")).rows).toEqual([{n:2}]);
+      await pg.exec("UPDATE calibration_limits SET retry_at=now(); UPDATE calibration_batches SET retry_at=now()");
+      await next();
+      expect(chat).toHaveBeenCalledTimes(3);
+      expect((await pg.query("SELECT count(*)::int AS n FROM calibration_limits WHERE consecutive=2 AND retry_at>now()+interval '170 seconds'")).rows).toEqual([{n:1}]);
+      await pg.exec('UPDATE calibration_limits SET retry_at=now(); UPDATE calibration_batches SET retry_at=now()');
+      chat.mockResolvedValueOnce(validBatch);
+      await next();
+      expect((await pg.query('SELECT count(*)::int AS n FROM calibration_batches WHERE attempts=1 AND results IS NOT NULL')).rows).toEqual([{n:1}]);
+      expect((await pg.query('SELECT count(*)::int AS n FROM calibration_limits')).rows).toEqual([{n:1}]);
+    } finally {vi.unstubAllEnvs();await pg.close();}
+  },90000);
   it('1020 個不重複案例，不將標籤交給模型', () => {
     expect(deck).toHaveLength(1020);
     const cases = Array.from({ length: 51 }, (_, i) => promptCases(i)).flat();

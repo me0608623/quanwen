@@ -15,3 +15,81 @@ export function reviewRisk(input: string) {
     return '待確認重覆輸入的內容';
   return null;
 }
+
+// Both judges must give a reason on the *same* item. Bare citations in
+// separate list entries cannot be joined to manufacture agreement.
+export function explainedItems(evidence: string[]) {
+  const refs = /(?:Q\s*|第\s*)(\d+)(?:\s*題)?/gi;
+  return new Set(
+    evidence.flatMap((entry) => {
+      if (entry.replace(refs, '').replace(/[^\p{L}\p{N}]/gu, '').length < 3) return [];
+      return Array.from(entry.matchAll(refs), (match) => Number(match[1]));
+    }),
+  );
+}
+
+type ReviewItem = { id: string; title: string; type: string; config: unknown; number: number };
+type ReviewAnswer = { questionId: string; textAnswer: string | null; selectedOptionIds: unknown };
+type ReviewOption = { questionId: string; id: string; label: string };
+
+// Limit cross-item comparisons to a frequency and its immediate follow-up.
+// Never infer frequency from a rating, a different time period, a prediction,
+// other people's actions, or an unrelated product. No answer text enters flags.
+export function frequencyConflict(
+  items: ReviewItem[],
+  answers: ReviewAnswer[],
+  options: ReviewOption[],
+  prose: Set<string>,
+) {
+  const byItem = new Map(answers.map((a) => [a.questionId, a]));
+  const period =
+    /(?:最近|過去|近)(?:7|七)(?:日|天)|(?:最近|過去|近)一(?:週|周)|這(?:週|周)|本(?:週|周)|(?:最近|過去|近)(?:30|三十)(?:日|天)|本月|這個月|上個月|上月|上週|今天|昨天/u;
+  for (let j = 1; j < items.length; j++) {
+    const prev = items[j - 1],
+      follow = items[j];
+    if (!prose.has(follow.id) || prev.number + 1 !== follow.number) continue;
+    const cfg = prev.config as { encrypted?: boolean; isAttentionCheck?: boolean; inputType?: string } | null;
+    if (cfg?.encrypted || cfg?.isAttentionCheck || !/(?:幾次|次數|多少次|頻率)/u.test(prev.title)) continue;
+    const prior = byItem.get(prev.id),
+      text = byItem.get(follow.id)?.textAnswer?.normalize('NFKC').trim();
+    if (!prior || !text) continue;
+    let count: string | undefined;
+    const ids = prior.selectedOptionIds;
+    if (prev.type === 'single_choice' && Array.isArray(ids) && ids.length === 1)
+      count = options.find((o) => o.questionId === prev.id && o.id === ids[0])?.label;
+    if (prev.type === 'text' && cfg?.inputType === 'numeric') count = prior.textAnswer ?? undefined;
+    if (!count) continue;
+    const value = count.normalize('NFKC').replace(/\s/g, '');
+    const zero = /^(?:[0零]次?|從未(?:使用)?|沒有使用|一次也沒有)$/.test(value);
+    const some = /^(?:[1-9]\d*|[一二兩三四五六七八九十]+)次?$/.test(value);
+    if (!zero && !some) continue;
+    const topic = prev.title.match(/[「『]([^」』]+)[」』]/u)?.[1];
+    const linked =
+      (topic && (follow.title.includes(topic) || text.includes(topic))) ||
+      /(?:上題|前題|上一題|上述|前述)/.test(follow.title);
+    if (!linked) continue;
+    const span = prev.title.normalize('NFKC').match(period)?.[0];
+    if (!span) continue;
+    const context = follow.title.normalize('NFKC') + ' ' + text;
+    const spans = context.match(new RegExp(period, 'gu')) ?? [];
+    if (
+      spans.some((s) => s !== span) ||
+      /(?:以前|過往|過去曾|下次|未來|如果|假如|希望|打算|家人|朋友|同事|別人|他們|她們|可能|想要|預計)/.test(
+        text,
+      )
+    )
+      continue;
+    const positive =
+      /^(?:我(?:自己|本人)?)?[，,\s]*(?:每天|天天|每一天)?(?:都|已經|總共|共|有|曾|實際)?(?:使用|用|購買|去過|造訪|來過|搭乘|消費)(?:過|了|[1-9一二兩三四五六七八九十]|[，。！,.!\s]|$)/u;
+    const negative =
+      /^(?:我(?:自己|本人)?)?(?:完全|根本|都|一次也|一次都)?(?:沒有|從未|沒|不曾)(?:使用|用過|購買|去過|造訪|來過|搭乘|消費)/u;
+    if (text.indexOf(span) > 3) continue;
+    const claim = text.replace(span, '').trim();
+    if (
+      (zero && positive.test(claim) && !/(?:沒|不曾|從未|用不到|還沒)/.test(claim)) ||
+      (some && negative.test(claim))
+    )
+      return 'Q' + prev.number + ' 與 Q' + follow.number + ' 的次數和文字可能不一致，請人工確認';
+  }
+  return null;
+}

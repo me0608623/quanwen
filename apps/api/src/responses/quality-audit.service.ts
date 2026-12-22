@@ -1,4 +1,4 @@
-import {reviewRisk} from './review-risk';
+import {explainedItems,frequencyConflict,reviewRisk} from './review-risk';
 import { confident } from '../admin/calibration-cases';
 import { modelHealth, withModelFallback } from '../ai/model-fallback';
 import { isContactField, redactPayload } from '../common/pii';
@@ -220,6 +220,9 @@ export class QualityAuditService {
       a.textAnswer && (encrypted.has(a.questionId) || looksEncryptedCipher(a.textAnswer))
         ? { ...a, textAnswer: ENCRYPTED_ANSWER_PLACEHOLDER } : a);
     const proseIds = new Set(questions.filter(isProse).map(q => q.id));
+    const checks = new Set(questions.filter(q => (q.config as {isAttentionCheck?:boolean}|null)?.isAttentionCheck === true).map(q=>q.number));
+    const hasNonCheck = questions.some(q=>!checks.has(q.number)&&answers.some(a=>a.questionId===q.id&&
+      (a.textAnswer?.trim()||a.ratingValue!=null||(Array.isArray(a.selectedOptionIds)&&a.selectedOptionIds.length))));
 
     // ── Layer 1+2：規則式行為訊號評分 ────────────────────────────────────
     const legacy = this.antiCheat.evaluate(
@@ -323,17 +326,11 @@ export class QualityAuditService {
               const citations = [independent.summary, independent.primary_concern, ...evidence]
                 .join(' ')
                 .matchAll(/(?:Q\s*|第\s*)(\d+)/gi);
-              const cited = evidence.some(
-                (item) =>
-                  /(?:Q\s*|第\s*)\d+/i.test(item) &&
-                  item.replace(/(?:Q\s*|第\s*)\d+(?:\s*題)?/gi, '').replace(/[^\p{L}\p{N}]/gu, '').length >=
-                    3,
-              );
-              const firstIds=new Set(llmEvidence.flatMap(e=>Array.from(e.matchAll(/(?:Q\s*|第\s*)(\d+)/gi),m=>Number(m[1]))));
-              const supportedByBoth=evidence.some(e=>Array.from(e.matchAll(/(?:Q\s*|第\s*)(\d+)/gi)).some(m=>firstIds.has(Number(m[1]))));
-              const reliable = supportedByBoth &&
+              const firstIds=explainedItems(llmEvidence);
+              const common=[...explainedItems(evidence)].filter(id=>firstIds.has(id));
+              const supported=common.some(id=>!checks.has(id)) || common.length>1 || (!hasNonCheck && common.length>0);
+              const reliable = supported &&
                 confident(independent.confidence) &&
-                cited &&
                 [...citations].every((m) => scoredNumbers.has(Number(m[1])));
               secondReview.outcome =
                 independent.recommendation !== 'reject'
@@ -364,13 +361,17 @@ export class QualityAuditService {
       ? { status: 'suspicious' as const, rescueFlag: reviewReason }
       : resolveQualityVerdict(finalScore, llmRecommendation, signalScores);
     const risk = answers.filter(a=>proseIds.has(a.questionId) && !encrypted.has(a.questionId))
-      .map(a=>reviewRisk(a.textAnswer??'')).find(Boolean);
+      .map(a=>reviewRisk(a.textAnswer??'')).find(Boolean) ??
+      frequencyConflict(questions,answers,questionOpts,proseIds);
     // Text length and time alone are weak evidence. In particular, the low
     // behavior-score path can bypass both AI judges entirely.
     const weakRejection=decision.status==='rejected' && !secondReview &&
       (signalScores.attentionCheck??100)===100 && (signalScores.reverseConsistency??100)>=60 &&
       signalScores.choicePattern>=60;
-    const caution=decision.status==='passed'?risk:weakRejection?'僅有速度或短答訊號，請人工確認':undefined;
+    const onlyCheck = hasNonCheck && checks.size===1 && signalScores.attentionCheck===0 &&
+      !secondReview && (signalScores.reverseConsistency??100)>=60 && signalScores.choicePattern>=60;
+    const caution=decision.status==='passed'?risk:weakRejection?'僅有速度或短答訊號，請人工確認':
+      decision.status==='rejected'&&onlyCheck?'單一檢核失誤，請人工確認':undefined;
     const {status,rescueFlag}=caution?{status:'suspicious' as const,rescueFlag:caution}:decision;
     const flags = rescueFlag ? [...legacy.flags, rescueFlag] : [...legacy.flags];
 

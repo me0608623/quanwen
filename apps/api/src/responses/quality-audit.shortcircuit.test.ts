@@ -417,10 +417,21 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
       expect(await run()).toMatchObject({status:'suspicious',originalVerdict:'suspicious',promptVersion:'1.1.0'});
     }
     expect(chat.mock.calls[1][2]?.model).toBe('glm-4.5-flash');
+    expect(chat).toHaveBeenCalledTimes(15);
+    const [meaningful] = await db.insert(schema.surveyQuestions).values({
+      surveyId: survey.id, type:'text',title:'有什麼建議？',sortOrder:1,config:{},
+    }).returning();
+    await db.insert(schema.responseAnswers).values({
+      responseId:response.id,surveyId:survey.id,questionId:meaningful.id,textAnswer:'多開幾班車',
+    });
+    chat.mockResolvedValueOnce(rejection).mockResolvedValueOnce(rejection);
+    expect(await run()).toMatchObject({status:'suspicious',secondReview:{outcome:'insufficient'}});
+    await db.delete(schema.responseAnswers).where(eq(schema.responseAnswers.questionId,meaningful.id));
+    await db.delete(schema.surveyQuestions).where(eq(schema.surveyQuestions.id,meaningful.id));
     await db.update(schema.surveys).set({ aiReviewEnabled: false })
       .where(eq(schema.surveys.id, survey.id));
     expect(await run()).toMatchObject({ finalScore: 62, status: 'suspicious', llmScore: null });
-    expect(chat).toHaveBeenCalledTimes(15);
+    expect(chat).toHaveBeenCalledTimes(17);
 
     await db.update(schema.surveys).set({ aiReviewEnabled: true, aiReviewModel: 'glm-4.7-flash' })
       .where(eq(schema.surveys.id, survey.id));
