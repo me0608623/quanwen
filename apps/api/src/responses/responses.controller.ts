@@ -373,6 +373,22 @@ export class ResponsesController {
     return this.responsesService.getSurveyTrend(id, user.id);
   }
 
+  @Get(':id/research.docx')
+  async word(@Param('id') id:string,@Req() req:Request,@Res() res:ExpressResponse) {
+    const file=await this.exportSvc.generatePublication(id,(req.user as AuthenticatedUser).id,'word');
+    res.setHeader('Cache-Control','private, no-store');
+    res.setHeader('Content-Disposition','attachment; filename="research.docx"');
+    res.type('application/vnd.openxmlformats-officedocument.wordprocessingml.document').send(file);
+  }
+
+  @Get(':id/dataset.sav')
+  async dataset(@Param('id') id:string,@Req() req:Request,@Res() res:ExpressResponse) {
+    const file=await this.exportSvc.generateSpss(id,(req.user as AuthenticatedUser).id);
+    res.setHeader('Cache-Control','private, no-store');
+    res.setHeader('Content-Disposition','attachment; filename="dataset.sav"');
+    res.type('application/octet-stream').send(file);
+  }
+
   @Get(':id/research.pdf')
   async research(@Param('id') id:string,@Req() req:Request,@Res() res:ExpressResponse) {
     const file=await this.exportSvc.generatePublication(id,(req.user as AuthenticatedUser).id,'research');

@@ -2,7 +2,11 @@ import type { meanEstimate } from '../analytics/uncertainty';
 import type pptxgen from 'pptxgenjs';
 import * as path from 'node:path';
 
+import type { ScaleReliabilityResult } from '../analytics/analytics.service';
+import { Document, Packer, Paragraph, Table, TableCell, TableRow, WidthType, HeadingLevel } from 'docx';
+
 type Row = {
+  matrixRows?: { label: string; answered: number; cells: { label: string; count: number }[] }[];
   number: number;
   title: string;
   responseCount: number;
@@ -301,4 +305,130 @@ export async function businessDeck(title: string, total: number, questions: Row[
   ];
   lines.forEach((v, i) => text(last, '0' + (i + 1) + '     ' + v, 0.72, 2.7 + i, 11.75, 0.75, 20));
   return (await deck.write({ outputType: 'nodebuffer', compression: true })) as Buffer;
+}
+
+export async function researchWord(
+  title: string,
+  total: number,
+  questions: Row[],
+  scale: ScaleReliabilityResult,
+) {
+  const heading = (text: string) => new Paragraph({ text, heading: HeadingLevel.HEADING_1 });
+  const table = (rows: (string | number)[][]) =>
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: rows.map(
+        (cells, i) =>
+          new TableRow({
+            tableHeader: i === 0,
+            children: cells.map(
+              (value) =>
+                new TableCell({
+                  shading: i === 0 ? { fill: 'E2EFEA' } : undefined,
+                  children: [new Paragraph(String(value))],
+                }),
+            ),
+          }),
+      ),
+    });
+  const body: (Paragraph | Table)[] = [
+    new Paragraph({ text: title, heading: HeadingLevel.TITLE }),
+    heading('研究方法與樣本'),
+    new Paragraph(
+      '納入已提交或已發獎的有效答卷，共 ' + total + ' 份。各題採有效作答人數為分母。' + caution(total),
+    ),
+    new Paragraph('不列出自由文字回答、個資欄位與檢核題。複選比例加總可超過 100%。'),
+    heading('作答概況'),
+    table([
+      ['題目', '有效回答', '跳過', '空白', '無效', '未知'],
+      ...questions.map((q) => [
+        'Q' + q.number + ' ' + q.title,
+        q.responseCount,
+        q.skippedCount,
+        q.blankCount,
+        q.invalidCount,
+        q.unknownCount,
+      ]),
+    ]),
+  ];
+  const numeric = questions.filter((q) => q.estimate);
+  if (numeric.length)
+    body.push(
+      heading('數值分布與平均數的 95% 信賴區間'),
+      table([
+        ['題目', 'n', 'M', 'SD', '95% CI'],
+        ...numeric.map((q) => [
+          'Q' + q.number + ' ' + q.title,
+          q.estimate!.n,
+          fixed(q.estimate!.mean),
+          fixed(q.estimate!.sd),
+          ci(q.estimate!.ci95),
+        ]),
+      ]),
+    );
+  for (const q of questions) {
+    if (!q.optionCounts.length && !q.matrixRows?.length && q.npsScore == null) continue;
+    body.push(heading('Q' + q.number + ' ' + q.title));
+    if (q.npsScore != null) body.push(new Paragraph('NPS ' + q.npsScore));
+    if (q.optionCounts.length)
+      body.push(
+        table([
+          ['選項', q.ranking ? '第一名次數' : '次數', '比例', '95% CI'],
+          ...q.optionCounts.map((o, i) => [
+            o.label,
+            o.count,
+            q.responseCount ? percent(o.count / q.responseCount) : '—',
+            ci(q.intervals?.[i], true),
+          ]),
+        ]),
+      );
+    if (q.matrixRows?.length)
+      body.push(
+        table([
+          ['項目', '有效人數', '選項', '次數'],
+          ...q.matrixRows.flatMap((r) => r.cells.map((c) => [r.label, r.answered, c.label, c.count])),
+        ]),
+      );
+  }
+  if (scale.itemCount >= 2) {
+    body.push(
+      heading('量表信度與探索性因素分析'),
+      new Paragraph(
+        '依已儲存的題組與反向計分，使用完整回答 ' +
+          scale.completeResponseCount +
+          ' 份。Cronbach α = ' +
+          fixed(scale.cronbachAlpha) +
+          '，McDonald ω = ' +
+          fixed(scale.mcdonaldsOmega) +
+          '。',
+      ),
+    );
+    const f = scale.factor;
+    if (f?.bartlett)
+      body.push(
+        new Paragraph(
+          'KMO = ' +
+            fixed(f.kmo) +
+            '，Bartlett χ²(' +
+            f.bartlett.df +
+            ') = ' +
+            fixed(f.bartlett.chi2) +
+            (f.bartlett.p < 0.001 ? '，p < .001' : '，p = ' + f.bartlett.p.toFixed(3)),
+        ),
+      );
+    if (f?.loadings)
+      body.push(
+        new Paragraph('主軸法與正交 Varimax 旋轉。因素個數依特徵值大於 1 初估。'),
+        table([
+          ['評分題', ...f.loadings[0].map((_, i) => '因素 ' + (i + 1)), '共同性'],
+          ...f.loadings.map((row, i) => [
+            scale.items[i].title,
+            ...row.map(fixed),
+            fixed(f.communalities?.[i]),
+          ]),
+        ]),
+      );
+    if (f?.warning) body.push(new Paragraph(f.warning));
+  }
+  return Packer.toBuffer(new Document({ creator: 'QuanWen', sections: [{ children: body }] }));
 }

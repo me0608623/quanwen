@@ -13,7 +13,7 @@ const FIXED_TOKEN_OVERHEAD = 2000;
 
 @Injectable()
 export class AiUsageService {
-  constructor(@Inject(DB) private readonly db: AppDb) {}
+  constructor(@Inject(DB) private readonly db: Pick<AppDb, 'select'|'update'|'insert'>) {}
 
   private readonly TIER_LIMITS = {
     free: 3,

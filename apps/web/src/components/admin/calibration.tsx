@@ -19,6 +19,8 @@ type Report = {
   labeled: number;
   uncertain: number;
   models: { model: string; reference: Stats; human: Stats; strict?: Stats; exhausted: number }[];
+  outcome?:{before:Stats;after:Stats;diverted:number;appeals:Stats};
+  independent?:{total:number;completed:number[];common:number;primary:Stats;paired:Stats;met:boolean;categories:(Stats&{name:string})[]};
   comparison?: { size:number; preferred:string|null; models: (Stats & { model:string;errors:{id:number;title:string;answer:string;check:string;count:string;seconds:number;label:string;verdict:string}[] })[] };
   real: (Stats & { model: string; prompt: string })[];
   next: {
@@ -113,6 +115,22 @@ export function CalibrationPanel({ initiallyOpen = false }: { initiallyOpen?: bo
                 相同的 {data.total} 個合成案例，各模型獨立評分。低於 80
                 分的證據信心交給人工，缺漏或逾時的批次不計分。準確率只計有明確標籤且自動判定的案例。請一併比較樣本數及自動判定占比，批次結果無法推算平台整體誤判率。
               </p>
+              {data.independent && <details className="rounded-xl border border-[#b9ccc5] bg-[#f6faf7] p-4 text-[#213f36]">
+                <summary className="cursor-pointer py-2 font-semibold">獨立驗證與雙模型複核 · {data.independent.common} / {data.independent.total} 筆</summary>
+                <p className="mt-3 text-sm">4.7 已完成 {data.independent.completed[0]} 筆，4.5 已完成 {data.independent.completed[1]} 筆。這批合成題不參與模型推薦。只比較兩款模型都已完成的案例。</p>
+                <div className="my-3 grid gap-3 md:grid-cols-2">
+                  <div className="rounded-xl bg-white p-3"><strong>4.5 單獨判定</strong><Summary s={data.independent.primary}/></div>
+                  <div className="rounded-xl bg-white p-3"><strong>加入第二意見與文字檢查</strong><Summary s={data.independent.paired}/></div>
+                </div>
+                <p className="text-xs leading-5">模擬以 4.5 初判，退件未獲 4.7 同意、通過卻有重覆輸入或改判指令，均轉人工。實際填答另查行為與引證。評估目標為自動判定至少 80%、準確率至少 97%、誤退低於 2%、漏判低於 5%。</p>
+                <p className="my-2 font-medium">{data.independent.common!==data.independent.total?'尚未完成所有案例':data.independent.met?'本輪達標':'本輪未達標'}</p>
+                {data.independent.categories.map(c=><p key={c.name} className="border-t py-2 text-sm">{c.name}　{c.valid+c.invalid} 筆 · 誤判 {c.falseReject+c.falsePass} · 複核 {c.manual}</p>)}
+                {data.outcome&&<div className="mt-4 border-t pt-3 leading-6">
+                  <h4 className="font-semibold">最近 30 天的人工結論</h4>
+                  <p>雙模型處理且已有人工結論的 {data.outcome.before.valid+data.outcome.before.invalid} 筆中，有 {data.outcome.diverted} 筆由原擬退件轉交人工。經人工認定有效者的誤退從 {data.outcome.before.falseReject} 筆變為 {data.outcome.after.falseReject} 筆。</p>
+                  <p>已結案的 AI 審核申訴共 {data.outcome.appeals.valid+data.outcome.appeals.invalid} 筆，其中申訴成立 {data.outcome.appeals.valid} 筆。只計可追溯原始判定的案件，無法代表全體填答。</p>
+                </div>}
+              </details>}
               {data.comparison && (
                 <details className="rounded-xl border bg-background p-4">
                   <summary className="cursor-pointer font-semibold">

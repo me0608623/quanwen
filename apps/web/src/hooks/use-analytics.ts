@@ -39,6 +39,15 @@ export interface NpsResult {
 }
 
 export interface ScaleReliabilityResult {
+  factor?: {
+    warning:string;
+    kmo?:number;
+    bartlett?:{chi2:number;df:number;p:number};
+    eigenvalues?:number[];
+    loadings?:number[][];
+    communalities?:number[];
+    explained?:number[];
+  };
   construct?: {n:number;mean:number;sd:number|null;ci95:[number,number]|null}|null;
   itemCount: number;
   completeResponseCount: number;

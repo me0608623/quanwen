@@ -13,9 +13,10 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { DEFAULT_SURVEY_MODEL, reportSlot, SurveyModelSchema } from './survey-models';
+import { DEFAULT_SURVEY_MODEL, reportSlot, SurveyModelSchema, type SurveyModel } from './survey-models';
 import { z } from 'zod';
 import { DB,type AppDb } from '../db';
+import {sharedReport} from './report-lease';
 import { taskModels } from './task-policy';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
@@ -52,6 +53,7 @@ import {
 @UseGuards(JwtAuthGuard, AiQuotaGuard)
 export class AiController {
   private readonly logger = new Logger(AiController.name);
+  private readonly pendingReports = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly surveysService: SurveysService,
@@ -138,6 +140,31 @@ export class AiController {
     const cached = this.dedupe.get<{ statsKey: string; response: unknown }>(dedupeKey);
     if (cached?.statsKey === statsKey) return cached.response;
 
+    // Share the entire operation, including quota updates and saving, until it settles.
+    const pendingKey = `${dedupeKey}:${statsKey}`;
+    const pending = this.pendingReports.get(pendingKey);
+    if (pending) return pending;
+
+    const work = this.database && (process.env.QUANWEN_PREVIEW==='1' || process.env.USE_PG_MEM==='true')
+      ? sharedReport(this.database,pendingKey,userId,dto.surveyId,model,AiUsageService.estimateTokens(JSON.stringify(dto)),
+          ()=>this.aiInsightsService.analyze(stats,dto.reportType,model))
+      : this.generateReport(userId,dto,model,stats);
+    this.pendingReports.set(pendingKey, work);
+    try {
+      const response = await work;
+      if (!response.fallbackReason) this.dedupe.set(dedupeKey, { statsKey, response });
+      return response;
+    } finally {
+      this.pendingReports.delete(pendingKey);
+    }
+  }
+
+  private async generateReport(
+    userId: string,
+    dto: AiAnalyzeResponsesDto,
+    model: SurveyModel,
+    stats: Awaited<ReturnType<ResponsesService['getSurveyStats']>>,
+  ) {
     const result = await this.aiInsightsService.analyze(stats, dto.reportType, model);
     // Post-generation side-effects: usage tracking + report persistence.
     // These are value-add steps — a failure must not prevent the caller from
@@ -168,13 +195,11 @@ export class AiController {
       this.logger.error('aiReportStore.save failed (non-fatal)', saveResult.reason);
     }
     const generatedAt = new Date();
-    const response = {
+    return {
       ...result,
       generatedAt: generatedAt.toISOString(),
       persisted: shouldSave && saveResult.status === 'fulfilled',
     };
-    if (!result.fallbackReason) this.dedupe.set(dedupeKey, { statsKey, response });
-    return response;
   }
 
   /**

@@ -1,6 +1,8 @@
 // Invoke via bash scripts/isolated-postgres.sh stress. Only a private Unix
 // socket in a fresh local cluster is accepted. No HTTP, mail or model calls.
 const assert = require('node:assert/strict');
+const { sharedReport } = require('../src/ai/report-lease');
+const { CALIBRATION_DDL } = require('../src/db/preview-calibration');
 const { Pool } = require('pg');
 const { drizzle } = require('drizzle-orm/node-postgres');
 const { randomBytes } = require('node:crypto');
@@ -32,14 +34,18 @@ const count = Number(process.argv[2] ?? 50);
 assert(Number.isInteger(count) && count >= 10 && count <= 1000);
 const mode = process.argv[3] ?? 'duplicate';
 assert(['duplicate', 'unique', 'replicas', 'pilot', 'interruption'].includes(mode));
-const pool = new Pool({
-  host,
-  user: 'qw_local',
-  database: 'postgres',
-  port: 5432,
-  max: 16,
-  statement_timeout: 30000,
-});
+const makePool = () =>
+  new Pool({
+    host,
+    user: 'qw_local',
+    database: 'postgres',
+    port: 5432,
+    max: mode === 'replicas' || mode === 'pilot' ? 8 : 16,
+    statement_timeout: 30000,
+  });
+const pool = makePool();
+const peerPool = makePool();
+const peer = drizzle(peerPool, { schema });
 const db = drizzle(pool, { schema });
 const rows = async (q) => (await pool.query(q)).rows;
 const metric = async (name, actions, allowConflict = false) => {
@@ -82,13 +88,20 @@ async function run() {
   } else {
     assert(id.fresh);
     await pool.query(
-      FULL_SCHEMA_DDL + PREVIEW_WALLET_DDL + COMMERCE_DDL + GROWTH_DDL + WORK_QUEUE_DDL + FILL_DRAFTS_DDL,
+      FULL_SCHEMA_DDL +
+        PREVIEW_WALLET_DDL +
+        COMMERCE_DDL +
+        GROWTH_DDL +
+        WORK_QUEUE_DDL +
+        FILL_DRAFTS_DDL +
+        CALIBRATION_DDL,
     );
   }
   const notices = { create: async () => {}, sendRespondentThankYou: async () => {} };
   const wallet = new WalletService(db, notices, {}, {}, {}, { getPlatformFeeRate: () => 0.1 });
   const jobs = new WorkQueue(db);
-  const makeService = () =>
+  const peerWallet = new WalletService(peer, notices, {}, {}, {}, { getPlatformFeeRate: () => 0.1 });
+  const makeService = (db, wallet, jobs) =>
     new ResponsesService(
       db,
       new AntiCheatService(),
@@ -112,8 +125,8 @@ async function run() {
       jobs,
       pilot ? new FillDraftStore(db, new CryptoService()) : undefined,
     );
-  const service = makeService();
-  const other = mode === 'replicas' || pilot ? makeService() : service;
+  const service = makeService(db, wallet, jobs);
+  const other = mode === 'replicas' || pilot ? makeService(peer, peerWallet, new WorkQueue(peer)) : service;
   if (child) {
     const [form] = await rows('SELECT id FROM surveys');
     const [q] = await rows('SELECT id FROM survey_questions');
@@ -233,12 +246,20 @@ async function run() {
     const saved = await other.fillDraft(form.id, { op: 'read', scope }, second.id);
     assert.equal(saved.snapshot.answers[q.id], 4);
     // A client missing the saved version cannot silently discard a live draft.
-    await assert.rejects(other.submitResponse(form.id, second.id, {
-      fingerprintId: randomBytes(14).toString('hex'), answers: [{ questionId:q.id, ratingValue:1 }],
-    }), {status:412});
-    const current = await other.fillDraft(form.id, { op:'read', scope }, second.id);
+    await assert.rejects(
+      other.submitResponse(form.id, second.id, {
+        fingerprintId: randomBytes(14).toString('hex'),
+        answers: [{ questionId: q.id, ratingValue: 1 }],
+      }),
+      { status: 412 },
+    );
+    const current = await other.fillDraft(form.id, { op: 'read', scope }, second.id);
     assert.equal(current.revision, saved.revision);
-    resumed = { userId:second.id, draft:{ scope, revision:current.revision }, value:current.snapshot.answers[q.id] };
+    resumed = {
+      userId: second.id,
+      draft: { scope, revision: current.revision },
+      value: current.snapshot.answers[q.id],
+    };
     await assert.rejects(
       other.fillDraft(
         form.id,
@@ -265,12 +286,40 @@ async function run() {
       }),
     );
   }
+  if (mode === 'replicas' || pilot) {
+    let calls = 0;
+    const generate = async () => {
+      calls++;
+      await pause(60);
+      return {
+        reportType: 'simple',
+        summary: 'test',
+        keyFindings: [],
+        concerns: [],
+        recommendations: [],
+        sampleSize: 5,
+        generatedAt: new Date().toISOString(),
+      };
+    };
+    const copies = await Promise.all(
+      [db, peer, db, peer].map((conn) =>
+        sharedReport(conn, 'same', owner.id, form.id, 'glm-4.5-flash', 120, generate),
+      ),
+    );
+    assert.equal(calls, 1);
+    assert.equal(new Set(copies.map((c) => c.generatedAt)).size, 1);
+    assert.deepEqual(
+      await rows('SELECT analyze_responses_count AS n,daily_tokens_used AS tokens FROM daily_usage'),
+      [{ n: 1, tokens: 120 }],
+    );
+    console.log(JSON.stringify({ requests: 4, aiGenerated: calls, aiCharges: 1 }));
+  }
   const requests = people.map((u, i) => {
     const fingerprintId = randomBytes(14).toString('hex');
     return (instance) =>
       instance.submitResponse(form.id, u.id, {
         fingerprintId,
-        ...(resumed?.userId === u.id && {draft: resumed.draft}),
+        ...(resumed?.userId === u.id && { draft: resumed.draft }),
         answers: [{ questionId: q.id, ratingValue: resumed?.userId === u.id ? resumed.value : (i % 5) + 1 }],
       });
   });
@@ -287,8 +336,8 @@ async function run() {
       'SELECT rating_value FROM response_answers a JOIN survey_responses r ON a.response_id=r.id WHERE r.respondent_id=$1',
       [resumed.userId],
     );
-    assert.deepEqual(savedAnswers.rows, [{rating_value:resumed.value}]);
-    console.log(JSON.stringify({restoredDraftSubmittedOnce:true}));
+    assert.deepEqual(savedAnswers.rows, [{ rating_value: resumed.value }]);
+    console.log(JSON.stringify({ restoredDraftSubmittedOnce: true }));
   }
   assert.equal(+(await rows('SELECT count(*) n FROM response_answers'))[0].n, count);
   const until = Date.now() + Math.max(90000, count * 400);
@@ -316,17 +365,18 @@ async function run() {
       ms: Math.round(performance.now() - start),
     }),
   );
-  const rewards = responses.map(
-    (r) => () =>
-      wallet.issueReward({
-        surveyId: form.id,
-        responseId: r.id,
-        respondentId: r.respondent_id,
-        surveyorId: owner.id,
-        rewardAmount: 10,
-      }),
-  );
-  await metric('reward retry', [...rewards, ...rewards]);
+  const rewards = (wallet) =>
+    responses.map(
+      (r) => () =>
+        wallet.issueReward({
+          surveyId: form.id,
+          responseId: r.id,
+          respondentId: r.respondent_id,
+          surveyorId: owner.id,
+          rewardAmount: 10,
+        }),
+    );
+  await metric('reward retry', [...rewards(wallet), ...rewards(peerWallet)]);
   // Reclaim an interrupted payment job and process the real delayed reward queue.
   const reconciliation = new ReconciliationService(db, {});
   const settlement = new SettlementService(db, jobs, wallet, reconciliation);
@@ -342,23 +392,31 @@ async function run() {
   const broken = await pool.connect();
   try {
     await broken.query('BEGIN');
-    assert.equal((await broken.query(
-      "UPDATE recovery_jobs SET state='done', reason='uncommitted' WHERE kind='reward' AND ref=$1 AND lease=$2",
-      [interrupted.ref, interrupted.lease],
-    )).rowCount, 1);
+    assert.equal(
+      (
+        await broken.query(
+          "UPDATE recovery_jobs SET state='done', reason='uncommitted' WHERE kind='reward' AND ref=$1 AND lease=$2",
+          [interrupted.ref, interrupted.lease],
+        )
+      ).rowCount,
+      1,
+    );
   } finally {
     broken.release(true);
   }
   const reverted = await pool.query(
-    "SELECT state, lease FROM recovery_jobs WHERE kind='reward' AND ref=$1 FOR UPDATE", [interrupted.ref],
+    "SELECT state, lease FROM recovery_jobs WHERE kind='reward' AND ref=$1 FOR UPDATE",
+    [interrupted.ref],
   );
-  assert.deepEqual(reverted.rows, [{ state:'running', lease:interrupted.lease }]);
-  console.log(JSON.stringify({connectionDropped: true, uncommittedJobRolledBack: true}));
+  assert.deepEqual(reverted.rows, [{ state: 'running', lease: interrupted.lease }]);
+  console.log(JSON.stringify({ connectionDropped: true, uncommittedJobRolledBack: true }));
   await expireRewards();
   await settlement.tick();
   const settlementDeadline = Date.now() + Math.max(90000, count * 400);
   while (Date.now() < settlementDeadline) {
-    const [paid] = await rows("SELECT count(*)::int AS n FROM recovery_jobs WHERE kind='reward' AND state='done'");
+    const [paid] = await rows(
+      "SELECT count(*)::int AS n FROM recovery_jobs WHERE kind='reward' AND state='done'",
+    );
     if (paid.n === count) break;
     await pause(200);
   }
@@ -373,11 +431,16 @@ async function run() {
   );
   const codes = await rows('SELECT code FROM user_coupons');
   assert.equal(codes.length, count);
-  const merchant = new MerchantController(db);
-  const redeem = codes.map(
-    (c) => () => merchant.redeem({ user: owner }, { store: 'test', visit: 'new', code: c.code }),
+  const redeem = (merchant) =>
+    codes.map((c) => () => merchant.redeem({ user: owner }, { store: 'test', visit: 'new', code: c.code }));
+  assert.equal(
+    await metric(
+      'redeem',
+      [...redeem(new MerchantController(db)), ...redeem(new MerchantController(peer))],
+      true,
+    ),
+    count,
   );
-  assert.equal(await metric('redeem', [...redeem, ...redeem], true), count);
   assert.equal(+(await rows('SELECT count(*) n FROM coupon_redemptions'))[0].n, count);
   const [credits] = await rows(
     "SELECT count(*) n, sum(amount) paid, count(DISTINCT user_id) recipients FROM transactions WHERE type='reward_in' AND status='success'",
@@ -429,4 +492,4 @@ run()
     );
     process.exitCode = 1;
   })
-  .finally(() => pool.end());
+  .finally(() => Promise.all([pool.end(), peerPool.end()]));

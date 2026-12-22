@@ -1,3 +1,4 @@
+import { CALIBRATION_DDL } from '../db/preview-calibration';
 import { expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -20,7 +21,11 @@ it('releases only expired work, fences the old worker and checks the matching we
   vi.stubEnv('USE_PG_MEM','true');
   const pg = new PGlite();
   try {
-    await pg.exec(WORK_QUEUE_DDL + `
+    await pg.exec(WORK_QUEUE_DDL + 'CREATE TABLE users(id uuid PRIMARY KEY);' + CALIBRATION_DDL + `
+      INSERT INTO preview_report_requests (request_key,lease,expires_at,report_time)
+        VALUES ('r',gen_random_uuid(),now()+interval '1 minute',null),
+          ('x',gen_random_uuid(),now()-interval '1 minute',null),
+          ('p',gen_random_uuid(),now()+interval '1 minute',now());
       CREATE TABLE surveys(id uuid); CREATE TABLE survey_responses(status text); CREATE TABLE fill_drafts(revision uuid); CREATE TABLE task_recommendations(started_at timestamptz);
       INSERT INTO recovery_jobs(kind,ref,state) VALUES('audit','locked','manual');`);
     const db = drizzle(pg) as unknown as AppDb;
@@ -34,6 +39,7 @@ it('releases only expired work, fences the old worker and checks the matching we
     await queue.finish(abandoned,'stale');
     await queue.finish(active,'recovered');
     const state = await runtimeHealth(db);
+    expect(state.reports).toEqual({running:1,expired:1,replay:1});
     expect(state.jobs).toContainEqual(expect.objectContaining({kind:'reward',recovered:1}));
     expect(state.jobs).toContainEqual(expect.objectContaining({kind:'audit',manual:1}));
     vi.stubEnv('QUANWEN_PREVIEW','1');

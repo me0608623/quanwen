@@ -1,4 +1,6 @@
-import { businessDeck, researchPdf } from './research-reports';
+import { AnalyticsService } from '../analytics/analytics.service';
+import { spssData } from './spss';
+import { businessDeck, researchPdf, researchWord } from './research-reports';
 import { scaleBounds } from '../surveys/scale';
 import { Injectable, Inject, Logger, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { eq, and, inArray, desc, gt } from 'drizzle-orm';
@@ -213,10 +215,18 @@ export class ExportService {
 
   constructor(@Inject(DB) private readonly db: AppDb) {}
 
-  async generatePublication(surveyId:string,surveyorId:string,format:'research'|'slides') {
+  async generateSpss(surveyId:string,surveyorId:string){
+    await this.assertOwnedSurvey(surveyId,surveyorId);
+    const {questions,responses,answerByResponseQuestion}=await this.getStatExportRows(surveyId);
+    return spssData(questions,responses,(r,q)=>answerByResponseQuestion.get(this.answerKey(r.id,q.id)));
+  }
+
+  async generatePublication(surveyId:string,surveyorId:string,format:'research'|'slides'|'word') {
     const survey = await this.assertOwnedSurvey(surveyId,surveyorId);
     const stats = await this.computeStats(surveyId);
     const questions=stats.questionStats.filter(q=>!q.excluded);
+    if(format==='word') return researchWord(survey.title,stats.total,questions,
+      await new AnalyticsService(this.db).getScaleReliability(surveyId,surveyorId));
     return format==='slides'?businessDeck(survey.title,stats.total,questions):researchPdf(survey.title,stats.total,questions);
   }
 

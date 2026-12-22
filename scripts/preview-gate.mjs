@@ -101,11 +101,11 @@ function run(mode) {
     ]);
   test(
     'api',
-    'deployment.acceptance common/health.controller.test admin/runtime-health.integration wallet/settlement.integration db/preview-rewards.integration ai-insights.quote-evidence ai-audit/zai.client.test statistics-golden analytics/stats-math analytics/scale-reliability analytics/scale-settings analytics/segmentation-choice analytics/question-scope responses/quality-distribution responses/export-accuracy ai/free-routing.test ai-insights.service.test ai/ai.controller.test admin-audit.service.integration ai-audit/prompts.test ai-audit/schemas.test ai-audit/review-question.test survey-models.integration preview-postgres.integration admin-mutual.integration mutual.integration quality-audit quality-verdict editor-skip fill-draft.integration audit-queue.integration submit-response.integration appeals.integration wallet-reward.integration reconciliation.integration coupons.service.integration point-shop.integration proof-image calibration',
+    'deployment.acceptance common/health.controller.test admin/runtime-health.integration wallet/settlement.integration db/preview-rewards.integration ai-insights.quote-evidence ai-audit/zai.client.test statistics-golden analytics/stats-math analytics/research-math analytics/scale-reliability analytics/scale-settings analytics/segmentation-choice analytics/question-scope responses/quality-distribution responses/export-accuracy ai/free-routing.test ai-insights.service.test ai/ai.controller.test report-lease.integration admin-audit.service.integration ai-audit/prompts.test ai-audit/schemas.test ai-audit/review-question.test survey-models.integration preview-postgres.integration preview-monitor.integration straight-line admin-mutual.integration mutual.integration quality-audit quality-verdict editor-skip fill-draft.integration audit-queue.integration submit-response.integration appeals.integration wallet-reward.integration reconciliation.integration coupons.service.integration point-shop.integration proof-image calibration',
   );
   test(
     'web',
-    'statistics-golden cross-tab-panel question-progress use-insight-models survey-model-selection quality-breakdown-detail surveyjs-adapter skip-logic matrix-answer fill-sync preview-route admin/mutual admin/responses proof-editor calibration',
+    'statistics-golden cross-tab-panel question-progress use-insight-models survey-model-selection quality-breakdown-detail surveyjs-adapter skip-logic matrix-answer fill-sync preview-route admin/mutual admin/responses admin/operations/health proof-editor calibration',
   );
   const web = 'http://127.0.0.63:3460';
   const api = 'http://127.0.0.63:3461/api/v1';

@@ -1,3 +1,4 @@
+import { CALIBRATION_DDL } from '../db/preview-calibration';
 import { COMMERCE_DDL } from '../db/preview-commerce';
 import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
@@ -19,7 +20,7 @@ it('wakes on incident transitions, not on every check, and never notifies respon
       FULL_SCHEMA_DDL +
         PREVIEW_WALLET_DDL +
         COMMERCE_DDL +
-        WORK_QUEUE_DDL +
+        WORK_QUEUE_DDL + CALIBRATION_DDL +
         MONITOR_DDL +
         MONITOR_DDL +
         'CREATE SCHEMA qw_clock; CREATE TABLE qw_clock.wakes(requested_at timestamptz);' +
@@ -90,6 +91,15 @@ it('wakes on incident transitions, not on every check, and never notifies respon
       FROM transactions t JOIN wallets w ON t.user_id=w.user_id JOIN journal_entries j ON j.transaction_id=t.id
       WHERE t.id='55555555-5555-5555-5555-555555555505' GROUP BY w.id`);
     expect(actual.rows).toEqual([{points_balance:500,lines:2,cr:500,dr:500}]);
+    expect(await due()).toBe(false);
+    await pg.exec(`INSERT INTO preview_report_requests(request_key,lease,expires_at,report_time)
+      VALUES('saved',gen_random_uuid(),now()-interval '1 hour',now()),('running',gen_random_uuid(),now()+interval '2 minutes',null);`);
+    expect(await due()).toBe(false);
+    await pg.exec("UPDATE preview_report_requests SET expires_at=now()-interval '6 minutes'");
+    expect(await due()).toBe(true);
+    await Promise.all([monitorPreview(db),monitorPreview(db)]);
+    const reports=await pg.query("SELECT count(*)::int AS n FROM notifications WHERE metadata->>'incident'='report'");
+    expect(reports.rows).toEqual([{n:1}]);
     expect(await due()).toBe(false);
   } finally {
     await pg.close();

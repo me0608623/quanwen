@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+
 /**
  * Seeded pseudo-random shuffle utility for survey randomization.
  *
@@ -84,14 +86,5 @@ export function shuffleQuestions<T>(items: T[], mode: ShuffleOption, seed: strin
  * This is stored in survey_responses.randomizationSeed for reproducibility.
  */
 export function generateSeed(): string {
-  const bytes = new Uint8Array(4);
-  // In Node.js crypto is available globally in tests
-  try {
-    const { randomBytes } = require('crypto');
-    const buf = randomBytes(4);
-    return buf.toString('hex');
-  } catch {
-    // Fallback for browser / non-Node environments
-    return Math.random().toString(16).slice(2, 10).padEnd(8, '0');
-  }
+  return randomBytes(4).toString('hex');
 }

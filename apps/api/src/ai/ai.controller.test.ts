@@ -116,6 +116,57 @@ describe('AiController.analyzeResponses', () => {
     expect(reportStore.getSaved.mock.calls.map(args => args[2])).toEqual(['simple', 'simple', 'simple:45']);
   });
 
+  it('shares concurrent report generation through persistence but checks every caller', async () => {
+    let finishSave!: () => void;
+    const saving = new Promise<void>(resolve => { finishSave = resolve; });
+    const { controller, responses, aiInsights, usage, reportStore } = makeAnalyzeController({ saveFn: () => saving });
+    const dto = { surveyId: SURVEY, reportType: 'simple' as const };
+    const first = controller.analyzeResponses(req, dto);
+    const second = controller.analyzeResponses(req, { ...dto, model: 'glm-4.7-flash' });
+    await vi.waitFor(() => expect(reportStore.save).toHaveBeenCalled());
+    const third = controller.analyzeResponses(req, dto);
+    responses.getSurveyStats.mockRejectedValueOnce(new Error('無權存取此問卷統計'));
+    try {
+      await expect(controller.analyzeResponses(req, dto)).rejects.toThrow('無權存取此問卷統計');
+    } finally {
+      finishSave();
+    }
+    const results = await Promise.all([first, second, third]);
+    expect(responses.getSurveyStats).toHaveBeenCalledTimes(4);
+    expect.soft(aiInsights.analyze).toHaveBeenCalledTimes(1);
+    expect.soft(usage.incrementUsage).toHaveBeenCalledTimes(1);
+    expect.soft(usage.incrementTokenUsage).toHaveBeenCalledTimes(1);
+    expect.soft(reportStore.save).toHaveBeenCalledTimes(1);
+    expect(results[0]).toMatchObject({ persisted: true });
+    expect(results).toEqual([results[0], results[0], results[0]]);
+  });
+
+  it('releases concurrent report requests after a failed attempt so a retry can succeed', async () => {
+    const { controller, aiInsights, usage, reportStore } = makeAnalyzeController();
+    const run = () => controller.analyzeResponses(req, { surveyId: SURVEY, reportType: 'simple' });
+    aiInsights.analyze.mockRejectedValueOnce(new Error('offline'));
+    const results = await Promise.allSettled([run(), run()]);
+    expect(results.map(r => r.status)).toEqual(['rejected', 'rejected']);
+    expect(usage.incrementUsage).not.toHaveBeenCalled();
+    expect(reportStore.save).not.toHaveBeenCalled();
+    await expect(run()).resolves.toMatchObject({ persisted: true });
+    expect(aiInsights.analyze).toHaveBeenCalledTimes(2);
+    expect(usage.incrementUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it('separates concurrent report requests by model, report type and current statistics', async () => {
+    const { controller, responses, aiInsights } = makeAnalyzeController();
+    const dto = { surveyId: SURVEY, reportType: 'simple' as const };
+    responses.getSurveyStats.mockResolvedValueOnce({ title: 'Test', totalResponses: 9, questionStats: [] });
+    await Promise.all([
+      controller.analyzeResponses(req, dto),
+      controller.analyzeResponses(req, dto),
+      controller.analyzeResponses(req, { ...dto, model: 'glm-4.5-flash' }),
+      controller.analyzeResponses(req, { ...dto, reportType: 'detailed' }),
+    ]);
+    expect(aiInsights.analyze).toHaveBeenCalledTimes(4);
+  });
+
   it('rechecks survey ownership before returning a recent report', async () => {
     const { controller, responses, aiInsights, usage, reportStore } = makeAnalyzeController();
     const dto = { surveyId: SURVEY, reportType: 'simple' as const };

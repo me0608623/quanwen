@@ -1,3 +1,4 @@
+import { validation, validationBatch, validatePairs } from './review-validation';
 import {
   Injectable,
   Inject,
@@ -44,7 +45,7 @@ const annotation = z
     label: z.enum(['valid', 'invalid', 'uncertain']),
   })
   .strict();
-const totalBatches = deck.length / batchSize;
+const validationVersion=version+'-independent1';
 const maxAttempts = 3;
 const inPreview = () => process.env.QUANWEN_PREVIEW === '1' || process.env.USE_PG_MEM === 'true';
 type Batch = {
@@ -59,6 +60,8 @@ type Batch = {
 export class Calibration {
   private busy = false;
   private finished = false;
+  private validated=false;
+  private turn=0;
   private readonly pausedUntil = new Map<string, number>();
   private readonly logger = new Logger('Calibration');
   constructor(
@@ -72,7 +75,7 @@ export class Calibration {
   async tick() {
     if (
       this.busy ||
-      this.finished ||
+      (this.finished && this.validated) ||
       process.env.QUANWEN_PREVIEW !== '1' ||
       process.env.RENDER_GIT_BRANCH !== 'codex/repair-local-surveys' ||
       process.env.RENDER_SERVICE_ID !== 'srv-dcigej4ipgvc7391fb30' ||
@@ -82,7 +85,7 @@ export class Calibration {
       return;
     this.busy = true;
     try {
-      await this.runNext();
+      await this.runNext(!this.validated && (this.finished || this.turn++%2===0));
     } catch {
       this.logger.warn('校準暫停，尚未取得有效評分');
     } finally {
@@ -90,9 +93,12 @@ export class Calibration {
     }
   }
 
-  async runNext() {
+  async runNext(holdout=false) {
+    const totalBatches=(holdout?validation:deck).length/batchSize;
+    const revisionKey=holdout?validationVersion:version;
     // Prefer user traffic. A partial or malformed batch is never scored.
-    const enabled = [...(process.env.ZAI_API_KEY || process.env.USE_PG_MEM === 'true' ? engines : []), ...comparisonModels()];
+    const enabled = [...(process.env.ZAI_API_KEY || process.env.USE_PG_MEM === 'true' ? engines : []), ...(holdout?[]:comparisonModels())];
+    if(holdout && !enabled.length){this.validated=true;return;}
     const models = enabled.filter(m => (this.pausedUntil.get(m) ?? 0) <= Date.now()
       && !modelHealth(this.zai, m).coolingSeconds);
     if (!models.length) return;
@@ -106,13 +112,13 @@ export class Calibration {
       WITH candidate AS (
         SELECT m.model, n.batch FROM (VALUES ${pool}) m(model)
         CROSS JOIN generate_series(0,${totalBatches - 1}::int) AS n(batch)
-        LEFT JOIN calibration_batches b ON b.revision=${version} AND b.model=m.model AND b.batch=n.batch
+        LEFT JOIN calibration_batches b ON b.revision=${revisionKey} AND b.model=m.model AND b.batch=n.batch
         WHERE (b.attempts IS NULL OR (b.results IS NULL AND b.attempts<${maxAttempts} AND b.retry_at<=now()))
           AND NOT EXISTS(SELECT FROM recovery_jobs WHERE kind='audit' AND (state='running' OR (state='ready' AND due_at<=now())))
         ORDER BY coalesce(b.attempts,0), n.batch,m.model DESC LIMIT 1
       )
       INSERT INTO calibration_batches(revision,model,batch,attempts,retry_at)
-      SELECT ${version},model,batch,1,now()+interval '90 seconds' FROM candidate
+      SELECT ${revisionKey},model,batch,1,now()+interval '90 seconds' FROM candidate
       ON CONFLICT(revision,model,batch) DO UPDATE SET attempts=calibration_batches.attempts+1,retry_at=excluded.retry_at
       WHERE calibration_batches.results IS NULL AND calibration_batches.attempts<${maxAttempts} AND calibration_batches.retry_at<=now()
       RETURNING model,batch,attempts`)
@@ -122,9 +128,11 @@ export class Calibration {
         await this.db.execute<{
           n: number;
         }>(sql`SELECT count(*)::int n FROM calibration_batches
-        WHERE revision=${version} AND model IN (VALUES ${pool}) AND (results IS NOT NULL OR attempts>=${maxAttempts})`)
+        WHERE revision=${revisionKey} AND model IN (VALUES ${pool}) AND (results IS NOT NULL OR attempts>=${maxAttempts})`)
       ).rows[0];
-      this.finished = models.length === enabled.length && stats.n === models.length * totalBatches;
+      const done=models.length===enabled.length && stats.n===models.length*totalBatches;
+      if(holdout)this.validated=done;
+      else this.finished=done;
       return;
     }
     const { model, batch, attempts } = lease;
@@ -135,7 +143,7 @@ export class Calibration {
       // publish atomically only after every original position was returned once.
       const split = attempts > 1;
       const count = split ? batchSize / 2 : batchSize;
-      const all = promptCases(batch);
+      const all = holdout?validationBatch(batch):promptCases(batch);
       const parts: unknown[] = [];
       for (let start = 0; start < batchSize; start += count) {
         const output = await this.zai.jsonChat<unknown>(
@@ -156,7 +164,7 @@ export class Calibration {
             thinking: 'disabled',
             totalTimeoutMs: split ? 35000 : 65000,
             promptKey: COMPARISON,
-            promptVersion: version,
+            promptVersion: revisionKey,
           },
         );
         const rows = (output as { results?: unknown })?.results;
@@ -189,7 +197,8 @@ export class Calibration {
       return;
     }
     await this.db.execute(sql`UPDATE calibration_batches SET results=${JSON.stringify(results)}::jsonb
-      WHERE revision=${version} AND model=${model} AND batch=${batch} AND attempts=${attempts} AND results IS NULL`);
+      WHERE revision=${revisionKey} AND model=${model} AND batch=${batch} AND attempts=${attempts} AND results IS NULL`);
+    if(holdout)return;
     const summary = await this.report();
     for (const stat of summary.models.filter((m) => m.model === model))
       this.logger.log('preview_calibration ' + JSON.stringify({ model, ...stat.reference }));
@@ -210,6 +219,9 @@ export class Calibration {
         sql`SELECT model,batch,results,attempts,retry_at<=now() AS expired FROM calibration_batches WHERE revision=${version}`,
       )
     ).rows;
+    const independent=validatePairs((await this.db.execute<Batch>(sql`
+      SELECT model,batch,results FROM calibration_batches WHERE revision=${validationVersion}
+        AND results IS NOT NULL`)).rows);
     const available = new Set([...engines, ...comparisonModels(), ...batches.map(b => b.model)]);
     const models = [...available].map((model) => {
       const own = batches.filter((b) => b.model === model);
@@ -236,6 +248,8 @@ export class Calibration {
       await this.db.execute<{
         model: string;
         prompt: string;
+        second: string|null;
+        appeal:boolean;
         label: Label;
         verdict: Verdict;
         count: number;
@@ -243,6 +257,8 @@ export class Calibration {
      WITH reviewed AS (
        SELECT r.quality_breakdown->>'llmModel' AS model,r.quality_breakdown->>'promptVersion' AS prompt,
         r.quality_breakdown->>'originalVerdict' AS verdict,
+        r.quality_breakdown #>> '{secondReview,outcome}' AS second,
+        coalesce(a.status IN ('approved','dismissed'),false) AS appeal,
         CASE WHEN a.status='approved' THEN 'valid' WHEN a.status='dismissed' THEN 'invalid'
              WHEN a.status='pending' THEN NULL
              WHEN r.quality_breakdown->>'manuallyApproved'='true' THEN 'valid'
@@ -250,9 +266,15 @@ export class Calibration {
        FROM survey_responses r LEFT JOIN response_appeals a ON a.response_id=r.id
        WHERE r.submitted_at>=now()-interval '30 days' AND r.quality_breakdown ? 'originalVerdict'
      )
-     SELECT model,prompt,label,verdict,count(*)::int AS count FROM reviewed WHERE label IS NOT NULL
-       AND model IS NOT NULL AND verdict IN ('passed','suspicious','rejected') GROUP BY model,prompt,label,verdict`)
+     SELECT model,prompt,label,verdict,second,appeal,count(*)::int AS count FROM reviewed WHERE label IS NOT NULL
+       AND model IS NOT NULL AND verdict IN ('passed','suspicious','rejected') GROUP BY model,prompt,label,verdict,second,appeal`)
     ).rows;
+    const reviewed=rows.filter(r=>r.second && ['confirmed','disagreed','insufficient','unavailable'].includes(r.second));
+    const outcome={
+      before: metrics(reviewed.map(r=>({...r,verdict:'rejected' as const}))),
+      after: metrics(reviewed),appeals:metrics(rows.filter(r=>r.appeal)),
+      diverted:reviewed.reduce((n,r)=>n+(r.verdict==='suspicious'?r.count:0),0),
+    };
     const real = rows.flatMap(({ model, prompt }, i) =>
       rows.findIndex((x) => x.model === model && x.prompt === prompt) !== i
         ? []
@@ -268,7 +290,7 @@ export class Calibration {
       revision,
       version,
       models,
-      comparison: compareShared(batches),
+      independent,outcome,comparison: compareShared(batches),
       real,
       total: deck.length,
       labeled: labels.size,

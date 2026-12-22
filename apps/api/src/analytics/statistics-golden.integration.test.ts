@@ -300,6 +300,26 @@ describe('固定統計驗算 · 實際資料庫查詢、逐題結果與報表', 
     expect(xml).not.toContain('private-fixture');
     await expect(exports.generatePublication(survey,question(1),'slides')).rejects.toThrow();
   });
+  it('Word 與 SPSS 原生檔保留題序、複選矩陣、缺值與遮蔽，拒絕跨帳號匯出',async()=>{
+    const {createRequire}=await import('node:module');
+    const file=await exports.generatePublication(survey,owner,'word');
+    const archive=await createRequire(require.resolve('pptxgenjs'))('jszip').loadAsync(file);
+    const xml=await archive.file('word/document.xml').async('string');
+    for(const value of ['<w:tbl>', '95% CI', 'NPS 25', 'Q17','複選矩陣'])expect(xml).toContain(value);
+    expect(xml).not.toMatch(/private-fixture|Q9 私密/);
+    const sav=await exports.generateSpss(survey,owner);
+    expect(sav.toString()).not.toContain('private-fixture');
+    const {readSav}=await import('@irbisadm/statfmt');
+    const data=readSav(sav).toObjects();
+    expect(data).toHaveLength(8);
+    for(const key of ['Q007','Q008','Q009','Q011','Q012'])expect(data[0]).not.toHaveProperty(key);
+    expect(data).toContainEqual(expect.objectContaining({Q003_1:1,Q003_2:2,Q003_3:3,Q010:0,Q014:0,Q016R1:1,Q017R1C1:1,Q017R1C2:1,Q017R2C2:0}));
+    expect(data.filter(row=>row.Q017R1C1===null)).toHaveLength(6);
+    await expect(exports.generateSpss(survey,question(1))).rejects.toThrow();
+    await expect(exports.generatePublication(survey,question(1),'word')).rejects.toThrow();
+    await expect(analytics.power(survey,owner,30,0.5,0.8)).resolves.toMatchObject({minimum:64});
+    await expect(analytics.power(survey,owner,NaN,0.5,0.8)).rejects.toThrow();
+  });
   it('交叉表只用完整配對，零人類別不稀釋關聯強度', async () => {
     const cross = (a: number, b: number) => analytics.getCrossTab(survey, owner, question(a), question(b));
     expect(await cross(1, 6)).toMatchObject({

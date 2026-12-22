@@ -77,6 +77,8 @@ export const MONITOR_DDL = `
      FROM latest WHERE ok IS FALSE
    UNION ALL SELECT 'backup','超過 26 小時沒有成功驗證的備份，請檢查排程與備份主機。'
      FROM latest WHERE ok IS NOT FALSE AND finished_at<now()-interval '26 hours'
+   UNION ALL SELECT 'report','有 AI 報告逾時未完成。請先檢查已儲存的報告與額度，再重新產生。'
+     WHERE EXISTS (SELECT FROM preview_report_requests WHERE report_time IS NULL AND expires_at<now()-interval '5 minutes')
    UNION ALL SELECT 'manual','有背景任務需要人工複核，請檢查審核與發獎紀錄。'
      WHERE EXISTS (SELECT FROM recovery_jobs WHERE state='manual')
    UNION ALL SELECT 'late','背景任務逾期超過 15 分鐘，請檢查處理進度。'

@@ -1,3 +1,4 @@
+import { analyzeFactors, planPower } from './research-math';
 import { meanEstimate } from './uncertainty';
 import { maskIdentifiers } from '../common/pii';
 import { scaleBounds } from '../surveys/scale';
@@ -60,6 +61,7 @@ const SYNTHETIC_YES_NO_OPTIONS = [
 ];
 
 export interface ScaleReliabilityResult {
+  factor?: ReturnType<typeof analyzeFactors>;
   construct?: ReturnType<typeof meanEstimate>;
   itemCount: number;
   completeResponseCount: number;
@@ -337,14 +339,25 @@ export class AnalyticsService {
     };
   }
 
+  async power(surveyId:string,userId:string,n:number,d:number,goal:number) {
+    await this.verifyAccess(surveyId,userId);
+    if(!Number.isInteger(n)||n<2||n>100000||!(d>=.05&&d<=3)||!(goal>=.5&&goal<=.99))
+      throw new BadRequestException('請輸入每組 2 至 100000 人、效果量 0.05 至 3、目標檢定力 50% 至 99%。');
+    return planPower(n,d,goal);
+  }
+
   async getScaleReliability(surveyId: string, surveyorId: string, questionIds?: string[], reverseQuestionIds?: string[]): Promise<ScaleReliabilityResult> {
     await this.verifyAccess(surveyId, surveyorId);
 
-    const allItems = await this.db
+    const scaleItems = await this.db
       .select({ id: surveyQuestions.id, title: surveyQuestions.title, config: surveyQuestions.config, sortOrder:surveyQuestions.sortOrder })
       .from(surveyQuestions)
       .where(and(eq(surveyQuestions.surveyId, surveyId), eq(surveyQuestions.type, 'rating')))
       .orderBy(surveyQuestions.sortOrder);
+    const allItems=scaleItems.filter(item=>{
+      const cfg=questionConfig(item.config);
+      return cfg.encrypted!==true&&cfg.isAttentionCheck!==true;
+    });
     const scaleSelectionConfigured = allItems.some((item) => typeof questionConfig(item.config).scaleIncluded === 'boolean');
     const isSelectedForScale = (item: typeof allItems[number]) =>
       !scaleSelectionConfigured || questionConfig(item.config).scaleIncluded === true;
@@ -465,6 +478,7 @@ export class AnalyticsService {
 
     return {
       itemCount: items.length,
+      factor: analyzeFactors(scoredRows,items.length),
       completeResponseCount: scoredRows.length,
       construct: meanEstimate(scoredRows.map(row=>100*row.reduce((sum,v)=>sum+v,0)/row.length)),
       excludedIncompleteResponseCount: eligibleResponses.length - scoredRows.length,

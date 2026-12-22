@@ -27,3 +27,7 @@
 4. 取回時以原始 `snapshot-<17 位數字>.qwb` 檔名下載到私人目錄，核對雲端 SHA-256 後執行 `node apps/api/scripts/preview-backup.cjs verify /完整路徑/原檔名.qwb`。使用本機金鑰驗證檔案完整性並在暫存 PostgreSQL 逐表比對。此命令不會覆蓋正在使用的資料庫。
 
 每週一在每日異地核對成功後，從 Drive 依同一份檔案 ID 下載本次加密副本，核對大小和 SHA-256，再把私密暫存檔的絕對路徑傳給 `preview-backup.cjs verify`。離線還原的表數須與當日 `offsite` 一致。清理範圍僅含本次的下載副本與空暫存目錄。失敗時通知，切勿用同名本機來源代替下載檔。
+
+## 每次預覽更新的還原演練
+
+於 apps/api 依序執行 `bash scripts/isolated-postgres.sh stress 40 pilot drill` 及 `bash scripts/isolated-postgres.sh stress 1000 replicas drill`。兩輪均只接受新建的本機 Unix socket 和測試帳號。壓測完成後在同一個暫時叢集以 pg_dump 與 pg_restore 建立獨立資料庫，逐表比較列數與排序後的內容摘要，檢查佇列及核銷表也在清單中，結束後清除。這項演練覆蓋本次程式建立的合成資料。現有每日加密備份和異地副本的完整性仍各自獨立驗證。

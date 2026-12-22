@@ -31,10 +31,18 @@ for (const width of [1366, 390]) {
       await expect(advanced.getByText('385', { exact: true })).toBeVisible();
       await advanced.getByLabel('容許誤差').selectOption('10');
       await expect(advanced.getByText('97', { exact: true })).toBeVisible();
+      await advanced.getByLabel('研究問題').selectOption('1');
+      await expect(advanced.getByText(/兩變項獨立/)).toBeVisible();
+      await advanced.getByRole('button', { name: '試算檢定力' }).click();
+      await expect(advanced.getByText(/47.8%.*每組至少 64 人/)).toBeVisible();
+      await advanced.getByLabel('每組人數').fill('64');
+      await expect(advanced.getByText(/47.8%/)).toHaveCount(0);
       await advanced.getByText('APA 格式統計表與 95% 信賴區間', { exact: true }).click();
       const row = advanced.getByRole('row').filter({ hasText: '您對外送品質的整體滿意度' });
       for (const value of ['3.67', '1.03', '[2.58, 4.75]']) await expect(row).toContainText(value);
       for (const [label, ext] of [
+        ['研究報告 Word', 'research.docx'],
+        ['SPSS 資料檔', 'dataset.sav'],
         ['研究報告 PDF', 'research.pdf'],
         ['企業簡報 PPTX', 'briefing.pptx'],
       ]) {

@@ -10,7 +10,7 @@
  * 機率採 Numerical Recipes 的 betai/betacf 連分數法，準確度足以做顯著性判定。
  */
 
-function logGamma(x: number): number {
+export function logGamma(x: number): number {
   // Lanczos approximation
   const cof = [
     76.18009172947146, -86.50532032941677, 24.01409824083091,

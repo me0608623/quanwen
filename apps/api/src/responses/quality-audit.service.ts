@@ -1,3 +1,4 @@
+import {reviewRisk} from './review-risk';
 import { confident } from '../admin/calibration-cases';
 import { modelHealth, withModelFallback } from '../ai/model-fallback';
 import { isContactField, redactPayload } from '../common/pii';
@@ -328,7 +329,9 @@ export class QualityAuditService {
                   item.replace(/(?:Q\s*|第\s*)\d+(?:\s*題)?/gi, '').replace(/[^\p{L}\p{N}]/gu, '').length >=
                     3,
               );
-              const reliable =
+              const firstIds=new Set(llmEvidence.flatMap(e=>Array.from(e.matchAll(/(?:Q\s*|第\s*)(\d+)/gi),m=>Number(m[1]))));
+              const supportedByBoth=evidence.some(e=>Array.from(e.matchAll(/(?:Q\s*|第\s*)(\d+)/gi)).some(m=>firstIds.has(Number(m[1]))));
+              const reliable = supportedByBoth &&
                 confident(independent.confidence) &&
                 cited &&
                 [...citations].every((m) => scoredNumbers.has(Number(m[1])));
@@ -357,9 +360,18 @@ export class QualityAuditService {
       ? Math.round(behaviorScore * 0.4 + llmScore * 0.6)
       : Math.round(behaviorScore);
 
-    const { status, rescueFlag } = reviewReason
+    const decision = reviewReason
       ? { status: 'suspicious' as const, rescueFlag: reviewReason }
       : resolveQualityVerdict(finalScore, llmRecommendation, signalScores);
+    const risk = answers.filter(a=>proseIds.has(a.questionId) && !encrypted.has(a.questionId))
+      .map(a=>reviewRisk(a.textAnswer??'')).find(Boolean);
+    // Text length and time alone are weak evidence. In particular, the low
+    // behavior-score path can bypass both AI judges entirely.
+    const weakRejection=decision.status==='rejected' && !secondReview &&
+      (signalScores.attentionCheck??100)===100 && (signalScores.reverseConsistency??100)>=60 &&
+      signalScores.choicePattern>=60;
+    const caution=decision.status==='passed'?risk:weakRejection?'僅有速度或短答訊號，請人工確認':undefined;
+    const {status,rescueFlag}=caution?{status:'suspicious' as const,rescueFlag:caution}:decision;
     const flags = rescueFlag ? [...legacy.flags, rescueFlag] : [...legacy.flags];
 
     return {

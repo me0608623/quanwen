@@ -8,6 +8,40 @@ concurrency:
   group: quanwen-preview-tests
   cancel-in-progress: true
 jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Download the exact preview revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/codex/repair-local-surveys
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" | tar -xz --strip-components=1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --global pnpm@11.5.2
+      - run: node scripts/preview-gate.mjs check && pnpm install --frozen-lockfile
+      - name: Install independent statistical tools and disposable PostgreSQL
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends r-base-core r-cran-foreign python3-scipy
+          if [[ ! -x /usr/lib/postgresql/17/bin/postgres ]]; then
+            sudo apt-get install -y --no-install-recommends postgresql-16
+            echo "PG17_BIN=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
+          fi
+      - run: bash apps/api/scripts/research-reference.sh
+      - name: Exercise interrupted submissions and verify a synthetic restore
+        working-directory: apps/api
+        run: bash scripts/isolated-postgres.sh stress 40 pilot drill
+      - name: Race two pools with 1000 submitters, retries, AI, rewards and coupons
+        working-directory: apps/api
+        run: |
+          set -euo pipefail
+          bash scripts/isolated-postgres.sh stress 1000 replicas drill | tee "$RUNNER_TEMP/metrics"
+          node -e 'const result=require("node:fs").readFileSync(process.argv[1],"utf8").split("\n").find(s=>s.startsWith("{\"name\":\"submit\"")); if (!result || JSON.parse(result).p95>=3000) throw Error("Submit p95 target missed");' "$RUNNER_TEMP/metrics"
   regression:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

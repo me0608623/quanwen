@@ -42,7 +42,7 @@ export function checkAfterBoot(db: DbExecutor) {
     try {
       await db.execute(sql`SELECT s.id,r.status,d.revision,j.state,t.started_at FROM surveys s
         LEFT JOIN survey_responses r ON false LEFT JOIN fill_drafts d ON false
-        LEFT JOIN recovery_jobs j ON false LEFT JOIN task_recommendations t ON false LIMIT 1`);
+        LEFT JOIN preview_report_requests a ON false LEFT JOIN recovery_jobs j ON false LEFT JOIN task_recommendations t ON false LIMIT 1`);
       if (runId === boot) report(webState, tries);
     } catch {
       if (runId !== boot) return;
@@ -73,8 +73,13 @@ export async function runtimeHealth(db: DbExecutor) {
         count(*) FILTER (WHERE state='done' AND updated_at>=now()-interval '24 hours' AND attempts>1)::int AS recovered,
         count(*) FILTER (WHERE state='done' AND updated_at>=now()-interval '24 hours' AND reason='mismatch')::int AS mismatch
       FROM kinds k LEFT JOIN recovery_jobs j ON j.kind=k.kind GROUP BY k.kind ORDER BY k.kind`);
-    return { ...result, latency, jobs: rows };
+    const [reports]=(await db.execute<{running:number;expired:number;replay:number}>(sql`SELECT
+      count(*) FILTER(WHERE report_time IS NULL AND expires_at>now())::int AS running,
+      count(*) FILTER(WHERE report_time IS NULL AND expires_at<=now())::int AS expired,
+      count(*) FILTER(WHERE report_time IS NOT NULL AND expires_at>now())::int AS replay
+      FROM preview_report_requests`)).rows;
+    return { ...result, latency, jobs: rows, reports: reports ?? null };
   } catch {
-    return { ...result, latency: null, jobs: null };
+    return { ...result, latency: null, jobs: null, reports: null };
   }
 }

@@ -41,7 +41,28 @@ for ((i=0;i<100;i++));do
 done
 local_pg_tool psql -X -Atqc "select current_user='qw_local' AND inet_server_addr() IS NULL" | grep -qx t
 case "$1" in
- stress) node_modules/.bin/tsx scripts/concurrency.cjs "${2:-50}" "${3:-duplicate}" ;;
+ stress)
+   node_modules/.bin/tsx scripts/concurrency.cjs "${2:-50}" "${3:-duplicate}"
+   # Round-trip only this disposable cluster's synthetic data. No external URL,
+   # credentials, archive from another environment or retained artifacts.
+   if [[ ${4:-} == drill ]]; then
+     dump="$PGHOST/synthetic.dump"
+     local_pg_tool pg_dump -Fc --no-owner --no-acl -f "$dump" postgres
+     local_pg_tool createdb recovered
+     local_pg_tool pg_restore --exit-on-error --no-owner --no-acl -d recovered "$dump"
+     for db in postgres recovered; do
+       local_pg_tool psql -X -qAt -v ON_ERROR_STOP=1 -d "$db" > "$PGHOST/$db.manifest" <<'SQL'
+SELECT format($query$SELECT %L, count(*), sha256(convert_to(string_agg(v, '' ORDER BY v),'UTF8'))
+  FROM (SELECT encode(sha256(convert_to(row_to_json(r)::text,'UTF8')),'hex') AS v FROM public.%I AS r) t$query$,tablename,tablename)
+  FROM pg_tables WHERE schemaname='public' ORDER BY tablename
+\gexec
+SQL
+     done
+     grep -q '^recovery_jobs|' "$PGHOST/recovered.manifest"
+     grep -q '^coupon_redemptions|' "$PGHOST/recovered.manifest"
+     cmp "$PGHOST/postgres.manifest" "$PGHOST/recovered.manifest"
+     echo "Isolated restore verified $(wc -l < "$PGHOST/recovered.manifest") synthetic tables"
+   fi ;;
  verify)
    # Custom archives only, supplied on standard input. No owner or grants
    # from the hosted database are required for an isolated recovery drill.

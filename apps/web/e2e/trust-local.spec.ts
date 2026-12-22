@@ -34,12 +34,22 @@ for (const width of [1366, 390]) {
       await page.getByRole('button', { name: '審核準確度' }).click();
       await expect(page.getByRole('heading', { name: 'GLM-4.5-Flash', exact: true })).toBeVisible();
       await expect(page.getByText(/相同的 1020 個合成案例/)).toBeVisible();
+      await page.getByText(/獨立驗證與雙模型複核/).click();
+      await expect(page.getByText(/模擬以 4.5 初判/)).toBeVisible();
       await page.getByText(/同批比較與誤判案例庫/).click();
       await page.getByLabel('篩選誤判類型').selectOption('invalid');
       await expect(page.getByLabel('篩選誤判類型')).toHaveValue('invalid');
       await shot(page, 'accuracy-' + width);
       await page.getByRole('button', { name: '運行效能' }).click();
       await expect(page.getByRole('heading', { name: '供應商與備援' })).toBeVisible();
+    });
+    test('管理員確認背景工作與共用報告狀態', async ({ page }) => {
+      await login(page, 'admin');
+      await page.goto('/admin/operations');
+      await page.getByRole('button', { name: '系統健康', exact: true }).click();
+      await expect(page.getByText(/產生中 0.*可重用 0.*逾時 0/)).toBeVisible();
+      await expect(page.getByText('背景任務與復原')).toBeVisible();
+      await shot(page, 'health-' + width);
     });
     test('待審鎖定與公開連結', async ({ page }) => {
       await login(page, 'surveyor');

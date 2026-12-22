@@ -1365,11 +1365,17 @@ export class ResponsesService {
         return await this.db.transaction(async (tx) => {
           // Match the single-request lock order. Read counts in a fresh statement
           // snapshot once all preceding commits are visible.
-          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('response-rate'),hashtext(member))
-          FROM jsonb_array_elements_text(${JSON.stringify(users)}::jsonb) AS m(member) ORDER BY member`);
-          if (devices.length)
-            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${surveyId}),hashtext(device))
-          FROM jsonb_array_elements_text(${JSON.stringify(devices)}::jsonb) AS d(device) ORDER BY device`);
+          // A materialized, ordered list keeps all accounts before all devices.
+          // Return one row instead of streaming every void lock result.
+          await tx.execute(sql`WITH keys AS MATERIALIZED (
+            SELECT 1 AS priority, hashtext('response-rate') AS scope, member AS key
+            FROM jsonb_array_elements_text(${JSON.stringify(users)}::jsonb) AS m(member)
+            UNION ALL
+            SELECT 2,hashtext(${surveyId}),device
+            FROM jsonb_array_elements_text(${JSON.stringify(devices)}::jsonb) AS d(device)
+          ), locked AS MATERIALIZED (
+            SELECT pg_advisory_xact_lock(scope,hashtext(key)) FROM keys ORDER BY priority,key
+          ) SELECT count(*) FROM locked`);
           const checks = await tx.execute<{ hour: number; day: number; shared: boolean }>(sql`
           SELECT limits.*,EXISTS(SELECT FROM survey_responses WHERE survey_id=${surveyId}
             AND fingerprint_id=u.device AND respondent_id<>u.member) AS shared
@@ -1431,7 +1437,7 @@ export class ResponsesService {
         throw error;
       }
     },
-    32,
+    64,
   );
 
   private async checkSubmissionLimits(tx: DbExecutor, user: string, survey: string, device?: string) {

@@ -1,4 +1,5 @@
 'use client';
+import { HypothesisLab } from './hypothesis-lab';
 import { useState } from 'react';
 type Question = {
   title: string;
@@ -68,13 +69,15 @@ export function recommendations(data: Question[]) {
 }
 const number = (v?: number | null) => (v == null ? '—' : v.toFixed(2));
 export function ResearchGuide({
+  surveyId,
   data,
   total,
   download,
 }: {
+  surveyId: string;
   data: Question[];
   total: number;
-  download: (format: 'research.pdf' | 'briefing.pptx') => void;
+  download: (format: 'research.pdf' | 'briefing.pptx' | 'research.docx' | 'dataset.sav') => void;
 }) {
   const [error, setError] = useState(5);
   const choices = recommendations(data);
@@ -91,7 +94,7 @@ export function ResearchGuide({
           <h2 className="mt-1 font-serif text-xl font-semibold">這份問卷適合哪些分析？</h2>
         </div>
         <div className="flex flex-wrap gap-2">
-          {(['research.pdf', 'briefing.pptx'] as const).map((f) => (
+          {(['research.pdf', 'research.docx', 'briefing.pptx', 'dataset.sav'] as const).map((f) => (
             <button
               key={f}
               type="button"
@@ -99,7 +102,14 @@ export function ResearchGuide({
               className="min-h-11 rounded-lg border border-[#346960] bg-white px-3 text-sm font-medium hover:bg-[#e7efe7] disabled:opacity-50"
               onClick={() => download(f)}
             >
-              {f === 'research.pdf' ? '研究報告 PDF' : '企業簡報 PPTX'}
+              {
+                {
+                  'research.pdf': '研究報告 PDF',
+                  'research.docx': '研究報告 Word',
+                  'briefing.pptx': '企業簡報 PPTX',
+                  'dataset.sav': 'SPSS 資料檔',
+                }[f]
+              }
             </button>
           ))}
         </div>
@@ -164,6 +174,10 @@ export function ResearchGuide({
           </p>
         </div>
       </div>
+      <p className="mt-4 text-xs leading-5 text-slate-600">
+        SPSS 保留原題號，僅含數值與類別編碼。複選與矩陣依選項拆欄，缺答留空。逐筆資料仍請妥善保管。
+      </p>
+      <HypothesisLab surveyId={surveyId} choices={choices} />
       {!!rows.length && (
         <details className="mt-4 border-t border-[#ded9ca] pt-2">
           <summary className="cursor-pointer py-3 font-semibold">APA 格式統計表與 95% 信賴區間</summary>

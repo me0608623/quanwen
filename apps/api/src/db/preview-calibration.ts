@@ -9,5 +9,10 @@ export const CALIBRATION_DDL = `
    attempts integer NOT NULL, retry_at timestamptz NOT NULL, results jsonb,
    PRIMARY KEY(revision,model,batch)
  );
- REVOKE ALL ON calibration_labels, calibration_batches FROM PUBLIC;
+ CREATE TABLE IF NOT EXISTS preview_report_requests(
+   request_key text PRIMARY KEY, lease uuid NOT NULL, expires_at timestamptz NOT NULL,
+   report_slot text, report_time timestamptz
+ );
+ CREATE INDEX IF NOT EXISTS preview_report_expiry ON preview_report_requests(expires_at);
+ REVOKE ALL ON calibration_labels, calibration_batches, preview_report_requests FROM PUBLIC;
 `;

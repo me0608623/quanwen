@@ -1,0 +1,35 @@
+setwd(commandArgs(trailingOnly=TRUE)[1])
+load.rows <- function(name) as.matrix(read.csv(paste0(name,".csv"),header=FALSE))
+for (x in asplit(load.rows("power"),1)) {
+  actual <- power.t.test(n=x[1],delta=x[2],strict=TRUE,tol=1e-9)$power
+  minimum <- power.t.test(power=x[3],delta=x[2],strict=TRUE,tol=1e-9)$n
+  stopifnot(abs(x[4]-actual)<5e-7, ceiling(minimum)==x[5])
+}
+data <- load.rows("data")
+r <- cor(data)
+n <- nrow(data)
+p <- ncol(data)
+values <- load.rows("metrics")[1,]
+off <- function(m) sum(m[lower.tri(m)]^2)
+kmo <- off(r)/(off(r)+off(cov2cor(solve(r))))
+chi <- -(n-1-(2*p+5)/6)*log(det(r))
+prob <- pchisq(chi,p*(p-1)/2,lower.tail=FALSE)
+stopifnot(abs(kmo-values[1])<1e-8,abs(chi-values[2])<1e-8,abs(prob/values[3]-1)<1e-8)
+stopifnot(max(abs(values[-(1:3)]-eigen(r,symmetric=TRUE)$values))<1e-8)
+diag(r) <- 1-1/diag(solve(r))
+for(i in 1:500){
+  axes <- eigen(r,symmetric=TRUE)
+  a <- axes$vectors[,1:2] %*% diag(sqrt(axes$values[1:2]))
+  h <- rowSums(a^2)
+  if(max(abs(diag(r)-h))<1e-10) break
+  diag(r) <- h
+}
+# Columns are arbitrary up to sign and permutation.
+ref <- abs(unclass(varimax(a,normalize=FALSE,eps=1e-12)$loadings))
+got <- abs(load.rows("loadings"))
+stopifnot(min(max(abs(ref-got)),max(abs(ref[,2:1]-got)))<1e-4)
+sav <- foreign::read.spss("test.sav",use.value.labels=FALSE)
+stopifnot(length(sav)==4,identical(as.numeric(sav$Q001),c(1,2,NA_real_)),
+  identical(as.numeric(sav$Q002),c(0,10,NA_real_)),identical(as.numeric(sav$Q003R1C2),c(0,1,NA_real_)),
+  "北部" %in% names(attr(sav$Q001,"value.labels")))
+cat("R verified power, sample sizes, KMO, Bartlett, eigenvalues, rotated factors, SAV labels and missing values\n")

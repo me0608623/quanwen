@@ -9,6 +9,11 @@ import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 export class AnalyticsController {
   constructor(private readonly analytics: AnalyticsService) {}
 
+  @Get(':id/analytics/power')
+  power(@Param('id') id:string,@Req() req:Request,@Query('n') n:string,@Query('d') d:string,@Query('goal') goal:string) {
+    return this.analytics.power(id,(req.user as AuthenticatedUser).id,Number(n),Number(d),Number(goal));
+  }
+
   /**
    * GET /surveys/:id/analytics/descriptive?questionId=xxx
    * 取得評分題的描述統計（平均、中位數、眾數、標準差）

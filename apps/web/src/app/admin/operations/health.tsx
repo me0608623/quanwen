@@ -15,6 +15,7 @@ type HealthReport = {
   backups:number; rescued:number; at:number; uptime:number; commit:string|null;
   events:{at:number;model:string;outcome:keyof typeof outcomes;backup:boolean}[];
   deployment:{state:keyof typeof checks;at:number|null;tries:number};
+  reports?:{running:number;expired:number;replay:number}|null;
   jobs:Job[]|null; latency:number|null;
 };
 const timestamp = (n:number) => new Date(n).toLocaleTimeString('zh-TW',{ timeZone:'Asia/Taipei', hour12:false });
@@ -45,6 +46,8 @@ export function HealthView({data:d}:{data:HealthReport}) {
     d.jobs?.some(j=>j.mismatch) && '問幣對帳發現差異',
     d.deployment.state==='error' && '請檢查預覽資料庫',
     d.deployment.state==='mismatch' && '請核對前後端部署',
+    d.reports && d.reports.expired>0 && '有 AI 報告逾時，重試前先檢查已存報告',
+    d.requests>=20 && (d.p95??0)>=3000 && 'API P95 超出 3 秒，請核對慢查詢和模型等待',
     d.errors>0 && '近 15 分鐘出現伺服器錯誤',
     d.failures>0 && 'AI 呼叫曾失敗，請核對備援結果',
   ].filter(Boolean);
@@ -55,7 +58,7 @@ export function HealthView({data:d}:{data:HealthReport}) {
         <span>更新於 {timestamp(d.at)} · 每 30 秒更新</span>
       </div>
       <p className="mt-1">{checks[d.deployment.state]} {d.commit && ' · '+d.commit} · 已運行 {Math.floor(d.uptime/60)} 分鐘</p>
-      {warnings.length>0 && <p className="mt-3 border-t border-amber-200 pt-3 font-medium text-amber-950">{warnings.join('。')}。</p>}
+      {warnings.length>0 && <p role="status" className="mt-3 border-t border-amber-200 pt-3 font-medium text-amber-950">{warnings.join('。')}。</p>}
     </div>
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       {[
@@ -77,6 +80,11 @@ export function HealthView({data:d}:{data:HealthReport}) {
       <div className="mt-3 flex gap-6 font-semibold text-teal-800 underline underline-offset-4">
         <Link href="/admin/responses" className="py-3">審核紀錄</Link><Link href="/admin/reconciliation" className="py-3">前往對帳</Link>
       </div>
+    </div>
+    <div className={panel}>
+      <h3 className="font-bold">AI 報告與重複請求</h3>
+      {d.reports ? <><p className="my-2 tabular-nums">產生中 {d.reports.running}　可重用 {d.reports.replay}　逾時 {d.reports.expired}</p>
+      <p className="text-xs leading-5 text-stone-600">相同資料與模型的請求共用一份報告。完成後 60 秒內可重用，逾時未儲存的報告不扣額度。</p></> : <p>尚無法查詢報告狀態。</p>}
     </div>
     <div className={panel}>
       <h3 className="font-bold">AI 模型異常與備援</h3>

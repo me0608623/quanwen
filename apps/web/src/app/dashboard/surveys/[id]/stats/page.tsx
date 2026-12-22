@@ -48,6 +48,7 @@ import { extractApiError } from '@/lib/extract-error';
 import { formatDateTime } from '@/lib/datetime';
 import { useAppToast } from '@/components/ui/app-toast';
 import { BatchAnalysisModal } from '@/components/stats/batch-analysis-modal';
+import { FactorPanel } from '@/components/stats/hypothesis-lab';
 import { ResearchGuide } from '@/components/stats/research-guide';
 import { NumberSummary, ChoiceSummary, type Descriptive } from '@/components/stats/question-summary';
 import { percentage } from '@/components/stats/stat-format';
@@ -665,7 +666,7 @@ export default function SurveyStatsPage() {
 
       {/* 交叉分析 */}
       <div id="advanced" className="space-y-6">
-        <ResearchGuide data={stats.questionStats} total={stats.totalResponses}
+        <ResearchGuide surveyId={id} data={stats.questionStats} total={stats.totalResponses}
           download={format=>downloadBinary(`/surveys/${id}/${format}`, `survey_${id}_${format}`)} />
         <div id="cross" className="scroll-mt-20"><CrossTabSection questionStats={stats.questionStats} surveyId={id} /></div>
 
@@ -675,7 +676,7 @@ export default function SurveyStatsPage() {
         <div id="nps" className="scroll-mt-20"><NpsSection questionStats={stats.questionStats} surveyId={id} /></div>
 
         {/* 相關性分析 */}
-        <CorrelationSection questionStats={stats.questionStats} surveyId={id} />
+        <div id="correlation" className="scroll-mt-20"><CorrelationSection questionStats={stats.questionStats} surveyId={id} /></div>
 
         {/* 差異性分析（t 檢定 / ANOVA） */}
         <div id="difference" className="scroll-mt-20"><GroupComparisonSection questionStats={stats.questionStats} surveyId={id} /></div>
@@ -1236,6 +1237,7 @@ function ScaleReliabilityPanel({ surveyId }: { surveyId: string }) {
                 <p>95% 信賴區間 {displayData.construct.ci95?.map(v=>v.toFixed(2)).join(' – ') ?? '無法估算'}</p>
                 <p className="mt-1 text-xs leading-5">僅納入所選題目皆有作答者，依反向設定換算各題至 0–100 分後等權平均。</p>
               </div>}
+              <FactorPanel data={displayData} />
               {/* α / ω metrics */}
               <div className="flex flex-wrap gap-4">
                 {showAlpha && (
