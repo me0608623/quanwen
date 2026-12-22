@@ -2,6 +2,7 @@
 // socket in a fresh local cluster is accepted. No HTTP, mail or model calls.
 const assert = require('node:assert/strict');
 const { sharedReport } = require('../src/ai/report-lease');
+const { EXTERNAL_DDL } = require('../src/db/preview-external');
 const { CALIBRATION_DDL } = require('../src/db/preview-calibration');
 const { Pool } = require('pg');
 const { drizzle } = require('drizzle-orm/node-postgres');
@@ -94,7 +95,7 @@ async function run() {
         GROWTH_DDL +
         WORK_QUEUE_DDL +
         FILL_DRAFTS_DDL +
-        CALIBRATION_DDL,
+        CALIBRATION_DDL + EXTERNAL_DDL,
     );
   }
   const notices = { create: async () => {}, sendRespondentThankYou: async () => {} };

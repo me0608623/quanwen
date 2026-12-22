@@ -139,6 +139,9 @@ export default function DashboardPage() {
               <Megaphone size={18} aria-hidden />企業廣告
             </Link>
           )}
+          <Link href="/dashboard/external" className={p.button}>
+            <Gift size={18} aria-hidden />外部問卷獎勵
+          </Link>
           <Link href="/dashboard/surveys/import" className={p.button}>
             <Upload size={18} aria-hidden />匯入問卷
           </Link>

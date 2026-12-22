@@ -53,7 +53,7 @@ export function DashboardNav() {
 // The overview places the same tabs in its full-width page toolbar.
 export function DashboardFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  if (pathname === '/dashboard') return children;
+  if (pathname === '/dashboard' || pathname === '/dashboard/external') return children;
   return (
     <div className="mx-auto max-w-5xl has-[[data-survey-workspace]]:max-w-[1480px] px-4 py-8">
       <DashboardNav />

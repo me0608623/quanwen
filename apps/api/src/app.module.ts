@@ -1,3 +1,4 @@
+import { ExternalModule } from './external/external.module';
 import { Module } from '@nestjs/common';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
@@ -28,6 +29,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 @Module({
   imports: [
     DatabaseModule,
+    ...(process.env.QUANWEN_PREVIEW === '1' || process.env.USE_PG_MEM === 'true' ? [ExternalModule] : []),
     SystemConfigModule,
     CommonModule,
     RedisModule,

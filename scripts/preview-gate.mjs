@@ -101,7 +101,7 @@ function run(mode) {
     ]);
   test(
     'api',
-    'deployment.acceptance common/health.controller.test admin/runtime-health.integration wallet/settlement.integration db/preview-rewards.integration ai-insights.quote-evidence ai-audit/zai.client.test statistics-golden analytics/stats-math analytics/research-math analytics/scale-reliability analytics/scale-settings analytics/segmentation-choice analytics/question-scope responses/quality-distribution responses/export-accuracy ai/free-routing.test ai-insights.service.test ai/ai.controller.test report-lease.integration admin-audit.service.integration ai-audit/prompts.test ai-audit/schemas.test ai-audit/review-question.test survey-models.integration preview-postgres.integration preview-monitor.integration straight-line admin-mutual.integration mutual.integration quality-audit quality-verdict editor-skip fill-draft.integration audit-queue.integration submit-response.integration appeals.integration wallet-reward.integration reconciliation.integration coupons.service.integration point-shop.integration proof-image calibration',
+    'external-rewards.integration deployment.acceptance common/health.controller.test admin/runtime-health.integration wallet/settlement.integration db/preview-rewards.integration ai-insights.quote-evidence ai-audit/zai.client.test statistics-golden analytics/stats-math analytics/research-math analytics/scale-reliability analytics/scale-settings analytics/segmentation-choice analytics/question-scope responses/quality-distribution responses/export-accuracy ai/free-routing.test ai-insights.service.test ai/ai.controller.test report-lease.integration admin-audit.service.integration ai-audit/prompts.test ai-audit/schemas.test ai-audit/review-question.test survey-models.integration preview-postgres.integration preview-monitor.integration straight-line admin-mutual.integration mutual.integration quality-audit quality-verdict editor-skip fill-draft.integration audit-queue.integration submit-response.integration appeals.integration wallet-reward.integration reconciliation.integration coupons.service.integration point-shop.integration proof-image calibration',
   );
   test(
     'web',
@@ -128,6 +128,7 @@ function run(mode) {
       'response-mobile',
       'survey-skip',
       'trust-local',
+      'external-rewards',
       'proof-upload',
     ],
     {

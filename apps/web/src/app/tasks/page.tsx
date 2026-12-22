@@ -212,6 +212,9 @@ function TasksContent() {
         <TaskPicks key={viewer.id} member={viewer.id} tasks={filteredSurveys} drafts={drafts.items} now={drafts.now} />
       )}
 
+      <div className="mb-4 flex flex-wrap justify-end">
+        <Link href="/tasks/external" className={p.button}><Ticket size={18} aria-hidden />外部問卷獎勵與抽獎</Link>
+      </div>
       {/* Tabs — horizontally scrollable on mobile to prevent overflow */}
       <div
         role="tablist"

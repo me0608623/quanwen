@@ -1,4 +1,5 @@
 import { PROOF_DDL } from '../mutual/proof-image';
+import { EXTERNAL_DDL } from '../db/preview-external';
 import { CALIBRATION_DDL } from '../db/preview-calibration';
 import { STORE_OPENING_DDL } from '../deployment/preview-monitor';
 import { PILOT_DDL } from '../db/preview-pilot';
@@ -61,6 +62,7 @@ export { DB_TOKEN as DB };
           await client.exec(PILOT_DDL);
           await client.exec(PROOF_DDL);
           await client.exec(CALIBRATION_DDL);
+          await client.exec(EXTERNAL_DDL);
           await client.exec(STORE_OPENING_DDL);
           return drizzlePg(client, { schema }) as unknown as AppDb;
         }

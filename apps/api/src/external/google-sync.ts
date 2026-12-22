@@ -1,0 +1,170 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { Interval } from '@nestjs/schedule';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { DB, type AppDb } from '../db';
+import { Campaigns, digest, locked } from './campaigns';
+import * as google from './google-client';
+
+type Connection = {
+  id: string;
+  form_id: string;
+  question_id: string;
+  token_box: string;
+  link: string;
+  cursor_token: string | null;
+  page_from: Date;
+  lease: string;
+  sync_start: Date;
+};
+const failure = '同步未完成，系統將重試。請確認表單仍可存取，必要時重新授權。';
+@Injectable()
+export class GoogleSync {
+  constructor(
+    @Inject(DB) private readonly db: AppDb,
+    private readonly campaigns: Campaigns,
+  ) {}
+  async start(owner: string, id: string, editor: string) {
+    const formId = editor.match(
+      /^https:\/\/docs\.google\.com\/forms\/(?:u\/\d+\/)?d\/([\w-]+)\/edit(?:[?#].*)?$/,
+    )?.[1];
+    if (!formId) throw new BadRequestException('請提供 Google 表單編輯網址，結尾為 /edit');
+    const state = randomBytes(32).toString('hex'),
+      verifier = randomBytes(48).toString('base64url');
+    const url = google.authorizeUrl(state, verifier);
+    await this.db.transaction(async (tx) => {
+      const c = await locked(tx, id, owner);
+      if (!c.google || c.settled_at) throw new ConflictException('此活動無法連接 Google');
+      await tx.execute(sql`UPDATE external_campaigns SET grant_id=NULL WHERE id=${id}`);
+      await tx.execute(sql`INSERT INTO external_consent(campaign,state_hash,form_id,verifier,expires_at)
+        VALUES(${id},${digest(state)},${formId},${verifier},now()+interval '10 minutes')
+        ON CONFLICT(campaign) DO UPDATE SET state_hash=excluded.state_hash,form_id=excluded.form_id,
+        verifier=excluded.verifier,expires_at=excluded.expires_at`);
+    });
+    return { url };
+  }
+  async complete(owner: string, state: string, code: string) {
+    const grant = randomUUID();
+    const pending = await this.db.transaction(async (tx) => {
+      const [c] = (
+        await tx.execute<{ id: string; link: string }>(sql`SELECT c.id,c.link FROM external_campaigns c
+        JOIN external_consent p ON c.id=p.campaign WHERE c.owner_id=${owner} AND c.settled_at IS NULL
+        AND p.state_hash=${digest(state)} AND p.expires_at>now() FOR UPDATE OF c`)
+      ).rows;
+      if (!c) throw new BadRequestException('授權已過期或已使用，請重新開始');
+      const [p] = (
+        await tx.execute<{ form_id: string; verifier: string }>(sql`DELETE FROM external_consent
+        WHERE campaign=${c.id} AND state_hash=${digest(state)} RETURNING form_id,verifier`)
+      ).rows;
+      if (!p) throw new ConflictException('授權已使用');
+      await tx.execute(sql`UPDATE external_campaigns SET grant_id=${grant} WHERE id=${c.id}`);
+      return { ...c, ...p };
+    });
+    try {
+      const t = await google.token({
+        grant_type: 'authorization_code',
+        code,
+        code_verifier: pending.verifier,
+      });
+      if (!t.refresh_token) throw new BadRequestException('未取得離線授權，請重新同意讀取表單及回覆');
+      const question = await google.checkForm(pending.form_id, t.access_token, pending.link);
+      const box = google.seal(pending.id, t.refresh_token);
+      const saved = await this.db.execute(sql`UPDATE external_campaigns SET token_box=${box},
+        form_id=${pending.form_id},question_id=${question},next_sync=now(),sync_error=NULL,grant_id=NULL,
+        lease=NULL,lease_until=NULL,cursor_token=NULL
+        WHERE id=${pending.id} AND grant_id=${grant} AND settled_at IS NULL
+        AND (form_id IS NULL OR form_id=${pending.form_id}) RETURNING id`);
+      if (!saved.rows.length) throw new ConflictException('活動或授權已變更');
+      return { id: pending.id };
+    } catch (error) {
+      if (error instanceof BadRequestException || error instanceof ConflictException) throw error;
+      const e = error as { cause?: { code?: string }; code?: string };
+      if (e?.cause?.code === '23505' || e?.code === '23505')
+        throw new ConflictException('此表單已連接其他活動');
+      throw new BadRequestException('未完成 Google 授權，請確認表單權限後重試');
+    }
+  }
+  async disconnect(owner: string, id: string) {
+    await this.db.transaction(async (tx) => {
+      await locked(tx, id, owner);
+      await tx.execute(sql`DELETE FROM external_consent WHERE campaign=${id}`);
+      await tx.execute(sql`UPDATE external_campaigns SET token_box=NULL,lease=NULL,lease_until=NULL,
+        grant_id=NULL,cursor_token=NULL,sync_error=NULL WHERE id=${id}`);
+    });
+    return { disconnected: true };
+  }
+
+  // Do not hold database locks while waiting for Google. Fence stale workers
+  // after disconnection, re-authorization or worker death with a lease UUID.
+  async sync(id: string, owner?: string) {
+    const lease = randomUUID();
+    const [c] = (
+      await this.db.execute<Connection>(sql`UPDATE external_campaigns SET
+      lease=${lease},lease_until=now()+interval '90 seconds',
+      sync_start=CASE WHEN cursor_token IS NULL THEN now() ELSE sync_start END,
+      page_from=CASE WHEN cursor_token IS NULL THEN coalesce(last_sync-interval '5 minutes',created_at)
+        ELSE page_from END
+      WHERE id=${id} AND token_box IS NOT NULL AND settled_at IS NULL
+      AND (lease IS NULL OR lease_until<now())
+      ${owner ? sql`AND owner_id=${owner}` : sql`AND next_sync<=now()`}
+      RETURNING id,form_id,question_id,token_box,link,cursor_token,page_from,lease,sync_start`)
+    ).rows;
+    if (!c) throw new ConflictException('連線未啟用或正在同步');
+    try {
+      const t = await google.token({
+        grant_type: 'refresh_token',
+        refresh_token: google.open(id, c.token_box),
+      });
+      const question = await google.checkForm(c.form_id, t.access_token, c.link);
+      if (question !== c.question_id) throw new BadRequestException('識別碼題目已變更，請重新授權');
+      const page = await google.readPage(c.form_id, t.access_token, question, c.page_from, c.cursor_token);
+      return await this.db.transaction(async (tx) => {
+        const current = await locked(tx, id);
+        if (current.lease !== lease || current.settled_at) throw new ConflictException('同步已取消');
+        const result = await this.campaigns.verify(tx, current, page.items);
+        if (!result.closed)
+          await tx.execute(sql`UPDATE external_campaigns SET
+          lease=NULL,lease_until=NULL,sync_error=NULL,cursor_token=${page.cursor},
+          last_sync=${page.cursor ? sql`last_sync` : sql`sync_start`},
+          next_sync=${page.cursor ? sql`now()` : sql`now()+interval '5 minutes'`}
+          WHERE id=${id}`);
+        return { ...result, more: !result.closed && !!page.cursor };
+      });
+    } catch (e) {
+      const message = e instanceof BadRequestException ? e.message : failure;
+      await this.db.execute(sql`UPDATE external_campaigns SET lease=NULL,lease_until=NULL,
+        sync_error=${message},cursor_token=NULL,next_sync=now()+interval '5 minutes'
+        WHERE id=${id} AND lease=${lease}`);
+      throw new ServiceUnavailableException(message);
+    }
+  }
+  private running = false;
+  @Interval(60000)
+  async tick() {
+    if (this.running) return;
+    this.running = true;
+    try {
+      await this.db.execute(sql`DELETE FROM external_consent WHERE expires_at<=now()`);
+      const due = await this.db.execute<{ id: string }>(sql`SELECT id FROM external_campaigns
+        WHERE settled_at IS NULL AND token_box IS NOT NULL AND next_sync<=now()
+        AND (lease IS NULL OR lease_until<now()) ORDER BY next_sync LIMIT 12`);
+      for (const c of due.rows) await this.sync(c.id).catch(() => Logger.warn('Google Forms sync deferred'));
+      const closing = await this.db.execute<{ id: string }>(sql`SELECT id FROM external_campaigns c
+        WHERE settled_at IS NULL AND deadline<=now() AND (
+          (NOT google AND deadline<=now()-interval '24 hours') OR last_sync>=deadline OR
+          NOT EXISTS(SELECT 1 FROM external_tickets WHERE campaign=c.id))
+        ORDER BY deadline LIMIT 50`);
+      for (const c of closing.rows)
+        await this.campaigns.finish(c.id).catch(() => Logger.warn('External settlement deferred'));
+    } finally {
+      this.running = false;
+    }
+  }
+}

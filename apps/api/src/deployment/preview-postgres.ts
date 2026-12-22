@@ -1,4 +1,5 @@
 import { PROOF_DDL } from '../mutual/proof-image';
+import { EXTERNAL_DDL } from '../db/preview-external';
 import { CALIBRATION_DDL } from '../db/preview-calibration';
 import { PILOT_DDL } from '../db/preview-pilot';
 import { MONITOR_DDL, STORE_OPENING_DDL } from './preview-monitor';
@@ -76,6 +77,7 @@ export async function initializePreview(pool: Pool, ref: string, password: strin
     await client.query(PILOT_DDL);
     await client.query(PROOF_DDL);
     await client.query(CALIBRATION_DDL);
+    await client.query(EXTERNAL_DDL);
     await client.query(STORE_OPENING_DDL);
     await client.query(MONITOR_DDL);
     await client.query('COMMIT');
