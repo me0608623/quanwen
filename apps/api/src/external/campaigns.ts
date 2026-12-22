@@ -37,6 +37,7 @@ export const createInput = z
         }
       }),
     google: z.boolean(),
+    sheet: z.boolean().optional(),
     research: z.boolean().optional(),
     mode: z.enum(['fixed', 'draw']),
     amount: z.number().int().min(1).max(1000),
@@ -45,6 +46,7 @@ export const createInput = z
     days: z.number().int().min(1).max(90),
   })
   .strict()
+  .refine((d) => !d.sheet || d.google)
   .refine((d) => d.slots <= d.capacity && (d.mode === 'draw' || d.capacity === d.slots));
 export const manualInput = z
   .object({
@@ -70,6 +72,7 @@ export type Campaign = Budget & {
   deadline: Date;
   settled_at: Date | null;
   google: boolean;
+  sheet: boolean;
   token_box: string | null;
   lease: string | null;
   last_sync: Date | null;
@@ -121,13 +124,13 @@ export class Campaigns {
   async create(owner: string, d: z.infer<typeof createInput>) {
     const id = randomUUID(),
       seed = randomBytes(32).toString('hex');
-    const source = formLink(d.link, d.google);
+    const source = formLink(d.link, d.google && !d.sheet);
     const proof = commitment(id, d.amount, d.slots, seed);
     return this.db.transaction(async (tx) => {
       const created = await tx.execute(sql`INSERT INTO external_campaigns
-        (id,owner_id,request_id,title,link,mode,amount,capacity,slots,seed,commitment,deadline,google,prefill_key,research,statistics)
+        (id,owner_id,request_id,title,link,mode,amount,capacity,slots,seed,commitment,deadline,google,sheet,prefill_key,research,statistics)
         VALUES(${id},${owner},${d.requestId},${d.title},${source.link},${d.mode},${d.amount},${d.capacity},
-          ${d.slots},${seed},${proof},now()+${d.days}::int*interval '1 day',${d.google},${source.key},${!!d.research},
+          ${d.slots},${seed},${proof},now()+${d.days}::int*interval '1 day',${d.google},${!!d.sheet},${source.key},${!!d.research},
           ${d.research ? JSON.stringify(emptySummary()) : null}::jsonb)
         ON CONFLICT(owner_id,request_id) DO NOTHING RETURNING id`);
       if (!created.rows.length)
@@ -142,7 +145,7 @@ export class Campaigns {
   async list(member: string, mine: boolean, id?: string) {
     return (
       await this.db.execute(sql`SELECT c.id,c.title,c.link,c.mode,c.amount,c.capacity,c.slots,
-      c.prefill_key,c.research,c.deadline,c.deadline<=now() AS expired,c.settled_at,c.refunded,c.google,c.commitment,
+      c.prefill_key,c.research,c.deadline,c.deadline<=now() AS expired,c.settled_at,c.refunded,c.google,c.sheet,c.commitment,
       c.token_box IS NOT NULL AS connected, c.owner_id=${member} AS owner,
       CASE WHEN c.owner_id=${member} THEN c.last_sync END AS last_sync,
       CASE WHEN c.owner_id=${member} THEN c.form_outline END AS form_outline,
@@ -151,7 +154,7 @@ export class Campaigns {
           'busy',coalesce(c.lease_until>now(),false),'more',c.cursor_token IS NOT NULL) END AS sync_detail,
       c.statistics IS NOT NULL AS collecting,
       CASE WHEN c.owner_id=${member} THEN c.sync_error END AS sync_error,
-      CASE WHEN c.owner_id=${member} THEN c.form_id END AS form_id,
+      CASE WHEN c.owner_id=${member} THEN coalesce(c.form_id,c.archived_form_id) END AS form_id,
       CASE WHEN c.owner_id=${member} THEN stats.issued END AS issued,
       CASE WHEN c.owner_id=${member} THEN c.audit_result END AS audit_result,
       CASE WHEN c.owner_id=${member} THEN c.audited_at END AS audited_at,

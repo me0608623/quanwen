@@ -26,6 +26,7 @@ import { responseSignals } from './screen';
 import { formLink } from './setup';
 import { studyFile } from './study-files';
 import { readStudy } from './study';
+import { Economy } from './economy';
 import { GoogleSync } from './google-sync';
 import { configured, publicForm } from './google-client';
 
@@ -457,6 +458,50 @@ it('sanitizes Google prefill, splits research cohorts and exports validated anon
     chi: { stat: 10, df: 1 },
   });
   expect(sampleAll.data.cross?.chi?.p).toBeCloseTo(0.0015654, 6);
+  const spec = {
+    scope: 'all' as const,
+    x: 1,
+    y: 2,
+    scales: [3, 4],
+    benchmark: { question: 1, shares: [60, 40] },
+  };
+  const study = await readStudy(db, owner, id, spec);
+  expect(study.data.balance).toMatchObject({
+    n: 40,
+    largest: 10,
+    rows: [
+      { actual: 50, gap: -10 },
+      { actual: 50, gap: 10 },
+    ],
+  });
+  expect(study.data.cross?.chi?.v).toBe(0.5);
+  const jsonChat = vi.fn().mockResolvedValue({ picks: [{ number: 2, action: 'method' }] });
+  const engine = new ExternalInsights(
+    statistics,
+    { jsonChat } as never,
+    {
+      checkQuota: async () => ({ allowed: true }),
+      checkTokenBudget: async () => ({ allowed: true }),
+      incrementUsage: vi.fn(),
+      incrementTokenUsage: vi.fn(),
+    } as never,
+  );
+  const params = {
+    scope: 'all' as const,
+    total: 40,
+    model: 'glm-4.7-flash' as const,
+    study: spec,
+    revision: study.data.revision,
+  };
+  await expect(engine.make(owner, id, { ...params, revision: sampleAll.data.revision })).rejects.toThrow();
+  const generated = (await engine.make(owner, id, params)) as { reportId: string };
+  const advice = engine.verified(owner, id, study.data.revision, generated.reportId)!;
+  expect(advice.items[0].action).toContain('V = 0.5');
+  expect(JSON.stringify(jsonChat.mock.calls)).not.toMatch(/親切|店別|飲品|@example|QW[A-F0-9]{24}/);
+  expect(() => engine.verified(a, id, study.data.revision, generated.reportId)).toThrow();
+  expect(() => engine.verified(owner, id, sampleAll.data.revision, generated.reportId)).toThrow();
+  const word = await studyFile(study, 'docx', 'business', advice);
+  expect(word.subarray(0, 2).toString()).toBe('PK');
   expect(sampleAll.data.reliability.alpha).toBeCloseTo(0.889, 3);
   expect(sampleAll.data.questions[4].options.find((o) => o.label === '服務')?.count).toBe(40);
   const linear = await readStudy(db, owner, id, { scope: 'all', x: 3, y: 4 });
@@ -629,4 +674,103 @@ it('keeps Google source, matched and approved counts independent across a retry 
   expect(JSON.stringify(await study())).not.toContain('PRIVATE ANSWER');
   await expect(forms.sync(id, owner)).rejects.toThrow();
   expect(await service.list(owner, true, id)).toMatchObject([{ paid: 2, connected: false }]);
+});
+
+it('separates Sheets consent, pauses on revocation, replays from the start and never pays an editable source before review', async () => {
+  vi.stubEnv('GOOGLE_FORMS_CLIENT_ID', 'test');
+  vi.stubEnv('GOOGLE_FORMS_CLIENT_SECRET', 'fake');
+  vi.stubEnv('PII_ENCRYPTION_KEY', 'x'.repeat(64));
+  const create = () =>
+    service.create(owner, {
+      ...input(),
+      google: true,
+      sheet: true,
+      research: true,
+      link: 'https://www.surveycake.com/s/QA',
+      capacity: 1,
+      slots: 1,
+      amount: 1,
+    });
+  const { id } = await create();
+  const editable = 'https://docs.google.com/spreadsheets/d/test-sheets/edit#gid=12';
+  await expect(forms.start(owner, id, 'https://docs.google.com/forms/d/wrong/edit')).rejects.toThrow();
+  const authorize = async (id: string) => {
+    const start = new URL((await forms.start(owner, id, editable)).url);
+    expect(start.searchParams.get('scope')).toBe('https://www.googleapis.com/auth/spreadsheets.readonly');
+    await forms.complete(owner, start.searchParams.get('state')!, 'test');
+  };
+  let active = true,
+    code = '';
+  vi.stubGlobal('fetch', async (target: string) => {
+    const u = new URL(target);
+    if (u.hostname === 'oauth2.googleapis.com')
+      return active
+        ? Response.json({ access_token: 'ok', refresh_token: 'sample' })
+        : new Response('', { status: 400 });
+    if (
+      u.hostname !== 'sheets.googleapis.com' ||
+      !decodeURIComponent(u.pathname).includes('/test-sheets/values/券問!A1:BB')
+    )
+      throw Error('unexpected request');
+    const rows = [['外部回覆編號', '券問識別碼', '交卷時間', '評分', '飲品(茶|水)']];
+    if (u.pathname.endsWith('502')) rows.push(['R-1', code, new Date().toISOString(), '0', '茶']);
+    return Response.json({ values: rows });
+  });
+  await authorize(id);
+  code = (await service.issue(a, id)).code;
+  active = false;
+  await expect(forms.sync(id, owner)).rejects.toThrow(/授權已失效/);
+  expect(await service.list(owner, true, id)).toMatchObject([{ connected: false }]);
+  active = true;
+  await authorize(id);
+  expect(await forms.sync(id, owner, true)).toMatchObject({ accepted: 0, held: 1 });
+  expect(await forms.sync(id, owner, true)).toMatchObject({ accepted: 0 });
+  const review = new Review(db),
+    actor = { id: owner, role: 'surveyor' };
+  const cases = await review.queue(actor, id);
+  expect(cases).toHaveLength(1);
+  expect(await review.audit(owner, id)).toMatchObject({ prizes: 0, remaining: 1 });
+  await review.decide(actor, id, String(cases[0].id), { approve: true, note: '合成測試已查核' });
+  const study = await readStudy(db, owner, id, { scope: 'valid' });
+  expect(study.data.counts).toEqual({ all: 1, matched: 1, valid: 1 });
+  expect(study.data.questions[0].average).toBe(0);
+  expect(await review.audit(owner, id)).toMatchObject({ ok: true, prizes: 1, remaining: 0 });
+  const next = await create();
+  await authorize(next.id);
+  expect((await service.list(owner, true, id))[0].form_id).toBe('test-sheets');
+  expect(await forms.sync(next.id, owner)).toMatchObject({ accepted: 0 });
+  await service.finish(next.id, owner);
+});
+
+it('keeps coin ledgers separate and flags stock drift, broken pools, coupon discrepancies and shared devices without changing payouts', async () => {
+  const monitor = new Economy(db);
+  await expect(monitor.report('respondent', 7)).rejects.toThrow(/管理員/);
+  const item = randomUUID(),
+    sid = randomUUID();
+  await client.exec(`CREATE TABLE IF NOT EXISTS point_shop_items(id uuid primary key,stock_qty integer);
+ CREATE TABLE IF NOT EXISTS point_redemptions(id uuid primary key,item_id uuid,status text);
+ CREATE TABLE IF NOT EXISTS coupon_redemptions(coupon_id uuid primary key,enterprise_id uuid,redeemed_at timestamptz);
+ CREATE TABLE IF NOT EXISTS merchant_campaigns(survey_id uuid primary key,enterprise_id uuid);
+ CREATE TABLE IF NOT EXISTS lottery_pools(survey_id uuid primary key,amount integer,slots integer,settled_at timestamptz,paid integer,refunded integer);
+ INSERT INTO point_shop_items VALUES('${item}',8),(gen_random_uuid(),-1);
+ UPDATE external_tickets SET browser_hash='aggregate-only-test' WHERE verified_at IS NOT NULL;`);
+  const first = await monitor.report('admin', 7);
+  expect(first.daily).toHaveLength(7);
+  expect((first.daily as { issued: number }[])[0].issued).toBeGreaterThanOrEqual(200);
+  expect(first.stock).toMatchObject({ count: 1, low: 0 });
+  expect(first.risk).toMatchObject({ stock: 0, pools: 0, coupons: 0 });
+  expect(JSON.stringify(first)).not.toMatch(/aggregate-only-test|@test.invalid/);
+  await client.exec(`INSERT INTO lottery_pools(survey_id,amount,slots) VALUES('${sid}',10,2);
+ INSERT INTO user_coupons(user_id,title,code,status) VALUES('${owner}','合成','QW-1234567890ABCDEF1234','used');
+ INSERT INTO point_redemptions VALUES(gen_random_uuid(),'${item}','issued');`);
+  const prior = await balance(owner);
+  expect((await monitor.report('admin', 1)).risk).toMatchObject({
+    stock: 1,
+    pools: 1,
+    coupons: 1,
+    shared: 1,
+  });
+  await client.exec(`UPDATE point_shop_items SET stock_qty=7 WHERE id='${item}'`);
+  expect((await monitor.report('admin', 1)).risk).toMatchObject({ stock: 0 });
+  expect(await balance(owner)).toEqual(prior);
 });

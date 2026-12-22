@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Body,
   Controller,
   Get,
@@ -22,8 +23,10 @@ import { AiAuditModule } from '../ai-audit/ai-audit.module';
 import { AiModule } from '../ai/ai.module';
 import { ExternalInsights, insightInput } from './external-insights';
 import { StatisticsStore, importInput } from './statistics-store';
+import { interpret } from './interpret';
 import { studyInput } from './study';
 import { studyFile, fileInput, readout, contentTypes } from './study-files';
+import { Economy } from './economy';
 import { GoogleSync } from './google-sync';
 import { Review, message, ticketInput, verdict } from './review';
 type Member = { user: { id: string; role: string } };
@@ -39,6 +42,7 @@ export class ExternalController {
   constructor(
     private readonly campaigns: Campaigns,
     private readonly forms: GoogleSync,
+    private readonly economy: Economy,
     private readonly stats: StatisticsStore,
     private readonly review: Review,
     private readonly insights: ExternalInsights,
@@ -48,10 +52,19 @@ export class ExternalController {
   async list(@Req() r: Member, @Query(new ZodValidationPipe(query)) q: z.infer<typeof query>) {
     return { google: configured(), items: await this.campaigns.list(r.user.id, q.view === 'mine', q.id) };
   }
+  @Get('economy')
+  @Header('Cache-Control', 'private, no-store')
+  monitor(
+    @Req() r: Member,
+    @Query(new ZodValidationPipe(z.object({ days: z.enum(['1', '7', '30', '90']).default('7') }).strict()))
+    q: { days: string },
+  ) {
+    return this.economy.report(r.user.role, Number(q.days));
+  }
   @Post()
   create(@Req() r: Member, @Body(new ZodValidationPipe(createInput)) d: z.infer<typeof createInput>) {
     if (d.google) {
-      publicForm(d.link);
+      if (!d.sheet) publicForm(d.link);
       if (!configured()) throw new BadRequestException('預覽站尚未設定 Google 表單授權');
     }
     return this.campaigns.create(r.user.id, d);
@@ -93,7 +106,7 @@ export class ExternalController {
     @Body(new ZodValidationPipe(studyInput)) d: z.infer<typeof studyInput>,
   ) {
     const { data } = await this.stats.study(r.user.id, id, d);
-    return { ...data, findings: readout(data) };
+    return { ...data, guide: interpret(data), findings: readout(data) };
   }
   @Post(':id/export')
   @Header('Cache-Control', 'private, no-store')
@@ -103,7 +116,10 @@ export class ExternalController {
     @Body(new ZodValidationPipe(fileInput)) d: z.infer<typeof fileInput>,
   ) {
     const study = await this.stats.study(r.user.id, id, d);
-    return new StreamableFile(await studyFile(study, d.format), {
+    if (d.revision && study.data.revision !== d.revision)
+      throw new ConflictException('統計已更新，請重新整理後再匯出。');
+    const advice = this.insights.verified(r.user.id, id, study.data.revision, d.reportId);
+    return new StreamableFile(await studyFile(study, d.format, d.style, advice), {
       type: contentTypes[d.format],
       disposition: `attachment; filename="quanwen-${d.scope}.${d.format}"`,
     });
@@ -116,6 +132,10 @@ export class ExternalController {
     @Body(new ZodValidationPipe(insightInput)) d: z.infer<typeof insightInput>,
   ) {
     return this.insights.make(r.user.id, id, d);
+  }
+  @Post(':id/replay')
+  replay(@Req() r: Member, @Param('id', ParseUUIDPipe) id: string) {
+    return this.forms.sync(id, r.user.id, true);
   }
   @Post(':id/sync') sync(@Req() r: Member, @Param('id', ParseUUIDPipe) id: string) {
     return this.forms.sync(id, r.user.id);
@@ -178,6 +198,6 @@ export class ExternalController {
 @Module({
   imports: [AiAuditModule, AiModule],
   controllers: [ExternalController],
-  providers: [Campaigns, GoogleSync, StatisticsStore, ExternalInsights, Review],
+  providers: [Economy, Campaigns, GoogleSync, StatisticsStore, ExternalInsights, Review],
 })
 export class ExternalModule {}

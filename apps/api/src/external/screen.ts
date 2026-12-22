@@ -26,6 +26,7 @@ export function responseSignals(columns: Column[], row: Evidence, issued: Date) 
 }
 export async function screen(tx: DbExecutor, c: Campaign, t: Issued, e: Evidence, columns: Column[]) {
   const reasons = c.google ? responseSignals(columns, e, t.issued_at) : [];
+  if (c.sheet) reasons.push('試算表可由編輯者修改，請核對原始回覆');
   if (t.browser_hash) {
     const [associated] = (
       await tx.execute<{ same: boolean; others: number }>(sql`SELECT bool_or(campaign=${c.id}) AS same,

@@ -1,4 +1,5 @@
 'use client';
+import { Economy } from './economy';
 import { Recommendations } from './recommendations';
 import { Health } from './health';
 import { useHydrated } from '@/hooks/use-hydrated';
@@ -402,7 +403,7 @@ function OperationsContent() {
         </div>}
       </div>
       <div role="group" aria-label="報表類型" className="flex flex-wrap gap-2">
-        {['營運概況', '營收與成本', '填答者留存', '行為分析', '系統健康', '推薦成效'].map((name, i) => (
+        {['營運概況', '營收與成本', '填答者留存', '行為分析', '系統健康', '推薦成效', '問幣與風險'].map((name, i) => (
           <button
             type="button"
             key={name}
@@ -414,7 +415,7 @@ function OperationsContent() {
           </button>
         ))}
       </div>
-      {tab === 5 ? <Recommendations id={me.id} days={days} /> : tab === 4 ? <Health id={me.id} /> : tab === 3 ? <Journey id={me.id} days={days} /> : tab === 2 ? <Retention id={me.id} /> : q.isError ? (
+      {tab === 6 ? <Economy id={me.id} days={days} /> : tab === 5 ? <Recommendations id={me.id} days={days} /> : tab === 4 ? <Health id={me.id} /> : tab === 3 ? <Journey id={me.id} days={days} /> : tab === 2 ? <Retention id={me.id} /> : q.isError ? (
         <p role="alert">無法更新報表，請稍後再試。</p>
       ) : q.data ? (
         tab === 1 ? (

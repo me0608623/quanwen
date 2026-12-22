@@ -53,3 +53,108 @@ export function participantLink(link: string, key: string | null, code: string) 
   u.searchParams.set(key, code);
   return u.href;
 }
+
+export function Rehearsal({
+  source,
+  amount,
+  capacity,
+  slots,
+  draw,
+  automatic,
+  sheet,
+}: {
+  source: string;
+  amount: number;
+  capacity: number;
+  slots: number;
+  draw: boolean;
+  automatic: boolean;
+  sheet: boolean;
+}) {
+  const [step, setStep] = useState(0);
+  let url: URL;
+  try {
+    url = new URL(source);
+  } catch {
+    return null;
+  }
+  const g = url.hostname === 'docs.google.com';
+  const form = g && /^\/forms\/d\/(e\/)?[\w-]+\/viewform\/?$/.test(url.pathname);
+  const provider = form
+    ? 'Google 表單'
+    : /(^|\.)surveycake\.com$/.test(url.hostname)
+      ? 'SurveyCake'
+      : /^(forms\.(office|microsoft)\.com|forms\.office\.com\.cn|forms\.cloud\.microsoft)$/.test(url.hostname)
+        ? 'Microsoft Forms'
+        : '外部表單';
+  const entries = [...url.searchParams].filter(([k]) => k.startsWith('entry.'));
+  const ready =
+    form && entries.length === 1 && /^entry\.\d+$/.test(entries[0][0]) && entries[0][1] === 'QWTEST';
+  const wrong =
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    url.pathname.endsWith('/edit') ||
+    (g && !form) ||
+    (automatic && !sheet && !form) ||
+    (form && entries.length && !ready);
+  const valid =
+    Number.isInteger(capacity) &&
+    capacity >= 1 &&
+    capacity <= 500 &&
+    Number.isInteger(amount) &&
+    amount >= 1 &&
+    amount <= 1000 &&
+    (!draw || (Number.isInteger(slots) && slots > 0 && slots <= capacity));
+  if (wrong || !valid)
+    return (
+      <p role="alert">
+        {wrong ? '請檢查公開作答網址及來源，請勿貼入後台或試算表。' : '請先確認份數、名額及問幣。'}
+      </p>
+    );
+  const reserved = amount * (draw ? slots : capacity);
+  return (
+    <div className={s.note}>
+      <strong>{provider} · 發布前試跑</strong>
+      <p>
+        {ready ? '自動帶碼' : '手動貼碼'} ·{' '}
+        {automatic ? '授權後檢查欄位及題型' : '人工核對，匯入時再確認題型'}
+        。試跑只在此裝置執行，不交卷、不扣款。
+      </p>
+      {step > 0 && (
+        <p>
+          ① 已模擬領碼 QWTEST。
+          {ready ? '可開啟作答頁確認預填位置。' : '請確認所有分支都會顯示必填的「券問識別碼」。'}
+        </p>
+      )}
+      {step > 0 && form && (
+        <a
+          href={url.origin + url.pathname + (ready ? '?usp=pp_url&' + entries[0][0] + '=QWTEST' : '')}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={s.back}
+        >
+          查看測試填答頁（請勿送出）
+        </a>
+      )}
+      {step > 1 && (
+        <p>
+          ② 模擬交卷，{sheet ? '試算表進入人工複核' : automatic ? '等待 Google 核對' : '等待發卷者核對'}
+          。若未通過，不發放問幣。
+        </p>
+      )}
+      {step > 2 && (
+        <p>
+          ③ 模擬核准。
+          {draw
+            ? '已取得一次抽獎資格，獎池 ' + reserved + ' 問幣，結算時抽出最多 ' + slots + ' 名。'
+            : '已入帳 ' + amount + ' 問幣，剩餘預算 ' + (reserved - amount) + ' 問幣。'}
+          再次提交同一編號增加 0 問幣。
+        </p>
+      )}
+      <button className={s.back} type="button" onClick={() => setStep((step + 1) % 4)}>
+        {['模擬領碼', '模擬交卷', '模擬核准與重送', '重設試跑'][step]}
+      </button>
+    </div>
+  );
+}

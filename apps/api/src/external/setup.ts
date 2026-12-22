@@ -4,6 +4,8 @@ import { publicForm } from './google-client';
 export function formLink(link: string, google: boolean) {
   const url = new URL(link);
   if (google) publicForm(link);
+  if (url.hostname === 'docs.google.com' && !url.pathname.startsWith('/forms/'))
+    throw new BadRequestException('請填公開作答網址，試算表網址只用於授權。');
   if (url.origin !== 'https://docs.google.com' || !url.pathname.startsWith('/forms/'))
     return { link, key: null };
   publicForm(link);

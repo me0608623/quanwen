@@ -1,5 +1,8 @@
 // Applied exclusively by the isolated preview and PGlite initializers.
 export const EXTERNAL_DDL = `
+  CREATE TABLE IF NOT EXISTS external_stock_baseline (
+    item_id uuid PRIMARY KEY, expected bigint NOT NULL, recorded_at timestamptz NOT NULL DEFAULT now()
+  );
   CREATE TABLE IF NOT EXISTS external_campaigns (
     id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id),
     request_id uuid NOT NULL, UNIQUE(owner_id, request_id),
@@ -32,6 +35,8 @@ export const EXTERNAL_DDL = `
     form_id text NOT NULL, expires_at timestamptz NOT NULL, verifier text NOT NULL
   );
   ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS prefill_key text;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS sheet boolean NOT NULL DEFAULT false;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS archived_form_id text;
   ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS research boolean NOT NULL DEFAULT false;
   ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS sync_pages int NOT NULL DEFAULT 0;
   ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS sync_rows int NOT NULL DEFAULT 0;

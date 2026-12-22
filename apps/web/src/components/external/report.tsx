@@ -1,4 +1,5 @@
 'use client';
+import { Mapper } from './mapper';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChartNoAxesColumn, ChevronDown, NotebookText, RefreshCw } from 'lucide-react';
@@ -33,6 +34,8 @@ type Question = {
 };
 type Report = { total: number; questions: Question[]; changed: boolean };
 type Insight = {
+  reportId?: string;
+  revision?: string;
   model: string;
   reason?: string;
   total: number;
@@ -62,6 +65,8 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
   const { data: me } = useMe();
   const base = '/external/' + c.id;
   const [table, setTable] = useState('');
+  const [provider, setProvider] = useState('native'),
+    [source, load] = useState('');
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
@@ -122,6 +127,7 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
             className={r.box}
             onSubmit={(e) => {
               e.preventDefault();
+              if (source) return;
               void update(String(new FormData(e.currentTarget).get('table') ?? ''));
             }}
           >
@@ -130,6 +136,24 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
               分隔，未填留空。
             </p>
             <pre>{'外部回覆編號\t評分\t偏好[紅茶|綠茶]\nR-001\t8\t紅茶|綠茶'}</pre>
+            <label>
+              匯入來源
+              <select
+                value={provider}
+                disabled={busy}
+                onChange={(e) => {
+                  setProvider(e.target.value);
+                  load('');
+                  setTable('');
+                  setNotice('');
+                  setError('');
+                }}
+              >
+                <option value="native">券問標準欄位</option>
+                <option value="cake">SurveyCake</option>
+                <option value="ms">Microsoft Forms</option>
+              </select>
+            </label>
             <label>
               從 CSV 或 Excel 載入
               <input
@@ -141,13 +165,15 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
                   e.target.value = '';
                   if (!file) return;
                   setTable('');
+                  load('');
                   setNotice('');
                   setBusy(true);
                   setError('');
                   try {
                     const { readTable } = await import('./sheet');
                     const v = await readTable(file);
-                    setTable(v);
+                    if (provider === 'native') setTable(v);
+                    else load(v);
                     setNotice('已在裝置載入 ' + (v.split('\n').length - 1) + ' 列，請檢查欄位再匯入。');
                   } catch (err) {
                     setError(
@@ -161,6 +187,18 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
                 }}
               />
             </label>
+            {source && (
+              <Mapper
+                provider={provider}
+                source={source}
+                research={c.research}
+                done={(v) => {
+                  setTable(v);
+                  load('');
+                  setNotice('已排除未選欄位，請確認下方資料後再匯入。');
+                }}
+              />
+            )}
             <p className={s.hint}>
               單選欄用「飲品(紅茶|綠茶)」，複選欄用「偏好[紅茶|綠茶]」。矩陣每列一欄。
               {c.research &&
@@ -170,6 +208,7 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
               貼上含標題列的資料
               <textarea
                 name="table"
+                disabled={!!source}
                 value={table}
                 onChange={(e) => setTable(e.target.value)}
                 required
@@ -186,7 +225,7 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
                 : '只採用已核對的回覆，請勿匯入識別碼或自由文字。'}
               首次匯入後無法覆寫，不會再次發獎。
             </p>
-            <button className={p.button} disabled={busy}>
+            <button className={p.button} disabled={busy || !!source}>
               匯入統計
             </button>
           </form>
@@ -251,7 +290,21 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
     </div>
   );
 }
-function Insights({ total, base, scope }: { total: number; base: string; scope?: Scope }) {
+function Insights({
+  total,
+  base,
+  scope,
+  study,
+  revision,
+  attach,
+}: {
+  total: number;
+  base: string;
+  scope?: Scope;
+  study?: object;
+  revision?: string;
+  attach?: (v?: Insight) => void;
+}) {
   const [model, setModel] = useState('glm-4.7-flash'),
     [busy, setBusy] = useState(false);
   const [insight, setInsight] = useState<Insight>(),
@@ -261,16 +314,17 @@ function Insights({ total, base, scope }: { total: number; base: string; scope?:
     setBusy(true);
     setError('');
     setInsight(undefined);
+    attach?.();
     try {
-      setInsight(
-        (
-          await api.post<Insight>(
-            base + '/insights',
-            { model, total, ...(scope && { scope }) },
-            { timeout: 115000 },
-          )
-        ).data,
-      );
+      const result = (
+        await api.post<Insight>(
+          base + '/insights',
+          { model, total, ...(scope && { scope, study, revision }) },
+          { timeout: 115000 },
+        )
+      ).data;
+      setInsight(result);
+      attach?.(result);
     } catch (e) {
       setError(extractApiError(e, '洞察暫時無法產生，請更新統計後再試。'));
     } finally {
@@ -293,6 +347,7 @@ function Insights({ total, base, scope }: { total: number; base: string; scope?:
             onChange={(e) => {
               setModel(e.target.value);
               setInsight(undefined);
+              attach?.();
             }}
             disabled={busy}
           >
@@ -357,6 +412,22 @@ type Scope = keyof typeof scopes;
 type Study = Report & {
   scope: Scope;
   counts: Record<Scope, number>;
+  revision: string;
+  guide: {
+    academic: string;
+    business: string;
+    method: string;
+    bias: string;
+    warnings: string[];
+    decision: string;
+    effect: string;
+  };
+  balance: {
+    question: number;
+    baseline: string;
+    n: number;
+    rows: { label: string; actual: number | null; target: number | null; gap: number | null }[];
+  } | null;
   findings: string[];
   cross: {
     x: number;
@@ -373,7 +444,10 @@ function Research({ base, member, connected }: { base: string; member?: string; 
     [scales, choose] = useState<number[]>([]);
   const [busy, working] = useState(false),
     [error, fail] = useState('');
-  const params = { scope, x: pair[0], y: pair[1], scales };
+  const [benchmark, setBenchmark] = useState<{ question: number; shares: number[] }>();
+  const [style, setStyle] = useState('academic');
+  const [attachment, attach] = useState<Insight>();
+  const params = { scope, x: pair[0], y: pair[1], scales, benchmark };
   const q = useQuery({
     enabled: !!member,
     queryKey: ['external', member, 'study', base, params],
@@ -385,6 +459,7 @@ function Research({ base, member, connected }: { base: string; member?: string; 
     c = d?.cross;
   const axes = d?.questions.filter((t) => t.options.length) ?? [],
     numeric = axes.filter((t) => t.kind === 'scale');
+  const reportId = d && d.revision === attachment?.revision ? attachment?.reportId : undefined;
   async function save(format: string) {
     if (busy) return;
     working(true);
@@ -392,7 +467,13 @@ function Research({ base, member, connected }: { base: string; member?: string; 
     try {
       const { data } = await api.post<Blob>(
         base + '/export',
-        { ...params, format },
+        {
+          ...params,
+          format,
+          style,
+          revision: d?.revision,
+          reportId: format === 'sav' ? undefined : reportId,
+        },
         { responseType: 'blob' },
       );
       if (!data?.size) throw Error();
@@ -402,7 +483,7 @@ function Research({ base, member, connected }: { base: string; member?: string; 
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 30000);
     } catch {
-      fail('匯出失敗，請確認樣本中有可匯出的選擇或數值題。');
+      fail('匯出失敗，請更新統計。若洞察已過期，請取消附加或重新產生。');
     } finally {
       working(false);
     }
@@ -445,8 +526,30 @@ function Research({ base, member, connected }: { base: string; member?: string; 
             <p>這組暫時沒有可分析的回覆。</p>
           ) : (
             <>
+              <div className={r.box}>
+                <label>
+                  報告用途
+                  <select value={style} onChange={(e) => setStyle(e.target.value)}>
+                    <option value="academic">學術研究</option>
+                    <option value="business">企業決策</option>
+                  </select>
+                </label>
+                <h3>{style === 'academic' ? '學術研究摘要' : '企業行動建議'}</h3>
+                <p>{style === 'academic' ? d.guide.academic : d.guide.business}</p>
+                {style === 'business' && <p>{d.guide.decision}</p>}
+                <p className={s.hint}>
+                  資料版本 {d.revision.slice(0, 12)} ·{' '}
+                  {reportId ? '已附加同版本洞察，有效 20 分鐘。' : '可直接匯出，或先在下方產生洞察。'}
+                </p>
+                {reportId && (
+                  <button className={s.back} onClick={() => attach(undefined)}>
+                    取消附加洞察
+                  </button>
+                )}
+              </div>
               <div className={s.row}>
                 {[
+                  ['docx', '可編輯 Word'],
                   ['pdf', '研究報告 PDF'],
                   ['xlsx', '統計 Excel'],
                   ['sav', 'SPSS 資料檔'],
@@ -461,9 +564,11 @@ function Research({ base, member, connected }: { base: string; member?: string; 
                 下載內容依目前樣本和問題設定產生。SPSS
                 包含打亂順序的編碼資料，不含識別碼及開放題原文，請妥善保管。
               </p>
+              <Composition d={d} apply={setBenchmark} active={!!benchmark} />
               {c && (
                 <div className={r.box}>
                   <h3>交叉分析與檢定</h3>
+                  <p className={s.note}>建議方法 · {d.guide.method}</p>
                   <div className={r.tools}>
                     {(['x', 'y'] as const).map((axis, i) => (
                       <label key={axis}>
@@ -545,12 +650,25 @@ function Research({ base, member, connected }: { base: string; member?: string; 
                 <h3>
                   {scopes[d.scope]} · {d.total} 份
                 </h3>
+                {d.guide.warnings.map((v) => (
+                  <p key={v} className={s.hint}>
+                    {v}
+                  </p>
+                ))}
                 {d.findings.map((v, i) => (
                   <p key={i}>{v}</p>
                 ))}
               </div>
               {!!d.questions.length && (
-                <Insights key={scope + d.total} total={d.total} base={base} scope={scope} />
+                <Insights
+                  key={d.revision}
+                  total={d.total}
+                  base={base}
+                  scope={scope}
+                  study={params}
+                  revision={d.revision}
+                  attach={attach}
+                />
               )}
               <p className={s.hint}>
                 比例以每題有作答人數為分母。複選及文字主題可重複計入不同選項。主題為本地關鍵字分類，請抽樣複核。
@@ -561,6 +679,110 @@ function Research({ base, member, connected }: { base: string; member?: string; 
             </>
           )}
         </>
+      )}
+    </section>
+  );
+}
+
+function Composition({
+  d,
+  apply,
+  active,
+}: {
+  d: Study;
+  apply: (b?: { question: number; shares: number[] }) => void;
+  active: boolean;
+}) {
+  const b = d.balance;
+  const [n, set] = useState(b?.question);
+  const [err, fail] = useState('');
+  if (!b) return <p className={s.hint}>{d.guide.bias}</p>;
+  const singles = d.questions.filter(
+    (q) => q.kind === 'single' && q.options.length >= 2 && q.options.length <= 100,
+  );
+  const q = singles.find((t) => t.number === n) ?? singles[0];
+  return (
+    <section className={r.box}>
+      <h3>樣本組成與偏差</h3>
+      <p>{d.guide.bias}</p>
+      <p className={s.hint}>排除未答與未分類。請以可信的母體比例設定目標。比例接近仍無法保證樣本具代表性。</p>
+      <div className={r.grid} role="region" aria-label="樣本比例差距" tabIndex={0}>
+        <table>
+          <thead>
+            <tr>
+              <th>Q{b.question}</th>
+              <th>樣本 %</th>
+              <th>{b.baseline} %</th>
+              <th>差距（百分點）</th>
+            </tr>
+          </thead>
+          <tbody>
+            {b.rows.map((v, i) => (
+              <tr key={i}>
+                <th>{v.label}</th>
+                <td>{v.actual ?? '—'}</td>
+                <td>{v.target ?? '—'}</td>
+                <td>{v.gap ?? '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {active && (
+        <button className={s.back} onClick={() => apply()}>
+          移除目標比例
+        </button>
+      )}
+      {q && (
+        <details className={r.manual}>
+          <summary>設定母體目標比例</summary>
+          <form
+            key={q.number}
+            className={r.box}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const form = new FormData(e.currentTarget);
+              const shares = q.options.map((_, i) => Number(form.get('p' + i)));
+              if (Math.abs(shares.reduce((a, b) => a + b, 0) - 100) > 0.00001)
+                return fail('目標比例合計須為 100%。');
+              fail('');
+              apply({ question: q.number, shares });
+            }}
+          >
+            <label>
+              比較題目
+              <select
+                value={q.number}
+                onChange={(e) => {
+                  set(Number(e.target.value));
+                  fail('');
+                }}
+              >
+                {singles.map((t) => (
+                  <option key={t.number} value={t.number}>
+                    Q{t.number} {t.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {q.options.map((o, i) => (
+              <label key={i}>
+                {o.label} 目標 %
+                <input
+                  type="number"
+                  required
+                  min="0"
+                  max="100"
+                  step="0.01"
+                  name={'p' + i}
+                  defaultValue={active && b.question === q.number ? (b.rows[i]?.target ?? '') : ''}
+                />
+              </label>
+            ))}
+            {err && <p role="alert">{err}</p>}
+            <button className={p.button}>套用目標比例</button>
+          </form>
+        </details>
       )}
     </section>
   );

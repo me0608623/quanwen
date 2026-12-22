@@ -1,5 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { join } from 'node:path';
+import { wordFile } from './word';
+import { interpret, type VerifiedAdvice } from './interpret';
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
 import { scopeNames, studyInput, type Study } from './study';
@@ -7,8 +9,17 @@ import { spssData } from '../responses/spss';
 import { isContactField } from '../common/pii';
 import { displayProbability } from '../analytics/stats-math';
 
-export const fileInput = studyInput.extend({ format: z.enum(['pdf', 'xlsx', 'sav']) });
+export const fileInput = studyInput.extend({
+  format: z.enum(['pdf', 'xlsx', 'sav', 'docx']),
+  style: z.enum(['academic', 'business']).optional(),
+  revision: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  reportId: z.string().uuid().optional(),
+});
 export const contentTypes = {
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   pdf: 'application/pdf',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   sav: 'application/octet-stream',
@@ -38,12 +49,29 @@ export function readout({ cross: c, reliability: r, total }: Study['data']) {
     out.push(`量尺 Q${r.ids.join('、Q')}，完整作答 ${r.n} 份，Cronbach’s α = ${pretty(r.alpha)}。`);
   return out;
 }
-export async function studyFile(study: Study, format: Format) {
+export async function studyFile(
+  study: Study,
+  format: Format,
+  style: 'business' | 'academic' = 'academic',
+  advice?: VerifiedAdvice,
+) {
   const { title, data: d, rows } = study;
   if (!rows.length) throw new BadRequestException('沒有可匯出的回覆');
   const questions = d.questions.filter((q) => !isContactField(q.title));
   const desc = scopeNames[d.scope] + ' · ' + d.total + ' 份';
-  const lines = readout(d);
+  const brief = interpret(d);
+  if (format === 'docx') return wordFile(study, readout(d), style, advice);
+  const lines = [
+    style === 'academic' ? brief.academic : brief.business,
+    brief.bias,
+    brief.decision,
+    ...readout(d),
+    ...brief.warnings,
+  ];
+  if (advice) {
+    lines.push(advice.model === 'local' ? '本地摘要' : 'AI 洞察 · ' + advice.model);
+    for (const a of advice.items) lines.push('Q' + a.number + ' ' + a.evidence, a.action);
+  }
   if (format === 'sav') {
     const variables = questions.map((q) => ({
       ...q,
@@ -107,6 +135,14 @@ export async function studyFile(study: Study, format: Format) {
     for (const line of [title, desc, ...lines, '比例分母為各題作答者，複選可超過 100%。'])
       info.addRow([line]);
     info.getColumn(1).width = 95;
+    info.getColumn(1).alignment = { wrapText: true };
+    if (d.balance) {
+      const sh = book.addWorksheet('樣本組成');
+      sh.addRows([
+        ['Q' + d.balance.question, '樣本 %', d.balance.baseline + ' %', '相差百分點'],
+        ...d.balance.rows.map((v) => [v.label, v.actual, v.target, v.gap]),
+      ]);
+    }
     if (grid.length) book.addWorksheet('交叉表').addRows(grid);
     for (const sh of book.worksheets) {
       sh.getRow(1).font = { bold: true, color: { argb: 'FF265A55' } };
@@ -134,7 +170,13 @@ export async function studyFile(study: Study, format: Format) {
   ];
   for (const q of questions)
     content.push(
-      { text: `Q${q.number}   ${q.title}`, bold: true, color: '#23584e', margin: [0, 15, 0, 4] },
+      {
+        text: `Q${q.number}   ${q.title}`,
+        id: 'question-' + q.number,
+        bold: true,
+        color: '#23584e',
+        margin: [0, 15, 0, 4],
+      },
       `已答 ${q.answered} 人　未填 ${q.missing} 人　未分類 ${q.unclassified} 人${q.average !== null ? '　平均 ' + q.average + ' 分' : ''}`,
       q.options
         .map((o) => o.label + '  ' + o.count + ' 人（' + (o.percent === null ? '—' : o.percent + '%') + '）')
@@ -149,6 +191,8 @@ export async function studyFile(study: Study, format: Format) {
     await pdf
       .createPdf({
         content,
+        pageBreakBefore: (node: { id?: string }, container: { getFollowingNodesOnPage: () => unknown[] }) =>
+          Boolean(node.id?.startsWith('question-') && !container.getFollowingNodesOnPage().length),
         defaultStyle: { font: 'NotoTC', fontSize: 11, lineHeight: 1.38 },
         pageMargins: [42, 46, 42, 46],
       })

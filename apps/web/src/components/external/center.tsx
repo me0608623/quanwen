@@ -11,7 +11,7 @@ import { useWallet } from '@/hooks/use-wallet';
 import { api } from '@/lib/api';
 import { extractApiError } from '@/lib/extract-error';
 import s from './center.module.css';
-import { GoogleGuide, participantLink } from './connection';
+import { GoogleGuide, participantLink, Rehearsal } from './connection';
 import { Reviews, browserSignal } from './review';
 import { ExternalReport } from './report';
 
@@ -28,6 +28,7 @@ type Campaign = {
   settled_at: string | null;
   refunded: number | null;
   google: boolean;
+  sheet: boolean;
   connected: boolean;
   research: boolean;
   prefill_key: string | null;
@@ -122,6 +123,7 @@ export function ExternalCenter({ manage = false, id }: { manage?: boolean; id?: 
       .catch((e) => setNotice(extractApiError(e, '連線失敗，請重新授權。')));
   }, [manage, me?.id, client]);
   const items = q.data?.items ?? [];
+  const failures = items.filter((c) => !c.settled_at && c.sync_error);
   const formOpen = manage && q.data && (creating || !items.length);
   return (
     <PaperPage
@@ -151,6 +153,14 @@ export function ExternalCenter({ manage = false, id }: { manage?: boolean; id?: 
           </div>
         </nav>
         {manage && me?.role === 'admin' && <Reviews member={me.id} refresh={refresh} />}
+        {manage && failures.length > 0 && (
+          <p role="alert" className={s.note}>
+            {failures.length} 個活動同步異常。
+            <a className={s.back} href={'#campaign-' + failures[0].id}>
+              查看並修復
+            </a>
+          </p>
+        )}
         {notice && (
           <p role="status" className={s.note}>
             {notice}
@@ -233,7 +243,9 @@ function Guide() {
 function Create({ google, refresh }: { google: boolean; refresh: Refresh }) {
   const wallet = useWallet();
   const [mode, setMode] = useState('fixed'),
-    [auto, setAuto] = useState(false);
+    [method, setMethod] = useState('manual');
+  const auto = method !== 'manual',
+    sheet = method === 'sheet';
   const [capacity, cap] = useState('10'),
     [amount, coins] = useState('5'),
     [slots, winners] = useState('1');
@@ -260,6 +272,7 @@ function Create({ google, refresh }: { google: boolean; refresh: Refresh }) {
         slots: n,
         days: Number(data.get('days')),
         google: auto,
+        sheet,
         research: data.get('research') === 'on',
         requestId: requestId.current,
       });
@@ -294,19 +307,24 @@ function Create({ google, refresh }: { google: boolean; refresh: Refresh }) {
       </label>
       <label>
         核對方式
-        <select value={auto ? 'google' : 'manual'} onChange={(e) => setAuto(e.target.value === 'google')}>
+        <select value={method} onChange={(e) => setMethod(e.target.value)}>
           <option value="manual">人工核對 · 適用各種表單</option>
           <option value="google" disabled={!google}>
             Google 表單自動同步{!google ? '（尚未設定）' : ''}
           </option>
+          <option value="sheet" disabled={!google}>
+            Google 試算表自動同步 · 人工複核
+          </option>
         </select>
       </label>
       <p className={s.hint}>
-        {auto
-          ? '請貼上完整的 /viewform 網址，建立後再授權。授權完成前不會開放參加。'
-          : '請先在原表單加入「券問識別碼」必填簡答。人工模式由你確認交卷，無法自動查驗外部回覆。'}
+        {sheet
+          ? '先貼外部公開作答網址。建立後連接 Google 試算表，系統會自動同步，複核後才發獎。'
+          : auto
+            ? '請貼上完整的 /viewform 網址，建立後再授權。授權完成前不會開放參加。'
+            : '請先在原表單加入「券問識別碼」必填簡答。人工模式由你確認交卷，無法自動查驗外部回覆。'}
       </p>
-      <GoogleGuide source={source} automatic={auto} />
+      <GoogleGuide source={source} automatic={auto && !sheet} />
       <label className={s.consent}>
         <input type="checkbox" name="research" />
         啟用進階研究分析（選填）
@@ -373,6 +391,16 @@ function Create({ google, refresh }: { google: boolean; refresh: Refresh }) {
         </p>
       </div>
       {error && <p role="alert">{error}</p>}
+      <Rehearsal
+        key={source + method + mode + amount + capacity + slots}
+        source={source}
+        automatic={auto}
+        sheet={sheet}
+        amount={Number(amount)}
+        slots={Number(slots)}
+        capacity={Number(capacity)}
+        draw={mode === 'draw'}
+      />
       <button className={p.primary} disabled={busy}>
         {busy ? '建立中…' : '預留問幣並建立活動'}
       </button>
@@ -451,11 +479,12 @@ function Card({
           ? '待核對'
           : status;
   return (
-    <article className={s.panel} aria-label={c.title}>
+    <article id={'campaign-' + c.id} className={s.panel} aria-label={c.title}>
       <div className={s.actions}>
         <span className={s.meta}>
           <Link2 size={16} />
-          {new URL(c.link).hostname} · {c.google ? 'Google 自動同步' : '人工核對'}
+          {new URL(c.link).hostname} ·{' '}
+          {c.sheet ? '試算表同步 · 人工複核' : c.google ? 'Google 自動同步' : '人工核對'}
         </span>
         <strong className={s.tag}>
           {owner
@@ -498,8 +527,9 @@ function Card({
           {c.prefill_key && <p className={s.hint}>已設定識別碼預填，開啟外部表單後請確認填入位置。</p>}
           {c.form_outline && (
             <p className={s.hint}>
-              已驗證必填識別碼 · 單選 {c.form_outline.single ?? 0} · 複選 {c.form_outline.multi ?? 0} · 量尺{' '}
-              {c.form_outline.scale ?? 0} · 其他 {c.form_outline.presence ?? 0}（矩陣按列）
+              {c.sheet ? '已驗證試算表欄位' : '已驗證必填識別碼'} · 單選 {c.form_outline.single ?? 0} · 複選{' '}
+              {c.form_outline.multi ?? 0} · 量尺 {c.form_outline.scale ?? 0} · 其他{' '}
+              {c.form_outline.presence ?? 0}（矩陣按列）
             </p>
           )}
           {c.google && !closed && (
@@ -517,7 +547,14 @@ function Card({
                   · 本輪已讀 {c.sync_detail.pages} 頁、{c.sync_detail.rows} 份
                 </p>
               )}
-              {c.sync_error && <p role="alert">{c.sync_error} 若需重新授權，請先中斷再連接同一份表單。</p>}
+              {c.sync_error && (
+                <p role="alert">
+                  {c.sync_error}{' '}
+                  {c.connected
+                    ? '可重試或中斷後重新連接原來源。'
+                    : '請重新授權原來源，系統會從活動開始補同步。'}
+                </p>
+              )}
               {c.connected ? (
                 <div className={s.row}>
                   <button
@@ -527,12 +564,35 @@ function Card({
                       void act(async () => {
                         const { data } = await api.post(url + '/sync');
                         return (
-                          '本次新增 ' + data.accepted + ' 份' + (data.more ? '，剩餘回覆將繼續同步。' : '。')
+                          '本次新增 ' +
+                          data.accepted +
+                          ' 份' +
+                          (data.held ? '，待複核 ' + data.held + ' 份' : '') +
+                          (data.more ? '，剩餘回覆將繼續同步。' : '。')
                         );
                       })
                     }
                   >
                     立即同步
+                  </button>
+                  <button
+                    className={p.button}
+                    disabled={busy}
+                    onClick={() =>
+                      void act(async () => {
+                        const { data } = await api.post(url + '/replay');
+                        return (
+                          '已從活動起點補同步，新增 ' +
+                          data.accepted +
+                          ' 份，待複核 ' +
+                          (data.held ?? 0) +
+                          ' 份。' +
+                          (data.more ? '其餘分頁將接續處理。' : '')
+                        );
+                      })
+                    }
+                  >
+                    補同步全部回覆
                   </button>
                   <button
                     className={p.button}
@@ -559,17 +619,32 @@ function Card({
                   }}
                 >
                   <label>
-                    Google 表單編輯網址
+                    {c.sheet ? 'Google 試算表編輯網址' : 'Google 表單編輯網址'}
                     <input
                       type="url"
                       required
                       name="editor"
-                      placeholder="https://docs.google.com/forms/d/…/edit"
-                      defaultValue={c.form_id ? 'https://docs.google.com/forms/d/' + c.form_id + '/edit' : ''}
+                      placeholder={
+                        c.sheet
+                          ? 'https://docs.google.com/spreadsheets/d/…/edit'
+                          : 'https://docs.google.com/forms/d/…/edit'
+                      }
+                      defaultValue={
+                        c.form_id
+                          ? 'https://docs.google.com/' +
+                            (c.sheet ? 'spreadsheets' : 'forms') +
+                            '/d/' +
+                            c.form_id +
+                            '/edit'
+                          : ''
+                      }
                     />
                   </label>
                   <p className={s.hint}>
-                    Google 的唯讀權限涵蓋帳戶可讀取的表單與回覆。券問只同步指定表單，約每 5 分鐘核對一次。
+                    {c.sheet
+                      ? 'Google 試算表唯讀權限涵蓋此帳號可讀取的全部試算表。只會讀取指定檔案的「券問」工作表。前三欄依序為「外部回覆編號」「券問識別碼」「交卷時間」（純文字，例如 2026-12-22T10:30:00+08:00），再放 1 至 50 題，如「滿意度」「飲品(茶|水)」。限 500 筆，請勿放入個資。'
+                      : 'Google 的唯讀權限涵蓋帳戶可讀取的表單與回覆。券問只同步指定表單。'}
+                    約每 5 分鐘核對一次。
                     {c.research ? '將同步編碼回覆供研究分析。' : '逐題統計須另行啟用。'}結算或中斷時移除憑證。
                   </p>
                   <button disabled={busy} className={p.primary}>
@@ -722,7 +797,7 @@ function Card({
                 {c.prefill_key
                   ? '領碼後按「開啟外部表單」，核對自動填入的識別碼再交卷。請勿轉傳預填連結。'
                   : '先領取專屬代碼，貼到外部表單的「券問識別碼」再交卷。'}
-                {c.google ? '系統會定時同步。' : '發卷者將人工核對。'}
+                {c.sheet ? '試算表同步後需人工複核。' : c.google ? '系統會定時同步。' : '發卷者將人工核對。'}
                 領碼不保留名額，每個帳號限一次。領碼時會使用 24
                 小時有效的隨機瀏覽器代碼，協助辨認多帳號領碼。異常時由人工複核。
               </p>

@@ -84,6 +84,18 @@ for (const width of [1366, 390]) {
         await participant.close();
       }
     });
+    test('問幣收支風險與預估虧損', async ({ page, baseURL }) => {
+      expect(baseURL).toBe('http://127.0.0.63:3460');
+      await login(page, 'admin');
+      await page.goto('/admin/operations');
+      await page.getByRole('button', { name: '問幣與風險' }).click();
+      await expect(page.getByText('全站問幣與待履約餘額')).toBeVisible();
+      await page.getByLabel('統計期間').selectOption('1');
+      await expect(page.getByRole('region', { name: '每日問幣明細' }).locator('tbody tr')).toHaveCount(1);
+      await page.getByLabel('手續費率 %').fill('0');
+      await expect(page.getByText(/毛利率 — · 預估虧損/)).toBeVisible();
+      await fit(page);
+    });
     test('預填、暫緩、人工核准、研究分組、CSV 與試算表往返', async ({ page, browser, baseURL }) => {
       expect(baseURL).toBe('http://127.0.0.63:3460');
       const person = await browser.newPage({ baseURL, viewport, hasTouch: touch, isMobile: touch });
@@ -99,6 +111,9 @@ for (const width of [1366, 390]) {
           .getByLabel('外部填答網址')
           .fill('https://docs.google.com/forms/d/e/synthetic/viewform?usp=pp_url&entry.123=QWTEST');
         await expect(page.getByText(/已辨識預填欄位/)).toBeVisible();
+        for (const name of ['模擬領碼', '模擬交卷', '模擬核准與重送'])
+          await page.getByRole('button', { name, exact: true }).click();
+        await expect(page.getByText(/再次提交同一編號增加 0 問幣/)).toBeVisible();
         await page.getByLabel('啟用進階研究分析').check();
         await page.getByLabel('有效份數上限').fill('1');
         await page.getByLabel('每份問幣').fill('1');
@@ -135,6 +150,25 @@ for (const width of [1366, 390]) {
         ];
         const file = card.getByLabel('從 CSV 或 Excel 載入'),
           submit = card.getByRole('button', { name: '匯入統計' });
+        const provider = card.getByLabel('匯入來源');
+        for (const kind of ['ms', 'cake']) {
+          await provider.selectOption(kind);
+          await file.setInputFiles({
+            name: 'source.csv',
+            mimeType: 'text/csv',
+            buffer: Buffer.from(
+              'ID,Start time,Completion time,Email,Name,喜好,分數\nA1,start,end,test@example.org,Test,茶;水,7\nA2,start,end,test2@example.org,Test,水,8',
+            ),
+          });
+          await expect(card.getByLabel('欄位用途 4')).toHaveCount(0);
+          await card.getByLabel('欄位用途 6').selectOption('multi');
+          await card.getByLabel('欄位用途 7').selectOption('scale');
+          await card.getByRole('button', { name: '產生匯入預覽' }).click();
+          await expect(card.getByLabel('貼上含標題列的資料')).toHaveValue(
+            '外部回覆編號\t喜好[茶|水]\t分數\nA1\t茶|水\t7\nA2\t水\t8',
+          );
+        }
+        await provider.selectOption('native');
         await file.setInputFiles({
           name: 'qa.csv',
           mimeType: 'text/csv',
@@ -180,6 +214,15 @@ for (const width of [1366, 390]) {
         await expect(all).toContainText('2 份');
         await all.click();
         await expect(card.getByText('平均 7 分', { exact: true })).toBeVisible();
+        await fit(page);
+        await card.getByText('設定母體目標比例').click();
+        await card.getByLabel('甲 目標 %').fill('60');
+        await card.getByLabel('乙 目標 %').fill('40');
+        await card.getByRole('button', { name: '套用目標比例' }).click();
+        await expect(card).toContainText('最大差距為 10 個百分點');
+        const word = page.waitForEvent('download');
+        await card.getByRole('button', { name: '可編輯 Word' }).click();
+        expect((await word).suggestedFilename()).toMatch(/\.docx$/);
         await fit(page);
         const download = page.waitForEvent('download');
         await card.getByRole('button', { name: '統計 Excel' }).click();

@@ -12,6 +12,7 @@ import { sql } from 'drizzle-orm';
 import { DB, type AppDb } from '../db';
 import { Campaigns, digest, locked } from './campaigns';
 import { collectGoogle } from './statistics-store';
+import { loadSheet } from './sheets';
 import { maintain } from './review';
 import * as google from './google-client';
 
@@ -27,6 +28,7 @@ type Connection = {
   sync_start: Date;
   collecting: boolean;
   research: boolean;
+  sheet: boolean;
 };
 const failure = '同步未完成，系統將重試。請確認表單仍可存取，必要時重新授權。';
 @Injectable()
@@ -36,15 +38,19 @@ export class GoogleSync {
     private readonly campaigns: Campaigns,
   ) {}
   async start(owner: string, id: string, editor: string) {
-    const formId = editor.match(
-      /^https:\/\/docs\.google\.com\/forms\/(?:u\/\d+\/)?d\/([\w-]+)\/edit(?:[?#].*)?$/,
+    const sheetId = editor.match(
+      /^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([\w-]+)\/edit(?:[?#].*)?$/,
     )?.[1];
-    if (!formId) throw new BadRequestException('請提供 Google 表單編輯網址，結尾為 /edit');
+    const formId =
+      sheetId ??
+      editor.match(/^https:\/\/docs\.google\.com\/forms\/(?:u\/\d+\/)?d\/([\w-]+)\/edit(?:[?#].*)?$/)?.[1];
+    if (!formId) throw new BadRequestException('請提供 Google 表單或試算表編輯網址，結尾為 /edit');
     const state = randomBytes(32).toString('hex'),
       verifier = randomBytes(48).toString('base64url');
-    const url = google.authorizeUrl(state, verifier);
+    const url = google.authorizeUrl(state, verifier, !!sheetId);
     await this.db.transaction(async (tx) => {
       const c = await locked(tx, id, owner);
+      if (c.sheet !== !!sheetId) throw new BadRequestException('請確認核對方式與編輯網址相符');
       if (!c.google || c.settled_at) throw new ConflictException('此活動無法連接 Google');
       await tx.execute(sql`UPDATE external_campaigns SET grant_id=NULL WHERE id=${id}`);
       await tx.execute(sql`INSERT INTO external_consent(campaign,state_hash,form_id,verifier,expires_at)
@@ -58,7 +64,12 @@ export class GoogleSync {
     const grant = randomUUID();
     const pending = await this.db.transaction(async (tx) => {
       const [c] = (
-        await tx.execute<{ id: string; link: string }>(sql`SELECT c.id,c.link FROM external_campaigns c
+        await tx.execute<{
+          id: string;
+          link: string;
+          sheet: boolean;
+          research: boolean;
+        }>(sql`SELECT c.id,c.link,c.sheet,c.research FROM external_campaigns c
         JOIN external_consent p ON c.id=p.campaign WHERE c.owner_id=${owner} AND c.settled_at IS NULL
         AND p.state_hash=${digest(state)} AND p.expires_at>now() FOR UPDATE OF c`)
       ).rows;
@@ -72,18 +83,18 @@ export class GoogleSync {
       return { ...c, ...p };
     });
     try {
-      const t = await google.token({
-        grant_type: 'authorization_code',
-        code,
-        code_verifier: pending.verifier,
-      });
-      if (!t.refresh_token) throw new BadRequestException('未取得離線授權，請重新同意讀取表單及回覆');
-      const { id: question, columns } = await google.checkForm(
-        pending.form_id,
-        t.access_token,
-        pending.link,
-        true,
+      const t = await google.token(
+        {
+          grant_type: 'authorization_code',
+          code,
+          code_verifier: pending.verifier,
+        },
+        pending.sheet,
       );
+      if (!t.refresh_token) throw new BadRequestException('未取得離線授權，請重新同意讀取表單及回覆');
+      const { id: question, columns } = pending.sheet
+        ? await loadSheet(pending.form_id, t.access_token, pending.research, true)
+        : await google.checkForm(pending.form_id, t.access_token, pending.link, true);
       const outline = columns.reduce(
         (counts, col) => {
           counts[col.kind] = (counts[col.kind] ?? 0) + 1;
@@ -92,12 +103,18 @@ export class GoogleSync {
         {} as Record<string, number>,
       );
       const box = google.seal(pending.id, t.refresh_token);
-      const saved = await this.db.execute(sql`UPDATE external_campaigns SET token_box=${box},
-        form_id=${pending.form_id},question_id=${question},form_outline=${JSON.stringify(outline)}::jsonb,next_sync=now(),sync_error=NULL,grant_id=NULL,
+      await this.db.transaction(async (tx) => {
+        // A verified owner may reuse their own settled form. Keep its audit reference.
+        // The existing unique constraint still prevents concurrent campaigns.
+        await tx.execute(sql`UPDATE external_campaigns SET archived_form_id=form_id,form_id=NULL
+        WHERE form_id=${pending.form_id} AND id<>${pending.id} AND owner_id=${owner} AND sheet=${pending.sheet} AND settled_at IS NOT NULL`);
+        const saved = await tx.execute(sql`UPDATE external_campaigns SET token_box=${box},
+        form_id=${pending.form_id},question_id=${question},form_outline=${JSON.stringify(outline)}::jsonb,last_sync=NULL,next_sync=now(),sync_error=NULL,grant_id=NULL,
         lease=NULL,lease_until=NULL,cursor_token=NULL
         WHERE id=${pending.id} AND grant_id=${grant} AND settled_at IS NULL
         AND (form_id IS NULL OR form_id=${pending.form_id}) RETURNING id`);
-      if (!saved.rows.length) throw new ConflictException('活動或授權已變更');
+        if (!saved.rows.length) throw new ConflictException('活動或授權已變更');
+      });
       return { id: pending.id };
     } catch (error) {
       if (error instanceof BadRequestException || error instanceof ConflictException) throw error;
@@ -119,41 +136,37 @@ export class GoogleSync {
 
   // Do not hold database locks while waiting for Google. Fence stale workers
   // after disconnection, re-authorization or worker death with a lease UUID.
-  async sync(id: string, owner?: string) {
+  async sync(id: string, owner?: string, replay = false) {
     const lease = randomUUID();
     const [c] = (
       await this.db.execute<Connection>(sql`UPDATE external_campaigns SET
       lease=${lease},lease_until=now()+interval '90 seconds',
-      sync_start=CASE WHEN cursor_token IS NULL THEN now() ELSE sync_start END,
-      page_from=CASE WHEN cursor_token IS NULL THEN coalesce(last_sync-interval '5 minutes',created_at)
+      last_sync=CASE WHEN ${replay} THEN NULL ELSE last_sync END,
+      cursor_token=CASE WHEN ${replay} THEN NULL ELSE cursor_token END,
+      sync_start=CASE WHEN ${replay} OR cursor_token IS NULL THEN now() ELSE sync_start END,
+      page_from=CASE WHEN ${replay} THEN created_at WHEN cursor_token IS NULL THEN coalesce(last_sync-interval '5 minutes',created_at)
         ELSE page_from END
       WHERE id=${id} AND token_box IS NOT NULL AND settled_at IS NULL
       AND (lease IS NULL OR lease_until<now())
       ${owner ? sql`AND owner_id=${owner}` : sql`AND next_sync<=now()`}
-      RETURNING id,form_id,question_id,token_box,link,cursor_token,page_from,lease,sync_start,research,statistics IS NOT NULL AS collecting`)
+      RETURNING id,form_id,question_id,token_box,link,sheet,cursor_token,page_from,lease,sync_start,research,statistics IS NOT NULL AS collecting`)
     ).rows;
     if (!c) throw new ConflictException('連線未啟用或正在同步');
     try {
-      const t = await google.token({
-        grant_type: 'refresh_token',
-        refresh_token: google.open(id, c.token_box),
-      });
-      const { id: question, columns } = await google.checkForm(
-        c.form_id,
-        t.access_token,
-        c.link,
-        true,
-        c.research,
+      const t = await google.token(
+        {
+          grant_type: 'refresh_token',
+          refresh_token: google.open(id, c.token_box),
+        },
+        c.sheet,
       );
+      const sheet = c.sheet ? await loadSheet(c.form_id, t.access_token, c.research) : null;
+      const { id: question, columns } =
+        sheet ?? (await google.checkForm(c.form_id, t.access_token, c.link, true, c.research));
       if (question !== c.question_id) throw new BadRequestException('識別碼題目已變更，請重新授權');
-      const page = await google.readPage(
-        c.form_id,
-        t.access_token,
-        question,
-        c.page_from,
-        c.cursor_token,
-        true,
-      );
+      const page =
+        sheet ??
+        (await google.readPage(c.form_id, t.access_token, question, c.page_from, c.cursor_token, true));
       return await this.db.transaction(async (tx) => {
         const current = await locked(tx, id);
         if (current.lease !== lease || current.settled_at) throw new ConflictException('同步已取消');
@@ -172,6 +185,7 @@ export class GoogleSync {
     } catch (e) {
       const message = e instanceof BadRequestException ? e.message : failure;
       await this.db.execute(sql`UPDATE external_campaigns SET lease=NULL,lease_until=NULL,
+        token_box=CASE WHEN ${e instanceof google.NeedsGrant} THEN NULL ELSE token_box END,
         sync_error=${message},cursor_token=NULL,next_sync=now()+interval '5 minutes'
         WHERE id=${id} AND lease=${lease}`);
       throw new ServiceUnavailableException(message);

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -14,6 +15,17 @@ const ordinal = z.number().int().min(1).max(500);
 export const studyInput = z
   .object({
     scope: scopeInput,
+    benchmark: z
+      .object({
+        question: ordinal,
+        shares: z
+          .array(z.number().min(0).max(100))
+          .min(2)
+          .max(100)
+          .refine((xs) => Math.abs(xs.reduce((a, b) => a + b, 0) - 100) < 0.0001),
+      })
+      .strict()
+      .optional(),
     x: ordinal.optional(),
     y: ordinal.optional(),
     scales: z.array(ordinal).max(20).optional(),
@@ -43,7 +55,13 @@ function chi(matrix: number[][], n: number) {
       x += (v - expected) ** 2 / expected;
     }),
   );
-  return { stat: round(x), df, p: sparse ? null : chiTail(x, df), sparse };
+  return {
+    stat: round(x),
+    v: round(Math.sqrt(x / (n * Math.min(rows.filter(Boolean).length - 1, cols.filter(Boolean).length - 1)))),
+    df,
+    p: sparse ? null : chiTail(x, df),
+    sparse,
+  };
 }
 const value = (q: Q, idx: number) => Number(q.options[idx].label);
 function crossTab(x: Q, y: Q, rows: Cells[]) {
@@ -128,6 +146,38 @@ export function research(stats: StudyReport, rows: Cells[], input: StudyInput) {
     reliability: { ids: scaleIds, n: full.length, alpha: calculateCronbachAlpha(full) },
   };
 }
+function profile(q: Q | undefined, baseline: Q | undefined, benchmark: StudyInput['benchmark']) {
+  if (
+    !q ||
+    q.kind !== 'single' ||
+    !baseline ||
+    q.options.length !== baseline.options.length ||
+    (benchmark && benchmark.shares.length !== q.options.length)
+  ) {
+    if (benchmark) throw new BadRequestException('目標比例須對應同一單選題的每個選項');
+    return null;
+  }
+  const n = q.answered - q.unclassified,
+    other = baseline.answered - baseline.unclassified;
+  const rows = q.options.map((o, i) => {
+    const target = benchmark ? benchmark.shares[i] : other ? (100 * baseline.options[i].count) / other : null;
+    const actual = n ? (100 * o.count) / n : null;
+    return {
+      label: o.label,
+      actual: actual === null ? null : round(actual),
+      target: target === null ? null : round(target),
+      gap: actual === null || target === null ? null : round(actual - target),
+    };
+  });
+  const largest = rows.filter((o) => o.gap !== null).sort((a, b) => Math.abs(b.gap!) - Math.abs(a.gap!))[0];
+  return {
+    question: q.number,
+    rows,
+    n,
+    baseline: benchmark ? '自訂目標' : '全部來源',
+    largest: largest?.gap == null ? null : Math.abs(largest.gap),
+  };
+}
 export async function readStudy(db: AppDb, owner: string, id: string, input: StudyInput) {
   return db.transaction(async (tx) => {
     const [c] = (
@@ -142,11 +192,19 @@ export async function readStudy(db: AppDb, owner: string, id: string, input: Stu
       rows = groups[input.scope];
     const stats = report(summarize(c.statistics, rows));
     const counts = { valid: groups.valid.length, matched: groups.matched.length, all: groups.all.length };
-    return {
-      rows,
-      title: maskIdentifiers(c.title),
-      data: { scope: input.scope, counts, ...stats, ...research(stats, rows, input) },
-    };
+    const compare = stats.questions.find((t) =>
+      input.benchmark ? t.number === input.benchmark.question : t.kind === 'single',
+    );
+    const source =
+      input.scope === 'all' || input.benchmark ? stats : report(summarize(c.statistics, groups.all));
+    const balance = profile(
+      compare,
+      compare ? source.questions[compare.number - 1] : undefined,
+      input.benchmark,
+    );
+    const facts = { scope: input.scope, counts, ...stats, ...research(stats, rows, input), balance };
+    const revision = createHash('sha256').update(JSON.stringify(facts)).digest('hex');
+    return { rows, title: maskIdentifiers(c.title), data: { ...facts, revision } };
   });
 }
 export type Study = Awaited<ReturnType<typeof readStudy>>;
