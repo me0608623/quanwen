@@ -9,6 +9,8 @@ import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { DB, type AppDb, type DbExecutor } from '../db';
+import type { Layout, SourceState } from './source-watch';
+import { checkLedger, largeBudget, requireHistory, drawBlocked, limits } from './guards';
 import { screen, type Issued } from './screen';
 import { refreshSamples } from './samples';
 import type { Column } from './form-statistics';
@@ -38,6 +40,7 @@ export const createInput = z
       }),
     google: z.boolean(),
     sheet: z.boolean().optional(),
+    reviewAll: z.boolean().optional(),
     research: z.boolean().optional(),
     mode: z.enum(['fixed', 'draw']),
     amount: z.number().int().min(1).max(1000),
@@ -61,6 +64,10 @@ export const manualInput = z
   })
   .strict();
 export type Campaign = Budget & {
+  review_all: boolean;
+  source_status: SourceState | null;
+  source_layout: Layout | null;
+  source_scan: string | null;
   research: boolean;
   created_at: Date;
   refunded: number | null;
@@ -104,6 +111,8 @@ export async function settle(tx: DbExecutor, c: Campaign) {
     sql`SELECT 1 FROM external_tickets WHERE campaign=${c.id} AND review_state IN ('pending','appealed','declined') LIMIT 1`,
   );
   if (unresolved.rows.length) throw new ConflictException('仍有待複核或申訴中的回覆，暫緩結算。');
+  await checkLedger(tx, c);
+  if (await drawBlocked(tx, c)) throw new ConflictException('已核對的抽獎回覆有變更或缺漏，請還原後補同步。');
   const pool =
     c.mode === 'draw'
       ? (
@@ -121,6 +130,16 @@ export async function settle(tx: DbExecutor, c: Campaign) {
 @Injectable()
 export class Campaigns {
   constructor(@Inject(DB) private readonly db: AppDb) {}
+  async health(owner: string, id: string) {
+    const [row] = (
+      await this.db
+        .execute(sql`SELECT source_status AS state,source_layout AS outline,sync_failures AS failures,last_scan AS scanned, 
+  (SELECT coalesce(jsonb_agg(s ORDER BY s.id DESC),'[]'::jsonb) FROM (SELECT id,observed_at AS at,summary FROM external_sync_log WHERE campaign=c.id ORDER BY id DESC LIMIT 40) s) AS log
+  FROM external_campaigns c WHERE id=${id} AND owner_id=${owner} AND google`)
+    ).rows;
+    if (!row) throw new NotFoundException('找不到此連線');
+    return row;
+  }
   async create(owner: string, d: z.infer<typeof createInput>) {
     const id = randomUUID(),
       seed = randomBytes(32).toString('hex');
@@ -128,9 +147,9 @@ export class Campaigns {
     const proof = commitment(id, d.amount, d.slots, seed);
     return this.db.transaction(async (tx) => {
       const created = await tx.execute(sql`INSERT INTO external_campaigns
-        (id,owner_id,request_id,title,link,mode,amount,capacity,slots,seed,commitment,deadline,google,sheet,prefill_key,research,statistics)
+        (id,owner_id,request_id,title,link,mode,amount,capacity,slots,seed,commitment,deadline,google,sheet,prefill_key,research,review_all,statistics)
         VALUES(${id},${owner},${d.requestId},${d.title},${source.link},${d.mode},${d.amount},${d.capacity},
-          ${d.slots},${seed},${proof},now()+${d.days}::int*interval '1 day',${d.google},${!!d.sheet},${source.key},${!!d.research},
+          ${d.slots},${seed},${proof},now()+${d.days}::int*interval '1 day',${d.google},${!!d.sheet},${source.key},${!!d.research},${d.google && !!d.reviewAll},
           ${d.research ? JSON.stringify(emptySummary()) : null}::jsonb)
         ON CONFLICT(owner_id,request_id) DO NOTHING RETURNING id`);
       if (!created.rows.length)
@@ -145,7 +164,7 @@ export class Campaigns {
   async list(member: string, mine: boolean, id?: string) {
     return (
       await this.db.execute(sql`SELECT c.id,c.title,c.link,c.mode,c.amount,c.capacity,c.slots,
-      c.prefill_key,c.research,c.deadline,c.deadline<=now() AS expired,c.settled_at,c.refunded,c.google,c.sheet,c.commitment,
+      c.prefill_key,c.research,c.deadline,c.deadline<=now() AS expired,c.settled_at,c.refunded,c.google,c.sheet,c.review_all,c.commitment,
       c.token_box IS NOT NULL AS connected, c.owner_id=${member} AS owner,
       CASE WHEN c.owner_id=${member} THEN c.last_sync END AS last_sync,
       CASE WHEN c.owner_id=${member} THEN c.form_outline END AS form_outline,
@@ -252,6 +271,7 @@ export class Campaigns {
     ).rows;
     const verified: Payee[] = [];
     let held = 0;
+    let large: boolean | undefined;
     for (const e of items) {
       if (verified.length + held + stats.reserved + stats.n >= c.capacity) break;
       const code = normalize(e.code);
@@ -264,13 +284,25 @@ export class Campaigns {
         await tx.execute<Issued>(sql`SELECT id,member,issued_at,browser_hash FROM external_tickets
         WHERE campaign=${c.id} AND code=${code} AND verified_at IS NULL AND review_state IS NULL
         ${c.google ? sql`AND issued_at<=${new Date(created).toISOString()}::timestamptz` : sql.empty()}
+        AND NOT EXISTS(SELECT 1 FROM external_observations WHERE campaign=${c.id} AND receipt=${receipt} AND (missing OR altered))
         AND NOT EXISTS(SELECT 1 FROM external_tickets WHERE campaign=${c.id} AND (receipt=${receipt} OR review_ref=${receipt}))
         FOR UPDATE`)
       ).rows;
       if (!row) continue;
-      const reason = await screen(tx, c, row, e, columns);
+      if (large === undefined) {
+        await checkLedger(tx, c);
+        large = await largeBudget(tx, c);
+      }
+      const delay = large || (await requireHistory(tx, c, row.member));
+      const reason = [
+        await screen(tx, c, row, e, columns),
+        large ? '大額獎勵，等待平台獨立複核' : delay ? '需平台核對獎勵資格' : '',
+      ]
+        .filter(Boolean)
+        .join('、');
       if (reason) {
         await tx.execute(sql`UPDATE external_tickets SET review_state='pending',review_ref=${receipt},
+          platform_review=${delay},approve_after=CASE WHEN ${delay} THEN now()+${limits.wait}::int*interval '1 minute' ELSE NULL END,
           review_reason=${reason},review_at=now() WHERE id=${row.id}`);
         held++;
         continue;
@@ -283,8 +315,8 @@ export class Campaigns {
     if (c.mode === 'fixed' && verified.length) await release(tx, c, verified, false);
     // If a backfill is traversing older pages, a new response can fill the final slot
     // before the previously verified receipts have been read. Keep the grant until then.
-    const waiting = hasMore && (c.research || (c.statistics && c.statistics.total < stats.n));
-    const closed = stats.n + verified.length === c.capacity && !waiting;
+    const waiting = hasMore && (c.google || c.research || (c.statistics && c.statistics.total < stats.n));
+    const closed = stats.n + verified.length === c.capacity && !waiting && !(await drawBlocked(tx, c));
     if (closed) await settle(tx, c);
     if (verified.length && c.research && c.statistics && !c.google)
       await refreshSamples(tx, c.id, c.statistics);

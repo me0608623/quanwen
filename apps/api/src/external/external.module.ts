@@ -81,6 +81,11 @@ export class ExternalController {
   ) {
     return this.forms.start(r.user.id, id, d.editor);
   }
+  @Get(':id/health')
+  @Header('Cache-Control', 'private, no-store')
+  health(@Req() r: Member, @Param('id', ParseUUIDPipe) id: string) {
+    return this.campaigns.health(r.user.id, id);
+  }
   @Get(':id/statistics')
   @Header('Cache-Control', 'private, no-store')
   statistics(@Req() r: Member, @Param('id', ParseUUIDPipe) id: string) {

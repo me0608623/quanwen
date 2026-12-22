@@ -12,6 +12,7 @@ import { sql } from 'drizzle-orm';
 import { DB, type AppDb } from '../db';
 import { Campaigns, digest, locked } from './campaigns';
 import { collectGoogle } from './statistics-store';
+import { layout, logSync, observe } from './source-watch';
 import { loadSheet } from './sheets';
 import { maintain } from './review';
 import * as google from './google-client';
@@ -94,7 +95,7 @@ export class GoogleSync {
       if (!t.refresh_token) throw new BadRequestException('未取得離線授權，請重新同意讀取表單及回覆');
       const { id: question, columns } = pending.sheet
         ? await loadSheet(pending.form_id, t.access_token, pending.research, true)
-        : await google.checkForm(pending.form_id, t.access_token, pending.link, true);
+        : await google.checkForm(pending.form_id, t.access_token, pending.link, true, pending.research);
       const outline = columns.reduce(
         (counts, col) => {
           counts[col.kind] = (counts[col.kind] ?? 0) + 1;
@@ -109,11 +110,12 @@ export class GoogleSync {
         await tx.execute(sql`UPDATE external_campaigns SET archived_form_id=form_id,form_id=NULL
         WHERE form_id=${pending.form_id} AND id<>${pending.id} AND owner_id=${owner} AND sheet=${pending.sheet} AND settled_at IS NOT NULL`);
         const saved = await tx.execute(sql`UPDATE external_campaigns SET token_box=${box},
-        form_id=${pending.form_id},question_id=${question},form_outline=${JSON.stringify(outline)}::jsonb,last_sync=NULL,next_sync=now(),sync_error=NULL,grant_id=NULL,
+        source_layout=coalesce(source_layout,${JSON.stringify(layout(columns))}::jsonb),sync_failures=0,source_scan=NULL,form_id=${pending.form_id},question_id=${question},form_outline=${JSON.stringify(outline)}::jsonb,last_sync=NULL,next_sync=now(),sync_error=NULL,grant_id=NULL,
         lease=NULL,lease_until=NULL,cursor_token=NULL
         WHERE id=${pending.id} AND grant_id=${grant} AND settled_at IS NULL
         AND (form_id IS NULL OR form_id=${pending.form_id}) RETURNING id`);
         if (!saved.rows.length) throw new ConflictException('活動或授權已變更');
+        await logSync(tx, pending.id, { status: '已連線' });
       });
       return { id: pending.id };
     } catch (error) {
@@ -130,6 +132,7 @@ export class GoogleSync {
       await tx.execute(sql`DELETE FROM external_consent WHERE campaign=${id}`);
       await tx.execute(sql`UPDATE external_campaigns SET token_box=NULL,lease=NULL,lease_until=NULL,
         grant_id=NULL,cursor_token=NULL,sync_error=NULL WHERE id=${id}`);
+      await logSync(tx, id, { status: '已中斷' });
     });
     return { disconnected: true };
   }
@@ -138,13 +141,15 @@ export class GoogleSync {
   // after disconnection, re-authorization or worker death with a lease UUID.
   async sync(id: string, owner?: string, replay = false) {
     const lease = randomUUID();
+    const full = sql`(${replay} OR (cursor_token IS NULL AND (sheet OR last_scan IS NULL OR last_scan<now()-interval '1 day' OR last_sync IS NULL OR (last_sync<deadline AND now()>=deadline))))`;
     const [c] = (
       await this.db.execute<Connection>(sql`UPDATE external_campaigns SET
       lease=${lease},lease_until=now()+interval '90 seconds',
       last_sync=CASE WHEN ${replay} THEN NULL ELSE last_sync END,
       cursor_token=CASE WHEN ${replay} THEN NULL ELSE cursor_token END,
       sync_start=CASE WHEN ${replay} OR cursor_token IS NULL THEN now() ELSE sync_start END,
-      page_from=CASE WHEN ${replay} THEN created_at WHEN cursor_token IS NULL THEN coalesce(last_sync-interval '5 minutes',created_at)
+      source_scan=CASE WHEN ${full} THEN ${lease}::uuid WHEN cursor_token IS NOT NULL THEN source_scan ELSE NULL END,
+      page_from=CASE WHEN ${full} THEN created_at WHEN cursor_token IS NULL THEN coalesce(last_sync-interval '5 minutes',created_at)
         ELSE page_from END
       WHERE id=${id} AND token_box IS NOT NULL AND settled_at IS NULL
       AND (lease IS NULL OR lease_until<now())
@@ -170,6 +175,16 @@ export class GoogleSync {
       return await this.db.transaction(async (tx) => {
         const current = await locked(tx, id);
         if (current.lease !== lease || current.settled_at) throw new ConflictException('同步已取消');
+        const { state, notify } = await observe(
+          tx,
+          current,
+          columns,
+          page.items,
+          current.source_scan,
+          !page.cursor,
+          sheet?.mapping,
+        );
+        current.source_status = state;
         const result = await this.campaigns.verify(tx, current, page.items, Boolean(page.cursor), columns);
         if (current.statistics) await collectGoogle(tx, id, current.statistics, columns, page.items, current);
         if (!result.closed)
@@ -180,14 +195,38 @@ export class GoogleSync {
           last_sync=${page.cursor ? sql`last_sync` : sql`sync_start`},
           next_sync=${page.cursor ? sql`now()` : sql`now()+interval '5 minutes'`}
           WHERE id=${id}`);
+        await logSync(
+          tx,
+          id,
+          {
+            ...state,
+            rows: page.items.length,
+            status: page.cursor ? '分頁同步' : current.source_scan ? '完整掃描' : '增量同步',
+            accepted: result.accepted,
+            held: result.held ?? 0,
+          },
+          notify,
+        );
         return { ...result, more: !result.closed && !!page.cursor };
       });
     } catch (e) {
       const message = e instanceof BadRequestException ? e.message : failure;
-      await this.db.execute(sql`UPDATE external_campaigns SET lease=NULL,lease_until=NULL,
+      await this.db.transaction(async (tx) => {
+        const [failed] = (
+          await tx.execute<{ n: number }>(sql`UPDATE external_campaigns SET lease=NULL,lease_until=NULL,
         token_box=CASE WHEN ${e instanceof google.NeedsGrant} THEN NULL ELSE token_box END,
-        sync_error=${message},cursor_token=NULL,next_sync=now()+interval '5 minutes'
-        WHERE id=${id} AND lease=${lease}`);
+        sync_error=${message},cursor_token=NULL,sync_failures=sync_failures+1,
+        next_sync=now()+least(60,power(2,least(sync_failures,6))) * interval '1 minute'
+        WHERE id=${id} AND lease=${lease} RETURNING sync_failures AS n`)
+        ).rows;
+        if (failed)
+          await logSync(
+            tx,
+            id,
+            { status: e instanceof google.NeedsGrant ? '請重新授權' : '等待重試', message },
+            e instanceof google.NeedsGrant || [1, 3, 6].includes(failed.n),
+          );
+      });
       throw new ServiceUnavailableException(message);
     }
   }

@@ -10,6 +10,8 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { DB, type AppDb, type DbExecutor } from '../db';
 import { maskIdentifiers } from '../common/pii';
+import { checkLedger, limits, largeBudget, requireHistory } from './guards';
+import { requireOriginal } from './source-watch';
 import { locked, settle, type Campaign } from './campaigns';
 import { release } from './external-ledger';
 import { refreshSamples } from './samples';
@@ -36,11 +38,11 @@ export class Review {
     if (!id && actor.role !== 'admin') throw new ForbiddenException('僅限平台複核');
     return (
       await this.db
-        .execute(sql`SELECT c.title,t.id,t.campaign,RIGHT(t.code,6) AS suffix,t.review_reason,t.review_at,t.review_state,t.decision,
+        .execute(sql`SELECT c.title,t.id,t.campaign,c.amount,c.mode, t.platform_review,t.approve_after,RIGHT(t.code,6) AS suffix,t.review_reason,t.review_at,t.review_state,t.decision,
      ${id ? sql`NULL` : sql`t.appeal`} AS appeal FROM external_tickets t JOIN external_campaigns c ON t.campaign=c.id
     WHERE c.settled_at IS NULL AND ${
       id
-        ? sql`c.id=${id} AND c.owner_id=${actor.id} AND t.review_state='pending'`
+        ? sql`c.id=${id} AND c.owner_id=${actor.id} AND t.review_state='pending' AND NOT t.platform_review`
         : sql`t.review_state IN ('appealed','pending') AND t.member<>${actor.id} AND c.owner_id<>${actor.id}`
     }
     ORDER BY (t.review_state='appealed') DESC,t.review_at LIMIT 100`)
@@ -68,12 +70,26 @@ export class Review {
           member: string;
           id: string;
           review_state: string;
-        }>(sql`SELECT id,member,review_state FROM external_tickets
+          review_ref: string;
+          platform_review: boolean;
+          delayed: boolean;
+          recent: boolean;
+        }>(sql`SELECT id,member,review_state,review_ref,platform_review,approve_after>now() AS delayed,review_at>now()-${limits.wait}::int*interval '1 minute' AS recent FROM external_tickets
      WHERE campaign=${id} AND id=${ticket} AND verified_at IS NULL AND review_ref IS NOT NULL AND
      review_state IN ('pending','appealed') FOR UPDATE`)
       ).rows;
       if (!t || t.member === actor.id || (owner && t.review_state === 'appealed'))
         throw new NotFoundException('找不到待複核紀錄');
+      // Include tickets that were already pending when a campaign crossed the limit.
+      const escalated =
+        request.approve &&
+        !t.platform_review &&
+        ((await largeBudget(tx, c)) || (await requireHistory(tx, c, t.member)));
+      if ((t.platform_review || escalated) && owner) throw new ForbiddenException('本案須由平台獨立複核');
+      if (request.approve && (t.delayed || (escalated && t.recent)))
+        throw new ConflictException('尚在等待期，請稍後再核准。');
+      if (request.approve) await checkLedger(tx, c);
+      if (request.approve && c.google) await requireOriginal(tx, id, t.review_ref);
       const status = request.approve ? 'approved' : t.review_state === 'appealed' ? 'rejected' : 'declined';
       await tx.execute(sql`UPDATE external_tickets SET reviewer=${actor.id},review_state=${status},decision=${request.note},
      review_at=now() ${request.approve ? sql`,verified_at=now(),receipt=review_ref` : sql.empty()} WHERE id=${ticket}`);

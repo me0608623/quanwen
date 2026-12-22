@@ -9,6 +9,7 @@ import {
   TableCell,
   WidthType,
 } from 'docx';
+import { detailLines } from './research-six';
 import { scopeNames, type Study } from './study';
 import { interpret, type VerifiedAdvice } from './interpret';
 
@@ -62,6 +63,10 @@ export async function wordFile(
     para(lead.bias),
     ...lead.warnings.map(para),
   ];
+  content.push(
+    header(academic ? '研究設計與估計' : '受眾與問卷品質'),
+    ...detailLines(d.analysis, academic).map(para),
+  );
   if (d.balance)
     content.push(
       table([

@@ -61,5 +61,26 @@ export const EXTERNAL_DDL = `
     ordinal bigserial NOT NULL,manual boolean NOT NULL,
     PRIMARY KEY(campaign,receipt)
   );
+  ALTER TABLE external_tickets ADD COLUMN IF NOT EXISTS platform_review boolean NOT NULL DEFAULT false;
+  ALTER TABLE external_tickets ADD COLUMN IF NOT EXISTS approve_after timestamptz;
+  CREATE INDEX IF NOT EXISTS external_history ON external_tickets(member,verified_at);
+  CREATE INDEX IF NOT EXISTS external_device_time ON external_tickets(browser_hash,issued_at) WHERE browser_hash IS NOT NULL;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS review_all boolean NOT NULL DEFAULT false;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS source_layout jsonb;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS source_scan uuid;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS last_scan timestamptz;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS sync_failures integer NOT NULL DEFAULT 0;
+  ALTER TABLE external_campaigns ADD COLUMN IF NOT EXISTS source_status jsonb;
+  CREATE TABLE IF NOT EXISTS external_sync_log(
+    id bigserial PRIMARY KEY,campaign uuid NOT NULL REFERENCES external_campaigns(id) ON DELETE CASCADE,
+    observed_at timestamptz NOT NULL DEFAULT now(), summary jsonb NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS external_sync_recent ON external_sync_log(campaign,id DESC);
+  CREATE TABLE IF NOT EXISTS external_observations(
+    campaign uuid NOT NULL REFERENCES external_campaigns(id) ON DELETE CASCADE,
+    receipt text NOT NULL, snapshot text NOT NULL, scan uuid, altered boolean NOT NULL DEFAULT false,
+    missing boolean NOT NULL DEFAULT false, PRIMARY KEY(campaign,receipt)
+  );
+  REVOKE ALL ON external_sync_log,external_observations FROM PUBLIC;
   REVOKE ALL ON external_campaigns,external_tickets,external_consent,external_samples FROM PUBLIC;
 `;

@@ -34,6 +34,8 @@ type Question = {
 };
 type Report = { total: number; questions: Question[]; changed: boolean };
 type Insight = {
+  cached?: boolean;
+  expiresAt?: number;
   reportId?: string;
   revision?: string;
   model: string;
@@ -364,7 +366,7 @@ function Insights({
         <div role="status" className={r.findings}>
           <strong>
             {insight.model === 'local' ? insight.reason + '，顯示本地摘要' : '使用模型 ' + insight.model} ·{' '}
-            {insight.total} 份
+            {insight.total} 份{insight.cached ? ' · 沿用同版本結果，未再扣額度' : ''}
           </strong>
           {insight.items.map((item) => (
             <div key={item.number}>
@@ -410,6 +412,18 @@ function QuestionChart({ q }: { q: Question }) {
 const scopes = { valid: '核對有效', matched: '券問媒合', all: '全部來源回覆' };
 type Scope = keyof typeof scopes;
 type Study = Report & {
+  analysis: {
+    purpose: string;
+    route: string;
+    power: string;
+    ids: number[];
+    quality: { number: number; summary: string; notes: string[] }[];
+    cautions: string[];
+    focus: string[];
+    model: string[];
+    factors: string[];
+    profiles: string[];
+  };
   scope: Scope;
   counts: Record<Scope, number>;
   revision: string;
@@ -447,7 +461,11 @@ function Research({ base, member, connected }: { base: string; member?: string; 
   const [benchmark, setBenchmark] = useState<{ question: number; shares: number[] }>();
   const [style, setStyle] = useState('academic');
   const [attachment, attach] = useState<Insight>();
-  const params = { scope, x: pair[0], y: pair[1], scales, benchmark };
+  const [purpose, goal] = useState('explore'),
+    [effect, size] = useState(0.5),
+    [power, target] = useState(0.8),
+    [groups, split] = useState(2);
+  const params = { purpose, effect, power, groups, scope, x: pair[0], y: pair[1], scales, benchmark };
   const q = useQuery({
     enabled: !!member,
     queryKey: ['external', member, 'study', base, params],
@@ -539,7 +557,10 @@ function Research({ base, member, connected }: { base: string; member?: string; 
                 {style === 'business' && <p>{d.guide.decision}</p>}
                 <p className={s.hint}>
                   資料版本 {d.revision.slice(0, 12)} ·{' '}
-                  {reportId ? '已附加同版本洞察，有效 20 分鐘。' : '可直接匯出，或先在下方產生洞察。'}
+                  {reportId
+                    ? '已附加同版本洞察，有效至 ' +
+                      new Date(attachment!.expiresAt!).toLocaleTimeString('zh-TW')
+                    : '可直接匯出，或先在下方產生洞察。'}
                 </p>
                 {reportId && (
                   <button className={s.back} onClick={() => attach(undefined)}>
@@ -564,6 +585,80 @@ function Research({ base, member, connected }: { base: string; member?: string; 
                 下載內容依目前樣本和問題設定產生。SPSS
                 包含打亂順序的編碼資料，不含識別碼及開放題原文，請妥善保管。
               </p>
+              <section className={r.box} aria-label="研究設計">
+                <div className={r.tools}>
+                  <label>
+                    研究目的
+                    <select value={purpose} onChange={(e) => goal(e.target.value)}>
+                      <option value="explore">了解整體分布</option>
+                      <option value="compare">比較群體差異</option>
+                      <option value="predict">找出預測因子</option>
+                      <option value="scale">檢查量表結構</option>
+                      <option value="segment">探索客群</option>
+                    </select>
+                  </label>
+                  <label>
+                    探索群數
+                    <select value={groups} onChange={(e) => split(+e.target.value)}>
+                      <option value="2">2 群</option>
+                      <option value="3">3 群</option>
+                    </select>
+                  </label>
+                </div>
+                <strong>{d.analysis.route}</strong>
+                <p className={s.hint}>
+                  {d.analysis.ids.length ? '採用 Q' + d.analysis.ids.join('、Q') + '。' : '沒有適用量尺。'}
+                  未勾選時採前九道量尺，可在交叉分析下方勾選。多元迴歸以指定結果題或預設最後一道量尺作結果。
+                </p>
+                <div>
+                  {d.analysis.focus.map((v, i) => (
+                    <p key={i}>{v}</p>
+                  ))}
+                </div>
+                <details>
+                  <summary className={s.back}>樣本數與檢定力</summary>
+                  <div className={r.tools}>
+                    <label>
+                      預期效果量 d
+                      <select value={effect} onChange={(e) => size(+e.target.value)}>
+                        {[0.2, 0.5, 0.8, 1].map((x) => (
+                          <option key={x} value={x}>
+                            {x}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      目標檢定力
+                      <select value={power} onChange={(e) => target(+e.target.value)}>
+                        {[0.8, 0.9, 0.95].map((x) => (
+                          <option key={x} value={x}>
+                            {x * 100}%
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <p>{d.analysis.power}</p>
+                </details>
+                <details>
+                  <summary className={s.back}>題目品質與 95% 信賴區間</summary>
+                  <p className={s.hint}>
+                    措辭提示供人工確認。量尺採平均數 t
+                    區間，選項列最高比例，並列時取第一項。母體偏差需另行檢查。
+                  </p>
+                  {d.analysis.quality.map((q) => (
+                    <div key={q.number} className={r.question}>
+                      <strong>{d.questions[q.number - 1].title}</strong>
+                      <p>{q.summary}</p>
+                      {q.notes.map((x) => (
+                        <p key={x}>{x}</p>
+                      ))}
+                    </div>
+                  ))}
+                </details>
+                <QuestionDesk key={d.revision} d={d} />
+              </section>
               <Composition d={d} apply={setBenchmark} active={!!benchmark} />
               {c && (
                 <div className={r.box}>
@@ -785,5 +880,95 @@ function Composition({
         </details>
       )}
     </section>
+  );
+}
+
+function respond(d: Study, raw: string): string[] {
+  const text = raw.trim().normalize('NFKC'),
+    a = d.analysis;
+  const ids = [...new Set([...text.matchAll(/(?:q\s*|第\s*)(\d+)/gi)].map((m) => +m[1]))];
+  if (ids.some((n) => !d.questions[n - 1])) return ['找不到這個題號，請確認逐題統計。'];
+  if (/檢定力|樣本量|還需要|多少份才/.test(text)) return [a.power];
+  if (/偏差|代表性|組成/.test(text)) return [d.guide.bias];
+  if (/分群|客群/.test(text)) return a.profiles;
+  if (/因素|因子分析/.test(text)) return a.factors;
+  if (/多元|預測因子/.test(text)) return a.model;
+  if (/顯著|差異|相關|方法|交叉|關聯|檢定/.test(text)) {
+    if (ids.some((n) => n !== d.cross?.x && n !== d.cross?.y))
+      return ['請在下方交叉分析選擇對應的兩道題，再重新提問。'];
+    return [d.guide.academic, ...d.findings];
+  }
+  if (/品質|誘導|問題在哪/.test(text))
+    return a.cautions.length ? a.cautions : ['規則未偵測到措辭或分布警示，仍建議人工檢視。'];
+  if (ids.length)
+    return ids.slice(0, 5).flatMap((n) => {
+      const q = d.questions[n - 1];
+      return [
+        a.quality[n - 1].summary,
+        ...a.quality[n - 1].notes,
+        ...(q.kind !== 'scale'
+          ? q.options.map((o) => o.label + ' · ' + o.count + ' 人（' + (o.percent ?? '—') + '%）')
+          : []),
+      ];
+    });
+  if (/漏|未填|缺失/.test(text)) {
+    const max = Math.max(...d.questions.map((q) => q.missing));
+    return max
+      ? d.questions
+          .filter((q) => q.missing === max)
+          .map((q) => 'Q' + q.number + ' 未填 ' + max + ' 份，含可能未顯示的題目。')
+      : ['本批樣本各題皆有作答。'];
+  }
+  if (/樣本|幾份|多少份/.test(text)) return [scopes[d.scope] + ' ' + d.total + ' 份。'];
+  if (/建議|行動/.test(text)) return [d.guide.business, a.route];
+  return ['目前可查詢題號、缺漏、偏差、檢定、迴歸與分群。請附上題號或選用範例。'];
+}
+function QuestionDesk({ d }: { d: Study }) {
+  const [value, change] = useState(''),
+    [answers, show] = useState<string[]>([]);
+  const ask = (text: string) => {
+    change(text);
+    show(respond(d, text));
+  };
+  return (
+    <div className={r.findings}>
+      <h3>問這份報告</h3>
+      <p className={s.hint}>依目前樣本與分析設定在裝置上查詢，不傳送問題或扣除 AI 額度。</p>
+      <form
+        className={r.tools}
+        onSubmit={(e) => {
+          e.preventDefault();
+          ask(value);
+        }}
+      >
+        <label>
+          統計問題
+          <input
+            value={value}
+            maxLength={150}
+            onChange={(e) => {
+              change(e.target.value);
+              show([]);
+            }}
+            placeholder="例如 Q1 的分布如何？"
+          />
+        </label>
+        <button disabled={!value.trim()} className={p.primary}>
+          查詢結果
+        </button>
+      </form>
+      <div className={s.row}>
+        {['哪題漏答最多？', '差異顯著嗎？', '樣本有偏差嗎？'].map((x) => (
+          <button key={x} className={s.back} onClick={() => ask(x)}>
+            {x}
+          </button>
+        ))}
+      </div>
+      <div role="status">
+        {answers.map((line, i) => (
+          <p key={i}>{line}</p>
+        ))}
+      </div>
+    </div>
   );
 }

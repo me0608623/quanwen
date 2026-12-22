@@ -5,6 +5,8 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
 const labels = {
+  guarded: '暫緩獎勵或資格',
+  changed: '來源異常活動',
   pools: '抽獎池差異',
   coupons: '核銷紀錄差異',
   stock: '庫存差異',
@@ -24,6 +26,9 @@ type Day = { day: string } & Record<keyof typeof flow, number>;
 type Report = {
   checked: string;
   daily: Day[];
+  inventory: { name: string; stock: number; pending: number; coins: number; volume: number }[];
+  guarded: { reserved: number; ready: number };
+  limits: { award: number; budget: number; medium: number; wait: number; history: number };
   wallet: { available: number; locked: number };
   payable: number;
   waiting: number;
@@ -59,6 +64,7 @@ function Projection() {
         Number(v) <= (i === 2 || i === 3 ? 100 : 1000000) &&
         /^\d+(?:\.\d{1,2})?$/.test(v),
     ) && Number.isInteger(count);
+  const contribution = Math.round(((reward * (rate - share)) / 100 - processing) * 1e6) / 1e6;
   const volume = count * reward,
     fees = (volume * rate) / 100,
     cost = (volume * share) / 100 + count * processing + fixed;
@@ -99,6 +105,23 @@ function Projection() {
             {margin < 0 ? '預估虧損' : '預估可覆蓋成本'}
             {volume > 0 ? ' · 損益兩平費率 ' + num((cost / volume) * 100) + '%' : ''}
           </p>
+          <p>
+            每份可分攤固定成本 {num(contribution)} 問幣。
+            {contribution > 0
+              ? '損益兩平至少 ' + num(Math.ceil(fixed / contribution)) + ' 份。'
+              : contribution === 0 && !fixed
+                ? '各規模均為收支相抵。'
+                : '單靠增加份數無法達到損益兩平。'}
+          </p>
+          <h3 className="font-semibold">不同參與人數的損益</h3>
+          <p className="text-sm">假設每人一份有效回覆，沿用上述單價與成本。正值為盈餘，負值為虧損。</p>
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+            {[100, 1000, 10000, 100000].map((n) => (
+              <div key={n} className="rounded-md bg-[#f8f6f1] p-3 text-sm">
+                {num(n)} 人<strong className="block break-all">{num(n * contribution - fixed)} 問幣</strong>
+              </div>
+            ))}
+          </div>
         </>
       )}
     </section>
@@ -128,6 +151,8 @@ function Ledger({ id, days }: Period) {
   const keys = Object.keys(flow) as (keyof typeof flow)[];
   const warn = risks.some((k) => d.risk[k] > 0);
   const total = (k: keyof typeof flow) => d.daily.reduce((v, x) => v + x[k], 0);
+  const net = total('issued') - total('recovered') - total('redeemed');
+  const supply = d.wallet.available + d.wallet.locked;
   return (
     <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
@@ -167,6 +192,15 @@ function Ledger({ id, days }: Period) {
         </p>
         {display(risks.map((k) => [labels[k], d.risk[k]]))}
         <p className="text-sm">
+          平台複核涉及最多 {num(d.guarded.reserved)} 問幣，已過等待期 {d.guarded.ready} 件。外部活動單筆達{' '}
+          {d.limits.award} 或同一發卷者未結算及近 24 小時新建活動預留合計達 {num(d.limits.budget)}{' '}
+          問幣，須獨立複核。
+        </p>
+        <p className="text-sm">
+          單筆達 {d.limits.medium} 問幣，近 90 天未獲 {d.limits.history}{' '}
+          位不同發卷者核對通過，或有申訴遭駁回，亦須平台確認。上述案件至少等待 {d.limits.wait} 分鐘。
+        </p>
+        <p className="text-sm">
           外部活動採最近一次對帳結果。限已核對或待複核的領碼，24
           小時內同裝置兩個以上帳號、近一小時同人至少十次列入觀察。共用裝置可能是正常使用，提醒不會自動扣款或停權。
         </p>
@@ -179,6 +213,14 @@ function Ledger({ id, days }: Period) {
         <h2 className="font-semibold">每日收支 · 近 {days} 天（問幣）</h2>
         {display(keys.map((k) => [flow[k], total(k)]))}
         <p className="text-sm">
+          期間淨流入 {num(net)} 問幣，回收及兌券占發行{' '}
+          {total('issued')
+            ? num(((total('recovered') + total('redeemed')) / total('issued')) * 100) + '%'
+            : '—'}
+          。淨流入占目前流通額 {supply ? num((net / supply) * 100) + '%' : '—'}
+          ，用於觀察供給壓力，無法反映物價變動。
+        </p>
+        <p className="text-sm">
           期間手續費扣除推薦及超急補貼後為 {num(total('fees') - total('subsidy'))}{' '}
           問幣，尚未計入其他營運成本。發行含儲值與平台增發，回收含退儲與平台收回。發獎是帳戶間移轉，兌券轉為禮券應付。
         </p>
@@ -187,6 +229,7 @@ function Ledger({ id, days }: Period) {
             <thead className="sticky top-0 bg-white">
               <tr>
                 <th className="p-2 text-left">日期</th>
+                <th>淨流入</th>
                 {keys.map((k) => (
                   <th key={k} className="p-2">
                     {flow[k]}
@@ -198,6 +241,7 @@ function Ledger({ id, days }: Period) {
               {d.daily.map((row) => (
                 <tr className="border-t" key={row.day}>
                   <th className="p-2 text-left">{row.day.slice(5)}</th>
+                  <td>{num(row.issued - row.recovered - row.redeemed)}</td>
                   {keys.map((k) => (
                     <td key={k} className="p-2">
                       {num(row[k])}
@@ -209,6 +253,61 @@ function Ledger({ id, days }: Period) {
           </table>
         </div>
       </section>
+      <Inventory data={d.inventory} days={days} />
     </div>
+  );
+}
+
+function Inventory({ data, days }: { data: Report['inventory']; days: number }) {
+  const [value, set] = useState('80');
+  const valid = /^\d+(?:\.\d{1,2})?$/.test(value) && Number(value) <= 100;
+  const coins = data.reduce((sum, v) => sum + v.coins, 0);
+  return (
+    <section className={box} aria-label="兌券成本與庫存">
+      <h2 className="font-semibold">兌券成本與庫存</h2>
+      <p className="text-sm">
+        按已發出且待使用的問幣兌換券估算。履約成本比例為自行設定的試算值，請依實際合約調整。
+      </p>
+      <label className="block text-sm">
+        履約成本占兌換問幣 %
+        <input
+          className="ml-2 w-24 max-w-full rounded-lg border p-2"
+          type="number"
+          min="0"
+          max="100"
+          step=".01"
+          value={value}
+          onChange={(e) => set(e.target.value)}
+        />
+      </label>
+      {valid ? (
+        <p role="status">
+          待使用 {num(coins)} 問幣 · 預估履約成本 {num((coins * Number(value)) / 100)} 問幣
+        </p>
+      ) : (
+        <p role="alert">請輸入 0 至 100，最多兩位小數。</p>
+      )}
+      <p className="text-sm">可供天數依近 {days} 天問幣兌換速度估算，其他兌換管道也可能消耗庫存。</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {data.map((v, i) => (
+          <div key={i} className="min-w-0 rounded-lg bg-[#f8f6f1] p-3 text-sm">
+            <strong>{v.name}</strong>
+            <p>
+              庫存 {v.stock < 0 ? '不限' : num(v.stock)} · 期間兌換 {v.volume} 張 ·{' '}
+              {v.stock < 0
+                ? '不限量'
+                : v.stock === 0
+                  ? '已無庫存'
+                  : v.volume
+                    ? '約可供 ' + num((v.stock * days) / v.volume) + ' 天'
+                    : '尚無速度資料'}
+            </p>
+            <p>
+              待使用 {v.pending} 張 · 成本試算 {valid ? num((v.coins * Number(value)) / 100) : '—'} 問幣
+            </p>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }

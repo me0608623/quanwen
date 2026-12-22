@@ -1,4 +1,5 @@
 import { ForbiddenException, Inject, Injectable, Logger } from '@nestjs/common';
+import { limits } from './guards';
 import { Interval } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
 import { DB, type AppDb } from '../db';
@@ -55,6 +56,8 @@ const checks = sql`
       (SELECT count(*) FROM coupons WHERE mismatch) AS coupons,
       (SELECT count(*) FROM stock WHERE mismatch) AS stock,
       (SELECT count(*) FROM external_campaigns WHERE audit_result->>'ok'='false') AS external,
+      (SELECT count(*) FROM external_tickets WHERE platform_review AND review_state IN ('pending','appealed')) AS guarded,
+      (SELECT count(*) FROM external_campaigns WHERE settled_at IS NULL AND (sync_failures>=3 OR (source_status->>'missing')::int>0 OR (source_status->>'altered')::int>0 OR (source_status->>'drift')::boolean)) AS changed,
       (SELECT count(*) FROM shared) AS shared,(SELECT count(*) FROM frequent) AS frequent
   )`;
 
@@ -81,7 +84,7 @@ export class Economy {
       this.running = false;
     }
   }
-  async report(role: string, days: number) {
+  async report(role: string, days: number): Promise<Record<string, unknown>> {
     if (role !== 'admin') throw new ForbiddenException('限管理員查看');
     await this.db.execute(baseline);
     const [row] = (
@@ -103,7 +106,19 @@ export class Economy {
          coalesce(m.fees,0) fees,coalesce(m.subsidy,0) subsidy,coalesce(m.recovered,0) recovered
          FROM calendar c LEFT JOIN movements m USING(day)
       )
-      SELECT now() AS checked, (SELECT json_agg(d ORDER BY day DESC) FROM daily d) AS daily,
+      SELECT
+      (SELECT json_build_object('reserved',coalesce(sum(CASE WHEN mode='fixed' THEN pending*amount ELSE least(pending,slots)*amount END),0),
+       'ready',coalesce(sum(ready),0)) FROM (SELECT c.id,c.mode,c.amount,c.slots,count(*) pending,count(*) FILTER(WHERE t.approve_after<=now()) ready
+       FROM external_campaigns c JOIN external_tickets t ON c.id=t.campaign
+       WHERE t.platform_review AND t.review_state IN ('pending','appealed') GROUP BY c.id,c.mode,c.amount,c.slots) h) AS guarded,
+      (SELECT coalesce(json_agg(v ORDER BY v.stock,v.name),'[]') FROM (
+         SELECT i.name,i.stock_qty stock,count(r.id) FILTER(WHERE r.status='issued') pending,
+          coalesce(sum(r.cost_coins) FILTER(WHERE r.status='issued'),0) coins,
+          count(r.id) FILTER(WHERE r.status<>'cancelled' AND r.created_at>=(SELECT min(day)::timestamp AT TIME ZONE 'Asia/Taipei' FROM calendar) AND r.created_at<=now()) volume
+         FROM point_shop_items i LEFT JOIN point_redemptions r ON i.id=r.item_id AND r.cost_coins IS NOT NULL
+         GROUP BY i.id,i.name,i.stock_qty,i.active HAVING i.active OR count(r.id) FILTER(WHERE r.status='issued')>0
+      ) v) AS inventory,
+      now() AS checked, (SELECT json_agg(d ORDER BY day DESC) FROM daily d) AS daily,
       (SELECT row_to_json(s) FROM signals s) AS risk,
       (SELECT json_build_object('available',coalesce(sum(cash_balance),0),'locked',coalesce(sum(locked_cash),0)) FROM wallets) AS wallet,
       (SELECT coalesce(sum(credit_amount-debit_amount),0)::float8 FROM journal_entries WHERE account_name='voucher_payable') AS payable,
@@ -112,6 +127,6 @@ export class Economy {
       (SELECT json_build_object('count',count(*),'since',min(recorded_at),'low',count(*) FILTER(WHERE stock_qty BETWEEN 0 AND 5)) FROM stock) AS stock,
       (SELECT count(*)::int FROM external_campaigns WHERE audited_at IS NULL OR audited_at<now()-interval '1 day') AS waiting`)
     ).rows;
-    return row;
+    return { ...row, limits };
   }
 }

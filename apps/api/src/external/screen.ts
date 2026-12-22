@@ -26,6 +26,8 @@ export function responseSignals(columns: Column[], row: Evidence, issued: Date) 
 }
 export async function screen(tx: DbExecutor, c: Campaign, t: Issued, e: Evidence, columns: Column[]) {
   const reasons = c.google ? responseSignals(columns, e, t.issued_at) : [];
+  if (c.source_status?.drift) reasons.push('題目版本已變更，請核對原始問卷');
+  if (c.review_all && !c.sheet) reasons.push('發卷者選擇逐筆確認');
   if (c.sheet) reasons.push('試算表可由編輯者修改，請核對原始回覆');
   if (t.browser_hash) {
     const [associated] = (

@@ -11,14 +11,36 @@ export function parseSheet(body: unknown, research: boolean) {
   const data = payload.safeParse(body);
   if (!data.success || !data.data.values.length)
     throw new BadRequestException('請在「券問」工作表加入標題列。');
-  const [header, ...rows] = data.data.values;
-  if (
-    rows.length > 500 ||
-    header.length > 53 ||
-    header.length < 4 ||
-    required.some((k, i) => header[i] !== k)
-  )
-    throw new BadRequestException('試算表限 500 列、50 題。前三欄須為外部回覆編號、券問識別碼、交卷時間。');
+  const [raw, ...source] = data.data.values;
+  const matchers = [
+    /^(外部回覆編號|填答編號|回覆編號|回應識別碼|response id|respondent id|id)$/i,
+    /^(券問識別碼|券問代碼|quanwen id)$/i,
+    /^(交卷時間|提交時間|完成時間|時間戳記|completion time|timestamp)$/i,
+  ];
+  const labels = raw.map((v) =>
+    String(v ?? '')
+      .normalize('NFKC')
+      .trim(),
+  );
+  const indexes = matchers.map((re) => labels.flatMap((v, i) => (re.test(v) ? [i] : [])));
+  if (indexes.some((a) => a.length !== 1))
+    throw new BadRequestException('請各提供唯一的外部回覆編號、券問識別碼及交卷時間欄。');
+  const mapped = indexes.flat();
+  const other = labels.flatMap((name, i) =>
+    mapped.includes(i) ||
+    /^(?:開始時間|電子郵件地址|電子郵件|姓名|電話|手機|ip|email|e-mail|name|start time|email address)$/i.test(
+      name,
+    )
+      ? []
+      : [i],
+  );
+  if (raw.length > 53 || source.some((row) => row.length > raw.length))
+    throw new BadRequestException('原始表限 53 欄，請移除多餘的欄位。');
+  const header = [...required, ...other.map((i) => raw[i])];
+  const rows = source.map((row) => [...mapped, ...other].map((i) => row[i] ?? ''));
+  const mapping = { positions: mapped.map((i) => i + 1), ignored: raw.length - header.length };
+  if (rows.length > 500 || header.length > 53 || header.length < 4)
+    throw new BadRequestException('試算表限 500 列、50 題。請保留三個必要欄位和至少一題。');
   const lines = [header, ...rows.filter((row) => row.some((v) => String(v ?? '').trim()))].map((row) => {
     if (row.length > header.length) throw new BadRequestException('試算表有未命名的欄位。');
     return Array.from({ length: header.length }, (_, i) => {
@@ -59,7 +81,7 @@ export function parseSheet(body: unknown, research: boolean) {
       ),
     };
   });
-  return { id: 'sheet', columns, items, cursor: null };
+  return { id: 'sheet', columns, items, cursor: null, mapping };
 }
 export async function loadSheet(id: string, access: string, research: boolean, headersOnly = false) {
   return parseSheet(await sheetRows(id, access, headersOnly), research);

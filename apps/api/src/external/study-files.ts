@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { join } from 'node:path';
+import { detailLines } from './research-six';
 import { wordFile } from './word';
 import { interpret, type VerifiedAdvice } from './interpret';
 import { randomInt } from 'node:crypto';
@@ -67,6 +68,7 @@ export async function studyFile(
     ...(style === 'business' ? [brief.decision] : []),
     ...readout(d),
     ...brief.warnings,
+    ...detailLines(d.analysis, style === 'academic'),
   ];
   if (advice) {
     lines.push(advice.model === 'local' ? '本地摘要' : 'AI 洞察 · ' + advice.model);

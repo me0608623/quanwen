@@ -257,3 +257,14 @@
   flex-shrink: 0;
   accent-color: rgb(var(--paper-accent));
 }
+
+.history {
+  overflow: auto;
+  max-height: 20rem;
+  font-size: 0.94rem;
+  font-variant-numeric: tabular-nums;
+}
+.history li {
+  padding: 0.7rem 0;
+  border-top: 1px solid rgb(var(--paper-foil));
+}

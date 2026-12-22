@@ -11,6 +11,13 @@ const data = Array.from({ length: 120 }, (_, i) =>
 );
 const f = analyzeFactors(data, 6);
 if (!f.loadings) throw Error(f.warning);
+const { multipleLinearRegression } = require('../src/analytics/stats-math');
+const { meanEstimate, proportionInterval } = require('../src/analytics/uncertainty');
+const fit = multipleLinearRegression(
+  data.map((r) => r.slice(0, 2)),
+  data.map((r) => r[2]),
+);
+const intervals = [...meanEstimate(data.map((r) => r[0])).ci95, ...proportionInterval(20, 40)];
 const power = [
   [30, 0.5, 0.8],
   [64, 0.5, 0.9],
@@ -22,6 +29,15 @@ const power = [
 });
 for (const [name, rows] of Object.entries({
   data,
+  regression: [
+    [
+      fit.intercept,
+      ...fit.coefficients.filter((x) => x.index !== null).map((x) => x.coefficient),
+      fit.rSquared,
+      fit.adjustedRSquared,
+    ],
+  ],
+  intervals: [intervals],
   power,
   loadings: f.loadings,
   metrics: [[f.kmo, f.bartlett.chi2, f.bartlett.p, ...f.eigenvalues]],

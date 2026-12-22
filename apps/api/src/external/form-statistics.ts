@@ -118,6 +118,7 @@ export function prepare(stats: Summary, columns: Column[]) {
     stats.changed = true;
     return false;
   }
+  stats.changed = false;
   if (!stats.total) {
     stats.signature = sig;
     stats.questions = columns.map((col) => ({

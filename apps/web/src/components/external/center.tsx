@@ -13,6 +13,7 @@ import { extractApiError } from '@/lib/extract-error';
 import s from './center.module.css';
 import { GoogleGuide, participantLink, Rehearsal } from './connection';
 import { Reviews, browserSignal } from './review';
+import { SyncDesk } from './sync-desk';
 import { ExternalReport } from './report';
 
 type Campaign = {
@@ -28,6 +29,7 @@ type Campaign = {
   settled_at: string | null;
   refunded: number | null;
   google: boolean;
+  review_all?: boolean;
   sheet: boolean;
   connected: boolean;
   research: boolean;
@@ -272,6 +274,7 @@ function Create({ google, refresh }: { google: boolean; refresh: Refresh }) {
         slots: n,
         days: Number(data.get('days')),
         google: auto,
+        reviewAll: method === 'google' && data.get('reviewAll') === 'on',
         sheet,
         research: data.get('research') === 'on',
         requestId: requestId.current,
@@ -324,6 +327,12 @@ function Create({ google, refresh }: { google: boolean; refresh: Refresh }) {
             ? '請貼上完整的 /viewform 網址，建立後再授權。授權完成前不會開放參加。'
             : '請先在原表單加入「券問識別碼」必填簡答。人工模式由你確認交卷，無法自動查驗外部回覆。'}
       </p>
+      {method === 'google' && (
+        <label className={s.consent}>
+          <input name="reviewAll" type="checkbox" />
+          先逐筆確認有效名單，再發放或列入抽獎
+        </label>
+      )}
       <GoogleGuide source={source} automatic={auto && !sheet} />
       <label className={s.consent}>
         <input type="checkbox" name="research" />
@@ -386,7 +395,9 @@ function Create({ google, refresh }: { google: boolean; refresh: Refresh }) {
         <strong>預留 {budget.toLocaleString()} 問幣</strong>
         {wallet.data && <span> · 可用 {wallet.data.cashBalance.toLocaleString()}</span>}
         <p>
-          依核對順序計入，額滿即結算。{auto ? '截止後完成最後同步才結算。' : '截止後保留 24 小時人工核對。'}
+          每份達 100 問幣可能需要平台複核。單筆達 500 或累計預留達 10,000 問幣，至少等待 15
+          分鐘並由平台獨立複核。 依核對順序計入，額滿且核對完成後結算。
+          {auto ? '截止後完成最後同步才結算。' : '截止後保留 24 小時人工核對。'}
           未用問幣退回錢包。
         </p>
       </div>
@@ -484,7 +495,13 @@ function Card({
         <span className={s.meta}>
           <Link2 size={16} />
           {new URL(c.link).hostname} ·{' '}
-          {c.sheet ? '試算表同步 · 人工複核' : c.google ? 'Google 自動同步' : '人工核對'}
+          {c.sheet
+            ? '試算表同步 · 人工複核'
+            : c.google
+              ? c.review_all
+                ? 'Google 同步 · 逐筆複核'
+                : 'Google 自動同步'
+              : '人工核對'}
         </span>
         <strong className={s.tag}>
           {owner
@@ -525,6 +542,7 @@ function Card({
             </div>
           )}
           {c.prefill_key && <p className={s.hint}>已設定識別碼預填，開啟外部表單後請確認填入位置。</p>}
+          {c.google && <SyncDesk member={member} url={url} closed={closed} />}
           {c.form_outline && (
             <p className={s.hint}>
               {c.sheet ? '已驗證試算表欄位' : '已驗證必填識別碼'} · 單選 {c.form_outline.single ?? 0} · 複選{' '}
@@ -642,7 +660,7 @@ function Card({
                   </label>
                   <p className={s.hint}>
                     {c.sheet
-                      ? 'Google 試算表唯讀權限涵蓋此帳號可讀取的全部試算表。只會讀取指定檔案的「券問」工作表。前三欄依序為「外部回覆編號」「券問識別碼」「交卷時間」（純文字，例如 2026-12-22T10:30:00+08:00），再放 1 至 50 題，如「滿意度」「飲品(茶|水)」。限 500 筆，請勿放入個資。'
+                      ? 'Google 試算表唯讀權限涵蓋此帳號可讀取的全部試算表。只會讀取指定檔案的「券問」工作表。自動比對「外部回覆編號」「券問識別碼」「交卷時間」，欄位可換序，也支援 Response ID、QuanWen ID、Timestamp。時間請用純文字（例如 2026-12-22T10:30:00+08:00），再放 1 至 50 題，如「滿意度」「飲品(茶|水)」。限 500 筆，請勿放入個資。'
                       : 'Google 的唯讀權限涵蓋帳戶可讀取的表單與回覆。券問只同步指定表單。'}
                     約每 5 分鐘核對一次。
                     {c.research ? '將同步編碼回覆供研究分析。' : '逐題統計須另行啟用。'}結算或中斷時移除憑證。
@@ -797,7 +815,11 @@ function Card({
                 {c.prefill_key
                   ? '領碼後按「開啟外部表單」，核對自動填入的識別碼再交卷。請勿轉傳預填連結。'
                   : '先領取專屬代碼，貼到外部表單的「券問識別碼」再交卷。'}
-                {c.sheet ? '試算表同步後需人工複核。' : c.google ? '系統會定時同步。' : '發卷者將人工核對。'}
+                {c.sheet || c.review_all
+                  ? '同步後需人工複核。'
+                  : c.google
+                    ? '系統會定時同步。'
+                    : '發卷者將人工核對。'}
                 領碼不保留名額，每個帳號限一次。領碼時會使用 24
                 小時有效的隨機瀏覽器代碼，協助辨認多帳號領碼。異常時由人工複核。
               </p>

@@ -90,7 +90,13 @@ for (const width of [1366, 390]) {
       await page.goto('/admin/operations');
       await page.getByRole('button', { name: '問幣與風險' }).click();
       await expect(page.getByText('全站問幣與待履約餘額')).toBeVisible();
+      await expect(page.getByText('不同參與人數的損益')).toBeVisible();
+      await expect(page.getByText('兌券成本與庫存')).toBeVisible();
+      await page.getByLabel('履約成本占兌換問幣 %').fill('101');
+      await expect(page.getByText('請輸入 0 至 100，最多兩位小數。')).toBeVisible();
+      await page.getByLabel('履約成本占兌換問幣 %').fill('80');
       await page.getByLabel('手續費率 %').fill('11.5');
+      await expect(page.getByText(/損益兩平至少 1,000 份/)).toBeVisible();
       await expect(page.getByText(/毛利率 0% · 預估可覆蓋成本/)).toBeVisible();
       await page.getByLabel('統計期間').selectOption('1');
       await expect(page.getByRole('region', { name: '每日問幣明細' }).locator('tbody tr')).toHaveCount(1);
@@ -219,6 +225,16 @@ for (const width of [1366, 390]) {
         await all.click();
         await expect(card.getByText('平均 7 分', { exact: true })).toBeVisible();
         await fit(page);
+        await card.getByLabel('研究目的').selectOption('segment');
+        await expect(card).toContainText('30 份完整作答');
+        await card.getByLabel('統計問題').fill('Q2 的平均分數？');
+        await card.getByRole('button', { name: '查詢結果' }).click();
+        await expect(card).toContainText('Q2 · 已答 2 份，未填 0 份。平均 7 分');
+        await card.getByText('樣本數與檢定力', { exact: true }).click();
+        await expect(card).toContainText('每組至少 64 份');
+        await card.getByLabel('目標檢定力').selectOption('0.9');
+        await expect(card).toContainText('每組至少 86 份');
+        await fit(page);
         await card.getByText('設定母體目標比例').click();
         await card.getByLabel('甲 目標 %').fill('60');
         await card.getByLabel('乙 目標 %').fill('40');
@@ -298,6 +314,15 @@ async function checkGoogleConsentUi(page: Page) {
         },
       });
     }
+    if (path.endsWith('/health'))
+      return route.fulfill({
+        json: {
+          state: { version: 'test', fields: [], missing: 2, altered: 1, duplicates: 0 },
+          log: [],
+          outline: [],
+          failures: 0,
+        },
+      });
     if (request.method() === 'GET') {
       const snapshot = { ...item };
       // Keep the pre-grant read in flight until the connected controls are visible.
@@ -334,6 +359,8 @@ async function checkGoogleConsentUi(page: Page) {
   await page.getByRole('button', { name: '立即同步' }).click();
   await expect(page.getByText(/本次新增 1 份/)).toBeVisible();
   expect(grants).toBe(1);
+  await page.getByText('同步紀錄與來源檢查').click();
+  await expect(page.getByText(/已改寫 1 筆 · 未找到 2 筆/)).toBeVisible();
   await page.getByRole('button', { name: '逐題統計與 AI 洞察' }).click();
   await page.getByRole('button', { name: '啟用逐題統計' }).click();
   await expect(page.getByText('已統計 1 份 · 已核對 1 份')).toBeVisible();

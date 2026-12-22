@@ -22,6 +22,10 @@ export function browserSignal(): Record<string, string> {
 type Case = {
   id: string;
   suffix: string;
+  amount: number;
+  mode: string;
+  platform_review: boolean;
+  approve_after: string | null;
   campaign: string;
   title: string;
   review_state: string;
@@ -102,6 +106,12 @@ export function Reviews({
           </strong>
           <p>
             {new Date(t.review_at).toLocaleString('zh-TW')} · {t.review_reason}
+          </p>
+          <p>
+            {t.mode === 'draw' ? '抽獎資格，每名' : '通過後發放'} {t.amount} 問幣
+            {t.platform_review && t.approve_after
+              ? ' · 平台複核，可核准時間 ' + new Date(t.approve_after).toLocaleString('zh-TW')
+              : ''}
           </p>
           {t.appeal && (
             <>

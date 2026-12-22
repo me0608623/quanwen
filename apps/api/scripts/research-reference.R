@@ -33,3 +33,11 @@ stopifnot(length(sav)==4,identical(as.numeric(sav$Q001),c(1,2,NA_real_)),
   identical(as.numeric(sav$Q002),c(0,10,NA_real_)),identical(as.numeric(sav$Q003R1C2),c(0,1,NA_real_)),
   "北部" %in% names(attr(sav$Q001,"value.labels")))
 cat("R verified power, sample sizes, KMO, Bartlett, eigenvalues, rotated factors, SAV labels and missing values\n")
+
+cases <- load.rows("data")
+fit <- summary(lm(cases[,3] ~ cases[,1] + cases[,2]))
+est <- c(fit$coefficients[,1],fit$r.squared,fit$adj.r.squared)
+stopifnot(max(abs(est - c(load.rows("regression")))) < .00051)
+ci <- c(t.test(cases[,1])$conf.int,prop.test(20,40,correct=FALSE)$conf.int)
+stopifnot(max(abs(ci-c(load.rows("intervals")))) < 1e-6)
+cat("R verified regression, t and Wilson intervals\n")

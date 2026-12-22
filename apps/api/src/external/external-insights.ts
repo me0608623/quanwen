@@ -55,6 +55,14 @@ export function prepareInsights(stats: Report, study?: Study['data']) {
   const candidates = stats.questions
     .map((q) => {
       const fact = finding(q);
+      const entry = study?.analysis.quality[q.number - 1];
+      if (entry?.notes.length) fact.actions.quality = entry.notes.join('。');
+      if (
+        study &&
+        study.analysis.ids.includes(q.number) &&
+        ['scale', 'predict', 'segment'].includes(study.analysis.purpose)
+      )
+        fact.actions.plan = study.analysis.focus[0];
       const axis = !!study?.cross && [study.cross.x, study.cross.y].includes(q.number);
       if (axis && guide) fact.actions.method = guide.academic + ' ' + guide.business;
       if (guide && study?.balance?.question === q.number)
@@ -64,6 +72,7 @@ export function prepareInsights(stats: Report, study?: Study['data']) {
       const signals = {
         number: q.number,
         type: q.kind,
+        purpose: study?.analysis.purpose,
         actions: Object.keys(fact.actions),
         ...(axis && study?.cross && guide ? { method: guide.method, pairedEnough: study.cross.n >= 30 } : {}),
         ...(stats.total >= 5 && q.answered >= 5
@@ -80,6 +89,8 @@ export function prepareInsights(stats: Report, study?: Study['data']) {
         signals,
         priority:
           (axis ? 4 : 0) +
+          (fact.actions.quality ? 3 : 0) +
+          (fact.actions.plan ? 2 : 0) +
           (q.unclassified ? 2 : 0) +
           q.missing / stats.total +
           (counts[0] ?? 0) / stats.total,
@@ -90,7 +101,7 @@ export function prepareInsights(stats: Report, study?: Study['data']) {
   return { candidates, prompt: JSON.stringify(candidates.map((c) => c.signals)) };
 }
 const system =
-  '你是問卷研究員。按資料品質風險、分布與後續調查價值，挑選最多三個不同題號。每題從其 actions 選一項最有用的建議。skip 查跳題，review 查異常選項，multiple 複選取捨，choice 單選原因，spread 量尺分布，presence 匿名分類，theme 關鍵字主題複核，method 依題型及配對數選擇檢定，bias 比較來源偏差，sample 擴大樣本。小樣本不得推論母體。只輸出 JSON {"picks":[{"number":1,"action":"sample"}]}，不得自行新增題號或行動。';
+  '你是問卷研究員。按資料品質風險、分布與後續調查價值，挑選最多三個不同題號。每題從其 actions 選一項最有用的建議。quality 題目措辭與量尺檢查，plan 研究目標與模型限制，skip 查跳題，review 查異常選項，multiple 複選取捨，choice 單選原因，spread 量尺分布，presence 匿名分類，theme 關鍵字主題複核，method 依題型及配對數選擇檢定，bias 比較來源偏差，sample 擴大樣本。小樣本不得推論母體。只輸出 JSON {"picks":[{"number":1,"action":"sample"}]}，不得自行新增題號或行動。';
 const output = z.object({
   picks: z
     .array(z.object({ number: z.number().int(), action: z.string() }))
@@ -101,7 +112,7 @@ const output = z.object({
 export class ExternalInsights {
   private readonly reports = new Map<
     string,
-    { owner: string; id: string; revision: string; until: number; advice: VerifiedAdvice }
+    { owner: string; id: string; revision: string; until: number; advice: VerifiedAdvice; key: string }
   >();
   verified(owner: string, id: string, revision: string, key?: string) {
     if (!key) return;
@@ -127,6 +138,17 @@ export class ExternalInsights {
     if (!stats.questions.length || !stats.total || stats.total !== request.total)
       throw new ConflictException('統計已更新，請重新載入後再產生洞察。');
     const key = [owner, id, study?.revision ?? 'default', request.total, request.model].join(':');
+    if (study)
+      for (const [reportId, saved] of this.reports) {
+        if (saved.key === key && saved.until > Date.now() && saved.advice.model !== 'local')
+          return {
+            ...saved.advice,
+            reportId,
+            revision: study.revision,
+            cached: true,
+            expiresAt: saved.until,
+          };
+      }
     const pending = this.running.get(key);
     if (pending) return pending;
     const work = this.generate(owner, stats, request.model, study)
@@ -140,9 +162,15 @@ export class ExternalInsights {
           id,
           revision: study.revision,
           until: Date.now() + 1200000,
+          key,
           advice: result,
         });
-        return { ...result, reportId, revision: study.revision };
+        return {
+          ...result,
+          reportId,
+          revision: study.revision,
+          expiresAt: this.reports.get(reportId)!.until,
+        };
       })
       .finally(() => this.running.delete(key));
     this.running.set(key, work);
@@ -165,6 +193,8 @@ export class ExternalInsights {
         return {
           ...f,
           action:
+            actions.quality ??
+            actions.plan ??
             actions.review ??
             actions.skip ??
             actions.method ??
@@ -182,7 +212,7 @@ export class ExternalInsights {
         const data = await this.client.jsonChat<unknown>(system, prompt, {
           ...options,
           promptKey: 'survey-insights-aggregate',
-          promptVersion: 'external-v2',
+          promptVersion: 'external-v3',
           temperature: 0.1,
           maxTokens: 300,
           thinking: 'disabled',

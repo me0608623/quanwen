@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
+import { evidence, researchOptions } from './research-six';
 import { z } from 'zod';
 import type { AppDb } from '../db';
 import { calculateCronbachAlpha } from '../analytics/analytics.service';
@@ -14,6 +15,7 @@ export const scopeInput = z.enum(['valid', 'matched', 'all']);
 const ordinal = z.number().int().min(1).max(500);
 export const studyInput = z
   .object({
+    ...researchOptions,
     scope: scopeInput,
     benchmark: z
       .object({
@@ -202,7 +204,14 @@ export async function readStudy(db: AppDb, owner: string, id: string, input: Stu
       compare ? source.questions[compare.number - 1] : undefined,
       input.benchmark,
     );
-    const facts = { scope: input.scope, counts, ...stats, ...research(stats, rows, input), balance };
+    const facts = {
+      analysis: evidence(stats, rows, input),
+      scope: input.scope,
+      counts,
+      ...stats,
+      ...research(stats, rows, input),
+      balance,
+    };
     const revision = createHash('sha256').update(JSON.stringify(facts)).digest('hex');
     return { rows, title: maskIdentifiers(c.title), data: { ...facts, revision } };
   });
