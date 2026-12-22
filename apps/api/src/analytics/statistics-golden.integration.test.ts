@@ -280,6 +280,26 @@ describe('固定統計驗算 · 實際資料庫查詢、逐題結果與報表', 
     });
   });
 
+  it('研究 PDF 和可編輯投影片採原題序、正確 NPS 及統計區間，不包含私密回答', async () => {
+    const pdf = await exports.generatePublication(survey,owner,'research');
+    expect(pdf.subarray(0,4).toString()).toBe('%PDF');
+    const text = spawnSync('pdftotext', ['-','-'], {input:pdf, encoding:'utf8'});
+    if ((text.error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
+      expect(text.status).toBe(0);
+      const normalized = text.stdout.replace(/\s+/gu, '');
+      for (const value of ['95%CI','NPS25','Q14']) expect(normalized).toContain(value);
+      expect(normalized).not.toContain('private-fixture');
+    }
+    const pptx = await exports.generatePublication(survey,owner,'slides');
+    const {createRequire}=await import('node:module');
+    const archive=await createRequire(require.resolve('pptxgenjs'))('jszip').loadAsync(pptx);
+    const slides=Object.keys(archive.files).filter(name=>/^ppt\/slides\/slide\d+\.xml$/.test(name));
+    expect(slides.length).toBeGreaterThan(10);
+    const xml=(await Promise.all(slides.map(name=>archive.file(name).async('string')))).join('');
+    for (const value of ['NPS 25','Q14','95% 信賴區間']) expect(xml).toContain(value);
+    expect(xml).not.toContain('private-fixture');
+    await expect(exports.generatePublication(survey,question(1),'slides')).rejects.toThrow();
+  });
   it('交叉表只用完整配對，零人類別不稀釋關聯強度', async () => {
     const cross = (a: number, b: number) => analytics.getCrossTab(survey, owner, question(a), question(b));
     expect(await cross(1, 6)).toMatchObject({

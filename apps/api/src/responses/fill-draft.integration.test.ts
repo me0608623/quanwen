@@ -138,3 +138,103 @@ it('isolates drafts, rejects stale edits and redeems a guest code once without c
     vi.unstubAllEnvs();
   }
 }, 90000);
+
+it('isolates concurrent draft versions, shared devices and the last quota slot', async () => {
+  vi.stubEnv('USE_PG_MEM', 'true');
+  const pg = new PGlite();
+  try {
+    await pg.exec(FULL_SCHEMA_DDL + FILL_DRAFTS_DDL + WORK_QUEUE_DDL);
+    const db = drizzle(pg, { schema }) as unknown as AppDb;
+    const [owner, ...users] = await db
+      .insert(schema.users)
+      .values(
+        Array.from({ length: 10 }, (_, i) => ({
+          role: i ? ('respondent' as const) : ('surveyor' as const),
+          email: i + '@example.invalid',
+          displayName: 'batch',
+        })),
+      )
+      .returning();
+    const [{ id }] = await db
+      .insert(schema.surveys)
+      .values({
+        title: '同時交卷',
+        surveyorId: owner.id,
+        status: 'published',
+        targetCount: 10,
+        rewardPoints: 10,
+        autoCloseAfterN: 5,
+      })
+      .returning();
+    const [q] = await db
+      .insert(schema.surveyQuestions)
+      .values({
+        surveyId: id,
+        title: '評分',
+        type: 'rating',
+        sortOrder: 0,
+        isRequired: true,
+      })
+      .returning();
+    const crypto = new CryptoService();
+    const service = new ResponsesService(
+      db,
+      { evaluate: () => ({ score: 0, flags: [] }) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      crypto,
+      undefined,
+      new WorkQueue(db),
+      new FillDraftStore(db, crypto),
+    );
+    vi.spyOn(service, 'drainAudits').mockResolvedValue(undefined);
+    const revisions = await Promise.all(
+      users.slice(0, 3).map(async (u) => {
+        const scope = (await service.getPublicSurvey(id, u.id)).recoveryId!;
+        const revision = randomUUID();
+        await service.fillDraft(
+          id,
+          {
+            op: 'save',
+            scope,
+            revision,
+            base: null,
+            snapshot: { startedAt: new Date().toISOString(), answers: { [q.id]: 5 } },
+          },
+          u.id,
+        );
+        return { scope, revision };
+      }),
+    );
+    const send = (i: number, draft?: (typeof revisions)[number], fingerprintId = 'device' + i) =>
+      service.submitResponse(id, users[i].id, {
+        answers: [{ questionId: q.id, ratingValue: 1 + (i % 5) }],
+        draft,
+        fingerprintId,
+      });
+    const bulk = vi.spyOn(FillDraftStore.prototype, 'finishMembers');
+    await Promise.all([send(0, revisions[0]), send(1, revisions[1])]);
+    expect(bulk.mock.calls.some(([, , batch]) => batch.length === 2)).toBe(true);
+    const mixed = await Promise.allSettled([send(2, { ...revisions[2], revision: randomUUID() }), send(3)]);
+    expect(mixed[0]).toMatchObject({ status: 'rejected', reason: { status: 412 } });
+    expect(mixed[1].status).toBe('fulfilled');
+    expect((await pg.query('SELECT revision FROM fill_drafts')).rows).toEqual([
+      { revision: revisions[2].revision },
+    ]);
+    const shared = await Promise.all([send(4, undefined, 'device0'), send(5)]);
+    expect(shared.map((r) => r.flagged)).toEqual([true, false]);
+    const final = await Promise.allSettled([send(6), send(7), send(8)]);
+    expect(final.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect((await pg.query('SELECT completed_count FROM surveys')).rows).toEqual([{ completed_count: 5 }]);
+    for (const table of ['survey_responses', 'response_answers', 'recovery_jobs'])
+      expect((await pg.query('SELECT * FROM ' + table)).rows).toHaveLength(6);
+  } finally {
+    await pg.close();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  }
+}, 90000);

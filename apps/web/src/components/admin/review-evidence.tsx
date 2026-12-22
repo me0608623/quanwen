@@ -10,6 +10,12 @@ export function ReviewEvidence({ review }: { review: ReviewSignals }) {
         {attentionCheck != null && <span>檢核題正確率 {attentionCheck}%</span>}
         {llmScore != null && <span>AI 複評 {llmScore} 分 {llmModel}</span>}
       </div>
+      {review.secondReview && <p className="rounded-md bg-muted px-3 py-2">
+        獨立複核 · {review.secondReview.model}　{{
+          confirmed:'同意退件', disagreed:'意見不同，需人工確認', insufficient:'佐證不足，需人工確認',
+          unavailable:'未取得第二份判定，需人工確認',
+        }[review.secondReview.outcome]}
+      </p>}
       {!!suspiciousFlags?.length && (
         <ul className="space-y-1 border-l-2 border-amber-400 pl-3">
           {suspiciousFlags.map((flag, i) => <li key={i}>{flag}</li>)}

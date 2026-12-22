@@ -26,8 +26,8 @@ import { Button } from '@/components/ui/button';
 import { QuestionFlow } from '@/components/survey-editor/question-flow';
 import { cn } from '@/lib/utils';
 import { QuestionEditor } from '@/components/survey-editor/question-editor';
+import { useTaskModel } from '@/hooks/use-task-model';
 import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
-import { DEFAULT_SURVEY_MODEL, type SurveyModel } from '@/lib/survey-models';
 import { IndustryTemplates } from '@/components/survey-editor/industry-templates';
 import { AiDraftPanel } from '@/components/survey-editor/ai-draft-panel';
 import { SURVEY_TEMPLATES, type SurveyTemplate } from '@/lib/survey-templates';
@@ -77,7 +77,7 @@ export default function NewSurveyPage() {
 
   const [type, setType] = useState<'standard' | 'mutual'>('standard');
   const [category, setCategory] = useState<SurveyCategory | ''>('');
-  const [reviewModel, setReviewModel] = useState<SurveyModel>(DEFAULT_SURVEY_MODEL);
+  const [reviewModel, setReviewModel] = useTaskModel('review');
   const [aiReviewEnabled, setAiReviewEnabled] = useState(true);
   const [externalUrl, setExternalUrl] = useState('');
   // 標準問卷：是否為「外部問卷」（Google 表單等，填答者跳轉填寫，站內不出題）

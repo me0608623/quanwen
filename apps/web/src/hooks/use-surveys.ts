@@ -17,7 +17,7 @@ function insightKey(surveyId: string, options: InsightOptions) {
 export interface SurveyAiInsights {
   requestedModel?: SurveyModel;
   model?: ResultModel;
-  fallbackReason?: 'low_sample' | 'unavailable';
+  fallbackReason?: 'low_sample' | 'unavailable' | 'no_data';
   reportType: ReportType;
   summary: string;
   keyFindings: string[];

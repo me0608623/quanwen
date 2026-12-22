@@ -29,7 +29,7 @@ const { PGHOST: host } = process.env;
 assert.match(host, /^\/tmp\/qw-local\.[a-zA-Z0-9]{8}$/);
 assert.equal(process.env.NODE_ENV, 'test');
 const count = Number(process.argv[2] ?? 50);
-assert(Number.isInteger(count) && count >= 10 && count <= 500);
+assert(Number.isInteger(count) && count >= 10 && count <= 1000);
 const mode = process.argv[3] ?? 'duplicate';
 assert(['duplicate', 'unique', 'replicas', 'pilot', 'interruption'].includes(mode));
 const pool = new Pool({
@@ -355,7 +355,13 @@ async function run() {
   assert.deepEqual(reverted.rows, [{ state:'running', lease:interrupted.lease }]);
   console.log(JSON.stringify({connectionDropped: true, uncommittedJobRolledBack: true}));
   await expireRewards();
-  for (let i = 0; i < Math.ceil(count / 20); i++) await settlement.tick();
+  await settlement.tick();
+  const settlementDeadline = Date.now() + Math.max(90000, count * 400);
+  while (Date.now() < settlementDeadline) {
+    const [paid] = await rows("SELECT count(*)::int AS n FROM recovery_jobs WHERE kind='reward' AND state='done'");
+    if (paid.n === count) break;
+    await pause(200);
+  }
   await jobs.finish(interrupted, 'stale', 0);
   assert.equal(
     +(

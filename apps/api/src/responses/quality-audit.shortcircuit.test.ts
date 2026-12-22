@@ -400,8 +400,18 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     expect(chat.mock.calls[0][2]?.model).toBe('glm-4.7-flash');
     await db.update(schema.surveys).set({ aiReviewModel: 'glm-4.5-flash' })
       .where(eq(schema.surveys.id, survey.id));
-    chat.mockResolvedValueOnce({ sincerity_score: 15, recommendation: 'reject', confidence:95,evidence:['Q1 內容與指定值不符'] });
-    expect(await run()).toMatchObject({ finalScore: 34, status: 'rejected' });
+    const rejection={ sincerity_score: 15, recommendation: 'reject', confidence:95,evidence:['Q1 內容與指定值不符'] };
+    chat.mockResolvedValueOnce(rejection).mockResolvedValueOnce(rejection);
+    expect(await run()).toMatchObject({ finalScore: 34, status: 'rejected',secondReview:{model:'glm-4.7-flash',outcome:'confirmed'} });
+    expect(chat.mock.calls[2][2]).toMatchObject({model:'glm-4.7-flash', maxRetries:0,cache:false});
+    expect(chat.mock.calls[2][1]).toBe(chat.mock.calls[1][1]);
+    for (const [second,outcome] of [[{...rejection,recommendation:'approve'},'disagreed'],
+      [{...rejection,evidence:['Q99 答案錯誤']},'insufficient'],[{...rejection,confidence:70},'insufficient']] as const) {
+      chat.mockResolvedValueOnce(rejection).mockResolvedValueOnce(second);
+      expect(await run()).toMatchObject({status:'suspicious',secondReview:{outcome}});
+    }
+    chat.mockResolvedValueOnce(rejection).mockRejectedValueOnce(new Error('timeout'));
+    expect(await run()).toMatchObject({status:'suspicious',secondReview:{outcome:'unavailable'}});
     for (const signal of [{confidence:79,evidence:['Q1 內容與指定值不符']},{confidence:98,evidence:['Q1']},{confidence:98},{}]) {
       chat.mockResolvedValueOnce({sincerity_score:15,recommendation:'reject',...signal});
       expect(await run()).toMatchObject({status:'suspicious',originalVerdict:'suspicious',promptVersion:'1.1.0'});
@@ -410,7 +420,7 @@ describe('QualityAuditService DB short-circuit (Phase II.8)', () => {
     await db.update(schema.surveys).set({ aiReviewEnabled: false })
       .where(eq(schema.surveys.id, survey.id));
     expect(await run()).toMatchObject({ finalScore: 62, status: 'suspicious', llmScore: null });
-    expect(chat).toHaveBeenCalledTimes(6);
+    expect(chat).toHaveBeenCalledTimes(15);
 
     await db.update(schema.surveys).set({ aiReviewEnabled: true, aiReviewModel: 'glm-4.7-flash' })
       .where(eq(schema.surveys.id, survey.id));

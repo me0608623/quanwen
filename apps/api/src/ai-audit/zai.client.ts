@@ -508,6 +508,7 @@ export class ZaiClient {
     systemPrompt: string,
     userPrompt: string,
     options: {
+      thinking?: 'enabled' | 'disabled';
       temperature?: number;
       maxTokens?: number;
       cache?: boolean;

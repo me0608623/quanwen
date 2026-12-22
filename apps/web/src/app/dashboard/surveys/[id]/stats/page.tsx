@@ -34,7 +34,8 @@ import { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FREE_MODEL_HINT, modelSwitchNote, MODEL_NAMES, DEFAULT_SURVEY_MODEL, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
+import { FREE_MODEL_HINT, modelSwitchNote, MODEL_NAMES, SURVEY_MODELS } from '@/lib/survey-models';
+import { useTaskModel } from '@/hooks/use-task-model';
 import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
 import { api } from '@/lib/api';
 import { getToken } from '@/lib/token';
@@ -47,6 +48,7 @@ import { extractApiError } from '@/lib/extract-error';
 import { formatDateTime } from '@/lib/datetime';
 import { useAppToast } from '@/components/ui/app-toast';
 import { BatchAnalysisModal } from '@/components/stats/batch-analysis-modal';
+import { ResearchGuide } from '@/components/stats/research-guide';
 import { NumberSummary, ChoiceSummary, type Descriptive } from '@/components/stats/question-summary';
 import { percentage } from '@/components/stats/stat-format';
 import { QualityDonut, RatingDistribution } from '@/components/stats/charts';
@@ -430,10 +432,6 @@ export default function SurveyStatsPage() {
   const auditedResponses = stats.qualityDistribution
     ? stats.qualityDistribution.total - stats.qualityDistribution.unaudited
     : 0;
-  const chartQuestions = stats.questionStats.filter((q) =>
-    q.optionCounts?.length || q.matrixRows?.length || q.averageRating !== undefined || q.descriptive,
-  ).length;
-
   return (
     <main className="mx-auto max-w-6xl space-y-6 pb-12">
       {toastNode}
@@ -667,27 +665,23 @@ export default function SurveyStatsPage() {
 
       {/* 交叉分析 */}
       <div id="advanced" className="space-y-6">
-        <section className="rounded-xl border border-[#126b8a]/20 bg-[#126b8a]/[0.04] p-4">
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#126b8a]">進階量化分析</p>
-          <p className="mt-1 text-sm text-slate-600">
-            目前有 {chartQuestions} 題可直接視覺化。你也可以執行交叉分析、信度（Cronbach&apos;s α）、NPS、相關性、差異性檢定（t / ANOVA）、迴歸與分群，找出更深層的受訪者差異。統計皆由系統精確計算，可加購「AI 白話解讀」（耗 AI 分析額度）。
-          </p>
-        </section>
-        <CrossTabSection questionStats={stats.questionStats} surveyId={id} />
+        <ResearchGuide data={stats.questionStats} total={stats.totalResponses}
+          download={format=>downloadBinary(`/surveys/${id}/${format}`, `survey_${id}_${format}`)} />
+        <div id="cross" className="scroll-mt-20"><CrossTabSection questionStats={stats.questionStats} surveyId={id} /></div>
 
-        <ScaleReliabilityPanel surveyId={id} />
+        <div id="scale" className="scroll-mt-20"><ScaleReliabilityPanel surveyId={id} /></div>
 
         {/* NPS 淨推薦值 */}
-        <NpsSection questionStats={stats.questionStats} surveyId={id} />
+        <div id="nps" className="scroll-mt-20"><NpsSection questionStats={stats.questionStats} surveyId={id} /></div>
 
         {/* 相關性分析 */}
         <CorrelationSection questionStats={stats.questionStats} surveyId={id} />
 
         {/* 差異性分析（t 檢定 / ANOVA） */}
-        <GroupComparisonSection questionStats={stats.questionStats} surveyId={id} />
+        <div id="difference" className="scroll-mt-20"><GroupComparisonSection questionStats={stats.questionStats} surveyId={id} /></div>
 
         {/* 迴歸分析 */}
-        <RegressionSection questionStats={stats.questionStats} surveyId={id} />
+        <div id="regression" className="scroll-mt-20"><RegressionSection questionStats={stats.questionStats} surveyId={id} /></div>
 
         {/* 分群分析 */}
         <SegmentationSection surveyId={id} questionStats={stats.questionStats} />
@@ -1076,7 +1070,8 @@ function ScaleReliabilityPanel({ surveyId }: { surveyId: string }) {
     debouncedReverseIds,
     canCalculate,
   );
-  const displayData = canCalculate ? (liveData ?? allData) : allData;
+  const updating = isFetching || selectedIds !== debouncedSelectedIds || reverseIds !== debouncedReverseIds;
+  const displayData = canCalculate && !updating ? liveData : undefined;
 
   useEffect(() => {
     if (!allData || selectionInitialized) return;
@@ -1228,7 +1223,7 @@ function ScaleReliabilityPanel({ surveyId }: { surveyId: string }) {
             <div className="flex h-28 items-center justify-center">
               <p className="text-center text-xs text-slate-400">請選擇至少兩個變數</p>
             </div>
-          ) : isFetching ? (
+          ) : updating ? (
             <div className="animate-pulse space-y-3">
               <div className="h-10 rounded-lg bg-slate-200" />
               <div className="h-10 rounded-lg bg-slate-200" />
@@ -1236,6 +1231,11 @@ function ScaleReliabilityPanel({ surveyId }: { surveyId: string }) {
             </div>
           ) : displayData ? (
             <div className="space-y-4">
+              {displayData.construct && <div className="rounded-lg bg-[#edf3ef] p-3 text-sm text-[#254b41]">
+                <p className="font-semibold">構面平均 {displayData.construct.mean.toFixed(2)} / 100</p>
+                <p>95% 信賴區間 {displayData.construct.ci95?.map(v=>v.toFixed(2)).join(' – ') ?? '無法估算'}</p>
+                <p className="mt-1 text-xs leading-5">僅納入所選題目皆有作答者，依反向設定換算各題至 0–100 分後等權平均。</p>
+              </div>}
               {/* α / ω metrics */}
               <div className="flex flex-wrap gap-4">
                 {showAlpha && (
@@ -1443,7 +1443,7 @@ function AiInsightsPanel({
   surveyTitle: string;
   totalResponses: number;
 }) {
-  const [model, setModel] = useState<SurveyModel>(DEFAULT_SURVEY_MODEL);
+  const [model, setModel] = useTaskModel('analysis');
   const [reportType, setReportType] = useState<ReportType>('simple');
   const [presentationOpen, setPresentationOpen] = useState(false);
   // 已保存報告(DB 持久化,免費讀取);生成/重新生成才耗額度
@@ -1461,11 +1461,12 @@ function AiInsightsPanel({
   };
 
   const temporary = generate.data?.persisted === false ? generate.data : undefined;
+  const noData = temporary?.fallbackReason === 'no_data';
   const unavailable = temporary?.fallbackReason === 'unavailable';
   const keepPrevious = unavailable && !!saved?.report && !saved.report.fallbackReason;
   // Keep the preference and previous report intact when the backup supplied this result.
   const switched = generate.data?.requestedModel && generate.data.persisted ? generate.data : undefined;
-  const data = keepPrevious ? saved.report : temporary ?? switched ?? saved?.report;
+  const data = noData ? undefined : keepPrevious ? saved.report : temporary ?? switched ?? saved?.report;
   const generatedAt = temporary && !keepPrevious ? undefined : switched?.generatedAt ?? saved?.generatedAt;
   const enabled = Boolean(data);
   const error = generate.error;
@@ -1545,7 +1546,13 @@ function AiInsightsPanel({
         ))}
       </div>
 
-      {temporary && (
+      {noData && (
+        <p role="status" className="mb-3 rounded-md bg-white p-3 text-sm text-slate-700">
+          {temporary.summary}本次未扣除 AI 額度。
+        </p>
+      )}
+
+      {temporary && !noData && (
         <p role="status" className="mb-3 rounded-md bg-amber-50 p-3 text-sm text-amber-900">
           {unavailable
             ? `${SURVEY_MODELS[model]} 暫時無法完成分析，未扣額度。${keepPrevious ? '下方保留上次的報告。' : ''}可稍後重試或選擇另一款模型。`
@@ -1553,7 +1560,7 @@ function AiInsightsPanel({
         </p>
       )}
 
-      {!enabled && !busy && (
+      {!enabled && !busy && !noData && (
         <div className="relative rounded-md border border-dashed border-[#126b8a]/30 bg-white/40 p-4 text-center">
           <p className="text-sm text-slate-600">
             選擇「簡單 / 詳細」後點「生成報告」，由 AI 分析這 {totalResponses} 份填答

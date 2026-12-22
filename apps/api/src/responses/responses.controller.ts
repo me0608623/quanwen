@@ -373,6 +373,22 @@ export class ResponsesController {
     return this.responsesService.getSurveyTrend(id, user.id);
   }
 
+  @Get(':id/research.pdf')
+  async research(@Param('id') id:string,@Req() req:Request,@Res() res:ExpressResponse) {
+    const file=await this.exportSvc.generatePublication(id,(req.user as AuthenticatedUser).id,'research');
+    res.setHeader('Cache-Control','private, no-store');
+    res.setHeader('Content-Disposition','attachment; filename="research.pdf"');
+    res.type('application/pdf').send(file);
+  }
+
+  @Get(':id/briefing.pptx')
+  async slides(@Param('id') id:string,@Req() req:Request,@Res() res:ExpressResponse) {
+    const file=await this.exportSvc.generatePublication(id,(req.user as AuthenticatedUser).id,'slides');
+    res.setHeader('Cache-Control','private, no-store');
+    res.setHeader('Content-Disposition','attachment; filename="briefing.pptx"');
+    res.type('application/vnd.openxmlformats-officedocument.presentationml.presentation').send(file);
+  }
+
   /** GET /surveys/:id/export.pdf — Phase R PDF stats 報表 */
   @Get(':id/export.pdf')
   async exportPdf(

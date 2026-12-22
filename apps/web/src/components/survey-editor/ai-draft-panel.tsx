@@ -2,8 +2,9 @@
 
 import { Check, FilePenLine, Minus, Plus, RefreshCw } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
+import { useTaskModel } from '@/hooks/use-task-model';
 import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
-import { FREE_MODEL_HINT, modelSwitchNote, MODEL_NAMES, type ResultModel, DEFAULT_SURVEY_MODEL, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
+import { FREE_MODEL_HINT, modelSwitchNote, MODEL_NAMES, type ResultModel, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
 import { useState } from 'react';
 import {
   useAiDraft,
@@ -48,7 +49,7 @@ const TYPE_OPTIONS: { value: GenType; label: string; hint?: string }[] = [
 const DEFAULT_TYPE_COUNT = 3;
 
 export function AiDraftPanel({ onApply, preset, onClose }: AiDraftPanelProps) {
-  const [model, setModel] = useState<SurveyModel>(DEFAULT_SURVEY_MODEL);
+  const [model, setModel] = useTaskModel('draft');
   const [questionModels, setQuestionModels] = useState<Record<number, { model: ResultModel; requestedModel?: SurveyModel }>>({});
   const [topic, setTopic] = useState(preset?.topic ?? '');
   const [purpose, setPurpose] = useState(preset?.purpose ?? '');

@@ -86,6 +86,7 @@ export interface ReviewSignals {
   attentionCheck: number | null;
   llmScore: number | null;
   llmModel: string | null;
+  secondReview?: {model:string;outcome:'confirmed'|'disagreed'|'insufficient'|'unavailable'};
   llmReasoning: string | null;
   llmEvidence: string[];
   suspiciousFlags: string[];

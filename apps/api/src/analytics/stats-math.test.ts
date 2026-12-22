@@ -55,3 +55,19 @@ describe('stats-math', () => {
     expect(multipleLinearRegression([[1], [2]], [1, 2])).toBeNull();
   });
 });
+
+import { meanEstimate, proportionInterval } from './uncertainty';
+it('uses sample standard errors, t critical values and Wilson intervals',()=>{
+  const result=meanEstimate([1,2,3,4,5])!;
+  expect(result.sd).toBeCloseTo(Math.sqrt(2.5),8);
+  expect(result.ci95?.[0]).toBeCloseTo(1.0367568,5);
+  expect(result.ci95?.[1]).toBeCloseTo(4.963243,5);
+  expect(meanEstimate([2])?.sd).toBeNull();
+  expect(meanEstimate([3,3])?.ci95).toBeNull();
+  expect(meanEstimate([])).toBeNull();
+  expect(proportionInterval(3,5)?.[0]).toBeCloseTo(.230724,5);
+  expect(proportionInterval(3,5)?.[1]).toBeCloseTo(.882379,5);
+  expect(proportionInterval(0,5)?.[0]).toBe(0);
+  expect(proportionInterval(5,5)?.[1]).toBe(1);
+  expect(proportionInterval(0,0)).toBeNull();
+});

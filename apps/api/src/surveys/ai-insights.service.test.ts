@@ -394,3 +394,18 @@ it('does not bill an inconclusive interpretation and appends sample limits indep
   const {svc} = makeService(async () => JSON.stringify({summary:'本次觀測值'}));
   expect((await svc.analyze(stats)).concerns[0]).toContain('30');
 });
+
+it('拒絕跨題挪用比例及錯誤平均數、題號和總數',async()=>{
+  const {svc}=makeService(async()=>JSON.stringify({summary:'有效結果。共 80 份。',keyFindings:[
+    'Q1 全家 33%。','Q2 全家 33%。','Q2 平均 4.30。','Q2 平均 4.20。','Q98 有效結果。'
+  ]}));
+  const report=await svc.analyze({...stats,title:'檢查統計數字'});
+  expect(report.summary).toBe('有效結果。');
+  expect(report.keyFindings).toEqual(['Q1 全家 33%。','Q2 平均 4.20。']);
+});
+it.each(['達顯著。','p = .01。','共 200 人。'])('不採用與後端統計不符的解讀 %s',async interpretation=>{
+  const jsonChat=vi.fn().mockResolvedValueOnce({interpretation}).mockResolvedValue({interpretation:'差異未達顯著，p = 0.29。'});
+  const result=await new AiInsightsService({jsonChat} as never).interpretStatistics('差異','問卷',{n:40,test:{p:0.29}});
+  expect(result.interpretation).toBe('差異未達顯著，p = 0.29。');
+  expect(jsonChat).toHaveBeenCalledTimes(2);
+});

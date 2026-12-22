@@ -116,6 +116,65 @@ describe('AiController.analyzeResponses', () => {
     expect(reportStore.getSaved.mock.calls.map(args => args[2])).toEqual(['simple', 'simple', 'simple:45']);
   });
 
+  it('rechecks survey ownership before returning a recent report', async () => {
+    const { controller, responses, aiInsights, usage, reportStore } = makeAnalyzeController();
+    const dto = { surveyId: SURVEY, reportType: 'simple' as const };
+    await controller.analyzeResponses(req, dto);
+    responses.getSurveyStats.mockRejectedValueOnce(new Error('無權存取此問卷統計'));
+    await expect(controller.analyzeResponses(req, dto)).rejects.toThrow('無權存取此問卷統計');
+    expect(aiInsights.analyze).toHaveBeenCalledTimes(1);
+    expect(usage.incrementUsage).toHaveBeenCalledTimes(1);
+    expect(reportStore.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes recent reports when answers change without changing the respondent count', async () => {
+    clearInsightsCache();
+    const { controller, responses, aiInsights, usage, reportStore } = makeAnalyzeController();
+    const chat = vi.fn().mockResolvedValueOnce('{"summary":"偏好紅茶"}').mockResolvedValueOnce('{"summary":"偏好綠茶"}');
+    const service = new AiInsightsService({ chat } as never);
+    aiInsights.analyze.mockImplementation(service.analyze.bind(service));
+    const dto = { surveyId: SURVEY, reportType: 'detailed' as const };
+    const stats = (red: number) => ({
+      title: '飲品', totalResponses: 5, questionStats: [{
+        questionId: QA, type: 'single_choice', title: '選擇', totalAnswers: 5,
+        optionCounts: [{ label: '紅茶', count: red }, { label: '綠茶', count: 5 - red }],
+      }],
+    });
+    responses.getSurveyStats.mockResolvedValueOnce(stats(4)).mockResolvedValue(stats(1));
+    expect(await controller.analyzeResponses(req, dto)).toMatchObject({ summary: '偏好紅茶' });
+    const updated = await controller.analyzeResponses(req, dto);
+    expect(updated).toMatchObject({ summary: '偏好綠茶', persisted: true });
+    expect(await controller.analyzeResponses(req, dto)).toEqual(updated);
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect(usage.incrementUsage).toHaveBeenCalledTimes(2);
+    expect(usage.incrementTokenUsage).toHaveBeenCalledTimes(2);
+    expect(reportStore.save).toHaveBeenCalledTimes(2);
+    expect(reportStore.save).toHaveBeenLastCalledWith(SURVEY, 'detailed', expect.objectContaining({ summary: '偏好綠茶' }));
+
+    responses.getSurveyStats.mockResolvedValueOnce({ ...stats(1), questionStats: [] });
+    expect(await controller.analyzeResponses(req, dto)).toMatchObject({ fallbackReason: 'no_data', persisted: false });
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect(usage.incrementUsage).toHaveBeenCalledTimes(2);
+    expect(reportStore.save).toHaveBeenCalledTimes(2);
+    clearInsightsCache();
+  });
+
+  it('does not charge again when only excluded answers or individual arrival times change', async () => {
+    const { controller, responses, aiInsights, usage } = makeAnalyzeController();
+    const dto = { surveyId: SURVEY, reportType: 'simple' as const };
+    for (const sample of ['10:15', '10:30']) {
+      responses.getSurveyStats.mockResolvedValueOnce({
+        title: '到店', totalResponses: 5, questionStats: [
+          { questionId: QA, type: 'text', title: '檢核', totalAnswers: 1, excludeFromInsights: true, sampleTexts: [sample] },
+          { questionId: QB, type: 'text', title: '抵達時刻', totalAnswers: 1, variant: 'time', sampleTexts: [sample] },
+        ],
+      });
+      await controller.analyzeResponses(req, dto);
+    }
+    expect(usage.incrementUsage).toHaveBeenCalledTimes(1);
+    expect(aiInsights.analyze).toHaveBeenCalledTimes(1);
+  });
+
   it('records a switched report under its actual model, counts one operation and protects the primary slot', async () => {
     const { controller, aiInsights, usage, reportStore } = makeAnalyzeController();
     aiInsights.analyze.mockResolvedValue({ ...STUB_INSIGHTS, model: 'glm-4.5-flash', requestedModel: 'glm-4.7-flash' });
@@ -142,7 +201,12 @@ describe('AiController.analyzeResponses', () => {
         .mockResolvedValueOnce(reply('{"summary":"通路偏好","keyFindings":["便利商店"]}'))
         .mockRejectedValue(new Error('unexpected extra request'));
       try {
-        const { controller, aiInsights, usage } = makeAnalyzeController();
+        const { controller, responses, aiInsights, usage } = makeAnalyzeController();
+        responses.getSurveyStats.mockResolvedValue({
+          title: '通路偏好', totalResponses: 10, questionStats: [
+            { questionId: QA, type: 'text', title: '購物地點', totalAnswers: 10, sampleTexts: ['便利商店'] },
+          ],
+        });
         const service = new AiInsightsService(new ZaiClient());
         aiInsights.analyze.mockImplementation(service.analyze.bind(service));
         const dto = { surveyId: SURVEY, reportType: 'simple' as const };
@@ -162,6 +226,46 @@ describe('AiController.analyzeResponses', () => {
       }
     },
   );
+
+  it.each([
+    ['simple', 8, true], ['detailed', 4, false], ['detailed', 2, true],
+  ] as const)('skips empty insight inputs and allows a later retry (%s, %i responses, excluded=%s)',
+    async (reportType, totalResponses, excluded) => {
+      clearInsightsCache();
+      const { controller, responses, aiInsights, usage, reportStore } = makeAnalyzeController();
+      const chat = vi.fn().mockResolvedValue('{"summary":"有效報告"}');
+      const service = new AiInsightsService({ chat } as never);
+      aiInsights.analyze.mockImplementation(service.analyze.bind(service));
+      const dto = { surveyId: SURVEY, reportType };
+      responses.getSurveyStats.mockResolvedValueOnce({
+        title: '到店回饋', totalResponses, questionStats: [
+          { questionId: QA, type: 'text', title: '姓名', totalAnswers: totalResponses },
+          { questionId: QB, type: 'text', title: '作答', totalAnswers: excluded ? totalResponses : 0,
+            excludeFromInsights: excluded, sampleTexts: excluded ? ['指定答案'] : [] },
+        ],
+      });
+      const result = await controller.analyzeResponses(req, dto);
+      expect.soft(chat).not.toHaveBeenCalled();
+      expect.soft(usage.incrementUsage).not.toHaveBeenCalled();
+      expect.soft(usage.incrementTokenUsage).not.toHaveBeenCalled();
+      expect.soft(reportStore.save).not.toHaveBeenCalled();
+      expect.soft(result).toMatchObject({
+        fallbackReason: 'no_data', reportType, sampleSize: totalResponses, persisted: false, keyFindings: [],
+      });
+      expect.soft(JSON.stringify(result)).not.toMatch(/指定答案|AI 服務|恢復後/);
+
+      responses.getSurveyStats.mockResolvedValueOnce({
+        title: '到店回饋', totalResponses: 8, questionStats: [
+          { questionId: QB, type: 'text', title: '作答', totalAnswers: 1, sampleTexts: ['環境安靜'] },
+        ],
+      });
+      expect(await controller.analyzeResponses(req, dto)).toMatchObject({ persisted: true, summary: '有效報告' });
+      expect(responses.getSurveyStats).toHaveBeenCalledTimes(2);
+      expect(chat).toHaveBeenCalledTimes(1);
+      expect(usage.incrementUsage).toHaveBeenCalledTimes(1);
+      expect(reportStore.save).toHaveBeenCalledTimes(1);
+      clearInsightsCache();
+    });
 
   it.each([['low_sample', 2], ['unavailable', 0]] as const)(
     'handles %s without overwriting good reports during outages, charging or blocking retries',

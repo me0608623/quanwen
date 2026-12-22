@@ -69,6 +69,8 @@ describe('AnalyticsService.updateScaleSettings (integration)', () => {
     const analysis = await service.getScaleReliability(SID, SURVEYOR);
     expect(analysis.itemCount).toBe(2);
     expect(analysis.completeResponseCount).toBe(1);
+    expect(analysis.construct?.mean).toBeCloseTo(100*(3/4+5/7)/2,5);
+    expect(analysis.construct?.ci95).toBeNull();
     expect(analysis.excludedIncompleteResponseCount).toBe(2);
     expect(analysis.normalizedToCommonScale).toBe(true);
     expect(analysis.items).toEqual(expect.arrayContaining([

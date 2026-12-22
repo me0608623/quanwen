@@ -1,3 +1,4 @@
+import { SubmissionWindow } from './submission-window';
 import { isContactField } from '../common/pii';
 import { pilotVisible } from './pilot-access';
 import { recommend } from '../growth/recommendations';
@@ -90,6 +91,18 @@ function creatorAnswer(answer: typeof responseAnswers.$inferSelect | undefined, 
 }
 
 const SHARED_BROWSER_REVIEW = '同一問卷有多個帳號使用相同瀏覽器，請人工複核領獎資格';
+
+type Preflight = {
+  id: string | null; until: Date | string | null; reason: string | null;
+  allowed: boolean; receipt: boolean; hour: number; day: number;
+};
+type ReceiptInput = {
+  user:string;
+  row:typeof surveyResponses.$inferInsert;
+  answers:Omit<typeof responseAnswers.$inferInsert,'responseId'>[];
+  expected:SubmitResponseDto['draft'];
+};
+class RetryIndividually extends Error {}
 
 @Injectable()
 export class ResponsesService {
@@ -526,80 +539,80 @@ export class ResponsesService {
         : 'submitted';
 
     // ── 5+6. 建立 response 記錄 + 寫入答案（atomic: 避免 orphaned response）──────
-    const responseId = await this.db.transaction(async (tx) => {
-      // Serialize the final quota check across different surveys submitted by this account.
-      const shared = await this.checkSubmissionLimits(tx, respondentId, surveyId, reviewId);
-      if (shared && finalStatus !== 'rejected') {
-        sharedBrowser = true;
-        antiCheatResult.flags.push(SHARED_BROWSER_REVIEW);
-        finalStatus = 'pending_review';
-      }
-      // Claim the respondent first, so a duplicate racing for the last slot also gets 409.
-      const [inserted] = await tx
-        .insert(surveyResponses)
-        .values({
-          surveyId,
-          respondentId,
-          status: finalStatus,
-          submittedAt: now,
-          startedAt: baseline && fillDurationSeconds !== null ? new Date(now.getTime() - fillDurationSeconds * 1000) : undefined,
-          fillDurationSeconds,
-          antiCheatScore: antiCheatResult.score,
-          randomizationSeed,
-          fingerprintId: reviewId ?? null,
-          suspiciousFlags: antiCheatResult.flags.length > 0 ? antiCheatResult.flags : null,
-          behaviorLog: dto.behaviorLog ?? null,
-        })
-        .onConflictDoNothing({ target: [surveyResponses.surveyId, surveyResponses.respondentId] })
-        .returning({ id: surveyResponses.id });
-      if (!inserted) throw new ConflictException('您已填寫過此問卷');
-      if (finalStatus === 'rejected') await ReputationService.recordRejection(tx, respondentId, inserted.id);
-      await this.drafts?.finish(tx, surveyId, timerSubject, dto.draft);
-
-      if (dto.answers.length > 0) {
-        // 個資加密題：config.encrypted=true 的題目，答案文字在落庫前以 AES-256-GCM 加密。
-        const encryptedQ = new Set(
-          surveyQRows
-            .filter((q) => {
-              const c = q.config;
-              return typeof c === 'object' && c !== null && !Array.isArray(c) && (c as Record<string, unknown>).encrypted === true;
-            })
-            .map((q) => q.id),
-        );
-        await tx.insert(responseAnswers).values(
-          dto.answers.map((a) => ({
-            responseId: inserted.id,
-            surveyId, // 反正規化（§3-B1）
-            questionId: a.questionId,
-            textAnswer:
-              a.textAnswer && encryptedQ.has(a.questionId)
-                ? this.crypto.encrypt(a.textAnswer)
-                : a.textAnswer,
-            selectedOptionIds: a.selectedOptionIds ?? null,
-            ratingValue: a.ratingValue,
-          })),
-        );
-      }
-      await this.jobs?.enqueue(tx, 'audit', inserted.id);
-
-      // Take the hot row lock last. A lost quota race rolls back answers, draft and job too.
-      if (finalStatus === 'submitted') {
-        const [quota] = await tx.update(surveys)
-          .set({
-            completedCount: sql`${surveys.completedCount} + 1`,
-            status: sql`CASE WHEN ${surveys.completedCount} + 1 >= ${surveys.targetCount}
-              THEN 'closed'::survey_status ELSE ${surveys.status} END`,
-          })
-          .where(and(eq(surveys.id, surveyId), canReceive, pilotVisible(timerSubject)))
-          .returning({ id: surveys.id });
-        if (!quota) throw new BadRequestException('此問卷已達配額或不再開放填答');
-      } else {
-        const [open] = await tx.select({ id: surveys.id }).from(surveys)
-          .where(and(eq(surveys.id, surveyId), canReceive, pilotVisible(timerSubject))).for('share');
-        if (!open) throw new BadRequestException('此問卷已達配額或不再開放填答');
-      }
-      return inserted.id;
+    const row: typeof surveyResponses.$inferInsert = {
+      surveyId,
+      respondentId,
+      status: finalStatus,
+      submittedAt: now,
+      startedAt:
+        baseline && fillDurationSeconds !== null
+          ? new Date(now.getTime() - fillDurationSeconds * 1000)
+          : undefined,
+      fillDurationSeconds,
+      antiCheatScore: antiCheatResult.score,
+      randomizationSeed,
+      fingerprintId: reviewId ?? null,
+      behaviorLog: dto.behaviorLog ?? null,
+      suspiciousFlags: antiCheatResult.flags.length ? antiCheatResult.flags : null,
+    };
+    const answers = dto.answers.map((a) => {
+      const config = questionsById.get(a.questionId)?.config as { encrypted?: boolean } | null;
+      return {
+        surveyId,
+        questionId: a.questionId,
+        textAnswer:
+          a.textAnswer && config?.encrypted === true ? this.crypto.encrypt(a.textAnswer) : a.textAnswer,
+        selectedOptionIds: a.selectedOptionIds ?? null,
+        ratingValue: a.ratingValue,
+      };
     });
+    const batched =
+      this.jobs?.enabled && timerSubject === respondentId && finalStatus === 'submitted'
+        ? await this.receipts.schedule(surveyId, { user: respondentId, row, answers, expected: dto.draft })
+        : undefined;
+    if (batched === null) throw new ConflictException('您已填寫過此問卷');
+    const responseId =
+      batched ??
+      (await this.db.transaction(async (tx) => {
+        // Serialize the final quota check across different surveys submitted by this account.
+        const shared = await this.checkSubmissionLimits(tx, respondentId, surveyId, reviewId);
+        if (shared && finalStatus !== 'rejected') {
+          sharedBrowser = true;
+          antiCheatResult.flags.push(SHARED_BROWSER_REVIEW);
+          finalStatus = 'pending_review';
+        }
+        // Claim the respondent first, so a duplicate racing for the last slot also gets 409.
+        const [inserted] = await tx
+          .insert(surveyResponses)
+          .values({
+            ...row,
+            status: finalStatus,
+            suspiciousFlags: antiCheatResult.flags.length ? antiCheatResult.flags : null,
+          })
+          .onConflictDoNothing({ target: [surveyResponses.surveyId, surveyResponses.respondentId] })
+          .returning({ id: surveyResponses.id });
+        if (!inserted) throw new ConflictException('您已填寫過此問卷');
+        if (finalStatus === 'rejected')
+          await ReputationService.recordRejection(tx, respondentId, inserted.id);
+        await this.drafts?.finish(tx, surveyId, timerSubject, dto.draft);
+
+        await tx.insert(responseAnswers).values(answers.map((a) => ({ ...a, responseId: inserted.id })));
+        await this.jobs?.enqueue(tx, 'audit', inserted.id);
+
+        // Take the hot row lock last. A lost quota race rolls back answers, draft and job too.
+        if (finalStatus === 'submitted') {
+          const quota = await this.reserveQuota(tx, surveyId, 1, timerSubject);
+          if (!quota) throw new BadRequestException('此問卷已達配額或不再開放填答');
+        } else {
+          const [open] = await tx
+            .select({ id: surveys.id })
+            .from(surveys)
+            .where(and(eq(surveys.id, surveyId), canReceive, pilotVisible(timerSubject)))
+            .for('share');
+          if (!open) throw new BadRequestException('此問卷已達配額或不再開放填答');
+        }
+        return inserted.id;
+      }));
 
     // ── 6.5 Quality Audit Pipeline（fire-and-forget，不卡住 submit 回應）────────
     // 配額先原子保留，但發獎與通知統一等品質審核通過後執行。
@@ -1288,6 +1301,139 @@ export class ResponsesService {
   private static readonly MAX_SUBMISSIONS_PER_HOUR = 12;
   private static readonly MAX_SUBMISSIONS_PER_DAY = 40;
 
+  private async reserveQuota(tx: DbExecutor, surveyId: string, count: number, subject?: string) {
+    const [quota] = await tx
+      .update(surveys)
+      .set({
+        completedCount: sql`${surveys.completedCount} + ${count}`,
+        status: sql`CASE WHEN ${surveys.completedCount} + ${count} >= ${surveys.targetCount}
+              THEN 'closed'::survey_status ELSE ${surveys.status} END`,
+      })
+      .where(
+        and(
+          eq(surveys.id, surveyId),
+          canReceive,
+          pilotVisible(subject),
+          sql`${surveys.completedCount} + ${count} <= ${surveys.targetCount}
+              AND (${surveys.autoCloseAfterN} IS NULL OR ${surveys.completedCount} + ${count} <= ${surveys.autoCloseAfterN})`,
+        ),
+      )
+      .returning({ id: surveys.id });
+    return quota;
+  }
+
+  private async readPreflight(surveyId: string, respondentId: string, subject: string) {
+    const {
+      rows: [profile],
+    } = await this.db
+      .execute<Preflight>(sql`SELECT p.id,p.suspended_until AS until,p.suspended_reason AS reason,limits.*,
+      ${pilotVisible(subject, sql`${surveyId}::uuid`)} AS allowed,
+      EXISTS(SELECT FROM survey_responses WHERE respondent_id=${respondentId} AND survey_id=${surveyId}) AS receipt
+      FROM (${this.submissionCounts(respondentId)}) limits
+      LEFT JOIN respondent_profiles p ON p.user_id=${respondentId}`);
+    return profile;
+  }
+  private readonly preflights = new SubmissionWindow<string, Preflight>(async (surveyId, users) => {
+    if (users.length === 1) return [await this.readPreflight(surveyId, users[0], users[0])];
+    const { rows } = await this.db.execute<Preflight & { member: string }>(sql`
+      SELECT u.member::text, p.id,p.suspended_until AS until,p.suspended_reason AS reason,limits.*,
+        ${pilotVisible(sql`u.member`, sql`${surveyId}::uuid`)} AS allowed,
+        EXISTS(SELECT FROM survey_responses WHERE respondent_id=u.member AND survey_id=${surveyId}) AS receipt
+      FROM (SELECT jsonb_array_elements_text(${JSON.stringify(users)}::jsonb)::uuid AS member) u
+      CROSS JOIN LATERAL (${this.submissionCounts(sql`u.member`)}) limits
+      LEFT JOIN respondent_profiles p ON p.user_id=u.member`);
+    const results = new Map(rows.map((p) => [p.member, p]));
+    return users.map((user) => {
+      const entry = results.get(user.toLowerCase());
+      if (!entry) throw new ServiceUnavailableException();
+      return entry;
+    });
+  }, 128);
+
+  // Ordinary member submissions only. Accepted receipts, answers, drafts, jobs and
+  // quota commit as one unit. Re-run exceptional cases individually after rollback.
+  // undefined = use single path, null = another writer already committed this user.
+  private readonly receipts = new SubmissionWindow<ReceiptInput, string | null | undefined>(
+    async (surveyId, entries) => {
+      const singles = () => entries.map(() => undefined);
+      if (entries.length < 2 || entries.some((e) => e.user !== e.user.toLowerCase())) return singles();
+      const users = entries.map((e) => e.user);
+      const devices = entries.flatMap((e) => (e.row.fingerprintId ? [e.row.fingerprintId] : []));
+      if (new Set(devices).size !== devices.length || new Set(users).size !== users.length) return singles();
+      const members = JSON.stringify(entries.map((e) => ({ member: e.user, device: e.row.fingerprintId })));
+      try {
+        return await this.db.transaction(async (tx) => {
+          // Match the single-request lock order. Read counts in a fresh statement
+          // snapshot once all preceding commits are visible.
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('response-rate'),hashtext(member))
+          FROM jsonb_array_elements_text(${JSON.stringify(users)}::jsonb) AS m(member) ORDER BY member`);
+          if (devices.length)
+            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${surveyId}),hashtext(device))
+          FROM jsonb_array_elements_text(${JSON.stringify(devices)}::jsonb) AS d(device) ORDER BY device`);
+          const checks = await tx.execute<{ hour: number; day: number; shared: boolean }>(sql`
+          SELECT limits.*,EXISTS(SELECT FROM survey_responses WHERE survey_id=${surveyId}
+            AND fingerprint_id=u.device AND respondent_id<>u.member) AS shared
+          FROM jsonb_to_recordset(${members}::jsonb) AS u(member uuid,device text)
+          CROSS JOIN LATERAL (${this.submissionCounts(sql`u.member`)}) limits`);
+          if (
+            checks.rows.length !== users.length ||
+            checks.rows.some(
+              (c) =>
+                c.shared ||
+                c.hour >= ResponsesService.MAX_SUBMISSIONS_PER_HOUR ||
+                c.day >= ResponsesService.MAX_SUBMISSIONS_PER_DAY,
+            )
+          )
+            throw new RetryIndividually();
+          // A bounded JSON recordset avoids thousands of driver parameters for
+          // large forms. Bind only previously validated and scored fields.
+          const { rows: saved } = await tx.execute<{ id: string; user: string }>(sql`
+          INSERT INTO survey_responses(survey_id,respondent_id,status,submitted_at,started_at,fill_duration_seconds,
+            anti_cheat_score,randomization_seed,fingerprint_id,behavior_log,suspicious_flags)
+          SELECT ${surveyId},r."respondentId",'submitted',r."submittedAt",coalesce(r."startedAt",now()),
+            r."fillDurationSeconds",r."antiCheatScore",r."randomizationSeed",r."fingerprintId",r."behaviorLog",r."suspiciousFlags"
+          FROM jsonb_to_recordset(${JSON.stringify(entries.map((e) => e.row))}::jsonb) AS r(
+            "respondentId" uuid,"submittedAt" timestamptz,"startedAt" timestamptz,"fillDurationSeconds" int,
+            "antiCheatScore" int,"randomizationSeed" text,"fingerprintId" text,"behaviorLog" jsonb,"suspiciousFlags" jsonb)
+          ON CONFLICT (survey_id,respondent_id) DO NOTHING RETURNING id,respondent_id AS "user"`);
+          const ids = new Map(saved.map((row) => [row.user, row.id]));
+          if (saved.length) {
+            const fresh = entries.filter((e) => ids.has(e.user));
+            if (fresh.length !== saved.length) throw new RetryIndividually();
+            await this.drafts?.finishMembers(tx, surveyId, fresh);
+            const answers = fresh.flatMap((e) =>
+              e.answers.map((a) => ({ ...a, responseId: ids.get(e.user)! })),
+            );
+            await tx.execute(sql`INSERT INTO response_answers(response_id,survey_id,question_id,text_answer,selected_option_ids,rating_value)
+            SELECT a."responseId",${surveyId},a."questionId",a."textAnswer",a."selectedOptionIds",a."ratingValue"
+            FROM jsonb_to_recordset(${JSON.stringify(answers)}::jsonb) AS a(
+              "responseId" uuid,"questionId" uuid,"textAnswer" text,"selectedOptionIds" jsonb,"ratingValue" int)`);
+            await tx.execute(sql`INSERT INTO recovery_jobs(kind,ref)
+            SELECT 'audit',jsonb_array_elements_text(${JSON.stringify(saved.map((r) => r.id))}::jsonb)`);
+            // pilotVisible(undefined) intentionally excludes all invitation-only
+            // forms. The per-user path checks individual passes on the retry.
+            if (!(await this.reserveQuota(tx, surveyId, saved.length))) throw new RetryIndividually();
+          }
+          return entries.map((e) => ids.get(e.user) ?? null);
+        });
+      } catch (error) {
+        // An unrepresentable value in one answer must not block unrelated
+        // users. Only retry known rollback paths, never an ambiguous COMMIT.
+        const code = (error as { cause?: { code?: string } })?.cause?.code;
+        if (
+          error instanceof RetryIndividually ||
+          error instanceof PreconditionFailedException ||
+          code?.startsWith('22') ||
+          code === '23503' ||
+          code === '40P01'
+        )
+          return singles();
+        throw error;
+      }
+    },
+    32,
+  );
+
   private async checkSubmissionLimits(tx: DbExecutor, user: string, survey: string, device?: string) {
     // Acquire locks in a fixed order, then use a new statement snapshot so
     // that a concurrent commit made while we waited is visible to both checks.
@@ -1302,7 +1448,7 @@ export class ResponsesService {
     return counts.shared;
   }
 
-  private submissionCounts(user: string) {
+  private submissionCounts(user: string | ReturnType<typeof sql>) {
     return sql`SELECT count(*) FILTER (WHERE submitted_at >= now()-interval '1 hour')::int AS hour,
         count(*)::int AS day FROM survey_responses
       WHERE respondent_id=${user} AND submitted_at>=now()-interval '1 day'
@@ -1380,26 +1526,18 @@ export class ResponsesService {
   // ─── Phase 5.5：停權檢查（過期會自動清除）─────────────────────────────────
   private async assertCanSubmit(surveyId: string, respondentId: string, subject: string) {
     // One preflight round trip. Repeat the aggregate under the account lock at commit.
-    const { rows: [profile] } = await this.db.execute<{
-      id: string | null; until: Date | string | null; reason: string | null;
-      allowed: boolean; receipt: boolean; hour: number; day: number;
-    }>(sql`SELECT p.id,p.suspended_until AS until,p.suspended_reason AS reason,limits.*,
-      ${pilotVisible(subject,sql`${surveyId}::uuid`)} AS allowed,
-      EXISTS(SELECT FROM survey_responses WHERE respondent_id=${respondentId} AND survey_id=${surveyId}) AS receipt
-      FROM (${this.submissionCounts(respondentId)}) limits
-      LEFT JOIN respondent_profiles p ON p.user_id=${respondentId}`);
+    const profile =
+      this.jobs?.enabled && subject === respondentId
+        ? await this.preflights.schedule(surveyId, respondentId)
+        : await this.readPreflight(surveyId, respondentId, subject);
     if (profile.allowed === false) throw new NotFoundException('問卷不存在或尚未上架');
     if (profile.receipt) throw new ConflictException('您已填寫過此問卷');
     if (!profile.id || !profile.until) return this.assertRate(profile);
     const now = new Date();
     const until = new Date(profile.until);
     if (until > now) {
-      const days = Math.ceil(
-        (until.getTime() - now.getTime()) / (24 * 60 * 60 * 1000),
-      );
-      throw new ForbiddenException(
-        `${profile.reason ?? '帳號暫停接案'}（剩 ${days} 天）`,
-      );
+      const days = Math.ceil((until.getTime() - now.getTime()) / (24 * 60 * 60 * 1000));
+      throw new ForbiddenException(`${profile.reason ?? '帳號暫停接案'}（剩 ${days} 天）`);
     }
     // 已過期 → 自動解除
     await this.db

@@ -24,7 +24,7 @@ export function modelSwitchNote(source: { model?: keyof typeof MODEL_NAMES; requ
     : '';
 }
 
-export const FREE_MODEL_HINT = '保留你的首選模型。服務忙碌時，系統會嘗試其他已啟用的免費模型。';
+export const FREE_MODEL_HINT = '依任務預選免費模型，可自行切換。服務忙碌時，系統會嘗試其他已啟用的免費模型。';
 
 export function modelLabel(model: string) {
   if (model === 'nv-nemotron-lightning') return 'NVIDIA · Nemotron 3.5 Lightning';

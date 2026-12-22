@@ -39,6 +39,7 @@ export interface NpsResult {
 }
 
 export interface ScaleReliabilityResult {
+  construct?: {n:number;mean:number;sd:number|null;ci95:[number,number]|null}|null;
   itemCount: number;
   completeResponseCount: number;
   excludedIncompleteResponseCount: number;

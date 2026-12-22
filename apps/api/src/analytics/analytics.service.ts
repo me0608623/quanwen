@@ -1,3 +1,4 @@
+import { meanEstimate } from './uncertainty';
 import { maskIdentifiers } from '../common/pii';
 import { scaleBounds } from '../surveys/scale';
 import { BadRequestException, ForbiddenException, Injectable, Inject, Logger, NotFoundException } from '@nestjs/common';
@@ -59,6 +60,7 @@ const SYNTHETIC_YES_NO_OPTIONS = [
 ];
 
 export interface ScaleReliabilityResult {
+  construct?: ReturnType<typeof meanEstimate>;
   itemCount: number;
   completeResponseCount: number;
   excludedIncompleteResponseCount: number;
@@ -339,7 +341,7 @@ export class AnalyticsService {
     await this.verifyAccess(surveyId, surveyorId);
 
     const allItems = await this.db
-      .select({ id: surveyQuestions.id, title: surveyQuestions.title, config: surveyQuestions.config })
+      .select({ id: surveyQuestions.id, title: surveyQuestions.title, config: surveyQuestions.config, sortOrder:surveyQuestions.sortOrder })
       .from(surveyQuestions)
       .where(and(eq(surveyQuestions.surveyId, surveyId), eq(surveyQuestions.type, 'rating')))
       .orderBy(surveyQuestions.sortOrder);
@@ -357,7 +359,15 @@ export class AnalyticsService {
       throw new BadRequestException('反向題必須先納入量表題組');
     }
     const reversed = new Set(
-      reverseQuestionIds ?? allItems.filter((item) => isReverseScored(item.config)).map((item) => item.id),
+      reverseQuestionIds ?? allItems.filter(item => {
+        const cfg=questionConfig(item.config);
+        if (typeof cfg.reverseScored==='boolean') return isReverseScored(cfg);
+        // Only explicit editor metadata, never infer direction from a negative correlation.
+        const peer=allItems.find(q=>q.id!==item.id && (q.id===cfg.reverseOf || q.sortOrder===cfg.reverseOfIndex));
+        if(!peer) return false;
+        const a=ratingScaleRange(item.config),b=ratingScaleRange(peer.config);
+        return a.min===b.min && a.max===b.max;
+      }).map((item) => item.id),
     );
     const availableItems = allItems.map((item) => ({
       questionId: item.id,
@@ -456,6 +466,7 @@ export class AnalyticsService {
     return {
       itemCount: items.length,
       completeResponseCount: scoredRows.length,
+      construct: meanEstimate(scoredRows.map(row=>100*row.reduce((sum,v)=>sum+v,0)/row.length)),
       excludedIncompleteResponseCount: eligibleResponses.length - scoredRows.length,
       normalizedToCommonScale: true,
       cronbachAlpha,

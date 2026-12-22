@@ -34,6 +34,9 @@ for (const width of [1366, 390]) {
       await page.getByRole('button', { name: '審核準確度' }).click();
       await expect(page.getByRole('heading', { name: 'GLM-4.5-Flash', exact: true })).toBeVisible();
       await expect(page.getByText(/相同的 1020 個合成案例/)).toBeVisible();
+      await page.getByText(/同批比較與誤判案例庫/).click();
+      await page.getByLabel('篩選誤判類型').selectOption('invalid');
+      await expect(page.getByLabel('篩選誤判類型')).toHaveValue('invalid');
       await shot(page, 'accuracy-' + width);
       await page.getByRole('button', { name: '運行效能' }).click();
       await expect(page.getByRole('heading', { name: '供應商與備援' })).toBeVisible();

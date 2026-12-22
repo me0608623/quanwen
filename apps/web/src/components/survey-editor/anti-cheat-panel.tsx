@@ -2,6 +2,7 @@
 
 import { CircleCheck, Flag, Info, ListPlus, Search, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
+import { api } from '@/lib/api';
 import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
 import { FREE_MODEL_HINT, modelSwitchNote, MODEL_NAMES, SURVEY_MODELS, type SurveyModel } from '@/lib/survey-models';
 import { MAX_SURVEY_QUESTIONS, reindexQuestions } from '@/lib/editor-order';
@@ -34,7 +35,29 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
 
   const ac = useAntiCheatSuggestions(surveyId);
   const pr = usePreReview(surveyId);
-  const busy = ac.isPending || pr.isPending;
+  const [suggesting,setSuggesting]=useState(false);
+  const [notice,setNotice]=useState('');
+  const busy = ac.isPending || pr.isPending || suggesting;
+  function change(next:SurveyModel) {
+    setNotice('');
+    ac.reset();
+    pr.reset();
+    setSelected(new Set());
+    onModelChange(next);
+  }
+  async function suggest(){
+    setSuggesting(true);
+    try{
+      const next=(await api.get('/ai/task-models',{timeout:3500})).data?.check;
+      if(typeof next!=='string'||!Object.hasOwn(SURVEY_MODELS,next))throw new Error();
+      if(next!==model)change(next as SurveyModel);
+      setNotice('已選用檢核題推薦模型 '+SURVEY_MODELS[next as SurveyModel]+'。');
+    }catch{
+      setNotice('暫時無法取得推薦，保留目前選擇。');
+    }finally{
+      setSuggesting(false);
+    }
+  }
   // 生成後草稿仍可編輯，套用時以目前的題數為準。
   const remaining = Math.max(0, MAX_SURVEY_QUESTIONS - questions.length);
   const canApply = !busy && selected.size > 0 && selected.size <= remaining;
@@ -79,13 +102,13 @@ export function AntiCheatPanel({ surveyId, model, onModelChange, persistModel, q
           label="審核模型"
           value={model}
           disabled={busy}
-          onChange={next => {
-            ac.reset();
-            pr.reset();
-            setSelected(new Set());
-            onModelChange(next);
-          }}
+          onChange={change}
         />
+        <button type="button" disabled={busy} onClick={suggest}
+          className="min-h-11 text-sm font-medium text-teal-800 underline underline-offset-4 disabled:opacity-50">
+          套用檢核題推薦模型
+        </button>
+        {notice && <p role="status" className="w-full text-xs text-teal-800">{notice}</p>}
       </div>
       <p className="mb-4 text-xs leading-relaxed text-slate-600">
         {FREE_MODEL_HINT}建議與預審會使用最近儲存的題目。

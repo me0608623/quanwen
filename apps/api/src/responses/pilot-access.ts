@@ -6,9 +6,9 @@ export function pilotEnabled() {
 
 // Missing identity deliberately means ordinary surveys only. Keep this predicate
 // outside the shared form cache and repeat it at the transactional quota change.
-export function pilotVisible(member?: string | null, id: SQL = sql`surveys.id`) {
+export function pilotVisible(member?: string | SQL | null, id: SQL = sql`surveys.id`) {
   if (!pilotEnabled()) return sql`true`;
-  const account = member && !member.startsWith('public:') ? member : null;
+  const account = member && (typeof member !== 'string' || !member.startsWith('public:')) ? member : null;
   const ordinary = sql`NOT EXISTS (SELECT FROM merchant_pilots mp WHERE mp.survey_id=${id})`;
   if (!account) return ordinary;
   return sql`(${ordinary} OR EXISTS (

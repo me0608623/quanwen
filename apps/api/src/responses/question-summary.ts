@@ -1,3 +1,4 @@
+import { meanEstimate, proportionInterval } from '../analytics/uncertainty';
 import { scaleBounds } from '../surveys/scale';
 import { redactPii } from '../surveys/analysis/anonymizer';
 import { matrixStats } from './matrix-stats';
@@ -29,6 +30,8 @@ export function describeValues(values: number[]) {
 
 type Summary = {
   totalAnswers: number;
+  estimate?: ReturnType<typeof meanEstimate>;
+  intervals?: Array<ReturnType<typeof proportionInterval>>;
   variant?: unknown;
   sampleTexts?: string[];
   optionCounts?: { optionId: string; label: string; count: number }[];
@@ -68,7 +71,7 @@ export function questionSummary(q: Question, answers: Answer[], options: Option[
       label: redactPii(o.label),
       count: counts.get(o.id)!,
     }));
-    return { totalAnswers, variant: cfg.variant, optionCounts };
+    return { totalAnswers, variant: cfg.variant, optionCounts, intervals:optionCounts.map(o=>proportionInterval(o.count,totalAnswers)) };
   }
   if (q.type === 'rating') {
     const { min: ratingMin, max: ratingMax, step } = scaleBounds(cfg);
@@ -85,6 +88,7 @@ export function questionSummary(q: Question, answers: Answer[], options: Option[
     const descriptive = describeValues(ratings);
     return {
       totalAnswers: ratings.length,
+      estimate: meanEstimate(ratings),
       ...(cfg.variant === 'nps' && { npsScore: ratings.length
         ? Math.round(100 * (ratings.filter(v => v >= 9).length - ratings.filter(v => v <= 6).length) / ratings.length)
         : null }),
@@ -103,7 +107,7 @@ export function questionSummary(q: Question, answers: Answer[], options: Option[
   if (cfg.inputType === 'numeric' && !privateField(q)) {
     // Only aggregate after redaction. Do not reinterpret masked phone numbers as data.
     const numbers = texts.filter((t) => t.trim() !== '' && Number.isFinite(Number(t))).map(Number);
-    return { totalAnswers: numbers.length, variant: 'numeric', descriptive: describeValues(numbers) };
+    return { totalAnswers: numbers.length, variant: 'numeric', descriptive: describeValues(numbers),estimate:meanEstimate(numbers) };
   }
   const variant = cfg.inputType === 'date' || cfg.inputType === 'time' ? cfg.inputType : undefined;
   return { totalAnswers: texts.length, variant, sampleTexts: texts.slice(0, 20) };

@@ -12,6 +12,9 @@ export function reviewContext(breakdown: unknown, suspiciousFlags: unknown) {
     attentionCheck: audit?.signalScores?.attentionCheck ?? null,
     llmScore: audit?.llmScore ?? null,
     llmModel: audit?.llmModel ?? null,
+    ...(audit?.secondReview && {secondReview:{
+      model:audit.secondReview.model,outcome:audit.secondReview.outcome,
+    }}),
     llmReasoning: audit?.llmReasoning ?? null,
     llmEvidence: strings(audit?.llmEvidence),
     manuallyApproved: (breakdown as { manuallyApproved?: boolean } | null)?.manuallyApproved === true,

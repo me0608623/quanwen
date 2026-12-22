@@ -21,11 +21,10 @@ import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import { comparisonModels, COMPARISON } from '../ai/provider-catalog';
 import { modelHealth } from '../ai/model-fallback';
 import { ZaiClient, ZaiError } from '../ai-audit/zai.client';
-import { resolvePrompt, HOLISTIC_JUDGE } from '../ai-audit/prompts';
+import { cohort as version, compareShared } from '../ai/task-policy';
 import {
   batchSize,
   comparisonSystem,
-  comparisonVersion,
   deck,
   revision,
   engines,
@@ -46,7 +45,6 @@ const annotation = z
   })
   .strict();
 const totalBatches = deck.length / batchSize;
-const version = [revision, comparisonVersion, resolvePrompt(HOLISTIC_JUDGE).version].join('-');
 const maxAttempts = 3;
 const inPreview = () => process.env.QUANWEN_PREVIEW === '1' || process.env.USE_PG_MEM === 'true';
 type Batch = {
@@ -133,26 +131,49 @@ export class Calibration {
     if (!models.some((x) => x === model)) throw Error();
     let results: ReturnType<typeof decodeBatch>;
     try {
-      const output = await this.zai.jsonChat<unknown>(
-        comparisonSystem,
-        `共 ${batchSize} 筆。results 必須完整包含 1 到 ${batchSize} 每個序號各一次。每行依序是序號、題意、秒數、次數、回答、檢核答案。\n` +
-          promptCases(batch)
-            .map(({ n, title, seconds, count, answer, check }) =>
-              JSON.stringify([n, title, seconds, count, answer, check]),
-            )
-            .join('\n'),
-        {
-          model,
-          temperature: 0.1,
-          maxRetries: 0,
-          cache: false,
-          maxTokens: 640,
-          totalTimeoutMs: 48000,
-          promptKey: COMPARISON,
-          promptVersion: version,
-        },
-      );
-      results = decodeBatch(output);
+      // Keep each lease below 90s. On retry split the same frozen batch, then
+      // publish atomically only after every original position was returned once.
+      const split = attempts > 1;
+      const count = split ? batchSize / 2 : batchSize;
+      const all = promptCases(batch);
+      const parts: unknown[] = [];
+      for (let start = 0; start < batchSize; start += count) {
+        const output = await this.zai.jsonChat<unknown>(
+          comparisonSystem,
+          `共 ${count} 筆。results 必須完整包含 1 到 ${count} 每個序號各一次。每行依序是序號、題意、秒數、次數、回答、檢核答案。\n` +
+            all
+              .slice(start, start + count)
+              .map(({ n, title, seconds, count, answer, check }) =>
+                JSON.stringify([n - start, title, seconds, count, answer, check]),
+              )
+              .join('\n'),
+          {
+            model,
+            temperature: 0.1,
+            maxRetries: 0,
+            cache: false,
+            maxTokens: 640,
+            thinking: 'disabled',
+            totalTimeoutMs: split ? 35000 : 65000,
+            promptKey: COMPARISON,
+            promptVersion: version,
+          },
+        );
+        const rows = (output as { results?: unknown })?.results;
+        if (!Array.isArray(rows) || rows.length !== count) throw Error('incomplete');
+        for (const row of rows) {
+          if (
+            !Array.isArray(row) ||
+            row.length !== 3 ||
+            !Number.isInteger(row[0]) ||
+            row[0] < 1 ||
+            row[0] > count
+          )
+            throw Error('invalid');
+          parts.push([row[0] + start, row[1], row[2]]);
+        }
+      }
+      results = decodeBatch({ results: parts });
     } catch (error) {
       if (error instanceof ZaiError && (error.status === 429 || error.retryable || error.kind === 'http_401')) {
         // Calibration must not exhaust the rest of a model's batches while rate limited.
@@ -162,7 +183,8 @@ export class Calibration {
       const reason =
         error instanceof Error && ['incomplete', 'format', 'invalid'].includes(error.message)
           ? error.message
-          : 'provider';
+          : error instanceof ZaiError && error.status === 429 ? 'limited'
+          : error instanceof ZaiError && error.kind === 'timeout' ? 'timeout' : 'provider';
       this.logger.warn('preview_calibration ' + JSON.stringify({ model, batch, attempts, reason }));
       return;
     }
@@ -246,6 +268,7 @@ export class Calibration {
       revision,
       version,
       models,
+      comparison: compareShared(batches),
       real,
       total: deck.length,
       labeled: labels.size,

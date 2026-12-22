@@ -27,6 +27,23 @@ for (const width of [1366, 390]) {
       await expect(rating).toContainText('6 人回答 · 0 份未作答 · 作答率 100%');
       for (const label of ['平均數3.67', '中位數4', '標準差0.94', '眾數4'])
         await expect(rating).toContainText(label);
+      const advanced = page.locator('#advanced');
+      await expect(advanced.getByText('385', { exact: true })).toBeVisible();
+      await advanced.getByLabel('容許誤差').selectOption('10');
+      await expect(advanced.getByText('97', { exact: true })).toBeVisible();
+      await advanced.getByText('APA 格式統計表與 95% 信賴區間', { exact: true }).click();
+      const row = advanced.getByRole('row').filter({ hasText: '您對外送品質的整體滿意度' });
+      for (const value of ['3.67', '1.03', '[2.58, 4.75]']) await expect(row).toContainText(value);
+      for (const [label, ext] of [
+        ['研究報告 PDF', 'research.pdf'],
+        ['企業簡報 PPTX', 'briefing.pptx'],
+      ]) {
+        const pending = page.waitForEvent('download');
+        await advanced.getByRole('button', { name: label }).click();
+        const file = await pending;
+        expect(file.suggestedFilename()).toContain(ext);
+        expect(await file.failure()).toBeNull();
+      }
       await multiple.scrollIntoViewIfNeeded();
       expect(await questions.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     });

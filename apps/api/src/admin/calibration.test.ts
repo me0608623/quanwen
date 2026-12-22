@@ -84,11 +84,14 @@ describe('隔離校準', () => {
       await makeService().runNext();
       expect(jsonChat).toHaveBeenCalledTimes(1);
       await pg.exec('UPDATE calibration_batches SET retry_at=now()');
-      jsonChat.mockResolvedValue(validBatch);
+      for (const start of [0,10]) jsonChat.mockResolvedValueOnce({results:validBatch.results.slice(start,start+10)
+        .map(([,v,c],i)=>[i+1,v,c])});
       await makeService().runNext();
       await makeService().runNext();
-      expect(jsonChat).toHaveBeenCalledTimes(2);
-      expect(jsonChat.mock.calls[1]).toEqual(jsonChat.mock.calls[0]);
+      expect(jsonChat).toHaveBeenCalledTimes(3);
+      const values=(s:string)=>s.split('\n').slice(1).map(l=>JSON.parse(l).slice(1));
+      expect(jsonChat.mock.calls.slice(1).flatMap(c=>values(c[1]))).toEqual(values(payload));
+      expect(jsonChat.mock.calls.slice(1).every(c=>c[2].model===opts.model)).toBe(true);
       const done = await makeService().report();
       expect(done.models[0].reference.valid).toBe(10);
       expect(done.models[0].reference.manual).toBe(5);
@@ -151,3 +154,56 @@ describe('隔離校準', () => {
     }
   }, 120000);
 });
+
+import { chooseForTask, compareShared, taskModels, cohort } from '../ai/task-policy';
+it('只比較同批案例，不用缺漏批次拉低誤判率，分開挑選草稿和洞察模型', async () => {
+  const gold = (model: string, batch: number, wrong = false) => ({
+    model,
+    batch,
+    results: deck
+      .slice(batch * 20, batch * 20 + 20)
+      .map((s, i) => ({
+        n: i + 1,
+        confidence: 99,
+        verdict: ((s.label === 'valid') !== wrong ? 'passed' : 'rejected') as 'passed' | 'rejected',
+      }))
+      .reverse(),
+  });
+  const [a, b] = ['glm-4.7-flash', 'glm-4.5-flash'] as const;
+  const rows = Array.from({ length: 5 }, (_, i) => [gold(a, i, true), gold(b, i)]).flat();
+  expect(compareShared([...rows, gold(b, 5, true)])).toMatchObject({
+    size: 100,
+    preferred: b,
+    models: [
+      { falseReject: 50, falsePass: 50 },
+      { falseReject: 0, falsePass: 0 },
+    ],
+  });
+  expect(compareShared(rows.slice(1)).preferred).toBeNull();
+  const log = [
+    { task: 'analysis', model: a, n: 10, ms: 20, failures: 4 },
+    { task: 'analysis', model: b, n: 10, ms: 50, failures: 0 },
+  ];
+  expect(chooseForTask(log, 'analysis', a)).toBe(b);
+  expect(chooseForTask(log, 'draft', a)).toBe(a);
+  const pg = new PGlite();
+  try {
+    await pg.exec(
+      'CREATE TABLE users(id uuid primary key);CREATE TABLE zai_call_log(model text, prompt_key text, error_kind text, cache_hit boolean default false, latency_ms int default 1, created_at timestamptz default now());' +
+        CALIBRATION_DDL,
+    );
+    for (const r of rows)
+      await pg.query('insert into calibration_batches values($1,$2,$3,1,now(),$4::jsonb)', [
+        cohort,
+        r.model,
+        r.batch,
+        JSON.stringify(r.results),
+      ]);
+    await pg.exec(
+      "insert into zai_call_log(model,prompt_key,error_kind) select 'glm-4.7-flash','survey-insights','timeout' from generate_series(1,6); insert into zai_call_log(model,prompt_key) select 'glm-4.5-flash','survey-insights' from generate_series(1,6)",
+    );
+    expect(await taskModels(drizzle(pg) as never)).toEqual({ draft: a, analysis: b, review: b, check: a });
+  } finally {
+    await pg.close();
+  }
+}, 120000);

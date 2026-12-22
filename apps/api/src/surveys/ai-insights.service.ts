@@ -16,21 +16,124 @@ import { redactPii } from './analysis/anonymizer';
 function reportClaimFilter(stats: SurveyStatsInput) {
   // The prompt supplies rounded percentages for individual options only. Do
   // not let the model combine overlapping groups or invent thresholds.
-  const percentages = stats.questionStats.flatMap(q => q.totalAnswers
-    ? (q.optionCounts ?? []).map(o => ({
-        label: o.label.trim().toLowerCase(),
-        value: Math.round((o.count / q.totalAnswers) * 100),
-      }))
-    : []);
-  const unsupported = /(?:高於|低於|超過|不及)\s*(?:業界|行業|市場|同業|全國|全體|一般|歷史)?\s*(?:平均|常模)|(?:above|below)[ -](?:(?:industry|national) )?average/i;
-  const threshold = /(?:超過|高於|低於|不足|多於|少於|至少|至多|[<>≥≤]|(?:more|less) than|over|under)\s*\d+(?:\.\d+)?\s*[%％]/i;
-  return (text: string) => text.split(/(?<=[。！？!?\n])|(?<=\.)(?=\s)/u)
-    .filter(sentence => {
-      if (unsupported.test(sentence) || threshold.test(sentence)) return false;
-      const claims = sentence.matchAll(/(\d+(?:\.\d+)?)\s*[%％]/g);
-      return Array.from(claims).every(([, pct]) => percentages.some(o =>
-        o.value === Number(pct) && o.label && sentence.toLowerCase().includes(o.label)));
-    }).join('').trim();
+  const rows = stats.questionStats.map((q, i) => ({ ...q, num: q.questionNumber ?? i + 1 }));
+  const unsupported =
+    /(?:高於|低於|超過|不及)\s*(?:業界|行業|市場|同業|全國|全體|一般|歷史)?\s*(?:平均|常模)|(?:above|below)[ -](?:(?:industry|national) )?average/i;
+  const threshold =
+    /(?:超過|高於|低於|不足|多於|少於|至少|至多|[<>≥≤]|(?:more|less) than|over|under)\s*\d+(?:\.\d+)?\s*[%％]/i;
+  return (text: string, heading?: string) =>
+    text
+      .split(/(?<=[。！？!?\n])|(?<=\.)(?=\s)/u)
+      .filter((sentence) => {
+        if (
+          unsupported.test(sentence) ||
+          threshold.test(sentence) ||
+          /(?:證明|確定|必然).{0,12}(?:導致|因果關係)/.test(sentence)
+        )
+          return false;
+        const scope = (heading ?? '') + ' ' + sentence;
+        const numbers = Array.from(scope.matchAll(/(?:\bQ\s*|第\s*)(\d+)(?:\s*題)?/gi), (m) => Number(m[1]));
+        if (numbers.some((n) => !rows.some((q) => q.num === n))) return false;
+        const byTitle = rows.filter(
+          (q) => q.title && (q.title === heading || (q.title.length >= 3 && scope.includes(q.title))),
+        );
+        const candidates = (byTitle.length ? byTitle : rows).filter(
+          (q) => !numbers.length || numbers.includes(q.num),
+        );
+        if (!candidates.length) return false;
+        for (const [, n] of sentence.matchAll(/(?:共|總計|本次有|樣本數(?:為)?)\s*(\d+)\s*(?:份|人)/g)) {
+          if (
+            Number(n) !== stats.totalResponses &&
+            !(numbers.length === 1 && candidates[0].totalAnswers === Number(n))
+          )
+            return false;
+        }
+        for (const [, metric, v, max] of sentence.matchAll(
+          /(平均(?:數|分數|分)?|中位數|標準差|NPS|淨推薦值)\s*(?:為|是|約為?|[:：=])?\s*([+-]?\d+(?:\.\d+)?)(?:\s*\/\s*(\d+))?/gi,
+        )) {
+          const values = candidates.flatMap((q) => {
+            const value = /NPS|淨推薦值/i.test(metric)
+              ? q.npsScore
+              : metric === '中位數'
+                ? q.descriptive?.median
+                : metric === '標準差'
+                  ? q.descriptive?.stddev
+                  : (q.averageRating ?? q.descriptive?.mean);
+            return value == null ? [] : [{ value, max: q.ratingMax ?? 5 }];
+          });
+          if (
+            !values.length ||
+            values.some((x) => !matchesNumber(x.value, v) || (max && x.max !== Number(max)))
+          )
+            return false;
+        }
+        for (const [, pct] of sentence.matchAll(/(\d+(?:\.\d+)?)\s*[%％]/g)) {
+          const options = candidates.flatMap((q) =>
+            q.totalAnswers
+              ? (q.optionCounts ?? [])
+                  .filter(
+                    (o) => o.label.trim() && sentence.toLowerCase().includes(o.label.trim().toLowerCase()),
+                  )
+                  .map((o) => Math.round((100 * o.count) / q.totalAnswers))
+              : [],
+          );
+          if (!options.length || options.some((v) => v !== Number(pct))) return false;
+        }
+        return true;
+      })
+      .join('')
+      .trim();
+}
+
+function matchesNumber(value: number, token: string) {
+  const places = (token.split('.')[1] ?? '').length;
+  return (
+    Number.isFinite(value) &&
+    (value === Number(token) ||
+      (places > 0 && places < 12 && Number(value.toFixed(places)) === Number(token)))
+  );
+}
+
+// Compare generated numbers only to the aggregate payload visible to the model.
+// A reported p-value cannot borrow a matching number from a different metric.
+function supportedInterpretation(text: string, payload: unknown) {
+  const values: number[] = [],
+    ps: number[] = [];
+  function collect(x: unknown, key = '') {
+    if (typeof x === 'number') {
+      values.push(x);
+      if (/^(p|pValue|p_value)$/i.test(key)) ps.push(x);
+    } else if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) collect(v, k);
+  }
+  collect(payload);
+  let valid = true;
+  const rest = text.replace(/\bp\s*(?:值)?\s*(<=|>=|=|為|<|>|≤|≥)\s*(\d*\.?\d+)/gi, (_, op, v) => {
+    if (
+      !ps.some((p) =>
+        op === '<'
+          ? p < +v
+          : op === '>'
+            ? p > +v
+            : op === '≤' || op === '<='
+              ? p <= +v
+              : op === '≥' || op === '>='
+                ? p >= +v
+                : matchesNumber(p, v),
+      )
+    )
+      valid = false;
+    return '';
+  });
+  if (!valid || /(?:證明|確定|必然).{0,12}(?:導致|因果關係)/.test(text)) return false;
+  if (ps.length === 1) {
+    const negative = /(?:不|未達|沒有|未呈現|未達到|無)(?:統計上?的?)?顯著/.test(text);
+    const positive = /顯著/.test(text.replace(/(?:不|未達|沒有|未呈現|未達到|無)(?:統計上?的?)?顯著/g, ''));
+    if ((negative && ps[0] < 0.05) || (positive && ps[0] >= 0.05)) return false;
+  }
+  for (const [, v, pct] of rest.matchAll(/([+-]?(?:\d*\.)?\d+)\s*([%％]?)/g)) {
+    if (!values.some((x) => matchesNumber(pct ? 100 * x : x, v))) return false;
+  }
+  return true;
 }
 
 export type ReportType = 'simple' | 'detailed';
@@ -38,7 +141,7 @@ export type ReportType = 'simple' | 'detailed';
 export interface SurveyInsights {
   model?: FreeResultModel;
   requestedModel?: SurveyModel;
-  fallbackReason?: 'low_sample' | 'unavailable';
+  fallbackReason?: 'low_sample' | 'unavailable' | 'no_data';
   reportType: ReportType;
   summary: string;
   keyFindings: string[];
@@ -134,6 +237,27 @@ interface SurveyStatsInput {
   };
 }
 
+export function prepareInsightStats(input: SurveyStatsInput): SurveyStatsInput {
+  // 先遮蔽再截斷，讓模型、引文、快取與備援報告共用同一份去識別化資料。
+  return {
+    ...input,
+    title: redactPii(input.title),
+    questionStats: input.questionStats.flatMap((q, index) => {
+      // 排除檢核與個資題，保留原題號，避免引文或百分比查核引用被排除的答案。
+      if (q.excludeFromInsights || (q.type === 'text' && isContactField(q.title))) return [];
+      return [{
+        ...q,
+        questionNumber: index + 1,
+        title: redactPii(q.title),
+        matrixRows: redactPayload(q.matrixRows),
+        optionCounts: q.optionCounts?.map(o => ({ ...o, label: redactPii(o.label) })),
+        sampleTexts: q.type === 'text' && q.variant !== 'numeric' && !temporalLabel(q)
+          ? q.sampleTexts?.map(redactPii) : [],
+      }];
+    }),
+  };
+}
+
 @Injectable()
 export class AiInsightsService {
   private readonly logger = new Logger(AiInsightsService.name);
@@ -149,25 +273,21 @@ export class AiInsightsService {
     reportType: ReportType = 'simple',
     model: SurveyModel = DEFAULT_SURVEY_MODEL,
   ): Promise<SurveyInsights> {
-    // 先遮蔽再截斷，讓模型、引文、快取與備援報告共用同一份去識別化資料。
-    const stats: SurveyStatsInput = {
-      ...input,
-      title: redactPii(input.title),
-      questionStats: input.questionStats.flatMap((q, index) => {
-        // 排除檢核與個資題，保留原題號，避免引文或百分比查核引用被排除的答案。
-        if (q.excludeFromInsights || (q.type === 'text' && isContactField(q.title))) return [];
-        return [{
-          ...q,
-          questionNumber: index + 1,
-          title: redactPii(q.title),
-          matrixRows: redactPayload(q.matrixRows),
-          optionCounts: q.optionCounts?.map(o => ({ ...o, label: redactPii(o.label) })),
-          sampleTexts: q.type === 'text' && q.variant !== 'numeric' && !temporalLabel(q)
-            ? q.sampleTexts?.map(redactPii) : [],
-        }];
-      }),
-    };
+    const stats = prepareInsightStats(input);
     const sampleSize = stats.totalResponses;
+
+    // 有人交卷仍可能只填了個資或檢核題，不能用交卷數判斷有無分析資料。
+    if (!stats.questionStats.some(q => q.totalAnswers > 0)) {
+      const hasQuestions = stats.questionStats.length > 0;
+      return {
+        reportType, fallbackReason: 'no_data', sampleSize, generatedAt: new Date().toISOString(),
+        summary: hasQuestions
+          ? '可分析的題目尚無有效作答，請收到有效回答後再生成報告。'
+          : '這份問卷沒有可分析的題目。個資、加密及注意力檢核題均不列入分析。',
+        keyFindings: [], concerns: hasQuestions ? ['尚無有效作答可分析'] : [], recommendations: [],
+        ...(reportType === 'detailed' ? { questionBreakdown: [], crossFindings: [] } : {}),
+      };
+    }
 
     // 樣本太少時跳過 LLM call，避免浪費 token
     if (sampleSize < 3) {
@@ -226,7 +346,7 @@ export class AiInsightsService {
         throw new Error('AI report has no usable summary');
       }
 
-      const claims = (value: unknown) => this.toArray(value).map(cleanClaim).filter(Boolean);
+      const claims = (value: unknown) => this.toArray(value).map(text=>cleanClaim(text)).filter(Boolean);
       const base: SurveyInsights = {
         ...source,
         reportType,
@@ -246,7 +366,7 @@ export class AiInsightsService {
       }
       if (detailed) {
         base.questionBreakdown = this.toBreakdown(parsed.questionBreakdown)
-          .map(item => ({ ...item, insight: cleanClaim(item.insight) }))
+          .map(item => ({ ...item, insight: cleanClaim(item.insight,item.question) }))
           .filter(item => item.insight)
           .slice(0, 30);
         base.crossFindings = claims(parsed.crossFindings).slice(0, 8);
@@ -309,12 +429,13 @@ export class AiInsightsService {
         '用繁體中文，平實白話，避免艱澀術語（必要時用括號簡短說明）。' +
         '嚴格遵守以下 JSON 結構，保留英文鍵名，interpretation 必須為一段文字。' +
         '{"interpretation":"用三到五句話說明結果與實務意義","caveats":["解讀限制一","解讀限制二"]}';
+      const aggregateJson = JSON.stringify(redactPayload(result), (key,value) =>
+        /^(?:id|[a-zA-Z]+Ids?)$/.test(key) ? undefined : value) ?? '{}';
       const prompt = [
         `問卷標題：${redactPii(surveyTitle)}`,
         `分析類型：${redactPii(analysisLabel)}`,
         '統計結果（JSON）：',
-        JSON.stringify(redactPayload(result), (key, value) =>
-          /^(?:id|[a-zA-Z]+Ids?)$/.test(key) ? undefined : value),
+        aggregateJson,
         '',
         '請用白話解讀這個結果，並列出解讀時該注意的限制。p < 0.05 視為統計顯著。',
       ].join('\n');
@@ -329,7 +450,10 @@ export class AiInsightsService {
           ? raw.map(v => v.trim()).filter(Boolean).join(' ')
           : typeof raw === 'string' ? raw.trim() : '';
         if (!interpretation) throw new ZaiError('parse', 'Missing statistical interpretation', 1);
-        return { interpretation, caveats: data.caveats };
+        const payload=JSON.parse(aggregateJson);
+        if(!supportedInterpretation(redactPii(interpretation),payload))
+          throw new ZaiError('parse','Unsupported statistical claim',1);
+        return { interpretation, caveats: Array.isArray(data.caveats) ? data.caveats.filter(c=>typeof c==='string'&&supportedInterpretation(redactPii(c),payload)) : [] };
       });
       return {
         ...source,

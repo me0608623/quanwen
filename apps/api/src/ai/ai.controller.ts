@@ -1,5 +1,5 @@
 import {
-  Body,
+  Body, Inject, Optional,
   Controller,
   Get,
   HttpCode,
@@ -15,6 +15,8 @@ import {
 import type { Request } from 'express';
 import { DEFAULT_SURVEY_MODEL, reportSlot, SurveyModelSchema } from './survey-models';
 import { z } from 'zod';
+import { DB,type AppDb } from '../db';
+import { taskModels } from './task-policy';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import { AiQuota } from '../common/ai-quota.decorator';
@@ -24,7 +26,8 @@ import { AiPromptDedupeService } from '../common/ai-prompt-dedupe.service';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import { SurveysService } from '../surveys/surveys.service';
 import { ResponsesService } from '../responses/responses.service';
-import { AiInsightsService } from '../surveys/ai-insights.service';
+import { AiInsightsService, prepareInsightStats } from '../surveys/ai-insights.service';
+import { insightsCacheKey } from '../surveys/analysis/insights-cache';
 import { AiReportStoreService } from '../surveys/ai-report-store.service';
 import { AnalyticsService } from '../analytics/analytics.service';
 import {
@@ -58,7 +61,19 @@ export class AiController {
     private readonly aiReportStore: AiReportStoreService,
     private readonly analyticsService: AnalyticsService,
     private readonly dedupe: AiPromptDedupeService,
+    @Optional() @Inject(DB) private readonly database?: AppDb,
   ) {}
+
+  private recommendations?: { until: number; data: ReturnType<typeof taskModels> };
+  @Get('task-models')
+  async recommendedModels() {
+    if (!this.database || !(process.env.QUANWEN_PREVIEW === '1' || process.env.USE_PG_MEM === 'true'))
+      return {};
+    if (!this.recommendations || this.recommendations.until <= Date.now()) {
+      this.recommendations = { until: Date.now() + 60000, data: taskModels(this.database) };
+    }
+    return this.recommendations.data;
+  }
 
   @Post('optimize-survey')
   @HttpCode(HttpStatus.OK)
@@ -112,24 +127,36 @@ export class AiController {
   ) {
     const userId = req.user.id;
     const model = dto.model ?? DEFAULT_SURVEY_MODEL;
-    const dedupeKey = this.dedupe.makeKey(userId, { ...dto, model });
-    const cached = this.dedupe.get<unknown>(dedupeKey);
-    if (cached !== undefined) return cached;
-
+    // Recheck ownership and the current results even within the 60-second retry window.
     const stats = await this.responsesService.getSurveyStats(dto.surveyId, userId);
+    const { title, totalResponses, questionStats, qualityDistribution } = prepareInsightStats(stats);
+    const statsKey = insightsCacheKey(
+      { title, totalResponses, questionStats, qualityDistribution },
+      dto.reportType,
+    );
+    const dedupeKey = this.dedupe.makeKey(userId, { ...dto, model });
+    const cached = this.dedupe.get<{ statsKey: string; response: unknown }>(dedupeKey);
+    if (cached?.statsKey === statsKey) return cached.response;
+
     const result = await this.aiInsightsService.analyze(stats, dto.reportType, model);
     // Post-generation side-effects: usage tracking + report persistence.
     // These are value-add steps — a failure must not prevent the caller from
     // receiving the generated insights (use allSettled so one failure doesn't
     // cancel the others, and log each failure for observability).
-    // An outage must never overwrite the last good report for this model.
-    const shouldSave = result.fallbackReason !== 'unavailable';
+    // Keep the previous report if the model failed or no answers qualified.
+    const shouldSave = !result.fallbackReason || result.fallbackReason === 'low_sample';
     const [usageResult, tokenResult, saveResult] = await Promise.allSettled([
       result.fallbackReason ? undefined : this.aiUsageService.incrementUsage(userId, 'analyze_responses'),
-      result.fallbackReason ? undefined : this.aiUsageService.incrementTokenUsage(
-        userId, AiUsageService.estimateTokens(JSON.stringify(dto)),
-      ),
-      shouldSave ? this.aiReportStore.save(dto.surveyId, reportSlot(dto.reportType, SurveyModelSchema.safeParse(result.model).data ?? model), result) : undefined,
+      result.fallbackReason
+        ? undefined
+        : this.aiUsageService.incrementTokenUsage(userId, AiUsageService.estimateTokens(JSON.stringify(dto))),
+      shouldSave
+        ? this.aiReportStore.save(
+            dto.surveyId,
+            reportSlot(dto.reportType, SurveyModelSchema.safeParse(result.model).data ?? model),
+            result,
+          )
+        : undefined,
     ]);
     if (usageResult.status === 'rejected') {
       this.logger.error('incrementUsage failed (non-fatal)', usageResult.reason);
@@ -146,7 +173,7 @@ export class AiController {
       generatedAt: generatedAt.toISOString(),
       persisted: shouldSave && saveResult.status === 'fulfilled',
     };
-    if (!result.fallbackReason) this.dedupe.set(dedupeKey, response);
+    if (!result.fallbackReason) this.dedupe.set(dedupeKey, { statsKey, response });
     return response;
   }
 
@@ -168,10 +195,11 @@ export class AiController {
       '問卷',
       prepared.result,
     );
-    if (!interpretation.unavailable) await this.aiUsageService.incrementUsage(req.user.id, 'analyze_responses');
+    if (!interpretation.unavailable)
+      await this.aiUsageService.incrementUsage(req.user.id, 'analyze_responses');
     return {
       analysisType: dto.analysisType,
-      chargedFeature: interpretation.unavailable ? null : 'analyze_responses' as const,
+      chargedFeature: interpretation.unavailable ? null : ('analyze_responses' as const),
       result: prepared.result,
       ...interpretation,
     };
@@ -205,7 +233,12 @@ export class AiController {
       case 'correlation':
         return {
           label: '相關性分析（Pearson r）',
-          result: await this.analyticsService.getCorrelation(dto.surveyId, userId, dto.questionA, dto.questionB),
+          result: await this.analyticsService.getCorrelation(
+            dto.surveyId,
+            userId,
+            dto.questionA,
+            dto.questionB,
+          ),
         };
       case 'group_comparison':
         return {
@@ -220,7 +253,12 @@ export class AiController {
       case 'regression':
         return {
           label: '複迴歸分析',
-          result: await this.analyticsService.getRegression(dto.surveyId, userId, dto.dependentId, dto.independentIds),
+          result: await this.analyticsService.getRegression(
+            dto.surveyId,
+            userId,
+            dto.dependentId,
+            dto.independentIds,
+          ),
         };
       case 'segmentation':
         return {
@@ -236,7 +274,11 @@ export class AiController {
     @Req() req: Request & { user: AuthenticatedUser },
     @Query(new ZodValidationPipe(AiAnalyzeResponsesSchema)) query: AiAnalyzeResponsesDto,
   ) {
-    const saved = await this.aiReportStore.getSaved(req.user.id, query.surveyId, reportSlot(query.reportType, query.model));
+    const saved = await this.aiReportStore.getSaved(
+      req.user.id,
+      query.surveyId,
+      reportSlot(query.reportType, query.model),
+    );
     if (!saved) return { report: null };
     return {
       report: saved.payload,
@@ -283,12 +325,10 @@ export class AiController {
     );
 
     const interpretations = await Promise.all(
-      prepared.map((p) =>
-        this.aiInsightsService.interpretStatistics(p.label, '問卷', p.result),
-      ),
+      prepared.map((p) => this.aiInsightsService.interpretStatistics(p.label, '問卷', p.result)),
     );
 
-    if (interpretations.some(item => item.unavailable)) {
+    if (interpretations.some((item) => item.unavailable)) {
       throw new ServiceUnavailableException('本批 AI 解讀未完成，未扣除額度或點數。');
     }
     await this.aiUsageService.deductBatchCost(userId, preview.aiCovered, preview.pointsCovered);

@@ -1,3 +1,4 @@
+import { businessDeck, researchPdf } from './research-reports';
 import { scaleBounds } from '../surveys/scale';
 import { Injectable, Inject, Logger, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { eq, and, inArray, desc, gt } from 'drizzle-orm';
@@ -211,6 +212,13 @@ export class ExportService {
   private readonly logger = new Logger(ExportService.name);
 
   constructor(@Inject(DB) private readonly db: AppDb) {}
+
+  async generatePublication(surveyId:string,surveyorId:string,format:'research'|'slides') {
+    const survey = await this.assertOwnedSurvey(surveyId,surveyorId);
+    const stats = await this.computeStats(surveyId);
+    const questions=stats.questionStats.filter(q=>!q.excluded);
+    return format==='slides'?businessDeck(survey.title,stats.total,questions):researchPdf(survey.title,stats.total,questions);
+  }
 
   /** PDF 報表：survey 統計總覽（給問券方下載） */
   async generateStatsPdf(surveyId: string, surveyorId: string): Promise<Buffer> {
@@ -673,7 +681,7 @@ export class ExportService {
     const audited = responses.filter((r) => r.qualityScore != null);
     const avgQuality = audited.length > 0 ? Math.round(audited.reduce((s, r) => s + (r.qualityScore ?? 0), 0) / audited.length) : null;
 
-    const questionStats = questions.map((q) => {
+    const questionStats = questions.map((q,index) => {
       const qAnswers = answersByQuestion.get(q.id) ?? [];
       const qOptions = optionsByQuestion.get(q.id) ?? [];
       const config = typeof q.config === 'object' && q.config !== null && !Array.isArray(q.config)
@@ -689,6 +697,8 @@ export class ExportService {
         title: redactPii(q.title),
         typeLabel: reportQuestionLabel(q.type, config),
         encrypted: config.encrypted === true,
+        number:index+1,excluded:!!privateField(q)||config.isAttentionCheck===true||config.encrypted===true,
+        ranking:config.variant==='ranking',estimate:summary.estimate,intervals:summary.intervals,
         responseCount,
         ...coverage(q.id, responseCount),
         descriptive: summary.descriptive,

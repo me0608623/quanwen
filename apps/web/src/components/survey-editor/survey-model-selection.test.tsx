@@ -223,3 +223,15 @@ it('loads local checks without changing the saved review model or auto-applying'
   expect(apply.mock.calls[0][0][0]).toMatchObject({isRequired:true,config:{correctValue:'二樓',isAttentionCheck:true}});
   client.clear();
 });
+
+it('only applies the recommended check model on request',async()=>{
+  const change=vi.fn();
+  vi.mocked(api.get).mockImplementation(async path=>({data:path==='/ai/task-models'?{check:m45}:null}) as never);
+  render(<QueryClientProvider client={new QueryClient()}>
+    <AntiCheatPanel surveyId="s" model={m47} onModelChange={change} persistModel questions={[]} onApplyChecks={vi.fn()}/>
+  </QueryClientProvider>);
+  expect(change).not.toHaveBeenCalled();
+  click('套用檢核題推薦模型');
+  expect(await screen.findByText(/已選用檢核題推薦模型 GLM-4.5-Flash/)).toBeTruthy();
+  expect(change).toHaveBeenCalledWith(m45);
+});
