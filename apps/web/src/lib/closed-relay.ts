@@ -1,5 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
 
+// Render may return an HTML wake-up page (even with a 200), or a routing
+// throttle. Retry only the credential-free probe. Never replay a POST.
+async function waitForApi(base: string, client: AbortSignal) {
+  const signal = AbortSignal.any([client, AbortSignal.timeout(80_000)]);
+  for (const delay of [0, 4000, 8000, 12000, 16000, 20000, 16000]) {
+    if (signal.aborted) return false;
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    if (signal.aborted) return false;
+    try {
+      const response = await fetch(base + "/health", {
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+      });
+      if (response.ok && (await response.json())?.status === "ok") return true;
+      if (
+        response.status >= 400 &&
+        response.status < 500 &&
+        response.status !== 429
+      )
+        return false;
+    } catch {
+      // Cold starts can interrupt the probe or respond with HTML.
+    }
+  }
+  return false;
+}
+
 export async function closedRelay(request: Request) {
   const { pathname, search, origin, hostname } = new URL(request.url);
   const local =
@@ -44,13 +72,17 @@ export async function closedRelay(request: Request) {
     if (value) send.set(key, value);
   }
   try {
+    const entry =
+      access || (method === "GET" && pathname === "/api/v1/beta/session");
+    if (entry && !(await waitForApi(base, request.signal))) return error(503);
+    if (request.signal.aborted) return error(503);
     const upstream = await fetch(base + pathname + search, {
       method,
       headers: send,
       body: method === "GET" ? undefined : await request.arrayBuffer(),
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(90000),
+      signal: AbortSignal.timeout(entry ? 25000 : 90000),
     });
     if (access && upstream.ok) {
       const { token, id, kind } = await upstream.json();
@@ -60,7 +92,12 @@ export async function closedRelay(request: Request) {
       response.cookies.set("qw_kind", kind, opts);
       return response;
     }
-    if (access) return error(upstream.status === 401 ? 401 : 503);
+    if (access) {
+      if (upstream.status === 401) return error(401);
+      if (upstream.status === 429 && !upstream.headers.has("x-render-routing"))
+        return error(429);
+      return error(503);
+    }
     for (const key of ["content-type", "content-disposition", "retry-after"]) {
       const value = upstream.headers.get(key);
       if (value) headers.set(key, value);

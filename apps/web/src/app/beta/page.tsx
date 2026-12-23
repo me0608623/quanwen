@@ -93,6 +93,15 @@ export default function Beta() {
   const [overview, setOverview] = useState<Overview>();
   const [notice, notify] = useState("");
   const [busy, wait] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  useEffect(() => {
+    if (!busy || seat) return;
+    const timer = window.setTimeout(() => setConnecting(true), 2500);
+    return () => {
+      window.clearTimeout(timer);
+      setConnecting(false);
+    };
+  }, [busy, seat]);
   const [code, change] = useState("");
   const [body, write] = useState("");
   const [balance, setBalance] = useState<number>();
@@ -175,6 +184,7 @@ export default function Beta() {
                 <form
                   onSubmit={(event) => {
                     event.preventDefault();
+                    if (busy || !code.trim()) return;
                     void act(async () => {
                       const user = await call<{ id: string; kind: string }>(
                         "access",
@@ -192,6 +202,7 @@ export default function Beta() {
                   <div className="mt-3 flex flex-col gap-3 sm:flex-row">
                     <input
                       id="code"
+                      readOnly={busy}
                       required
                       maxLength={64}
                       type="password"
@@ -209,6 +220,11 @@ export default function Beta() {
                       <ArrowRight size={17} />
                     </button>
                   </div>
+                  {connecting && (
+                    <p role="status" className="mt-3 text-sm leading-6">
+                      正在連接封測服務。首次啟動可能需要一至兩分鐘，請保留此頁，無須重複送出。
+                    </p>
+                  )}
                 </form>
               )}
               <p className="mt-4 text-sm leading-6">
