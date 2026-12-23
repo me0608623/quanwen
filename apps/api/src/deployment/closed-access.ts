@@ -106,7 +106,23 @@ export function closedAccess(db: AppDb): RequestHandler {
     tries = 0;
   return (req, res, next) => {
     const path = req.path;
-    if (path === "/health" && req.method === "GET") return next();
+    if (path === "/health" && req.method === "GET") {
+      // Anonymous liveness only. Do not change CORS on auth or data routes.
+      const origin = req.headers.origin;
+      if (!origin) return next();
+      res.set("Cache-Control", "private, no-store");
+      res.vary("Origin");
+      if (
+        (origin !== "https://quanwen.tw" && origin !== "https://beta.quanwen.tw") ||
+        req.headers.authorization || req.headers.cookie || req.originalUrl !== "/health"
+      ) {
+        res.status(403).end();
+        return;
+      }
+      res.set("Access-Control-Allow-Origin", origin);
+      res.status(204).end();
+      return;
+    }
     res.set("Cache-Control", "private, no-store");
     const deny = (status = 403) =>
       res

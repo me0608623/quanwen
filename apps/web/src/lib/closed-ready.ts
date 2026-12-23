@@ -31,6 +31,41 @@ export function closedDisconnected() {
   if (!pending) update(navigator.onLine ? "unavailable" : "offline");
 }
 
+// A first-party browser visit can start the free service even when Render
+// throttles shared serverless traffic. Never send visit data or credentials.
+// The same-origin relay still has to confirm that it can reach the API.
+let lastVisit = -Infinity;
+async function visit(deadline: number) {
+  if (
+    !["https://quanwen.tw", "https://beta.quanwen.tw"].includes(
+      location.origin,
+    ) ||
+    document.visibilityState !== "visible" ||
+    Date.now() - lastVisit < 60000
+  )
+    return;
+  lastVisit = Date.now();
+  const controller = new AbortController();
+  const timeout = window.setTimeout(
+    () => controller.abort(),
+    Math.min(65000, deadline - Date.now()),
+  );
+  try {
+    await fetch("https://quanwen-api.onrender.com/health", {
+      mode: "cors",
+      credentials: "omit",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+      redirect: "error",
+      signal: controller.signal,
+    });
+  } catch {
+    // A network filter or a provider error need not affect the relay.
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
 async function check() {
   const start = Date.now();
   let deadline = start + 300000;
@@ -44,6 +79,11 @@ async function check() {
   try {
     for (let i = 0; i < 28 && Date.now() < deadline; i++) {
       if (!navigator.onLine) break;
+      if (i === 0 || state === "limited") {
+        if (state === "limited") update("waking");
+        await visit(deadline);
+        if (!navigator.onLine || Date.now() >= deadline) break;
+      }
       let limited = false;
       let pause = Math.min(4000 + 2000 * i, 15000) + Math.random() * 750;
       const controller = new AbortController();

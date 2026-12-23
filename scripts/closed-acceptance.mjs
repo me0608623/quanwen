@@ -1,6 +1,26 @@
 // Only the disposable, in-memory instance recognizes these fixture codes.
 import assert from "node:assert/strict";
 const root = "http://127.0.0.63:3461/api/v1/";
+const health = new URL("/health", root);
+for (const origin of ["https://quanwen.tw", "https://beta.quanwen.tw"]) {
+  const res = await fetch(health, { headers: { origin } });
+  assert.equal(res.status, 204);
+  assert.equal(res.headers.get("access-control-allow-origin"), origin);
+  assert.equal(res.headers.has("access-control-allow-credentials"), false);
+  assert.equal(await res.text(), "");
+}
+for (const headers of [
+  { origin: "https://beta.quanwen.tw.example.org" },
+  { origin: "https://quanwen.tw", cookie: "fixture=1" },
+  { origin: "https://quanwen.tw", authorization: "Bearer fixture" },
+]) {
+  const res = await fetch(health, { headers });
+  assert.equal(res.status, 403);
+  assert.equal(res.headers.has("access-control-allow-origin"), false);
+}
+assert.equal((await (await fetch(health)).json()).status, "ok");
+console.log("PASS anonymous liveness restricted to production web origins");
+
 async function call(path, token, data, status) {
   const res = await fetch(root + path, {
     method: data ? "POST" : "GET",

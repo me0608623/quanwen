@@ -110,3 +110,45 @@ it("does not retry an ambiguous HTTP 503 from a write", async () => {
   expect(adapter).toHaveBeenCalledOnce();
   expect((await import("./closed-ready")).closedState()).toBe("unavailable");
 });
+it("uses a single anonymous browser visit, then verifies the relay before releasing callers", async () => {
+  vi.stubGlobal("location", { origin: "https://beta.quanwen.tw" });
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 202 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", send);
+  const { ensureClosedReady, closedState } = await import("./closed-ready");
+  const tasks = Promise.all(
+    Array.from({ length: 65 }, () => ensureClosedReady()),
+  );
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(closedState()).toBe("waking");
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[0]).toEqual([
+    "https://quanwen-api.onrender.com/health",
+    expect.objectContaining({
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      mode: "cors",
+      redirect: "error",
+    }),
+  ]);
+  await vi.advanceTimersByTimeAsync(4000);
+  expect((await tasks).every(Boolean)).toBe(true);
+  expect(send.mock.calls.slice(1).map(([url]) => url)).toEqual([
+    "/api/v1/beta/connection",
+    "/api/v1/beta/connection",
+  ]);
+});
+it("keeps the relay available when a browser cannot connect to the public health endpoint", async () => {
+  vi.stubGlobal("location", { origin: "https://quanwen.tw" });
+  const send = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError("network"))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", send);
+  const { ensureClosedReady } = await import("./closed-ready");
+  expect(await ensureClosedReady()).toBe(true);
+  expect(send).toHaveBeenCalledTimes(2);
+});
