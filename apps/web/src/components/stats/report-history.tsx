@@ -30,7 +30,7 @@ export function ReportHistory({ surveyId, surveyTitle, reportType, model }: Opti
   const nav = 'min-h-11 px-2 font-medium text-[#126b8a] disabled:text-slate-400';
   return (
     <div className="mb-3 rounded-lg border border-slate-200 bg-white/80 px-3 text-sm text-slate-700">
-      <ReportProgress kind="survey" subject={surveyId}/>
+      <ReportProgress kind="survey" subject={surveyId} download={report=><AiReportExport insights={report} surveyTitle={surveyTitle}/>}/>
       <button
         type="button"
         aria-expanded={open}

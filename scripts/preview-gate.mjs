@@ -106,7 +106,7 @@ function run(mode) {
   );
   test(
     'web',
-    'statistics-golden stats/page.test ai-report-export.test import-chunks.test cross-tab-panel question-progress use-insight-models survey-model-selection quality-breakdown-detail surveyjs-adapter skip-logic matrix-answer fill-sync preview-route admin/mutual admin/responses admin/operations/health proof-editor calibration',
+    'statistics-golden stats/page.test ai-report-export.test report-progress.test import-chunks.test cross-tab-panel question-progress use-insight-models survey-model-selection quality-breakdown-detail surveyjs-adapter skip-logic matrix-answer fill-sync preview-route admin/mutual admin/responses admin/operations/health proof-editor calibration',
   );
   const web = 'http://127.0.0.63:3460';
   const api = 'http://127.0.0.63:3461/api/v1';

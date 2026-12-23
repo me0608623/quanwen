@@ -4,6 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { previewClient } from '@/lib/preview-ready';
 import { sessionOwner } from '@/lib/session-owner';
+import type { SurveyAiInsights } from '@/hooks/use-surveys';
+import { modelLabel, modelSwitchNote } from '@/lib/survey-models';
 
 type Job = {
   id?: string;
@@ -13,7 +15,15 @@ type Job = {
   local?: boolean;
 };
 const pending = (row?: Job) => !!row && ['queued', 'running', 'retry'].includes(row.state);
-export function ReportProgress({ kind, subject }: { kind: 'survey' | 'external'; subject: string }) {
+export function ReportProgress({
+  kind,
+  subject,
+  download,
+}: {
+  kind: 'survey' | 'external';
+  subject: string;
+  download?: (report: SurveyAiInsights) => React.ReactNode;
+}) {
   const cache = useQueryClient();
   const enabled = previewClient();
   const query = useQuery({
@@ -25,14 +35,15 @@ export function ReportProgress({ kind, subject }: { kind: 'survey' | 'external';
     refetchInterval: (q) => (pending(q.state.data) ? 6000 : false),
   });
   const { refetch, data } = query;
-  const basic = kind === 'survey' && data?.state === 'done' && data.local;
+  const finished = kind === 'survey' && data?.state === 'done';
+  const basic = finished && data.local;
   const summary = useQuery({
-    queryKey: ['local-summary', sessionOwner(), subject, data?.id],
-    enabled: enabled && !!basic && !!data?.id,
+    queryKey: ['completed-report', sessionOwner(), subject, data?.id],
+    enabled: enabled && finished && !!data?.id,
     retry: 1,
     queryFn: async ({ signal }) =>
       (
-        await api.get<{ result: { summary: string; keyFindings: string[] } }>('/ai/report-jobs', {
+        await api.get<{ result: SurveyAiInsights }>('/ai/report-jobs', {
           params: { id: data!.id },
           signal,
         })
@@ -53,6 +64,8 @@ export function ReportProgress({ kind, subject }: { kind: 'survey' | 'external';
             ['surveys', subject, 'ai-insights-saved'],
           ]
         : [['external-history', '/external/' + subject]];
+    // Completion can arrive in a new tab with no mutation observer.
+    keys.push(['user', 'ai-usage']);
     keys.forEach((queryKey) => void cache.invalidateQueries({ queryKey }));
   }, [cache, kind, subject, data?.id, data?.state]);
   if (!enabled) return null;
@@ -93,16 +106,30 @@ export function ReportProgress({ kind, subject }: { kind: 'survey' | 'external';
       ) : (
         <div className="text-xs">
           {data.updated_at && new Date(data.updated_at).toLocaleString('zh-TW')}
-          {data.state === 'done' && !basic && ' · 可從歷史版本查看已儲存的報告'}
+          {data.state === 'done' && kind === 'external' && ' · 可從歷史版本查看已儲存的報告'}
+          {finished && !basic && summary.data?.model && (
+            <>
+              {' '}
+              · {modelLabel(summary.data.model)} · {summary.data.reportType === 'detailed' ? '詳細' : '簡單'}
+              報告
+            </>
+          )}
         </div>
       )}
-      {basic && (
+      {finished && !basic && summary.data && modelSwitchNote(summary.data) && (
+        <p className="text-xs leading-5">{modelSwitchNote(summary.data)}可直接展開下方報告，無須重新生成。</p>
+      )}
+      {finished && (
         <details className="mt-1 break-words">
-          <summary className="cursor-pointer py-2">查看本次摘要（保留 24 小時）</summary>
+          <summary className="cursor-pointer py-2">
+            {basic ? '查看本次摘要（保留 24 小時）' : '查看本次報告與下載'}
+          </summary>
           {summary.isError ? (
             <button type="button" onClick={() => void summary.refetch()}>
-              重新載入摘要
+              重新載入結果
             </button>
+          ) : !summary.data ? (
+            '讀取中…'
           ) : (
             <>
               <p>{summary.data?.summary}</p>
@@ -111,6 +138,7 @@ export function ReportProgress({ kind, subject }: { kind: 'survey' | 'external';
                   <li key={i}>{s}</li>
                 ))}
               </ul>
+              {!basic && download?.(summary.data)}
             </>
           )}
         </details>
