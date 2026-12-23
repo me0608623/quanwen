@@ -158,9 +158,12 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Run unit + integration tests
-        # 用 `pnpm test`（不 gate coverage）：本 job 目的是跑測試；web vitest 的 70% coverage
-        # 門檻目前實際僅 ~10%，非本輪範圍。覆蓋率提升另開一輪。
-        run: pnpm test
+        # Keep the normal unit-test limits. PGlite integration tests also
+        # initialize a WASM database, so avoid competing with the web suite.
+        run: |
+          pnpm --parallel --filter './apps/*' --filter '!api' test
+          pnpm --filter api test --exclude '**/*.integration.test.ts'
+          pnpm --filter api test '.integration.test.ts' --testTimeout=20000 --hookTimeout=30000
         env:
           DATABASE_URL: postgresql://quanwen:quanwen@localhost:5432/quanwen_test
           REDIS_URL: redis://localhost:6379
