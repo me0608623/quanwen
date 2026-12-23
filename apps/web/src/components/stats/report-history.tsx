@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { modelLabel, type SurveyModel } from '@/lib/survey-models';
 import type { ReportType, SurveyAiInsights } from '@/hooks/use-surveys';
 import { AiReportExport } from './ai-report-export';
+import { ReportProgress } from './report-progress';
 
 type Page = { more: boolean; items: { id: string; report: SurveyAiInsights }[] };
 type Options = { surveyId: string; surveyTitle: string; reportType: ReportType; model: SurveyModel };
@@ -29,6 +30,7 @@ export function ReportHistory({ surveyId, surveyTitle, reportType, model }: Opti
   const nav = 'min-h-11 px-2 font-medium text-[#126b8a] disabled:text-slate-400';
   return (
     <div className="mb-3 rounded-lg border border-slate-200 bg-white/80 px-3 text-sm text-slate-700">
+      <ReportProgress kind="survey" subject={surveyId}/>
       <button
         type="button"
         aria-expanded={open}

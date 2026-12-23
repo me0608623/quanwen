@@ -19,7 +19,7 @@ for target in "$unit_dir/$name.service" "$unit_dir/$name.timer" "$unit_dir/$name
    exit 1
  fi
 done
-install -m 0700 preview-backup.cjs isolated-postgres.sh "$runtime/"
+install -m 0700 preview-backup.cjs offsite-index.cjs isolated-postgres.sh "$runtime/"
 cat > "$unit_dir/$name.service" <<UNIT
 # QuanWen preview backup
 [Unit]

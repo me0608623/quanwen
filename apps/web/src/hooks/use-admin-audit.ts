@@ -72,7 +72,7 @@ export interface AiUsageResponse {
     estCostUsd: number;
     estCostTwd: number;
   };
-  providers: Array<{ provider: string; model: string; coolingSeconds?: number; recentFailures?: number; mode: 'preferred' | 'free' | 'evaluation' | 'local' | 'paid-disabled'; ready: boolean }>;
+  providers: Array<{ provider: string; model: string; coolingSeconds?: number; recentFailures?: number; mode: 'preferred' | 'free' | 'evaluation' | 'local' | 'paid-disabled'; ready: boolean; active?: number }>;
   byModel: Array<{
     model: string;
     live: number;

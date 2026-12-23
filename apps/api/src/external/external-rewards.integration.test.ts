@@ -6,6 +6,8 @@ import { sql } from 'drizzle-orm';
 import * as schema from '../db/schema';
 import type { AppDb } from '../db';
 import { PREVIEW_WALLET_DDL } from '../db/preview-wallet';
+import { CALIBRATION_METADATA_DDL } from '../db/preview-calibration';
+import { ReportQueue } from '../ai/report-queue';
 import { EXTERNAL_DDL } from '../db/preview-external';
 import { FULL_SCHEMA_DDL } from '../test-helpers/pglite-ddl';
 import { ReconciliationService } from '../wallet/reconciliation.service';
@@ -117,6 +119,9 @@ it('reserves once and pays once despite parallel requests, aliases, retries and 
   await forms.tick();
   expect(await balance(owner)).toEqual({ cash_balance: 190, locked_cash: 0 });
   expect(await service.list(a, false, id)).toMatchObject([{ paid: 1, verified: 1, refunded: 10 }]);
+  expect(await service.list(a, false, id)).toMatchObject([{issued:null,rejected:null,audit_result:null}]);
+  expect(await service.list(owner,true,id)).toMatchObject([{issued:2,rejected:0,verified:1,paid:1}]);
+  expect(await new Review(db).audit(owner,id)).toMatchObject({ok:true,budget:20,amount:10,refund:10,remaining:0});
 });
 it('draws exactly once from verified tickets and exposes only anonymous proofs', async () => {
   const { id } = await service.create(owner, { ...input(), mode: 'draw', slots: 1 });
@@ -128,6 +133,7 @@ it('draws exactly once from verified tickets and exposes only anonymous proofs',
   const res = await service.results(owner, id);
   expect(digest(['qw-pool-v1', id, 10, 1, res.seed].join('|'))).toBe(res.commitment);
   expect(res.tickets.map((t) => t.won)).toEqual([true, false]);
+  expect(await new Review(db).audit(owner,id)).toMatchObject({ok:true,prizes:1,amount:10,refund:0,remaining:0});
   for (const t of res.tickets) expect(t.score).toBe(digest(res.seed + '|' + t.ticket));
   for (const privateValue of [a, b, first.code, second.code])
     expect(JSON.stringify(res)).not.toContain(privateValue);
@@ -1205,6 +1211,73 @@ it('streams 10,000 Sheets rows, retains a committed cursor, and rechecks identit
     vi.unstubAllGlobals();
   }
 }, 120000);
+it.each([100, 1000, 10000])(
+  'replays %i manual samples in batches, detects edits and never rewards unmatched rows',
+  async (total) => {
+    const { id } = await service.create(owner, {
+      ...input(),
+      amount: 1,
+      capacity: 1,
+      slots: 1,
+      research: true,
+    });
+    const head = '外部回覆編號\t滿意度';
+    const before = await balance(owner);
+    for (let start = 0; start < total; start += 500) {
+      const n = Math.min(500, total - start);
+      const data = [head, ...Array.from({ length: n }, (_, i) => 'r' + (i + start) + '\t' + (i % 10))].join(
+        '\n',
+      );
+      expect(await statistics.import(owner, id, data, true)).toEqual({ added: n, ignored: 0 });
+      expect(await statistics.import(owner, id, data, true)).toEqual({ added: 0, ignored: n });
+    }
+    await expect(statistics.import(owner, id, head + '\nr0\t7\nextra\t5', true)).rejects.toThrow(/已變動/);
+    if (total === 10000)
+      await expect(statistics.import(owner, id, head + '\nextra\t5', true)).rejects.toThrow(/10,000/);
+    expect((await readStudy(db, owner, id, { scope: 'all' })).data).toMatchObject({
+      total,
+      questions: [{ average: 4.5 }],
+    });
+    expect(await service.list(owner, true, id)).toMatchObject([
+      { source_count: total, issued: 0, verified: 0, paid: 0 },
+    ]);
+    expect(await balance(owner)).toEqual(before);
+    expect(await new Review(db).audit(owner, id)).toMatchObject({ ok: true, amount: 0, remaining: 1 });
+    if (total === 100) {
+      vi.stubEnv('USE_PG_MEM', 'true');
+      try {
+        await client.exec(CALIBRATION_METADATA_DDL);
+        const data = { scope: 'all' as const, total, model: 'glm-4.7-flash' as const };
+        const submit = () => new ReportQueue(db).submit(owner, 'external', id, data);
+        const [one, two] = await Promise.all([submit(), submit()]);
+        expect(two).toEqual(one);
+        const next = new ReportQueue(db);
+        const ai = new ExternalInsights(
+          statistics,
+          {} as never,
+          { checkQuota: async () => ({ allowed: false }) } as never,
+        );
+        next.register('external', (job, commit) => ai.make(job.owner, job.subject, data, commit));
+        await next.tick();
+        expect(await next.status(owner, { id: one.job })).toMatchObject({
+          state: 'done',
+          attempt: 1,
+          local: true,
+          result: { model: 'local', total },
+        });
+        await expect(next.status(a, { id: one.job })).rejects.toThrow();
+        expect(
+          (await client.query('SELECT 1 FROM external_reports WHERE campaign=$1', [id])).rows,
+        ).toHaveLength(1);
+        expect(await submit()).toEqual(one);
+        expect(await next.tick()).toBe(false);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }
+  },
+  120000,
+);
 it('freezes one close per Taipei day, catches late entries, missing journals and cancelling errors, without changing balances', async () => {
   const econ = new Economy(db);
   const prior = await balance(owner);

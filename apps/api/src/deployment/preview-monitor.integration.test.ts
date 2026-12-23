@@ -7,6 +7,7 @@ import { expect, it } from 'vitest';
 import type { AppDb } from '../db';
 import { FULL_SCHEMA_DDL } from '../test-helpers/pglite-ddl';
 import { PREVIEW_WALLET_DDL } from '../db/preview-wallet';
+import { PREVIEW_REWARDS_DDL } from '../db/preview-rewards';
 import { WORK_QUEUE_DDL } from '../db/work-queue';
 import { STORE_OPENING_DDL, MONITOR_DDL, monitorPreview, monitorStatus } from './preview-monitor';
 
@@ -20,7 +21,7 @@ it('wakes on incident transitions, not on every check, and never notifies respon
       FULL_SCHEMA_DDL +
         PREVIEW_WALLET_DDL +
         COMMERCE_DDL +
-        WORK_QUEUE_DDL + CALIBRATION_DDL +
+        WORK_QUEUE_DDL + PREVIEW_REWARDS_DDL + CALIBRATION_DDL +
         MONITOR_DDL +
         MONITOR_DDL +
         'CREATE SCHEMA qw_clock; CREATE TABLE qw_clock.wakes(requested_at timestamptz);' +
@@ -36,6 +37,11 @@ it('wakes on incident transitions, not on every check, and never notifies respon
       ).rows.map((x) => x.role);
     expect(await due()).toBe(false);
     expect(await monitorStatus(db)).toMatchObject({ tables: 59, issues: [] });
+    await pg.exec("UPDATE preview_dr_health SET verified=now()-interval '51 hours', restored=now()-interval '9 days', tables_checked=59");
+    expect(await due()).toBe(true);
+    expect(await monitorStatus(db)).toMatchObject({dr:{tables:59},issues:[expect.stringContaining('50 小時'),expect.stringContaining('8 天')]});
+    await pg.exec("UPDATE preview_dr_health SET verified=now(), restored=now()");
+    expect(await due()).toBe(false);
     await pg.exec(`UPDATE preview_backup_runs SET finished_at=now()-interval '27 hours';
      INSERT INTO qw_clock.wakes VALUES(now());`);
     expect(await due()).toBe(false);

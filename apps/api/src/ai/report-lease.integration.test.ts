@@ -163,3 +163,100 @@ it('retains the older redacted report across restarts and protects ownership, sl
     expect((await pg.query('SELECT id FROM preview_report_history')).rows).toHaveLength(0);
   });
 }, 90000);
+
+import {ReportQueue} from './report-queue';
+import {AiUsageService} from '../common/ai-usage.service';
+
+it('resumes a preview report without the tab, commits one charge and one notification, and isolates users', async () => {
+  vi.stubEnv('USE_PG_MEM', 'true');
+  try {
+    await withReportStore(async ({ pg, owner, survey, gen, usage }) => {
+      const db = drizzle(pg) as unknown as AppDb;
+      const stats = { title: '不寫入排程的標題', totalResponses: 5, questionStats: [] };
+      const worker = () => {
+        const jobs = new ReportQueue(db);
+        const api = new AiController(
+          {} as never,
+          { getSurveyStats: async () => stats } as never,
+          { analyze: gen } as never,
+          new AiUsageService(db),
+          {} as never,
+          {} as never,
+          new AiPromptDedupeService(),
+          db,
+          jobs,
+        );
+        return { jobs, api };
+      };
+      const { api, jobs } = worker();
+      const submit = () =>
+        api.analyzeResponses(
+          { user: { id: owner } } as never,
+          { surveyId: survey, reportType: 'simple' },
+          '1',
+        ) as Promise<{ job: string }>;
+      const [first, second] = await Promise.all([submit(), submit()]);
+      expect(second).toEqual(first);
+      expect(gen).not.toHaveBeenCalled();
+      expect(JSON.stringify((await pg.query('SELECT input FROM preview_ai_jobs')).rows)).not.toContain(
+        stats.title,
+      );
+      await expect(jobs.status(survey, { id: first.job })).rejects.toThrow();
+      await pg.exec("UPDATE preview_ai_jobs SET state='running', attempt=1, due=now()-interval '5 minutes'");
+      const fresh = worker();
+      await Promise.all([fresh.jobs.tick(), jobs.tick()]);
+      expect(await jobs.status(owner, { id: first.job })).toMatchObject({
+        state: 'done',
+        attempt: 2,
+        result: { persisted: true },
+      });
+      expect(await jobs.status(owner, { kind: 'survey', subject: survey })).toMatchObject({
+        state: 'done',
+        result: null,
+      });
+      expect(await submit()).toEqual(first);
+      expect(gen).toHaveBeenCalledTimes(1);
+      expect(await usage()).toEqual([{ n: 1, tokens: expect.any(Number) }]);
+      expect(
+        (await pg.query("SELECT id FROM notifications WHERE metadata->>'kind'='report_job'")).rows,
+      ).toHaveLength(1);
+      stats.totalResponses = 6;
+      const changed = await submit();
+      stats.totalResponses = 7;
+      await fresh.jobs.tick();
+      expect(await jobs.status(owner, { id: changed.job })).toMatchObject({ state: 'failed' });
+      expect(gen).toHaveBeenCalledTimes(1);
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}, 90000);
+
+it('rolls back a charge if the background receipt fails, then retries once and exposes a local summary', async () => {
+  vi.stubEnv('USE_PG_MEM', 'true');
+  try {
+    await withReportStore(async ({ pg, owner, survey, gen, usage, report }) => {
+      const db = drizzle(pg) as unknown as AppDb;
+      const jobs = new ReportQueue(db);
+      const { job } = await jobs.submit(owner, 'survey', survey, {});
+      jobs.register('survey', (_, commit) =>
+        sharedReport(db, 'job', owner, survey, 'glm-4.7-flash', 123, gen, commit),
+      );
+      await pg.exec("ALTER TABLE notifications ADD CONSTRAINT break_notify CHECK (type <> 'system')");
+      await jobs.tick();
+      expect(await usage()).toEqual([]);
+      expect((await pg.query('SELECT id FROM survey_ai_reports')).rows).toHaveLength(0);
+      expect(await jobs.status(owner, { id: job })).toMatchObject({ state: 'retry' });
+      await pg.exec(
+        'ALTER TABLE notifications DROP CONSTRAINT break_notify; UPDATE preview_ai_jobs SET due=now()',
+      );
+      jobs.register('survey', async () => ({ ...report, fallbackReason: 'unavailable' }));
+      await jobs.tick();
+      expect(await jobs.status(owner, { id: job })).toMatchObject({ state: 'done', local: true, attempt: 2 });
+      expect(await jobs.tick()).toBe(false);
+      expect(await usage()).toEqual([]);
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}, 90000);

@@ -1,4 +1,4 @@
-import { modelHealth } from '../ai/model-fallback';
+import { modelHealth, routingLoad } from '../ai/model-fallback';
 import { ZaiClient } from '../ai-audit/zai.client';
 import { CF, OR, NV, LOCAL, providerStatus } from '../ai/provider-catalog';
 import { Injectable, Inject } from '@nestjs/common';
@@ -193,7 +193,7 @@ export class AdminAuditService {
 
     return {
       days,
-      providers: providerStatus().map(p => ({...p, ...modelHealth(this.zai, p.model)})),
+      providers: providerStatus().map(p => ({...p, active: routingLoad(this.zai,p.model), ...modelHealth(this.zai, p.model)})),
       totals: {
         ...totalsRaw,
         estCostUsd: round4(totalCostUsd),

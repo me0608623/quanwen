@@ -45,6 +45,8 @@ async function record(tx: DbExecutor, c: Campaign, stats: Summary, columns: Colu
     )
   ).rows;
   const byCode = new Map(tickets.map((t) => [t.code, t]));
+  // Compare existing manual rows before insertion. The campaign lock covers this whole batch.
+  const manual: {receipt:string;ticket:string|null;cells:number[][]}[]=[];
   const entries = rows.flatMap((row) => {
     const t = byCode.get(normalize(row.code ?? ''));
     if (c.google) {
@@ -54,10 +56,20 @@ async function record(tx: DbExecutor, c: Campaign, stats: Summary, columns: Colu
         return [];
     }
     const ticket = t && (!c.google || Date.parse(row.created ?? '') >= +new Date(t.issued_at)) ? t.id : null;
+    const cells=encode(columns,row.values());
+    const receipt=receiptHash(c.id,row.reference,c.google);
+    if(!c.google)manual.push({receipt,ticket,cells});
     return [
-      sql`(${c.id},${receiptHash(c.id, row.reference, c.google)},${ticket},${!c.google},${JSON.stringify(encode(columns, row.values()))}::jsonb)`,
+      sql`(${c.id},${receipt},${ticket},${!c.google},${JSON.stringify(cells)}::jsonb)`,
     ];
   });
+  if(manual.length){
+    const changed=await tx.execute(sql`SELECT 1 FROM jsonb_to_recordset(${JSON.stringify(manual)}::jsonb)
+      AS incoming(receipt text,ticket uuid,cells jsonb)
+      JOIN external_samples s ON s.campaign=${c.id} AND s.receipt=incoming.receipt
+      WHERE s.ticket IS DISTINCT FROM incoming.ticket OR s.cells<>incoming.cells LIMIT 1`);
+    if(changed.rows.length)throw new ConflictException('同一回覆編號的答案或識別碼已變動，這批資料未寫入，請核對來源。');
+  }
   if (entries.length)
     await tx.execute(sql`INSERT INTO external_samples(campaign,receipt,ticket,manual,cells) VALUES ${sql.join(entries, sql`,`)}
     ON CONFLICT(campaign,receipt) DO NOTHING`);
@@ -241,7 +253,9 @@ export class StatisticsStore {
         const before = await count();
         await record(tx, c, stats, columns, rows);
         if (stats.changed) throw new ConflictException('題名、順序與選項須與首次匯入相同。');
-        const added = (await count()) - before;
+        const after = await count();
+        if (after>10000) throw new ConflictException('單一活動最多 10,000 份來源回覆，這批資料未寫入。');
+        const added = after - before;
         return { added, ignored: rows.length - added };
       }
       const added = await collect(tx, id, stats, columns, rows, false);

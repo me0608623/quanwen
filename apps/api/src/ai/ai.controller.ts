@@ -1,5 +1,5 @@
 import {
-  Body, Inject, Optional, Header,
+  Body, Inject, Optional, Header, ConflictException, ForbiddenException,
   Controller,
   Get,
   HttpCode,
@@ -17,6 +17,7 @@ import { DEFAULT_SURVEY_MODEL, reportSlot, SurveyModelSchema, type SurveyModel }
 import { z } from 'zod';
 import { DB,type AppDb } from '../db';
 import {sharedReport} from './report-lease';
+import { ReportQueue, type Receipt } from './report-queue';
 import { taskModels } from './task-policy';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
@@ -64,7 +65,27 @@ export class AiController {
     private readonly analyticsService: AnalyticsService,
     private readonly dedupe: AiPromptDedupeService,
     @Optional() @Inject(DB) private readonly database?: AppDb,
-  ) {}
+    @Optional() private readonly queue?: ReportQueue,
+  ) {
+    queue?.register('survey',async(job,commit)=>{
+      const input = AiAnalyzeResponsesSchema.extend({revision:z.string()}).parse(job.input);
+      const {revision,...dto}=input;
+      if(dto.surveyId!==job.subject)throw new ForbiddenException();
+      if(!(await this.aiUsageService.checkQuota(job.owner,'analyze_responses')).allowed ||
+         !(await this.aiUsageService.checkTokenBudget(job.owner,AiUsageService.estimateTokens(JSON.stringify(dto)))).allowed)
+        throw new ForbiddenException();
+      return this.runAnalysis(job.owner,dto,false,commit,revision);
+    });
+  }
+
+  @Get('report-jobs')
+  @Header('Cache-Control','private, no-store')
+  reportJob(@Req() req:Request & {user:AuthenticatedUser},
+    @Query(new ZodValidationPipe(z.union([z.object({id:z.string().uuid()}).strict(),
+      z.object({kind:z.enum(['survey','external']),subject:z.string().uuid()}).strict()])))
+    q:{id:string}|{kind:'survey'|'external';subject:string}){
+    return this.queue!.status(req.user.id,q);
+  }
 
   private recommendations?: { until: number; data: ReturnType<typeof taskModels> };
   @Get('task-models')
@@ -126,8 +147,12 @@ export class AiController {
   async analyzeResponses(
     @Req() req: Request & { user: AuthenticatedUser },
     @Body(new ZodValidationPipe(AiAnalyzeResponsesSchema)) dto: AiAnalyzeResponsesDto,
+    @Query('background') background?: string,
   ) {
-    const userId = req.user.id;
+    return this.runAnalysis(req.user.id,dto,background==='1');
+  }
+
+  private async runAnalysis(userId:string,dto:AiAnalyzeResponsesDto,background:boolean,commit?:Receipt,revision?:string){
     const model = dto.model ?? DEFAULT_SURVEY_MODEL;
     // Recheck ownership and the current results even within the 60-second retry window.
     const stats = await this.responsesService.getSurveyStats(dto.surveyId, userId);
@@ -136,6 +161,8 @@ export class AiController {
       { title, totalResponses, questionStats, qualityDistribution },
       dto.reportType,
     );
+    if(background && this.queue)return this.queue.submit(userId,'survey',dto.surveyId,{...dto,model,revision:statsKey});
+    if(revision!==undefined && revision!==statsKey)throw new ConflictException('樣本已變動，請重新產生。');
     const dedupeKey = this.dedupe.makeKey(userId, { ...dto, model });
     // A different worker may have replaced the saved report since our last request.
     const reportDb = process.env.QUANWEN_PREVIEW === '1' || process.env.USE_PG_MEM === 'true'
@@ -152,7 +179,7 @@ export class AiController {
 
     const work = reportDb
       ? sharedReport(reportDb, pendingKey, userId, dto.surveyId, model, AiUsageService.estimateTokens(JSON.stringify(dto)),
-          () => this.aiInsightsService.analyze(stats, dto.reportType, model))
+          () => this.aiInsightsService.analyze(stats, dto.reportType, model),commit)
       : this.generateReport(userId, dto, model, stats);
     this.pendingReports.set(pendingKey, work);
     try {

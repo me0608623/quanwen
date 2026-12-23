@@ -58,3 +58,31 @@ api.interceptors.response.use(
     return Promise.reject(err as Error);
   },
 );
+
+// Queue only the two aggregate reports on the isolated preview. Polling never repeats a POST.
+function isReport(method?: string, path?: string) {
+  return method==='post' && (path==='/ai/analyze-responses'||/^\/external\/[a-f0-9-]{36}\/insights$/i.test(path??''));
+}
+api.interceptors.request.use(config=>{
+  if(previewClient()&&isReport(config.method,config.url))config.params={...config.params,background:'1'};
+  return config;
+});
+api.interceptors.response.use(async res=>{
+  if(!isReport(res.config.method,res.config.url)||!res.data?.job||!previewClient())return res;
+  const id=res.data.job;
+  const started=Date.now();
+  const owner=requestOwners.get(res.config);
+  const changed=()=>window.dispatchEvent(new Event('qw-report-state'));
+  changed();
+  try {
+    for (let n=0; Date.now()-started<420000; n++) {
+      await new Promise(resolve=>setTimeout(resolve,n<2?1000:4500));
+      if(owner!==sessionOwner())throw new axios.CanceledError('Session changed');
+      const {data}=await api.get('/ai/report-jobs',{params:{id},timeout:20000});
+      if(data.id!==id||owner!==sessionOwner())throw new axios.CanceledError('Session changed');
+      if(data.state==='done'&&data.result)return {...res,data:data.result};
+      if(data.state==='failed')throw new Error('報告未完成，請檢查資料版本及額度。');
+    }
+    throw new axios.AxiosError('請查看背景工作進度。','ETIMEDOUT');
+  } finally {changed();}
+});

@@ -39,6 +39,7 @@ type Monitoring = {
   signals?: Signals;
   observedAt?: string;
   checkedAt: string | null;
+  dr?: { verified:string|null; restored:string|null; tables:number|null; observed:string|null };
   tables: number | null;
   issues: string[];
 };
@@ -142,6 +143,14 @@ function PreviewMonitor({ status }: { status: Monitoring }) {
           {verified ? `最近還原驗證 ${verified} · ${status.tables} 張資料表` : '尚未完成首次還原驗證'}
         </p>
       </div>
+      {status.dr && <div className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-sm leading-6 text-slate-700">
+        <h3 className="font-semibold">異地備份與災難復原</h3>
+        <div className="grid gap-1 md:grid-cols-2">
+          <p>雲端核對 · {status.dr.verified?new Date(status.dr.verified).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'等待核對'}</p>
+          <p>下載還原 · {status.dr.restored?new Date(status.dr.restored).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+' · '+status.dr.tables+' 張資料表':'等待演練'}</p>
+        </div>
+        <p className="text-xs text-slate-600">顯示通過驗證的快照時間（台北），每日備份後更新。超過 50 小時未核對或 8 天未還原時提醒。</p>
+      </div>}
       {x && (
         <div className="mt-3 space-y-3">
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">

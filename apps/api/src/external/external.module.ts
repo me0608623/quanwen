@@ -21,6 +21,7 @@ import { Campaigns, createInput, manualInput } from './campaigns';
 import { configured, publicForm } from './google-client';
 import { AiAuditModule } from '../ai-audit/ai-audit.module';
 import { AiModule } from '../ai/ai.module';
+import { ReportQueue } from '../ai/report-queue';
 import { ExternalInsights, insightInput } from './external-insights';
 import { StatisticsStore, importInput } from './statistics-store';
 import { interpret } from './interpret';
@@ -46,7 +47,11 @@ export class ExternalController {
     private readonly stats: StatisticsStore,
     private readonly review: Review,
     private readonly insights: ExternalInsights,
-  ) {}
+    private readonly reportQueue: ReportQueue,
+  ) {
+    reportQueue.register('external', (job,commit) =>
+      this.insights.make(job.owner, job.subject, insightInput.parse(job.input),commit));
+  }
   @Get()
   @Header('Cache-Control', 'private, no-store')
   async list(@Req() r: Member, @Query(new ZodValidationPipe(query)) q: z.infer<typeof query>) {
@@ -208,7 +213,9 @@ export class ExternalController {
     @Req() r: Member,
     @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(insightInput)) d: z.infer<typeof insightInput>,
+    @Query('background') background?: string,
   ) {
+    if(background==='1')return this.reportQueue.submit(r.user.id,'external',id,d);
     return this.insights.make(r.user.id, id, d);
   }
   @Post(':id/replay')

@@ -7,7 +7,7 @@ import { modelLabel } from '@/lib/survey-models';
 import { useAiUsage, type AiUsageResponse } from '@/hooks/use-admin-audit';
 import { extractApiError } from '@/lib/extract-error';
 
-const DAY_OPTIONS = [7, 30, 90];
+const DAY_OPTIONS = [1, 7, 30, 90];
 
 function money(n: number) {
   return `NT$${n.toLocaleString()}`;
@@ -36,7 +36,7 @@ export default function AdminAiUsagePage() {
                 onClick={() => setDays(option)}
                 className={`rounded px-3 py-1.5 text-sm font-medium ${days === option ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'}`}
               >
-                {option} 天
+                {option === 1 ? '24 小時' : option + ' 天'}
               </button>
             ))}
           </div>
@@ -267,11 +267,12 @@ function Performance({ data }: { data: AiUsageResponse }) {
     <section className="space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="font-serif text-xl font-semibold">供應商與備援</h2>
-        <span className="text-xs text-slate-600">近 {data.days} 天 · 不含快取</span>
+        <span className="text-xs text-slate-600">近 {data.days === 1 ? '24 小時' : data.days + ' 天'} · 不含快取</span>
       </div>
       <p className="text-sm leading-6 text-slate-600">
         回應成功率衡量服務是否回傳結果。平均與第 95 百分位耗時僅計成功請求。審核是否正確請查看「審核準確度」。
       </p>
+      <p className="text-sm text-slate-600">智慧調度依本機最近一分鐘同類任務的成功率、耗時與即時負載調整順序。冷卻中的模型暫停接收新任務。</p>
       <ReportCheck />
       <div className="grid gap-4 md:grid-cols-2">
         {data.providers?.map((p) => {
@@ -309,6 +310,7 @@ function Performance({ data }: { data: AiUsageResponse }) {
                   {status}
                 </span>
               </div>
+              {p.ready && ['preferred','free'].includes(p.mode) && <p className="mt-2 text-xs text-slate-600">本機調度中 {p.active ?? 0} 件</p>}
               {p.ready && !!p.coolingSeconds && (
                 <p className="mt-3 text-sm leading-6 text-amber-900">
                   暫停調度，約 {p.coolingSeconds} 秒後可再試。其他可用模型繼續服務。

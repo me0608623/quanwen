@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { setTimeout as pause } from 'node:timers/promises';
 import { AiUsageService } from '../common/ai-usage.service';
 import type { AppDb } from '../db';
+import type { Receipt } from './report-queue';
 import type { SurveyInsights } from '../surveys/ai-insights.service';
 import { redactPayload } from '../common/pii';
 import { reportSlot } from './survey-models';
@@ -21,6 +22,7 @@ export async function sharedReport(
   model: SurveyModel,
   tokens: number,
   generate: () => Promise<SurveyInsights>,
+  commit?: Receipt,
 ): Promise<Saved> {
   await db.execute(sql`DELETE FROM preview_report_requests WHERE request_key IN
     (SELECT request_key FROM preview_report_requests WHERE expires_at<=now() LIMIT 32)
@@ -123,7 +125,9 @@ export async function sharedReport(
       ).rows;
       // Throw inside the transaction so a superseded report consumes no quota.
       if (!saved) throw superseded();
-      return { ...payload, generatedAt: new Date(saved.generated_at).toISOString(), persisted: true };
+      const result = { ...payload, generatedAt: new Date(saved.generated_at).toISOString(), persisted: true };
+      await commit?.(tx,result);
+      return result;
     });
   } catch (error) {
     await release().catch(() => undefined);

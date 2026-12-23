@@ -9,6 +9,7 @@ import { scopeInput, studyInput, type Study } from './study';
 import { interpret, type VerifiedAdvice } from './interpret';
 import { StatisticsStore } from './statistics-store';
 import { report } from './form-statistics';
+import type { Receipt } from '../ai/report-queue';
 
 export const insightInput = z
   .object({
@@ -155,7 +156,7 @@ export class ExternalInsights {
     private readonly client: ZaiClient,
     private readonly usage: AiUsageService,
   ) {}
-  async make(owner: string, id: string, request: z.infer<typeof insightInput>) {
+  async make(owner: string, id: string, request: z.infer<typeof insightInput>,commit?:Receipt) {
     if (request.study && request.study.scope !== request.scope) throw new ConflictException('樣本範圍不符。');
     const source = request.scope
       ? await this.store.study(owner, id, request.study ?? { scope: request.scope })
@@ -178,6 +179,7 @@ export class ExternalInsights {
         request.model,
         source ? { title: source.title, data: source.data } : null,
         () => this.generate(owner, stats, request.model, study),
+        commit,
       )
       .finally(() => this.running.delete(key));
     this.running.set(key, work);

@@ -120,6 +120,46 @@ export async function withModelFallback<M extends string, T>(
 
 type Plan = 'check' | 'author' | 'analysis';
 
+// Separate the short checks from longer reports. Never retain prompts or answers.
+type Load = { active: number; samples: { at: number; ms: number; ok: boolean }[] };
+const load = new WeakMap<ZaiClient, Map<string, Load>>();
+function windowFor(client: ZaiClient, model: string, plan: Plan) {
+  const byTask = load.get(client) ?? new Map<string, Load>();
+  load.set(client, byTask);
+  const key = plan + ':' + model;
+  const item = byTask.get(key) ?? { active: 0, samples: [] };
+  item.samples = item.samples.filter(s => Date.now()-s.at < 60_000).slice(-12);
+  byTask.set(key,item);
+  return item;
+}
+export function routingLoad(client: ZaiClient | undefined, model: string) {
+  if (!client) return 0;
+  return (['author','analysis','check'] as const).reduce((n,p)=>n+windowFor(client,model,p).active,0);
+}
+function penalty(client: ZaiClient, model: string, plan: Plan) {
+  const { samples } = windowFor(client,model,plan);
+  const busy = Math.max(0,routingLoad(client,model)-1)*2;
+  if (samples.length < 3) return busy;
+  const good = samples.filter(s=>s.ok);
+  const latency = good.reduce((sum,s)=>sum+s.ms,0)/Math.max(1,good.length);
+  return busy + 5*(1-good.length/samples.length) + Math.min(3,latency/(plan==='check'?3000:12000));
+}
+async function measured<T>(client: ZaiClient,plan: Plan,options: Attempt,invoke:(opt:Attempt)=>Promise<T>) {
+  const item=windowFor(client,options.model,plan);
+  const start=Date.now();
+  item.active++;
+  let ok=false;
+  try {
+    const value=await invoke(options);
+    ok=true;
+    return value;
+  } finally {
+    item.active--;
+    item.samples.push({at:Date.now(),ms:Math.max(0,Date.now()-start),ok});
+    if(item.samples.length>12)item.samples.shift();
+  }
+}
+
 
 /** Only design and aggregate analysis use external providers. Never route individual verdicts here. */
 export async function routeFree<T>(
@@ -130,7 +170,20 @@ export async function routeFree<T>(
 ): Promise<{ value: T; model: FreeResultModel; requestedModel?: SurveyModel }> {
   const cloud = !!providerConfig(CF);
   const router = !!providerConfig(OR);
-  if (!cloud && !router && plan !== 'check') return withModelFallback(client, requested, invoke);
+  const run = (opt: Attempt) => measured(client,plan,opt,invoke);
+  if (!cloud && !router && plan !== 'check' && !modelHealth(client,backup).coolingSeconds &&
+    (requested !== primary || penalty(client,primary,plan) <= penalty(client,backup,plan)+1)) {
+    return withModelFallback(client, requested, async options=>{
+      try {
+        const value=await run(options);
+        if(options.model===backup)recordHealth(client,backup);
+        return value;
+      } catch (err) {
+        if(options.model===backup&&err instanceof ZaiError)recordHealth(client,backup,err);
+        throw err;
+      }
+    });
+  }
 
   const now = Date.now();
   const short = plan === 'check';
@@ -139,7 +192,10 @@ export async function routeFree<T>(
   if (cloud) order.push(CF);
   if (requested === primary) order.push(backup);
   if (router) order.push(OR);
-  const candidates = order.filter(m => !modelHealth(client, m).coolingSeconds);
+  const candidates = order.filter(m => !modelHealth(client, m).coolingSeconds)
+    .map((model,index)=>({model,score:index+penalty(client,model,plan)}))
+    .sort((a,b)=>a.score-b.score)
+    .map(entry=>entry.model);
   let last = new ZaiError('timeout', 'No provider available', 0);
   for (const [index, model] of candidates.entries()) {
     const remaining = deadline - Date.now();
@@ -149,7 +205,7 @@ export async function routeFree<T>(
     if (totalTimeoutMs <= 0) continue;
     const fallback = model !== requested;
     try {
-      const value = await invoke({ model, totalTimeoutMs, maxRetries: 0 });
+      const value = await run({ model, totalTimeoutMs, maxRetries: 0 });
       recordHealth(client, model);
       runtime.attempt(model, 'ok', fallback);
       return { value, model, ...(fallback && { requestedModel: requested }) };

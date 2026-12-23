@@ -46,7 +46,7 @@ function call(file, args, input, cwd = cloud) {
   if (res.error || res.status !== 0) throw Error('Subprocess failed');
   return res.stdout;
 }
-function checkManifest(lines) {
+function checkManifest(lines, extended = false) {
   assert(lines.every((l) => /^[a-z_0-9]+\|\d+\|[a-f0-9]{64}$/.test(l)));
   for (const table of [
     'preview_identity',
@@ -58,6 +58,8 @@ function checkManifest(lines) {
     'wallets',
     'transactions',
     'journal_entries',
+    ...(extended ? ['survey_ai_reports','external_reports','external_campaigns','external_samples',
+      'external_tickets','user_coupons','coupon_redemptions'] : []),
   ])
     assert(lines.some((l) => l.startsWith(table + '|')));
 }
@@ -90,7 +92,7 @@ SELECT 'snapshot:' || pg_export_snapshot();
       }
       const snapshot = line.slice(9);
       assert.match(snapshot, /^[a-fA-F0-9]+-[a-fA-F0-9]+-\d+$/);
-      checkManifest(sums);
+      checkManifest(sums, true);
       const dump = call(pg, [
         'pg_dump',
         '--no-owner',
@@ -133,8 +135,9 @@ function open(bytes, key) {
   checkManifest(sums);
   return { sums, dump: plain.subarray(offset + 1) };
 }
-function verify(bytes, key) {
+function verify(bytes, key, extended = false) {
   const { sums, dump } = open(bytes, key);
+  if (extended) checkManifest(sums, true);
   const scratch = fs.mkdtempSync(path.join(store, 'verify-'));
   try {
     const sql = path.join(scratch, 'check.sql');
@@ -158,6 +161,17 @@ function archives() {
     .filter((n) => /^snapshot-\d{17}\.qwb$/.test(n))
     .sort()
     .reverse();
+}
+// Publish only aggregate coverage. No cloud IDs, checksums, paths or secrets.
+function publishHealth() {
+  const { verified, restored, tables } = require('./offsite-index.cjs').health();
+  const stamp = (s) => s === null ? 'NULL' : "'" + new Date(s).toISOString() + "'::timestamptz";
+  assert(tables === null || Number.isSafeInteger(tables));
+  call(pg,flags,`BEGIN;
+${identity}
+UPDATE preview_dr_health SET observed_at=now(), verified=${stamp(verified)}, restored=${stamp(restored)},
+  tables_checked=${tables ?? 'NULL'} WHERE singleton;
+COMMIT;\n`);
 }
 function record(ok, total, phase) {
   assert(['capture', 'restore', 'save', 'key', 'report', 'complete'].includes(phase));
@@ -197,7 +211,7 @@ function checkArchive(mode, supplied) {
     assert(st.mtimeMs <= Date.now() && Date.now() - st.mtimeMs < 26 * 3600000);
   }
   const archive = fs.readFileSync(source);
-  const tables = verify(archive, readKey());
+  const tables = verify(archive, readKey(), transfer);
   if (!transfer) {
     console.log('Verified', name, tables, 'tables');
     return;
@@ -207,9 +221,10 @@ function checkArchive(mode, supplied) {
 }
 async function main(mode) {
   process.umask(0o077);
-  assert(['run', 'drill', 'verify', 'offsite'].includes(mode));
+  assert(['run', 'drill', 'verify', 'offsite','publish-health'].includes(mode));
   assert(process.argv.length === 3 || (mode === 'verify' && process.argv.length === 4));
   privateDir(store);
+  if (mode === 'publish-health') return publishHealth();
   if (mode === 'verify' || mode === 'offsite') return checkArchive(mode, process.argv[3]);
   let phase = 'key';
   let pending;
@@ -251,6 +266,7 @@ async function main(mode) {
     for (const name of archives().slice(14)) fs.unlinkSync(path.join(store, name));
     phase = 'report';
     record(true, checked, 'complete');
+    publishHealth();
     console.log('Saved and verified', path.basename(target), checked, 'tables');
   } catch {
     if (pending) fs.rmSync(pending, { force: true });

@@ -287,3 +287,35 @@
 .overview select {border:1px solid #c0cdc1; padding:.5rem; min-height:44px;border-radius:.6rem;background:#fffef9;}
 @media(max-width:900px){.overview dl{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:540px){.overview dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.outcome {
+  margin: 0.85rem 0;
+  padding: 0.9rem 1rem;
+  border-radius: 12px;
+  border: 1px solid #dddcd0;
+  background: #faf9f3;
+  color: #334c4a;
+}
+.outcome dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: 0.75rem;
+  font-size: 0.8rem;
+}
+.outcome dd {
+  margin-top: 0.25rem;
+  font-size: 1.08rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.outcome details {
+  margin-top: 0.7rem;
+  border-top: 1px solid #e2e1d8;
+  line-height: 1.65;
+  font-size: 0.85rem;
+}
+.outcome summary {
+  padding-top: 0.75rem;
+  min-height: 44px;
+  font-weight: 600;
+}

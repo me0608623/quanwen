@@ -53,6 +53,13 @@ for (const width of [1366, 390]) {
         await card.getByLabel('外部回覆編號').fill('R-001');
         await card.getByRole('button', { name: touch ? '確認抽獎資格' : '確認並發放問幣' }).click();
         await expect(card).toContainText('已發放 5 問幣');
+        const outcome=card.getByRole('region',{name:'活動成效'});
+        await expect(outcome).toContainText('100%');
+        await expect(outcome).toContainText('每份核對成本5 問幣');
+        await outcome.getByText('查看計算方式與預算').click();
+        await expect(outcome).toContainText('預留 0 · 已退 0');
+        await expect(participant.getByRole('region',{name:'活動成效'})).toHaveCount(0);
+        await fit(page);
         await participant.reload();
         await expect(participant.getByRole('article', { name: title })).toContainText('已入帳 5 問幣');
         await expect(field).toHaveCount(0);

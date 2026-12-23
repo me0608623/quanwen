@@ -141,3 +141,47 @@ it('isolates repeated gateway failures and restores a recovered model without re
   expect((await routeFree(client, primary, 'author', async () => 'ok')).model).toBe(primary);
   expect(modelHealth(client, primary)).toEqual({ coolingSeconds:0, recentFailures:0 });
 });
+
+it('ranks by per-task latency and real in-flight load, releases slots and recovers after a minute', async () => {
+  vi.useFakeTimers();
+  const c = new ZaiClient();
+  for (let i = 0; i < 3; i++)
+    await routeFree(c, primary, 'analysis', async () => {
+      vi.setSystemTime(Date.now() + 13500);
+      return 1;
+    });
+  expect((await routeFree(c, primary, 'analysis', async () => 1)).model).toBe(CF);
+  expect((await routeFree(c, primary, 'author', async () => 1)).model).toBe(primary);
+  vi.setSystemTime(Date.now() + 61000);
+  let release!: () => void;
+  const latch = new Promise<void>((done) => {
+    release = done;
+  });
+  const tasks = [1, 2].map(() => routeFree(c, primary, 'analysis', async () => latch));
+  expect((await routeFree(c, primary, 'analysis', async () => 1)).model).toBe(CF);
+  release();
+  await Promise.all(tasks);
+  expect((await routeFree(c, primary, 'analysis', async () => 1)).model).toBe(primary);
+});
+it('reranks error-prone providers without forwarding individual verdicts', async () => {
+  const c = new ZaiClient();
+  for (let i = 0; i < 3; i++)
+    await routeFree(c, primary, 'analysis', async ({ model }) => {
+      if (model === primary && i === 1) throw new ZaiError('http_5xx', 'mock', 1, 503);
+      return true;
+    });
+  expect((await routeFree(c, primary, 'analysis', async () => true)).model).toBe(CF);
+});
+
+it('respects both GLM cooldowns when no other free provider is configured', async () => {
+  vi.stubEnv('CLOUDFLARE_AI_API_TOKEN', '');
+  vi.stubEnv('OPENROUTER_API_KEY', '');
+  const c = new ZaiClient();
+  const attempt = vi.fn(async () => {
+    throw new ZaiError('timeout', 'timeout', 1);
+  });
+  await expect(routeFree(c, primary, 'analysis', attempt)).rejects.toThrow();
+  await expect(routeFree(c, primary, 'analysis', attempt)).rejects.toThrow();
+  expect(attempt).toHaveBeenCalledTimes(2);
+  expect(modelHealth(c, secondary).coolingSeconds).toBeGreaterThan(0);
+});

@@ -1,6 +1,7 @@
 'use client';
 import { importChunks } from './import-chunks';
 import { Mapper } from './mapper';
+import { ReportProgress } from '../stats/report-progress';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChartNoAxesColumn, ChevronDown, NotebookText, RefreshCw } from 'lucide-react';
@@ -264,6 +265,7 @@ function ReportBody({ c, refresh }: { c: Campaign; refresh: () => Promise<void> 
       )}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
+      {me?.id && <ReportProgress kind="external" subject={c.id}/>}
       {me?.id && <VersionList key={me.id + base} base={base} member={me.id} />}
       {c.research && <Research base={base} member={me?.id} connected={c.connected} />}
       {c.collecting && !c.research && (

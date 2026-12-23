@@ -24,6 +24,8 @@ for (const width of [1366, 390]) {
       await login(page, 'admin');
       await page.goto('/admin/ai-usage');
       await expect(page.getByRole('heading', { name: '供應商與備援' })).toBeVisible();
+      await page.getByRole('button', { name: '24 小時', exact: true }).click();
+      await expect(page.getByText('近 24 小時 · 不含快取')).toBeVisible();
       for (const vendor of ['Cloudflare', 'OpenRouter', 'NVIDIA', 'DeepSeek', '券問本地題庫']) {
         const card = page.getByRole('article').filter({ hasText: vendor });
         await expect(card).toContainText(

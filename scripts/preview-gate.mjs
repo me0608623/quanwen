@@ -87,6 +87,7 @@ function run(mode) {
   ) {
     throw new Error('請使用未連線外部資料庫、無 .env 的隔離工作目錄');
   }
+  command(process.execPath, ['--test', 'apps/api/scripts/offsite-index.test.cjs']);
   const test = (app, files) =>
     command('pnpm', [
       '--filter',

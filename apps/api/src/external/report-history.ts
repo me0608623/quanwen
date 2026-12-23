@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { AppDb } from '../db';
+import type { Receipt } from '../ai/report-queue';
 import { AiUsageService } from '../common/ai-usage.service';
 import { redactPayload } from '../common/pii';
 import type { Study } from './study';
@@ -110,6 +111,7 @@ export class ReportHistory {
     requested: string,
     snapshot: Snapshot | null,
     produce: () => Promise<{ advice: Advice; tokens: number }>,
+    commit?:Receipt,
   ) {
     const scope = snapshot?.data.scope ?? 'basic';
     const match = sql`campaign=${id} AND revision=${revision} AND requested=${requested}`;
@@ -178,7 +180,9 @@ export class ReportHistory {
           RETURNING id,revision,scope,requested,created_at,advice`)
         ).rows;
         if (!saved) throw inProgress();
-        return present(saved);
+        const response=present(saved);
+        await commit?.(tx,response);
+        return response;
       });
     } catch (err) {
       await this.db

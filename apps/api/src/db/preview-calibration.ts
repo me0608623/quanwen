@@ -1,4 +1,14 @@
 export const CALIBRATION_METADATA_DDL = `
+ CREATE TABLE IF NOT EXISTS preview_ai_jobs(
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+   subject uuid NOT NULL, kind text NOT NULL CHECK(kind IN ('survey','external')), fingerprint text NOT NULL,
+   input jsonb NOT NULL, result jsonb, state text NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','running','retry','done','failed')),
+   attempt int NOT NULL DEFAULT 0, due timestamptz NOT NULL DEFAULT now(),
+   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+ );
+ CREATE INDEX IF NOT EXISTS preview_ai_due ON preview_ai_jobs(due) WHERE state IN ('queued','retry','running');
+ CREATE INDEX IF NOT EXISTS preview_ai_owner ON preview_ai_jobs(owner,subject,created_at DESC);
+ REVOKE ALL ON preview_ai_jobs FROM PUBLIC;
  CREATE TABLE IF NOT EXISTS calibration_labels(
    revision text NOT NULL, sample integer NOT NULL, label text NOT NULL CHECK(label IN ('valid','invalid','uncertain')),
    reviewer uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at timestamptz NOT NULL DEFAULT now(),

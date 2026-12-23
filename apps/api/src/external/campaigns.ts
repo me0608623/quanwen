@@ -200,6 +200,7 @@ export class Campaigns {
       CASE WHEN c.owner_id=${member} THEN c.audit_result END AS audit_result,
       CASE WHEN c.owner_id=${member} THEN c.audited_at END AS audited_at,
       CASE WHEN c.owner_id=${member} THEN stats.reviewing END AS reviewing,
+      CASE WHEN c.owner_id=${member} THEN stats.rejected END AS rejected,
       CASE WHEN c.owner_id=${member} AND c.research THEN
         (SELECT count(*)::int FROM external_samples WHERE campaign=c.id) END AS source_count,
       CASE WHEN c.owner_id=${member} THEN
@@ -208,7 +209,9 @@ export class Campaigns {
       t.review_state,t.review_reason,t.decision,t.review_at
       FROM external_campaigns c
       LEFT JOIN external_tickets t ON t.campaign=c.id AND t.member=${member}
-      CROSS JOIN LATERAL (SELECT count(*)::int issued,count(verified_at)::int verified,count(paid_at)::int paid,count(*) FILTER(WHERE review_state IN ('pending','declined','appealed'))::int reviewing
+      CROSS JOIN LATERAL (SELECT count(*)::int issued,count(verified_at)::int verified,count(paid_at)::int paid,
+        count(*) FILTER(WHERE review_state='rejected')::int rejected,
+        count(*) FILTER(WHERE review_state IN ('pending','declined','appealed'))::int reviewing
         FROM external_tickets WHERE campaign=c.id) stats
       WHERE ${
         mine

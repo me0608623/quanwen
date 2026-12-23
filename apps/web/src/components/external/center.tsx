@@ -57,6 +57,7 @@ type Campaign = {
   review_at: string | null;
   decision: string | null;
   reviewing: number | null;
+  rejected: number | null;
   audit_result: {
     ok: boolean;
     problems: string[];
@@ -70,6 +71,61 @@ type Campaign = {
   audited_at: string | null;
   commitment: string;
 };
+function CampaignOutcome({ c }: { c: Campaign }) {
+  const budget = c.amount * c.slots;
+  const disbursed = c.paid * c.amount;
+  const reserved = c.settled_at ? 0 : budget - disbursed;
+  const openDraw = c.mode === 'draw' && !c.settled_at;
+  const mismatch =
+    c.audit_result?.ok === false ||
+    disbursed + reserved + (c.refunded ?? 0) !== budget ||
+    reserved < 0 ||
+    c.paid > c.verified;
+  const rate = c.issued
+    ? ((100 * c.verified) / c.issued).toLocaleString('zh-TW', { maximumFractionDigits: 1 }) + '%'
+    : '—';
+  const cost = mismatch
+    ? '待對帳'
+    : !c.verified
+      ? '—'
+      : openDraw
+        ? '待開獎'
+        : (disbursed / c.verified).toLocaleString('zh-TW', { maximumFractionDigits: 2 }) + ' 問幣';
+  return (
+    <section aria-label="活動成效" className={s.outcome}>
+      <dl>
+        {[
+          ['領碼核對率', rate],
+          ['每份核對成本', cost],
+          ['已入帳人數', c.paid + ' 人'],
+        ].map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <details>
+        <summary>查看計算方式與預算</summary>
+        <p>
+          核對 {c.verified} 份 ÷ 領碼 {c.issued} 人。待複核或申訴 {c.reviewing ?? 0} 份，未通過{' '}
+          {c.rejected ?? 0} 份。
+        </p>
+        <p>每份成本為已發放問幣 ÷ 已核對份數。未媒合的來源回覆不列入，抽獎於開獎後計算。</p>
+        <p>
+          總預算 {budget} 問幣 · 已發 {disbursed} · 預留 {reserved} · 已退 {c.refunded ?? 0}
+        </p>
+        <p>
+          {mismatch
+            ? '金額有差異，請先對帳。'
+            : c.audit_result?.ok
+              ? '已完成帳務核對。'
+              : '依活動紀錄試算，請使用下方「立即對帳」核實。'}
+        </p>
+      </details>
+    </section>
+  );
+}
 type Result = {
   id: string;
   seed: string;
@@ -620,6 +676,7 @@ function Card({
             已領碼 {c.issued} 人 · 已發放 {c.paid * c.amount} 問幣 ·{' '}
             {closed ? '已退回 ' + c.refunded : '仍預留 ' + (c.slots - c.paid) * c.amount} 問幣
           </p>
+          <CampaignOutcome c={c}/>
           {c.research && (
             <p className={s.hint}>
               已記錄 {c.source_count ?? 0} 份來源回覆，含未媒合與未核對樣本。獎勵依核對結果結算。

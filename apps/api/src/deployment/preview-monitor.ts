@@ -33,6 +33,12 @@ export const MONITOR_DDL = `
  );
  CREATE UNIQUE INDEX IF NOT EXISTS preview_monitor_installed ON preview_backup_runs(phase) WHERE phase='installed';
  INSERT INTO preview_backup_runs(phase) VALUES ('installed') ON CONFLICT DO NOTHING;
+ CREATE TABLE IF NOT EXISTS preview_dr_health (
+   singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), started_at timestamptz NOT NULL DEFAULT now(),
+   observed_at timestamptz, verified timestamptz, restored timestamptz, tables_checked integer,
+   CHECK(restored IS NULL OR (verified IS NOT NULL AND restored<=verified AND tables_checked>0))
+ );
+ INSERT INTO preview_dr_health(singleton) VALUES (true) ON CONFLICT DO NOTHING;
  CREATE TABLE IF NOT EXISTS preview_incidents (
    code text PRIMARY KEY, opened_at timestamptz NOT NULL DEFAULT now()
  );
@@ -77,6 +83,23 @@ export const MONITOR_DDL = `
      FROM latest WHERE ok IS FALSE
    UNION ALL SELECT 'backup','超過 26 小時沒有成功驗證的備份，請檢查排程與備份主機。'
      FROM latest WHERE ok IS NOT FALSE AND finished_at<now()-interval '26 hours'
+   UNION ALL SELECT 'offsite','已超過 50 小時沒有異地核對成功的快照，請確認上傳紀錄。'
+     FROM preview_dr_health WHERE coalesce(verified,started_at)<now()-interval '50 hours'
+   UNION ALL SELECT 'restore','已超過 8 天沒有通過異地還原的快照，請安排隔離還原。'
+     FROM preview_dr_health WHERE coalesce(restored,started_at)<now()-interval '8 days'
+   UNION ALL SELECT 'legacy','歷史獎勵有新增入帳、憑證差異或重試任務，請停止補發並核對原始紀錄。'
+     WHERE EXISTS (SELECT 1 FROM preview_reward_checks c JOIN survey_responses r ON r.id=c.response_id
+       WHERE EXISTS (SELECT 1 FROM recovery_jobs j WHERE j.kind='reward' AND j.ref=c.response_id::text AND j.state IN ('ready','running'))
+       OR EXISTS (SELECT 1 FROM transactions t WHERE t.related_response_id=c.response_id AND t.type='reward_in'
+          AND t.status='success' AND t.id IS DISTINCT FROM c.receipt_id)
+       OR (c.evidence='linked' AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.id=c.receipt_id
+          AND t.related_response_id=r.id AND t.related_survey_id=r.survey_id AND t.user_id=r.respondent_id
+          AND t.amount=c.amount AND t.type='reward_in' AND t.status='success'
+          AND (SELECT sum(credit_amount-debit_amount) FROM journal_entries WHERE transaction_id=t.id)=0
+          AND (SELECT sum(credit_amount-debit_amount) FROM journal_entries WHERE transaction_id=t.id
+               AND account_name='wallet_'||t.user_id::text)=t.amount)))
+   UNION ALL SELECT 'jobs','有背景分析延遲超過 5 分鐘，請檢查報告排程。'
+     WHERE EXISTS (SELECT FROM preview_ai_jobs WHERE state IN ('queued','running','retry') AND due<now()-interval '5 minutes')
    UNION ALL SELECT 'report','有 AI 報告逾時未完成。請先檢查已儲存的報告與額度，再重新產生。'
      WHERE EXISTS (SELECT FROM preview_report_requests WHERE report_time IS NULL AND expires_at<now()-interval '5 minutes')
    UNION ALL SELECT 'manual','有背景任務需要人工複核，請檢查審核與發獎紀錄。'
@@ -113,6 +136,7 @@ export async function monitorStatus(db: AppDb) {
   'signals',(SELECT row_to_json(signals) FROM preview_signals signals),
   'observedAt',now(),
   'checkedAt',(SELECT max(finished_at) FROM preview_backup_runs WHERE ok IS TRUE),
+  'dr',(SELECT json_build_object('verified',verified,'restored',restored,'tables',tables_checked,'observed',observed_at) FROM preview_dr_health),
   'tables',(SELECT tables_checked FROM preview_backup_runs WHERE ok IS TRUE ORDER BY finished_at DESC,id DESC LIMIT 1),
   'issues',coalesce((SELECT json_agg(message ORDER BY code) FROM preview_issues),'[]'::json)
  ) AS data`);
