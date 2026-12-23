@@ -1,12 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useState, useEffect, useRef } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
   ChevronDown,
-  Menu,
-  X,
   UsersRound,
   ShieldCheck,
   Sprout,
@@ -14,17 +13,9 @@ import {
   LaptopMinimal,
 } from "lucide-react";
 import { Showcase, type Stage } from "./showcase";
-import { Information, isTopic, type Topic } from "./information";
+import { BrandFrame, Swallow, Swash } from "./frame";
 import s from "./home.module.css";
 
-const beta = "https://beta.quanwen.tw/beta";
-const links = [
-  ["features", "平台特色"],
-  ["experience", "互動體驗"],
-  ["stories", "使用情境"],
-  ["business", "企業合作"],
-  ["faq", "常見問題"],
-];
 const benefits = [
   {
     title: "問卷設計",
@@ -124,88 +115,88 @@ const faq = [
   ],
 ];
 
-function Swallow() {
+function PaperScene() {
+  const scene = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const layer = scene.current;
+    const spread = layer?.parentElement;
+    if (!layer || !spread || !window.matchMedia) return;
+    const motion = window.matchMedia("(prefers-reduced-motion: no-preference)");
+    let frame = 0;
+    let pointer: PointerEvent | null = null;
+    function draw() {
+      frame = 0;
+      if (!layer || !spread) return;
+      const bounds = spread.getBoundingClientRect();
+      const depth = Math.max(0, Math.min(1, -bounds.top / bounds.height));
+      const x = pointer
+        ? (pointer.clientX - bounds.left) / bounds.width - 0.5
+        : 0;
+      const y = pointer
+        ? (pointer.clientY - bounds.top) / bounds.height - 0.5
+        : 0;
+      layer.style.setProperty("--glide", x * 13 + "px");
+      layer.style.setProperty("--lift", y * 10 - depth * 7 + "px");
+      layer.style.setProperty("--depth", depth * 14 + "px");
+    }
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(draw);
+    }
+    function move(e: PointerEvent) {
+      if (e.pointerType === "mouse") {
+        pointer = e;
+        schedule();
+      }
+    }
+    function clear() {
+      pointer = null;
+      schedule();
+    }
+    function detach() {
+      spread?.removeEventListener("pointermove", move);
+      spread?.removeEventListener("pointerleave", clear);
+      window.removeEventListener("scroll", clear);
+      cancelAnimationFrame(frame);
+      frame = 0;
+      pointer = null;
+      layer?.removeAttribute("style");
+    }
+    function update() {
+      detach();
+      if (!motion.matches) return;
+      spread?.addEventListener("pointermove", move);
+      spread?.addEventListener("pointerleave", clear);
+      window.addEventListener("scroll", clear, { passive: true });
+      schedule();
+    }
+    update();
+    motion.addEventListener?.("change", update);
+    return () => {
+      detach();
+      motion.removeEventListener?.("change", update);
+    };
+  }, []);
   return (
-    <svg aria-hidden="true" viewBox="0 0 62 48" fill="currentColor">
-      <path d="M1 5 34 15 41 24 49 8 54 6 62 9 55 12 49 24 31 34 12 46 25 31 22 22Z" />
-      <path fill="var(--wing,#65805c)" d="M1 5 34 15 41 24 27 19Z" />
-      <path fill="var(--wing,#65805c)" d="m25 31 16-7-10 10-19 12Z" />
-      <path
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        d="m31 29-19 4 13-6"
-      />
-    </svg>
-  );
-}
-function Logo() {
-  return (
-    <a className={s.logo} href="#top" aria-label="券問 QuanWen 首頁">
-      <Swallow />
-      <b>券問</b> QuanWen
-    </a>
-  );
-}
-function Swash() {
-  return (
-    <svg viewBox="0 0 140 22" aria-hidden="true">
-      <path d="M1 16C34-14 100 45 139 3" fill="none" stroke="currentColor" />
-    </svg>
+    <div ref={scene} className={s.scene} aria-hidden="true">
+      <picture>
+        <source media="(max-width: 700px)" srcSet="/paper/birds-mobile.webp" />
+        {/* Pre-optimized art has a different composition on mobile. */}
+        <img
+          src="/paper/birds.webp"
+          alt=""
+          width={1920}
+          height={820}
+          fetchPriority="high"
+        />
+      </picture>
+      <div className={s.flight} />
+      <div className={s.hills} />
+    </div>
   );
 }
 
 export function BrandHome() {
-  const [menu, toggle] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const [topic, show] = useState<Topic | null>(null);
   const [stage, go] = useState<Stage>("fill");
-  const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const readHash = () => {
-      const name = location.hash.slice(1);
-      show(isTopic(name) ? name : null);
-      toggle(false);
-    };
-    readHash();
-    window.addEventListener("hashchange", readHash);
-    return () => window.removeEventListener("hashchange", readHash);
-  }, []);
-  useEffect(() => {
-    if (
-      !("IntersectionObserver" in window) ||
-      matchMedia("(prefers-reduced-motion: reduce)").matches
-    )
-      return;
-    const observer = new IntersectionObserver(
-      (entries) =>
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add(s.arrived);
-            observer.unobserve(entry.target);
-          }
-        }),
-      { threshold: 0.08 },
-    );
-    root.current
-      ?.querySelectorAll("[data-reveal]")
-      .forEach((el) => observer.observe(el));
-    return () => observer.disconnect();
-  }, []);
-  useEffect(() => {
-    if (menu)
-      root.current
-        ?.querySelector<HTMLAnchorElement>("#brand-nav a")
-        ?.focus({ preventScroll: true });
-  }, [menu]);
-  function close() {
-    history.replaceState(
-      history.state,
-      "",
-      location.pathname + location.search,
-    );
-    show(null);
-  }
   function start(next: Stage) {
     go(next);
     const section = document.getElementById("experience");
@@ -217,214 +208,144 @@ export function BrandHome() {
     });
   }
   return (
-    <div className={s.site} id="top" ref={root}>
-      <header
-        className={s.header}
-        onKeyDown={(e) => {
-          if (e.key === "Escape" && menu) {
-            toggle(false);
-            trigger.current?.focus();
-          }
-        }}
-        onBlur={(e) => {
-          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget))
-            toggle(false);
-        }}
-      >
-        <Logo />
-        <nav
-          className={s.nav}
-          id="brand-nav"
-          aria-label="官網導覽"
-          data-open={menu}
-        >
-          {links.map(([id, text]) => (
-            <a key={id} href={"#" + id} onClick={() => toggle(false)}>
-              {text}
-            </a>
-          ))}
-        </nav>
-        <div className={s.actions}>
-          <a className={s.enter} href={beta}>
-            進入平台 <ArrowUpRight size={17} />
-          </a>
-          <a className={s.cta} href="#join">
-            加入券問
-          </a>
-          <button
-            className={s.menu}
-            ref={trigger}
-            aria-controls="brand-nav"
-            aria-expanded={menu}
-            aria-label={menu ? "關閉導覽" : "開啟導覽"}
-            onClick={() => toggle((v) => !v)}
-          >
-            {menu ? <X /> : <Menu />}
+    <BrandFrame>
+      <h1 className={s.sr}>券問，讓發問卷和填問卷的人彼此相遇</h1>
+      <section className={s.spread} aria-label="選擇問卷體驗">
+        <PaperScene />
+        <article className={s.left}>
+          <h2>我想發問卷</h2>
+          <p>
+            找到合適的填答者，
+            <br />
+            讓好問題有真實回應。
+          </p>
+          <button className={s.cta} onClick={() => start("edit")}>
+            開始設計 <ArrowRight />
           </button>
+        </article>
+        <article className={s.right}>
+          <h2>我想填問卷</h2>
+          <p>
+            分享生活裡的觀點，
+            <br />
+            讓用心回答得到回饋。
+          </p>
+          <button className={s.cta} onClick={() => start("fill")}>
+            試填問卷 <ArrowRight />
+          </button>
+        </article>
+      </section>
+      <section id="features" className={s.features}>
+        <h2>
+          <Swash />
+          一份好奇，一份回應。
+          <Swash />
+        </h2>
+        <p>
+          券問是臺灣的問卷媒合平台，讓研究者找到合適的填答者，也讓分享經驗的人獲得回饋。
+        </p>
+        <div className={s.benefits}>
+          {benefits.map(({ title, detail, Icon }, i) => (
+            <div key={title} data-reveal="">
+              <span>
+                <Icon size={54} strokeWidth={1.15} />
+                {!i && <PenLine size={31} strokeWidth={1.45} />}
+              </span>
+              <h3>{title}</h3>
+              <p>{detail}</p>
+            </div>
+          ))}
         </div>
-      </header>
-      <main
-        onPointerDown={() => {
-          if (menu) toggle(false);
-        }}
+        <div className={s.explore}>
+          <Link prefetch={false} href="/products/create">
+            探索六大功能 <ArrowRight size={17} />
+          </Link>
+          <Link prefetch={false} href="/experience">
+            前往體驗中心 <ArrowRight size={17} />
+          </Link>
+        </div>
+      </section>
+      <Showcase stage={stage} go={go} />
+      <section
+        id="stories"
+        className={s.stories}
+        aria-labelledby="stories-title"
       >
-        <h1 className={s.sr}>券問，讓發問卷和填問卷的人彼此相遇</h1>
-        <section className={s.spread} aria-label="選擇問卷體驗">
-          <picture>
-            <source
-              media="(max-width: 700px)"
-              srcSet="/paper/birds-mobile.webp"
-            />
-            {/* Pre-optimized art has a different composition on mobile. */}
-            <img
-              src="/paper/birds.webp"
-              alt=""
-              width={1920}
-              height={820}
-              fetchPriority="high"
-            />
-          </picture>
-          <article className={s.left}>
-            <h2>我想發問卷</h2>
-            <p>
-              找到合適的填答者，
-              <br />
-              讓好問題有真實回應。
-            </p>
-            <button className={s.cta} onClick={() => start("edit")}>
-              開始設計 <ArrowRight />
-            </button>
-          </article>
-          <article className={s.right}>
-            <h2>我想填問卷</h2>
-            <p>
-              分享生活裡的觀點，
-              <br />
-              讓用心回答得到回饋。
-            </p>
-            <button className={s.cta} onClick={() => start("fill")}>
-              試填問卷 <ArrowRight />
-            </button>
-          </article>
-        </section>
-        <section id="features" className={s.features}>
+        <h2 id="stories-title">
+          <Swash />
+          同一份問卷，兩種視角。
+          <Swash />
+        </h2>
+        <div className={s.leaves}>
+          {stories.map(({ role, title, steps, action, stage }) => (
+            <article key={role} data-reveal="">
+              <p className={s.chapter}>{role}</p>
+              <h3>{title}</h3>
+              <ol>
+                {steps.map(([label, detail]) => (
+                  <li key={label}>
+                    <h4>{label}</h4>
+                    <p>{detail}</p>
+                  </li>
+                ))}
+              </ol>
+              <button onClick={() => start(stage)}>
+                {action} <ArrowRight size={18} />
+              </button>
+            </article>
+          ))}
+        </div>
+      </section>
+      <section className={s.business} id="business">
+        <div data-reveal="">
+          <p className={s.chapter}>企業合作</p>
           <h2>
-            <Swash />
-            一份好奇，一份回應。
-            <Swash />
+            從一張問卷，
+            <br />
+            看見顧客為何回來。
           </h2>
           <p>
-            券問是臺灣的問卷媒合平台，讓研究者找到合適的填答者，也讓分享經驗的人獲得回饋。
+            用問卷比較新品口味，再給每位填答者一組專屬券碼。店家可追蹤發券數、到店核銷數與核銷率，了解有多少人真的帶著券回來。
           </p>
-          <div className={s.benefits}>
-            {benefits.map(({ title, detail, Icon }, i) => (
-              <div key={title} data-reveal="">
-                <span>
-                  <Icon size={54} strokeWidth={1.15} />
-                  {!i && <PenLine size={31} strokeWidth={1.45} />}
-                </span>
-                <h3>{title}</h3>
-                <p>{detail}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-        <Showcase stage={stage} go={go} />
-        <section
-          id="stories"
-          className={s.stories}
-          aria-labelledby="stories-title"
-        >
-          <h2 id="stories-title">
-            <Swash />
-            同一份問卷，兩種視角。
-            <Swash />
-          </h2>
-          <div className={s.leaves}>
-            {stories.map(({ role, title, steps, action, stage }) => (
-              <article key={role} data-reveal="">
-                <p className={s.chapter}>{role}</p>
-                <h3>{title}</h3>
-                <ol>
-                  {steps.map(([label, detail]) => (
-                    <li key={label}>
-                      <h4>{label}</h4>
-                      <p>{detail}</p>
-                    </li>
-                  ))}
-                </ol>
-                <button onClick={() => start(stage)}>
-                  {action} <ArrowRight size={18} />
-                </button>
-              </article>
-            ))}
-          </div>
-        </section>
-        <section className={s.business} id="business">
-          <div data-reveal="">
-            <p className={s.chapter}>企業合作</p>
-            <h2>
-              從一張問卷，
-              <br />
-              看見顧客為何回來。
-            </h2>
-            <p>
-              用問卷比較新品口味，再給每位填答者一組專屬券碼。店家可追蹤發券數、到店核銷數與核銷率，了解有多少人真的帶著券回來。
-            </p>
-            <a href="#partner" className={s.cta}>
-              洽詢企業合作 <ArrowRight />
-            </a>
-          </div>
-        </section>
-        <section className={s.faq} id="faq">
-          <div data-reveal="">
-            <p className={s.chapter}>常見問題</p>
-            <h2>想了解更多？</h2>
-            <p>找不到需要的資訊嗎？</p>
-            <a href="#contact">
-              聯絡我們 <ArrowUpRight size={17} />
-            </a>
-          </div>
-          <div>
-            {faq.map(([q, a]) => (
-              <details key={q}>
-                <summary>
-                  {q}
-                  <ChevronDown aria-hidden size={19} />
-                </summary>
-                <p>{a}</p>
-              </details>
-            ))}
-          </div>
-        </section>
-        <section className={s.join}>
-          <Swallow />
-          <div>
-            <h2>你有想問的事，也有值得分享的經驗。</h2>
-            <p>告訴我們你想研究的主題，或想參與哪一類問卷。</p>
-          </div>
-          <a className={s.cta} href="#join">
-            加入券問 <ArrowRight />
+          <Link prefetch={false} className={s.more} href="/products/business">
+            了解企業方案 <ArrowRight size={18} />
+          </Link>
+          <a href="#partner" className={s.cta}>
+            洽詢企業合作 <ArrowRight />
           </a>
-        </section>
-      </main>
-      <footer className={s.footer}>
-        <Logo />
-        <nav aria-label="頁尾導覽">
-          {[
-            ["about", "關於券問"],
-            ["contact", "聯絡我們"],
-            ["terms", "服務條款"],
-            ["privacy", "隱私權說明"],
-          ].map(([k, v]) => (
-            <a key={k} href={"#" + k}>
-              {v}
-            </a>
+        </div>
+      </section>
+      <section className={s.faq} id="faq">
+        <div data-reveal="">
+          <p className={s.chapter}>常見問題</p>
+          <h2>想了解更多？</h2>
+          <p>找不到需要的資訊嗎？</p>
+          <a href="#contact">
+            聯絡我們 <ArrowUpRight size={17} />
+          </a>
+        </div>
+        <div>
+          {faq.map(([q, a]) => (
+            <details key={q}>
+              <summary>
+                {q}
+                <ChevronDown aria-hidden size={19} />
+              </summary>
+              <p>{a}</p>
+            </details>
           ))}
-        </nav>
-        <small>© 2026 QuanWen</small>
-      </footer>
-      {topic && <Information topic={topic} close={close} />}
-    </div>
+        </div>
+      </section>
+      <section className={s.join}>
+        <Swallow />
+        <div>
+          <h2>你有想問的事，也有值得分享的經驗。</h2>
+          <p>告訴我們你想研究的主題，或想參與哪一類問卷。</p>
+        </div>
+        <a className={s.cta} href="#join">
+          加入券問 <ArrowRight />
+        </a>
+      </section>
+    </BrandFrame>
   );
 }

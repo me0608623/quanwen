@@ -39,3 +39,22 @@ it("keeps beta on its own entrance, canonicalizes www and routes legal notices",
   );
   expect(visit("/api/auth").status).toBe(403);
 });
+it.each(["create", "answer", "exchange", "analysis", "external", "business"])(
+  "publishes only known products, including www links: %s",
+  (id) => {
+    const path = "/products/" + id;
+    expect(visit(path).headers.get("x-middleware-next")).toBe("1");
+    expect(visit(path, "www.quanwen.tw").headers.get("location")).toBe(
+      "https://quanwen.tw" + path,
+    );
+  },
+);
+it("opens demos without exposing arbitrary subpaths", () => {
+  expect(visit("/experience").headers.get("x-middleware-next")).toBe("1");
+  for (const path of [
+    "/products/unknown",
+    "/experience/admin",
+    "/products/create/edit",
+  ])
+    expect(visit(path).headers.get("location")).toBe("https://quanwen.tw/beta");
+});

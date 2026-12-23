@@ -152,7 +152,7 @@ export function Showcase({
         </div>
         <small>免登入 · 答案只留在本頁，重新整理即清除。</small>
       </div>
-      <div className={s.book}>
+      <div className={s.book} data-reveal="">
         <header>
           <Coffee size={25} strokeWidth={1.5} />
           <h3>咖啡喜好小調查</h3>
@@ -342,7 +342,7 @@ export function Showcase({
                   僅供示範。
                 </p>
                 <div className={s.row}>
-                  <small>
+                  <small className={sent && !spent ? s.earned : undefined}>
                     {sent
                       ? spent
                         ? "已兌換示範券"
@@ -362,7 +362,7 @@ export function Showcase({
               <div className={s.center}>
                 <p>模擬餘額</p>
                 <strong>{sent && !spent ? 10 : 0} 問幣</strong>
-                <div className={s.ticket}>
+                <div key={String(spent)} className={s.ticket}>
                   <Ticket size={36} />
                   咖啡升級券<span>{spent ? "已兌換" : "10 問幣"}</span>
                 </div>

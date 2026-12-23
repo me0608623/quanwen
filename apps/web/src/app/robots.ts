@@ -4,7 +4,7 @@ export default function robots(): MetadataRoute.Robots {
     ? {
         rules: {
           userAgent: "*",
-          allow: "/$",
+          allow: ["/$", "/products/", "/experience$"],
           disallow: ["/beta", "/dashboard", "/tasks", "/api/"],
         },
         sitemap: "https://quanwen.tw/sitemap.xml",

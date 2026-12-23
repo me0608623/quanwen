@@ -1,3 +1,4 @@
+import { isBrandPath } from './lib/brand-pages';
 import { previewNavigation } from './lib/preview-origin';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
@@ -48,12 +49,12 @@ function decodeJwtRole(token: string): string | null {
 export function middleware(request: NextRequest) {
   if (process.env.NEXT_PUBLIC_CLOSED_BETA === '1') {
     const { pathname, hostname } = request.nextUrl;
-    if (hostname === 'www.quanwen.tw') return NextResponse.redirect(new URL('https://quanwen.tw/'),308);
+    if (hostname === 'www.quanwen.tw') return NextResponse.redirect(new URL(isBrandPath(pathname) ? pathname : '/', 'https://quanwen.tw'),308);
     if (pathname.startsWith('/api/v1/') || pathname === '/beta' || /^\/(icon\.svg|fonts\/|images\/|paper\/)/.test(pathname))
       return NextResponse.next();
-    if (pathname === '/') {
-      return hostname === 'beta.quanwen.tw' ? NextResponse.redirect(new URL('/beta', request.url)) : NextResponse.next();
-    }
+    if (hostname === 'beta.quanwen.tw' && pathname === '/') return NextResponse.redirect(new URL('/beta', request.url));
+    if (pathname === '/products') return NextResponse.redirect(new URL('/products/create', request.url));
+    if (isBrandPath(pathname)) return NextResponse.next();
     if (['/manifest.webmanifest', '/robots.txt', '/sitemap.xml'].includes(pathname)) return NextResponse.next();
     if (['/privacy', '/terms', '/about', '/contact'].includes(pathname)) {
       return NextResponse.redirect(new URL('/#' + pathname.slice(1), 'https://quanwen.tw'));

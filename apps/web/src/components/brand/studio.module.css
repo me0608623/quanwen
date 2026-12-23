@@ -1,0 +1,354 @@
+.studio {
+  display: grid;
+  grid-template-columns: minmax(0, 35fr) minmax(0, 62fr);
+  gap: 5%;
+  align-items: center;
+  min-height: calc(100svh - 245px);
+  padding: clamp(40px, 4.5vw, 84px) max(6vw, calc((100vw - 1350px) / 2))
+    clamp(66px, 6vw, 108px);
+  color: var(--green);
+  position: relative;
+  background: linear-gradient(115deg, #ededd9 5%, #e0e4cf, #e7e7ce);
+  isolation: isolate;
+}
+.studio:after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: auto 0 0;
+  height: 8vw;
+  background: url(/paper/birds.webp) bottom right/203% 340% no-repeat;
+  mask-image: linear-gradient(transparent, #000);
+  opacity: 0.58;
+}
+.directory h1 {
+  font-size: clamp(31px, 3.55vw, 62px);
+  letter-spacing: 0.025em;
+}
+.directory p {
+  font-size: clamp(16px, 1.3vw, 22px);
+  margin: 12px 0 22px;
+  text-wrap: balance;
+}
+.directory nav {
+  max-width: 355px;
+}
+.directory nav a {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 9px 5px;
+  min-height: 56px;
+  font: 600 clamp(18px, 1.65vw, 26px)/1.5 var(--song);
+  border-bottom: 1px solid #65775273;
+  letter-spacing: 0.04em;
+  transition: color 0.25s;
+}
+.directory nav a[aria-current] {
+  color: #8b320f;
+  box-shadow: 0 1px 0 currentColor;
+  border-color: currentColor;
+}
+.directory nav span {
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid currentColor;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  font:
+    500 17px Georgia,
+    serif;
+}
+.directory nav a[aria-current] span {
+  color: var(--paper);
+  background: var(--rust);
+  border-color: var(--rust);
+}
+.directory nav svg {
+  margin-left: auto;
+  transition: transform 0.3s;
+}
+.directory nav a:hover svg {
+  transform: translateX(4px);
+}
+.directory small {
+  display: block;
+  margin-top: 22px;
+  max-width: 26em;
+}
+.studio small {
+  font-size: 14px;
+  color: #45513d;
+  line-height: 1.7;
+}
+.studio h2 {
+  font-size: clamp(22px, 2.35vw, 34px);
+}
+.studio h3 {
+  font-size: clamp(19px, 1.7vw, 26px);
+}
+.heading {
+  padding-bottom: 14px;
+  border-bottom: 1px solid #ac8c61;
+  margin-bottom: 22px;
+  color: #4f2f1b;
+}
+.heading > svg {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+.field {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+  margin-bottom: 18px;
+}
+.field input,
+.editor input {
+  width: 100%;
+  border: 1px solid #c6af93;
+  border-radius: 9px;
+  background: #fffdf8;
+  font-size: 16px;
+  font-weight: 400;
+  min-height: 46px;
+  padding: 9px 12px;
+  color: #32271b;
+  min-width: 0;
+}
+.studio .editor legend {
+  font-size: 16px;
+  margin-bottom: 6px;
+}
+.editor > div {
+  display: flex;
+  align-items: center;
+  position: relative;
+  margin-bottom: 9px;
+}
+.editor > div:before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  width: 17px;
+  height: 17px;
+  border: 1px solid #998568;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.editor input {
+  padding-inline: 40px 43px;
+}
+.editor button {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 44px;
+  position: absolute;
+  right: 0;
+  color: #805139;
+}
+.inline {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 20px;
+  font-size: 15px;
+  color: #6b371a;
+}
+.inline button,
+.result h3 {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 42px;
+}
+.inline svg {
+  width: 16px;
+}
+.studio [role="alert"] {
+  color: #963314;
+}
+.result p {
+  margin: 18px 0;
+  overflow-wrap: anywhere;
+}
+.result h3 {
+  color: var(--green);
+}
+.notice {
+  font-size: 15px;
+  color: #665139;
+  line-height: 1.7;
+}
+.hint,
+.confirm {
+  background: #eef0e2;
+  border-left: 3px solid #687c52;
+  padding: 14px 18px;
+  margin: 18px 0;
+  color: #304328;
+}
+.studio summary {
+  cursor: pointer;
+  padding: 8px 0;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin: 22px 0;
+  text-align: center;
+}
+.metrics div + div {
+  border-left: 1px solid #c9b999;
+}
+.metrics dd {
+  font:
+    600 clamp(24px, 3vw, 38px)/1.6 Georgia,
+    serif;
+  color: var(--green);
+  animation: ink 0.4s both;
+}
+@keyframes ink {
+  from {
+    opacity: 0.45;
+    transform: translateY(6px);
+  }
+}
+.studio button:not(:disabled):active {
+  filter: brightness(0.95);
+}
+.studio button:disabled {
+  opacity: 0.5;
+}
+@media (max-width: 1000px) {
+  .studio {
+    padding-inline: 4%;
+    grid-template-columns: 32fr minmax(0, 60fr);
+    gap: 4%;
+  }
+  .directory h1 {
+    font-size: 3.4vw;
+  }
+}
+@media (max-width: 760px) {
+  .studio {
+    display: block;
+    padding: 24px 4% 50px;
+  }
+  .directory h1 {
+    font-size: 29px;
+    text-align: center;
+  }
+  .directory p {
+    margin: 5px 0 10px;
+    font-size: 15px;
+    text-align: center;
+  }
+  .directory nav {
+    display: grid;
+    max-width: none;
+    grid-template-columns: repeat(3, 1fr);
+    column-gap: 9px;
+  }
+  .directory nav a {
+    padding: 7px 0;
+    justify-content: center;
+    gap: 4px;
+    min-height: 44px;
+    font-size: clamp(14px, 3.5vw, 17px);
+    letter-spacing: 0;
+  }
+  .directory nav span {
+    font-size: 12px;
+    width: 22px;
+    height: 22px;
+  }
+  .directory nav svg {
+    display: none;
+  }
+  .directory small {
+    margin: 13px auto;
+    text-align: center;
+    max-width: none;
+    font-size: 13px;
+  }
+  .studio .heading {
+    gap: 6px;
+    margin-bottom: 16px;
+    padding-bottom: 8px;
+  }
+  .heading > svg {
+    width: 24px;
+    height: 24px;
+  }
+  .studio h2 {
+    font-size: 20px;
+  }
+  .studio .heading button {
+    font-size: 13px;
+  }
+  .studio .field input,
+  .editor input {
+    font-size: 16px;
+  }
+  .studio .inline {
+    gap: 0 14px;
+    font-size: 14px;
+  }
+  .studio .hint {
+    padding: 11px 12px;
+  }
+  .studio .metrics dd {
+    font-size: 23px;
+  }
+  .studio .metrics dt {
+    font-size: 14px;
+  }
+  .studio .field {
+    margin-bottom: 12px;
+  }
+  .studio .editor input {
+    padding-inline: 32px 38px;
+  }
+  .editor > div:before {
+    left: 9px;
+  }
+  .studio button,
+  .studio a {
+    overflow-wrap: anywhere;
+  }
+  .studio .editor button {
+    width: 38px;
+  }
+  .studio .field,
+  .studio .editor {
+    min-width: 0;
+  }
+  .studio > div + div {
+    padding-bottom: 34px;
+  }
+}
+@media (max-width: 360px) {
+  .directory nav span {
+    display: none;
+  }
+  .studio .heading > svg {
+    display: none;
+  }
+  .studio .heading h2 {
+    font-size: 18px;
+  }
+}
+
+.opening {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  min-height: 360px;
+  color: var(--green);
+}

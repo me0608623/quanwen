@@ -7,6 +7,7 @@ import { rememberPosition } from '@/lib/nearby';
 import { sessionOwner } from '@/lib/session-owner';
 import { clearTabDrafts } from '@/lib/draft-storage';
 import { SESSION_OWNER, TOKEN_KEY } from '@/lib/token';
+import { isBrandPath } from '@/lib/brand-pages';
 import { usePathname } from 'next/navigation';
 import { ClosedConnection } from '@/components/closed-connection';
 import { WelcomeModal } from '@/components/welcome-modal';
@@ -21,7 +22,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 // account-change listeners, or requests to the sleeping application server.
 function ClosedSite({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  if (pathname === '/') return children;
+  if (isBrandPath(pathname)) return children;
   return <AppProviders>
     <nav className="flex flex-wrap items-center justify-between gap-2 bg-[#224b46] py-3 px-[5%] text-sm text-white">
       <a href="https://quanwen.tw/" className="font-serif text-lg">券問 QuanWen</a>
