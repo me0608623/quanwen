@@ -12,12 +12,17 @@ jobs:
       - name: Select PostgreSQL tools and authenticated GitHub host keys
         run: |
           set -eu
-          if ! test -x /usr/lib/postgresql/17/bin/postgres; then
+          if ! test -x /usr/lib/postgresql/18/bin/postgres; then
+            curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc > "$RUNNER_TEMP/pg.asc"
+            gpg --show-keys --with-colons "$RUNNER_TEMP/pg.asc" | grep -q 'B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8'
+            sudo install -m 644 "$RUNNER_TEMP/pg.asc" /usr/share/keyrings/postgres.asc
+            echo 'deb [signed-by=/usr/share/keyrings/postgres.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' | sudo tee /etc/apt/sources.list.d/qwpg.list
+            echo 'create_main_cluster = false' | sudo tee /etc/postgresql-common/createcluster.d/99-no-cluster.conf
             sudo apt-get update -qq
-            sudo apt-get install -y postgresql-17
+            sudo apt-get install -y --no-install-recommends postgresql-18
           fi
           curl -fsSL https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com "+.' > "$RUNNER_TEMP/known_hosts"
-          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+          echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
       - name: Read only export on one snapshot
         env:
           URL: ${{ secrets.NEON_DATABASE_URL }}
