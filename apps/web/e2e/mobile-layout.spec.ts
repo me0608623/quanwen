@@ -19,6 +19,7 @@ test('手機版管理員成本表格只在表格內捲動，篩選器有名稱',
     daily: [],
   } }));
   await page.goto('/admin/ai-usage');
+  await page.getByRole('button', { name: '用量與成本' }).click();
   await expect(page.getByText('survey-analysis')).toBeVisible();
   await expectNoPageOverflow(page);
   await page.goto('/admin/surveys');

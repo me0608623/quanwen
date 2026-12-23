@@ -129,7 +129,7 @@ test.describe("OKR #1 Happy-path", () => {
     expect(response.status()).toBe(201);
     expect(response.request().postDataJSON().answers).toHaveLength(3);
     const result = await response.json();
-    expect(result.message).toContain("人工複核");
+    expect(result.message).toContain("品質審核");
     await expect(page.getByText(result.message, { exact: true })).toBeVisible();
     await page.screenshot({ path: "test-results/04-submission-confirm.png", fullPage: true });
   });
@@ -194,7 +194,7 @@ test.describe("OKR #1 Happy-path", () => {
     expect(await download.failure()).toBeNull();
   });
 
-  test("creator can generate and reload the saved insights report", async ({ page }) => {
+  test("creator can reload AI reports but temporary summaries do not persist", async ({ page }) => {
     test.setTimeout(165000);
     await loginAsCreator(page);
     const surveyId = "33333333-3333-4333-8333-333333333301";
@@ -207,12 +207,23 @@ test.describe("OKR #1 Happy-path", () => {
     await panel.getByRole("button", { name: /^(生成報告|重新生成)$/ }).click();
     const response = await generated;
     expect(response.status()).toBe(200);
-    const { summary, keyFindings } = await response.json();
+    const { summary, keyFindings, fallbackReason } = await response.json();
     expect(typeof summary).toBe("string");
     expect(summary.trim().length).toBeGreaterThan(0);
     expect(Array.isArray(keyFindings)).toBe(true);
     await expect(panel.getByText(summary, { exact: true })).toBeVisible();
+    const read = page.waitForResponse(r => r.request().method() === "GET" &&
+      r.url().includes("/ai/analyze-responses/saved?") && new URL(r.url()).searchParams.get("surveyId") === surveyId);
     await page.reload();
-    await expect(panel.getByText(summary, { exact: true })).toBeVisible({ timeout: 15000 });
+    const saved = await read;
+    expect(saved.status()).toBe(200);
+    if (fallbackReason) {
+      expect(fallbackReason).toBe("unavailable");
+      expect((await saved.json())?.report ?? null).toBeNull();
+      await expect(panel.getByRole("button", { name: "生成報告", exact: true })).toBeEnabled();
+      await expect(panel.getByText(summary, { exact: true })).toHaveCount(0);
+    } else {
+      await expect(panel.getByText(summary, { exact: true })).toBeVisible({ timeout: 15000 });
+    }
   });
 });

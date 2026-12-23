@@ -129,7 +129,7 @@ test.describe('QUA-250 問卷完整流程 E2E 測試', () => {
           title: `QUA-250 編輯測試 ${Date.now()}`,
           description: '測試編輯功能',
           rewardPoints: 10,
-          targetCount: 100,
+          targetCount: 5,
           isAnonymous: true,
           questions: [
             {
@@ -189,7 +189,7 @@ test.describe('QUA-250 問卷完整流程 E2E 測試', () => {
           title: `QUA-250 填答測試 ${Date.now()}`,
           description: '測試填答流程',
           rewardPoints: 10,
-          targetCount: 100,
+          targetCount: 5,
           isAnonymous: true,
           questions: [
             {
@@ -235,18 +235,7 @@ test.describe('QUA-250 問卷完整流程 E2E 測試', () => {
         headers: { Authorization: `Bearer ${token}` },
       });
 
-      // 如果需要審核，用 admin 帳號通過
-      if (!publishResp.ok() || publishResp.status() === 403) {
-        const adminLogin = await page.request.post(`${API}/auth/login`, {
-          data: { email: 'user@quanwen.com', password: '000' },
-        });
-        if (adminLogin.ok()) {
-          const { token: adminToken } = await adminLogin.json();
-          await page.request.post(`${API}/admin/surveys/${surveyId}/approve`, {
-            headers: { Authorization: `Bearer ${adminToken}` },
-          });
-        }
-      }
+      await expect(publishResp).toBeOK();
 
       console.log('Test survey created:', surveyId);
     });
@@ -311,7 +300,9 @@ test.describe('QUA-250 問卷完整流程 E2E 測試', () => {
       await page.locator('input[type="radio"]').first().check({ force: true });
       await page.locator('input[type="checkbox"]').first().check({ force: true });
       await page.locator('textarea').first().fill('第二次填答');
+      const repeat = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/submit'));
       await page.getByRole('button', { name: /完成|提交|送出/ }).click();
+      expect((await repeat).status()).toBe(409);
 
       // 應顯示「這份問卷你已經填過了」(s/[id] status 409)
       await expect(page.locator('text=/已經填過|已填過|填過|已填答|already submitted/i').first()).toBeVisible({ timeout: 8000 });
@@ -333,7 +324,7 @@ test.describe('QUA-250 問卷完整流程 E2E 測試', () => {
           title: `QUA-250 統計測試 ${Date.now()}`,
           description: '測試統計功能',
           rewardPoints: 10,
-          targetCount: 100,
+          targetCount: 5,
           isAnonymous: true,
           questions: [
             {
@@ -361,20 +352,10 @@ test.describe('QUA-250 問卷完整流程 E2E 測試', () => {
       const publishResp = await request.post(`${API}/surveys/${surveyId}/publish`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (!publishResp.ok() || publishResp.status() === 403) {
-        const adminLogin = await request.post(`${API}/auth/login`, {
-          data: { email: 'user@quanwen.com', password: '000' },
-        });
-        if (adminLogin.ok()) {
-          const { token: adminToken } = await adminLogin.json();
-          await request.post(`${API}/admin/surveys/${surveyId}/approve`, {
-            headers: { Authorization: `Bearer ${adminToken}` },
-          });
-        }
-      }
+      await expect(publishResp).toBeOK();
 
       // 提交測試資料（使用匿名 API）
-      await request.post(`${API}/public/tasks/${surveyId}/submit`, {
+      await expect(await request.post(`${API}/public/tasks/${surveyId}/submit`, {
         headers: anonHeaders(),
         data: {
           answers: [
@@ -382,9 +363,9 @@ test.describe('QUA-250 問卷完整流程 E2E 測試', () => {
             { questionId: surveyQuestions[1].id, textAnswer: '測試建議 1' },
           ],
         },
-      });
+      })).toBeOK();
 
-      await request.post(`${API}/public/tasks/${surveyId}/submit`, {
+      await expect(await request.post(`${API}/public/tasks/${surveyId}/submit`, {
         headers: anonHeaders(),
         data: {
           answers: [
@@ -392,7 +373,7 @@ test.describe('QUA-250 問卷完整流程 E2E 測試', () => {
             { questionId: surveyQuestions[1].id, textAnswer: '測試建議 2' },
           ],
         },
-      });
+      })).toBeOK();
     });
 
     test('AC6: 查看統計頁', async ({ page }) => {
@@ -404,7 +385,7 @@ test.describe('QUA-250 問卷完整流程 E2E 測試', () => {
       await expect(page.getByText(/分析工具列|進階量化分析/).first()).toBeVisible({ timeout: 7000 });
 
       // 應該看到回應數量
-      await expect(page.locator('text=/2.*份|2.*responses/i')).toBeVisible({ timeout: 5000 });
+      await expect(page.getByText('有效樣本', { exact: true }).locator('..')).toHaveText(/有效樣本\s*2\s*份/);
 
       // 應該看到圖表或表格
       const chartOrTable = page.locator('svg, table, .bar-chart, .donut-chart').first();
@@ -495,17 +476,7 @@ test.describe('QUA-250 問卷完整流程 E2E 測試', () => {
       const publishResp = await request.post(`${API}/surveys/${testSurveyId}/publish`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (!publishResp.ok() || publishResp.status() === 403) {
-        const adminLogin = await request.post(`${API}/auth/login`, {
-          data: { email: 'user@quanwen.com', password: '000' },
-        });
-        if (adminLogin.ok()) {
-          const { token: adminToken } = await adminLogin.json();
-          await request.post(`${API}/admin/surveys/${testSurveyId}/approve`, {
-            headers: { Authorization: `Bearer ${adminToken}` },
-          });
-        }
-      }
+      await expect(publishResp).toBeOK();
 
       // 收滿 targetCount(=1) 即自動關閉（responses.service：completedCount>=targetCount → status=closed）
       const qid = survey.questions[0].id;

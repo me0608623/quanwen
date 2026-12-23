@@ -95,7 +95,7 @@ test.describe('轉盤抽獎', () => {
   });
 
   test('真實流程：填 DEMO 問卷 → 送出（earn 半段，轉盤機會性）', async ({ page }) => {
-    await login(page, 'aa');
+    await login(page, 'spinJourney');
     await page.goto('/tasks');
 
     await page.getByRole('link', { name: /上班族咖啡消費習慣/ }).first().click();

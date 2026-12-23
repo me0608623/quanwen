@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { login } from './helpers/auth';
 
-test('長文字送人工複核時不顯示作弊警告', async ({ page }) => {
+test('長文字送品質審核時不顯示作弊警告', async ({ page }) => {
   await login(page, 'aa');
   await page.goto('/tasks/33333333-3333-4333-8333-333333333302');
   await page.getByText('1–2 次', { exact: true }).click();
@@ -12,7 +12,7 @@ test('長文字送人工複核時不顯示作弊警告', async ({ page }) => {
   expect(response.status()).toBe(201);
   const result = await response.json();
   expect(result.flagged).toBe(true);
-  expect(result.message).toContain('人工複核');
+  expect(result.message).toContain('品質審核');
   await expect(page.getByText(result.message, { exact: true })).toBeVisible();
   await expect(page.getByText(/偵測到填答異常/)).toHaveCount(0);
 });
