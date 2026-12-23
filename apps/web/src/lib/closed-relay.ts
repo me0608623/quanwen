@@ -28,7 +28,7 @@ export async function closedRelay(request: Request) {
   const headers = new Headers({ "Cache-Control": "private, no-store" });
   const error = (status: number) =>
     NextResponse.json(
-      { message: status === 401 ? "請重新輸入邀請碼" : "封測服務目前無法連線" },
+      { message: status === 401 ? "請重新輸入邀請碼" : "平台服務目前無法連線" },
       { status, headers },
     );
   if (method !== "GET" && request.headers.get("origin") !== origin)

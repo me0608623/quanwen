@@ -20,9 +20,15 @@ it("gives both roles a public demo and keeps the invitation gate separate", () =
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);
-  render(<BrandHome />);
+  const { container } = render(<BrandHome />);
+  expect(container.textContent).not.toContain("封測");
   expect(
-    screen.getByRole("link", { name: "封測入口" }).getAttribute("href"),
+    screen
+      .getAllByRole("link", { name: "加入券問" })
+      .map((link) => link.getAttribute("href")),
+  ).toEqual(["#join", "#join"]);
+  expect(
+    screen.getByRole("link", { name: "進入平台" }).getAttribute("href"),
   ).toBe("https://beta.quanwen.tw/beta");
   expect(button("開始設計")).toBeTruthy();
   expect(button("試填問卷")).toBeTruthy();
@@ -30,6 +36,20 @@ it("gives both roles a public demo and keeps the invitation gate separate", () =
     screen.getByRole("link", { name: "洽詢企業合作" }).getAttribute("href"),
   ).toBe("#partner");
   expect(fetcher).not.toHaveBeenCalled();
+});
+it("connects both sides of the story to one working survey", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  render(<BrandHome />);
+  const demo = screen.getByRole("region", { name: "互動體驗" });
+  demo.scrollIntoView = vi.fn();
+  expect(
+    screen.getByRole("link", { name: "使用情境" }).getAttribute("href"),
+  ).toBe("#stories");
+  press("看看逐題統計");
+  expect(screen.getByText(/含 20 份範例，共 20 份/)).toBeTruthy();
+  press("試填咖啡小調查");
+  expect(screen.getAllByRole("radio")).toHaveLength(4);
+  expect(demo.scrollIntoView).toHaveBeenCalledTimes(2);
 });
 it("keeps sample counts separate from edits and only permits one simulated redemption", () => {
   const fetcher = vi.fn();
@@ -89,5 +109,7 @@ it("keeps inquiries inside the editable message, including punctuation", () => {
   expect(url.searchParams.get("body")).toContain("咖啡 #1 & 2\nA+B? &cc=other");
   expect(url.searchParams.has("cc")).toBe(false);
   const invite = new URL(draftMail("join", "我想填問卷", "", "").href);
+  expect(invite.searchParams.get("subject")).toContain("申請加入券問");
+  expect(decodeURIComponent(invite.href)).not.toContain("封測");
   expect(invite.searchParams.get("body")).toContain("我想填問卷");
 });

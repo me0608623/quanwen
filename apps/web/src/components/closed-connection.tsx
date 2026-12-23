@@ -53,14 +53,14 @@ export function ClosedConnection() {
     return null;
   const waiting = state === "waking" || state === "slow" || state === "limited";
   const message = {
-    waking: "封測服務正在啟動，連線後會自動繼續。",
+    waking: "平台服務正在啟動，連線後會自動繼續。",
     slow: "這次啟動較久，仍在嘗試連線。請保留此頁。",
     limited:
       "服務暫時限制啟動次數，預計 " +
       new Date(retryAt).toLocaleTimeString("zh-TW", { hour12: false }) +
       " 再檢查。請保留此頁，最多等待 12 分鐘。",
     offline: "目前離線。請保留此頁，恢復網路後會自動檢查連線。",
-    unavailable: "封測服務暫時無法連線。請保留此頁，稍後再試。",
+    unavailable: "平台服務暫時無法連線。請保留此頁，稍後再試。",
   }[state];
   return (
     <div

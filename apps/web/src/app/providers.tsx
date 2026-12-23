@@ -25,8 +25,8 @@ function ClosedSite({ children }: { children: React.ReactNode }) {
   return <AppProviders>
     <nav className="flex flex-wrap items-center justify-between gap-2 bg-[#224b46] py-3 px-[5%] text-sm text-white">
       <a href="https://quanwen.tw/" className="font-serif text-lg">券問 QuanWen</a>
-      <span className="text-xs">封測問幣無現金價值</span>
-      <a href="/beta" className="underline underline-offset-4">封測中心</a>
+      <span className="text-xs">模擬問幣無現金價值</span>
+      <a href="/beta" className="underline underline-offset-4">使用者中心</a>
     </nav>
     {children}
   </AppProviders>;

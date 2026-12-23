@@ -12,14 +12,14 @@ export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
     template: "%s · 券問 QuanWen",
-    default: "券問 QuanWen — 問卷媒合與邀請制封測",
+    default: "券問 QuanWen — 讓好問題找到對的人",
   },
   description: "臺灣雙邊問卷媒合平台，連結發卷者與填答者，提供問卷設計、逐題統計及問幣回饋體驗。",
   alternates: {
     canonical: "/",
   },
   openGraph: {
-    title: "券問 QuanWen — 問卷媒合與邀請制封測",
+    title: "券問 QuanWen — 讓好問題找到對的人",
     description: "臺灣雙邊問卷媒合平台，連結發卷者與填答者，提供問卷設計、逐題統計及問幣回饋體驗。",
     locale: "zh_TW",
     type: "website",
@@ -27,7 +27,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "券問 QuanWen — 問卷媒合與邀請制封測",
+    title: "券問 QuanWen — 讓好問題找到對的人",
     description: "臺灣雙邊問卷媒合平台，連結發卷者與填答者，提供問卷設計、逐題統計及問幣回饋體驗。",
   },
 };

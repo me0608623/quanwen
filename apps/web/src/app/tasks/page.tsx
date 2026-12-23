@@ -153,7 +153,7 @@ function TasksContent() {
   });
 
   return (
-    <PaperPage paper="tasks" title={closedBeta ? "封測問卷" : "填問卷賺獎勵"} description={closedBeta ? "請使用模擬資料作答，測試券與問幣均無兌換價值。" : "分享你的觀點，累積問幣兌換獎勵"}>
+    <PaperPage paper="tasks" title={closedBeta ? "可填問卷" : "填問卷賺獎勵"} description={closedBeta ? "請使用模擬資料作答，示範券與問幣均無兌換價值。" : "分享你的觀點，累積問幣兌換獎勵"}>
       {/* 申訴 modal */}
       {appealTarget && (
         <div

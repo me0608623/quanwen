@@ -39,7 +39,7 @@ function enterCode() {
   fireEvent.change(screen.getByLabelText("專屬邀請碼"), {
     target: { value: "local-test-only-respondent-01" },
   });
-  const button = screen.getByRole("button", { name: "進入封測" });
+  const button = screen.getByRole("button", { name: "進入平台" });
   fireEvent.click(button);
   fireEvent.click(button);
 }

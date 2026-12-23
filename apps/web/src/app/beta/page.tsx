@@ -28,7 +28,7 @@ const names: Record<string, string> = {
   surveyor: "發卷者",
   merchant: "店家",
   respondent: "填答者",
-  owner: "封測管理員",
+  owner: "平台管理員",
 };
 const button =
   "inline-flex items-center justify-center gap-2 rounded-full bg-[#224b46] text-white px-6 min-h-12 text-sm font-medium hover:bg-[#173832] disabled:opacity-60";
@@ -99,10 +99,10 @@ function destination(kind: string) {
 
 function Coupons() {
   const { data = [], isError } = useMyCoupons();
-  if (isError) return <p>無法取得測試券，請重新整理。</p>;
+  if (isError) return <p>無法取得示範券，請重新整理。</p>;
   return data.length ? (
     <section className={card}>
-      <h2 className="text-xl">測試券夾</h2>
+      <h2 className="text-xl">示範券夾</h2>
       <p className="my-3 text-sm">僅供模擬核銷，無法兌換商品。</p>
       {data.map((c) => (
         <div key={c.id} className="border-t py-3">
@@ -112,7 +112,7 @@ function Coupons() {
           {c.status === "active" &&
           (!c.expiresAt || Date.parse(c.expiresAt) > Date.now()) ? (
             <details>
-              <summary className="cursor-pointer py-2">顯示測試券碼</summary>
+              <summary className="cursor-pointer py-2">顯示示範券碼</summary>
               <code className="break-all">{c.code}</code>
             </details>
           ) : (
@@ -213,10 +213,10 @@ export default function Beta() {
       <div className="mx-auto max-w-4xl space-y-7">
         <header className="text-center">
           <p className="text-xs tracking-[0.28em] text-[#8d513c]">
-            QUANWEN　/　第一期邀請制封測
+            QUANWEN　/　問卷媒合平台
           </p>
           <h1 className="my-5 font-serif text-3xl leading-snug sm:text-5xl">
-            {seat ? "封測中心" : "一份好奇，一份回應。"}
+            {seat ? "使用者中心" : "一份好奇，一份回應。"}
           </h1>
           <p className="text-sm leading-7">
             {seat
@@ -237,7 +237,7 @@ export default function Beta() {
                 <BookOpen aria-hidden size={30} strokeWidth={1.3} />
                 <h2 className="my-3 font-serif text-2xl">我想發問卷</h2>
                 <p className="leading-7">
-                  從第一道題開始，設定回收目標、發放測試問幣，看看填答者怎麼想。
+                  從第一道題開始，設定回收目標、發放模擬問幣，看看填答者怎麼想。
                 </p>
               </section>
               <section className="rounded-2xl bg-[#dceae2] p-6 sm:rounded-r-[3rem] sm:p-9">
@@ -291,7 +291,7 @@ export default function Beta() {
                       disabled={busy || !code.trim()}
                       className={button + " shrink-0"}
                     >
-                      {busy ? "確認中…" : "進入封測"}
+                      {busy ? "確認中…" : "進入平台"}
                       <ArrowRight size={17} />
                     </button>
                   </div>
@@ -314,14 +314,14 @@ export default function Beta() {
                           </button>
                         </>
                       ) : (
-                        "正在確認封測資格，無須重複送出。"
+                        "正在確認邀請碼，無須重複送出。"
                       )}
                     </p>
                   )}
                 </form>
               <p className="mt-4 text-sm leading-6">
-                本期為期 14
-                天，僅限受邀者。跨裝置請使用同一組邀請碼，請勿轉傳。請只用模擬資料，勿輸入個資。封測問幣無法購買、提領或折抵。
+                邀請資格為期 14
+                天。跨裝置請使用同一組邀請碼，請勿轉傳。請只用模擬資料，勿輸入個資。模擬問幣無法購買、提領或折抵。
               </p>
             </section>
           </>
@@ -339,7 +339,7 @@ export default function Beta() {
                 </a>
               )}
               {typeof balance === "number" && (
-                <span>可用 {balance.toLocaleString("zh-TW")} 測試問幣</span>
+                <span>可用 {balance.toLocaleString("zh-TW")} 模擬問幣</span>
               )}
               <button
                 className="min-h-11 underline underline-offset-4"
@@ -352,14 +352,14 @@ export default function Beta() {
                   })
                 }
               >
-                退出封測
+                離開平台
               </button>
             </section>
             {seat.kind === "respondent" && <Coupons />}
             {seat.kind === "merchant" && (
               <section className={card}>
                 <p className="mb-4">
-                  此處僅供模擬核銷，所有測試券均無兌換價值。
+                  此處僅供模擬核銷，所有示範券均無兌換價值。
                 </p>
                 <Merchant id={seat.label} />
               </section>
@@ -426,7 +426,7 @@ export default function Beta() {
                 ))}
               </section>
             ) : seat.kind === "owner" ? (
-              <p role="status">正在讀取封測管理資料。</p>
+              <p role="status">正在讀取管理資料。</p>
             ) : (
               <form
                 className={card}
@@ -440,7 +440,7 @@ export default function Beta() {
                 }}
               >
                 <label htmlFor="feedback" className="text-xl">
-                  提供封測回饋
+                  分享使用心得
                 </label>
                 <p className="my-3 text-sm">
                   管理員會看到你的席次編號。請勿填入個資、邀請碼或真實答卷。
