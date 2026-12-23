@@ -87,6 +87,7 @@ it("reconnects after going online without posting a previously refused action", 
   online.mockReturnValue(true);
   fireEvent(window, new Event("online"));
   await pass(5);
+  expect(screen.getByText(/已恢復連線/)).toBeTruthy();
   expect(screen.queryByText(/目前離線/)).toBeNull();
   expect(send.mock.calls.map(([url]) => url)).toEqual([
     "/api/v1/beta/connection",
@@ -106,4 +107,51 @@ it("does not send an invitation after leaving the waiting page", async () => {
   expect(
     send.mock.calls.every(([url]) => url === "/api/v1/beta/connection"),
   ).toBe(true);
+});
+
+function cooldown() {
+  return new Response(null, {
+    status: 202,
+    headers: { "x-qw-wake": "limited", "retry-after": "60" },
+  });
+}
+it("waits for a seven minute cooldown before submitting only once", async () => {
+  const send = vi.fn();
+  for (let i = 0; i < 7; i++) send.mockResolvedValueOnce(cooldown());
+  send
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  vi.stubGlobal("fetch", send);
+  mount();
+  enterCode();
+  await pass(59000);
+  expect(screen.getByText(/限制啟動次數/)).toBeTruthy();
+  expect(send).toHaveBeenCalledOnce();
+  await pass(340000);
+  expect(send.mock.calls.every(([path]) => path.endsWith("/connection"))).toBe(
+    true,
+  );
+  await pass(46000);
+  expect(screen.getByText(/邀請碼無效/)).toBeTruthy();
+  expect(
+    send.mock.calls.filter(([path]) => path.endsWith("/access")),
+  ).toHaveLength(1);
+});
+it("lets a visitor cancel without releasing their invitation after recovery", async () => {
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce(cooldown())
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", send);
+  mount();
+  enterCode();
+  await pass(5000);
+  fireEvent.click(screen.getByRole("button", { name: "取消等待" }));
+  await pass(100);
+  expect(screen.getByText(/已取消等待/)).toBeTruthy();
+  await pass(60000);
+  expect(send.mock.calls.map(([path]) => path)).toEqual([
+    "/api/v1/beta/connection",
+    "/api/v1/beta/connection",
+  ]);
 });

@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   closedDisconnected,
   closedState,
+  closedRetryAt,
   ensureClosedReady,
   subscribeClosed,
 } from "@/lib/closed-ready";
@@ -15,6 +16,7 @@ export function ClosedConnection() {
     closedState,
     () => "idle" as const,
   );
+  const retryAt = useSyncExternalStore(subscribeClosed, closedRetryAt, () => 0);
   const client = useQueryClient();
   // Refetch only on an explicit recovery or a return from offline. Listening
   // to every successful probe can loop when health is up but a query fails.
@@ -49,10 +51,14 @@ export function ClosedConnection() {
 
   if (state === "ready" || state === "idle" || state === "checking")
     return null;
-  const waiting = state === "waking" || state === "slow";
+  const waiting = state === "waking" || state === "slow" || state === "limited";
   const message = {
     waking: "封測服務正在啟動，連線後會自動繼續。",
-    slow: "這次啟動較久，仍在嘗試連線。請保留此頁，最長等待五分鐘。",
+    slow: "這次啟動較久，仍在嘗試連線。請保留此頁。",
+    limited:
+      "服務暫時限制啟動次數，預計 " +
+      new Date(retryAt).toLocaleTimeString("zh-TW", { hour12: false }) +
+      " 再檢查。請保留此頁，最多等待 12 分鐘。",
     offline: "目前離線。請保留此頁，恢復網路後會自動檢查連線。",
     unavailable: "封測服務暫時無法連線。請保留此頁，稍後再試。",
   }[state];

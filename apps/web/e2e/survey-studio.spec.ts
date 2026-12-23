@@ -69,7 +69,13 @@ async function answerAll(guest: Page) {
   await expect(guest.getByRole('radio', { name: '甲0' })).toBeChecked();
   await guest.getByText('甲1', { exact: true }).click();
   await guest.getByText('乙1', { exact: true }).click();
-  await fields.nth(2).locator('.sd-dropdown').first().click();
+  // SurveyJS dismisses its popup on scroll. Finish scrolling the question
+  // into view before tapping, rather than scrolling during the opening click.
+  const dropdown = fields.nth(2).locator('.sd-dropdown').first();
+  await dropdown.scrollIntoViewIfNeeded();
+  await expect(dropdown).toBeInViewport({ ratio: 1 });
+  await dropdown.click();
+  await expect(dropdown.getByRole('combobox')).toHaveAttribute('aria-expanded', 'true');
   await guest.getByText('乙2', { exact: true }).filter({ visible: true }).click();
   const progress = guest.getByRole('progressbar', { name: '目前可見題目的填答進度' });
   await expect(progress).toHaveAttribute('aria-valuemax', '13');

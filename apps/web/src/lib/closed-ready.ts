@@ -5,11 +5,14 @@ type State =
   | "checking"
   | "waking"
   | "slow"
+  | "limited"
   | "ready"
   | "offline"
   | "unavailable";
 let state: State = "idle";
 let until = 0;
+let nextCheck = 0;
+export const closedRetryAt = () => nextCheck;
 let pending: Promise<boolean> | undefined;
 const listeners = new Set<() => void>();
 export const closedState = () => state;
@@ -30,13 +33,18 @@ export function closedDisconnected() {
 
 async function check() {
   const start = Date.now();
-  const deadline = start + 300000;
+  let deadline = start + 300000;
   update("checking");
-  const timer = window.setTimeout(() => update("waking"), 1500);
-  const slow = window.setTimeout(() => update("slow"), 60000);
+  const timer = window.setTimeout(() => {
+    if (state === "checking") update("waking");
+  }, 1500);
+  const slow = window.setTimeout(() => {
+    if (state === "waking") update("slow");
+  }, 60000);
   try {
     for (let i = 0; i < 28 && Date.now() < deadline; i++) {
       if (!navigator.onLine) break;
+      let limited = false;
       let pause = Math.min(4000 + 2000 * i, 15000) + Math.random() * 750;
       const controller = new AbortController();
       const timeout = window.setTimeout(
@@ -61,6 +69,14 @@ async function check() {
           ![408, 429].includes(res.status)
         )
           break;
+        limited =
+          res.status === 202 && res.headers.get("x-qw-wake") === "limited";
+        if (limited) {
+          // A routing cooldown can outlast a normal startup. Space requests out
+          // even when multiple serverless workers see the same cold service.
+          deadline = start + 720000;
+          pause = 60000 + Math.random() * 3000;
+        }
         const hint = res.headers.get("retry-after");
         if (hint) {
           const delay = /^\d+$/.test(hint)
@@ -74,6 +90,10 @@ async function check() {
         window.clearTimeout(timeout);
       }
       if (!navigator.onLine || Date.now() + pause >= deadline) break;
+      if (limited) {
+        nextCheck = Date.now() + pause;
+        update("limited");
+      } else if (state === "limited") update("waking");
       await new Promise((resolve) => window.setTimeout(resolve, pause));
     }
     update(navigator.onLine ? "unavailable" : "offline", 10000);

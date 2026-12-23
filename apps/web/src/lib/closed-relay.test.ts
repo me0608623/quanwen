@@ -119,13 +119,11 @@ it("coalesces 65 callers, forwards no credentials, honors backoff and refreshes"
 it.each(["tasks/id/submit", "promotions/merchant/redeem", "beta/feedback"])(
   "never returns a wake page as a receipt for %s",
   async (path) => {
-    const fetcher = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response("<html>Waking</html>", {
-          headers: { "content-type": "text/html" },
-        }),
-      );
+    const fetcher = vi.fn().mockResolvedValueOnce(
+      new Response("<html>Waking</html>", {
+        headers: { "content-type": "text/html" },
+      }),
+    );
     vi.stubGlobal("fetch", fetcher);
     const res = await closedRelay(
       new Request("https://beta.quanwen.tw/api/v1/" + path, {
@@ -154,4 +152,26 @@ it("never forwards an invitation abandoned while waiting", async () => {
       .status,
   ).toBe(503);
   expect(fetcher).toHaveBeenCalledOnce();
+});
+it("shares the Render hibernation cooldown and reports only a safe retry hint", async () => {
+  vi.useFakeTimers();
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response("limited", {
+        status: 429,
+        headers: { "x-render-routing": "hibernate-rate-limited" },
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ status: "ok" }));
+  vi.stubGlobal("fetch", fetcher);
+  const res = await closedRelay(readiness());
+  expect(res.headers.get("x-qw-wake")).toBe("limited");
+  expect(res.headers.get("retry-after")).toBe("60");
+  expect(await res.text()).toBe("");
+  await vi.advanceTimersByTimeAsync(59000);
+  expect((await closedRelay(readiness())).headers.get("retry-after")).toBe("1");
+  expect(fetcher).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect((await closedRelay(readiness())).status).toBe(204);
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useSyncExternalStore } from "react";
 import { BookOpen, ClipboardPenLine, ArrowRight } from "lucide-react";
 import {
   closedDisconnected,
@@ -37,14 +37,30 @@ const field =
 const card =
   "rounded-3xl border border-[#d8d7c7] bg-[#fffef9] p-6 sm:p-9 shadow-sm";
 
+const notSent = "連線尚未恢復，這次請求未送出。";
+
 async function call<T>(
   path: string,
   data?: object,
   signal?: AbortSignal,
 ): Promise<T> {
   const before = getToken();
-  if (path !== "end" && !(await ensureClosedReady()))
-    throw new Error("連線尚未恢復，這次請求未送出。");
+  if (path !== "end") {
+    const ready = ensureClosedReady();
+    if (signal && path === "access") {
+      // Cancel the invitation only. Other components can still need the shared check.
+      await new Promise<void>((resolve, reject) => {
+        const cancel = () => reject(new Error("已取消等待，邀請碼未送出。"));
+        if (signal.aborted) return cancel();
+        signal.addEventListener("abort", cancel, { once: true });
+        ready.then(() => {
+          signal.removeEventListener("abort", cancel);
+          resolve();
+        }, reject);
+      });
+    }
+    if (!(await ready)) throw new Error(notSent);
+  }
   if (signal?.aborted || before !== getToken()) throw new Error("已取消操作。");
   const res = await fetch("/api/v1/beta/" + path, {
     cache: "no-store",
@@ -114,6 +130,12 @@ export default function Beta() {
   const [notice, notify] = useState("");
   const [busy, wait] = useState(false);
   const entry = useRef<AbortController | null>(null);
+  const [entering, setEntering] = useState(false);
+  const connection = useSyncExternalStore(
+    subscribeClosed,
+    closedState,
+    () => "idle",
+  );
   const [connecting, setConnecting] = useState(false);
   useEffect(() => {
     if (!busy || seat) return;
@@ -173,7 +195,12 @@ export default function Beta() {
     };
     restore();
     const unsubscribe = subscribeClosed(() => {
-      if (closedState() === "ready") restore();
+      if (closedState() === "ready") {
+        notify((old) =>
+          old === notSent ? "已恢復連線，先前操作未送出，請重新確認。" : old,
+        );
+        restore();
+      }
     });
     return () => {
       unsubscribe();
@@ -235,6 +262,7 @@ export default function Beta() {
                     if (busy || entry.current || !code.trim()) return;
                     const controller = new AbortController();
                     entry.current = controller;
+                    setEntering(true);
                     void act(async () => {
                       const user = await call<{ id: string; kind: string }>(
                         "access",
@@ -246,6 +274,7 @@ export default function Beta() {
                       location.replace(destination(user.kind));
                     }).finally(() => {
                       entry.current = null;
+                      setEntering(false);
                     });
                   }}
                 >
@@ -275,7 +304,25 @@ export default function Beta() {
                   </div>
                   {connecting && (
                     <p role="status" className="mt-3 text-sm leading-6">
-                      正在確認封測資格，無須重複送出。
+                      {["checking", "waking", "slow", "limited"].includes(
+                        connection,
+                      ) && entering ? (
+                        <>
+                          邀請碼尚未送出，連線後會自動確認。
+                          <button
+                            type="button"
+                            className="ml-2 min-h-11 underline"
+                            onClick={() => {
+                              if (closedState() !== "ready")
+                                entry.current?.abort();
+                            }}
+                          >
+                            取消等待
+                          </button>
+                        </>
+                      ) : (
+                        "正在確認封測資格，無須重複送出。"
+                      )}
                     </p>
                   )}
                 </form>

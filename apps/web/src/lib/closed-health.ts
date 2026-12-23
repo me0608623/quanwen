@@ -1,10 +1,11 @@
 // Server-only. Coalesce demand on this worker without sharing a user's
 // cancellation, invitation, request headers, cookies or response body.
-type Health = { ready: boolean; retryAt: number };
+type Health = { ready: boolean; retryAt: number; throttled?: boolean };
 const checks = new Map<string, { pending?: Promise<Health>; last?: Health }>();
 
 async function probe(base: string): Promise<Health> {
   let delay = 4000;
+  let throttled = false;
   try {
     const response = await fetch(base + "/health", {
       cache: "no-store",
@@ -18,6 +19,10 @@ async function probe(base: string): Promise<Health> {
     ) {
       return { ready: true, retryAt: Date.now() + 12000 };
     }
+    throttled =
+      response.status === 429 &&
+      response.headers.get("x-render-routing") === "hibernate-rate-limited";
+    if (throttled) delay = 60000;
     const hint = response.headers.get("retry-after");
     if (hint) {
       const ms = /^\d+$/.test(hint)
@@ -29,7 +34,7 @@ async function probe(base: string): Promise<Health> {
   } catch {
     // Render may send an HTML startup screen or close a dormant connection.
   }
-  return { ready: false, retryAt: Date.now() + delay };
+  return { ready: false, throttled, retryAt: Date.now() + delay };
 }
 
 export function checkClosedHealth(base: string): Promise<Health> {
