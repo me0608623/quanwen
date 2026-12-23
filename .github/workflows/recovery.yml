@@ -1,0 +1,131 @@
+name: Isolated prelaunch archive
+on:
+  push:
+    branches: [codex/backup-before-closed-beta]
+permissions: {}
+jobs:
+  snapshot:
+    if: github.repository == 'me0608623/quanwen' && github.actor == 'me0608623'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Select PostgreSQL tools and authenticated GitHub host keys
+        run: |
+          set -eu
+          if ! test -x /usr/lib/postgresql/17/bin/postgres; then
+            sudo apt-get update -qq
+            sudo apt-get install -y postgresql-17
+          fi
+          curl -fsSL https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com "+.' > "$RUNNER_TEMP/known_hosts"
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Read only export on one snapshot
+        env:
+          URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          set -eu
+          umask 077
+          cd "$RUNNER_TEMP"
+          cat > counts.sql <<'SQL'
+          SELECT format('SELECT %L,count(*) FROM %I.%I', schemaname||'.'||tablename,schemaname,tablename)
+            FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema')
+            AND schemaname NOT LIKE 'pg_%' ORDER BY schemaname COLLATE "C",tablename COLLATE "C"
+          \gexec
+          SQL
+          cat > export.sql <<'SQL'
+          BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+          SELECT 1/(to_regclass('public.users') IS NOT NULL AND to_regclass('public.surveys') IS NOT NULL
+            AND to_regclass('public.wallets') IS NOT NULL AND current_setting('transaction_read_only')='on')::int;
+          SELECT pg_export_snapshot() AS snap \gset
+          \setenv QW_SNAPSHOT :snap
+          \o before
+          \i counts.sql
+          \o
+          \! pg_dump --snapshot="$QW_SNAPSHOT" --lock-wait-timeout=8s -Fc --file=data.dump && touch completed
+          ROLLBACK;
+          SQL
+          python3 - <<'PY'
+          import os, subprocess, urllib.parse as u
+          try:
+            a=u.urlsplit(os.environ.pop('URL'))
+            assert a.scheme in ('postgres','postgresql') and a.hostname.endswith('.neon.tech')
+            os.environ.update(PGUSER=u.unquote(a.username),PGPASSWORD=u.unquote(a.password),
+              PGDATABASE=u.unquote(a.path[1:]),PGPORT=str(a.port or 5432),PGHOST=a.hostname.replace('-pooler.', '.'),
+              PGSSLMODE='verify-full',PGSSLROOTCERT='/etc/ssl/certs/ca-certificates.crt',
+              PGCONNECT_TIMEOUT='20',PGOPTIONS='-c default_transaction_read_only=on')
+            with open('errors','w') as e:
+              result=subprocess.run(['psql','-XAtq','-v','ON_ERROR_STOP=1','-f','export.sql'],stderr=e,stdout=e)
+            assert not result.returncode and os.path.isfile('completed')
+          except Exception:
+            err=open('errors').read() if os.path.isfile('errors') else ''
+            print('Export stopped', [s for s in ['version mismatch','permission denied','does not exist','SSL','password authentication','could not translate','timeout','division by zero','snapshot','connection refused','FATAL'] if s in err])
+            raise SystemExit(1)
+          PY
+      - name: Verify complete restore in a local socket-only database
+        run: |
+          set -eu
+          umask 077
+          cd "$RUNNER_TEMP"
+          export PGHOST="$PWD" PGDATABASE=postgres
+          initdb -A trust --encoding=UTF8 --no-locale -D db >/dev/null
+          pg_ctl -D db -o "-h '' -k $PGHOST" -l postgres.log -w start
+          trap 'pg_ctl -D db -m fast stop' EXIT
+          pg_restore --exit-on-error --no-owner --no-privileges -d postgres data.dump >restore.log 2>&1 || {
+            grep -Eo 'extension "[A-Za-z0-9_]+" is not available|permission denied|type .*does not exist|role .*does not exist' restore.log | cut -c1-64 | head -1 || :
+            exit 1
+          }
+          psql -XAtq -v ON_ERROR_STOP=1 -f counts.sql >after 2>errors
+          test -s before && cmp -s before after
+          echo "Restored and verified $(wc -l < after) tables"
+      - name: Seal to the offline recovery key
+        run: |
+          set -eu
+          umask 077
+          cd "$RUNNER_TEMP"
+          mkdir -m700 recovery
+          cat > public.asc <<'RECOVERY'
+          -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+          mQINBGsrWwIBEACvNwsU8DQy92EmrNAO2vaZfhdZcW39E+uJpwtsiAI4vS+dyZ/v
+          INKNmIysanocOPERw24N4/8R+KiJKQHp6quWlMuxKVA2m+56p4wypnlOkm3L1nhO
+          jEDTGbN2OKa8zmVP29A8nWI9PN76HfBgSVXnNhktwQGm4OnyT4fpCcE1CNVnn3q0
+          BsnoJBWOJsy2UN6A0dyf7ojzCPT27weockFFjT92Hy2XJKjx0zitILLNCN/MA01f
+          1098NA0gEGHjdVgCiXKb2XPsJO6VIQWB66lIdm535UTWwX7kpfMMBD+BZeLqhxvn
+          cQi/sNEmQKAnBk8gY3ZKAW0qK4XPWlUpkYrb6UegL0UBK9UgwyvxXgrIlRIlGoUn
+          VlbyIS8FlK8SpGJgVbP3jyPOpeeHbvvpIz2GelrNQ2AwAQlQ3KgSBH3Os8kuASoZ
+          vVdZ1MtLsX+yTrr932SxJjFS2KrerpOl1CqwAgYlbvIHZCQ+XInHO2mZBsndcOOB
+          AmjaLwGShGICJuseh0BYiN7rlSWszFU17lomht/xgXBuVLNPfp+uaEqt3RR+cXLL
+          VUDpjsvCt3ukdaiB2TaVSFZvGgngVaFioJPRKA6vdJ4n0/Se+P9h50JpkIcTqTle
+          +DxUSkN3prdm/+jWauMGhokYnp/FB7WHZygaP0eK1Y3C+VTMdfOl9SooUwARAQAB
+          tCtRdWFuV2VuIHJlY292ZXJ5IDxyZWNvdmVyeUBxdWFud2VuLmludmFsaWQ+iQJO
+          BBMBCgA4FiEEGfGz+FOADdZ0qrohsA17GG/8YqwFAmsrWwICGw0FCwkIBwIGFQoJ
+          CAsCBBYCAwECHgECF4AACgkQsA17GG/8Yqzc1A//VKPxHXYlLRM2QyHrlxXpH1RX
+          9REmqxlPXW4VxiER9evrhN8QP96tj7SprGAp6mU6x/4biumo0z0fszTt9lRix17L
+          9ImXplhG5UNzwpJegsIRvdwcizVCPIjVp8aOE5fCN2Lql0uA43n9X1xDh7wNVuLB
+          i2XtcghqsoGYH5ADE4GEMBs1R83pSwa/Zh5+13x3vCDXEEA1VBoMfSURsp1v0lRL
+          q+7LTAZXaIQ9ZCJWooM9uvS7GifhTiPuZO8QKiec7In++UItnsfCa7KQSfG4mnXR
+          BEs6/b5h2xzURitO+iKt3NZXd6qoD1Uq6u0YdEQHq2cKLYx2sz/WL8YppbkpKna2
+          jrC6z/6Ef2DsHu8rjwSuvunEE8ILe5Dztv3KmSD8o1jBBHyTn2fz+X1k8uhAs0ge
+          H/HdYwZc7N75yvSViwFWRw/kjPLi2a34auMLVRbO2UaWqg8y9C7x3jqvqLGkY0rn
+          3ov8iKVs30XFkE0nlEpvplR/VpR7UGLSWPw+DE2dG/QY/2mHx3+idjxjyLYHNvMj
+          tUed2euQRkgfs3KN2DH8N0UiV7T97bR1r89jdn4Un7ekPjEQtmT2ovImz7UEwiUJ
+          CKRxpNZKgqHYMSL0/jTdiD5xv+Cxd3IDnrHYi4Lz3CXPO7+MHPOO0uvBjz85CYm7
+          A20wgcNwpCNecm6sBp8=
+          =cF0k
+          -----END PGP PUBLIC KEY BLOCK-----
+          RECOVERY
+          gpg --batch --yes --recipient-file public.asc --output recovery/baseline.dump.gpg --encrypt data.dump
+          sha256sum recovery/baseline.dump.gpg
+      - name: Store ciphertext in the dedicated private vault
+        env:
+          TRANSPORT: ${{ secrets.QW_ARCHIVE_TEMP_13 }}
+        run: |
+          set -eu
+          umask 077
+          cd "$RUNNER_TEMP/recovery"
+          printf '%s\n' "$TRANSPORT" > ../upload
+          unset TRANSPORT
+          export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o IdentitiesOnly=yes -i $RUNNER_TEMP/upload -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+          git init -q -b main
+          git add baseline.dump.gpg
+          git -c user.name='Recovery' -c user.email='recovery@quanwen.invalid' commit -qm 'Sealed and verified recovery point'
+          git push git@github.com:me0608623/quanwen-recovery-vault.git HEAD:main
