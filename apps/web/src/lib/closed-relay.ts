@@ -46,6 +46,19 @@ export async function closedRelay(request: Request) {
     return new Response(null, { status: ready ? 204 : 202, headers });
   }
   const access = pathname === "/api/v1/beta/access" && method === "POST";
+  const intake =
+    method === "POST" &&
+    !search &&
+    (pathname === "/api/v1/beta/inquiries" ||
+      pathname === "/api/v1/beta/progress");
+  if (
+    intake &&
+    (!/^application\/json(?:$|;)/i.test(
+      request.headers.get("content-type") ?? "",
+    ) ||
+      Number(request.headers.get("content-length")) > 4096)
+  )
+    return error(400);
   const logout = pathname === "/api/v1/beta/end" && method === "POST";
   const session = new NextRequest(request.url, {
     headers: request.headers,
@@ -63,16 +76,18 @@ export async function closedRelay(request: Request) {
       response.cookies.set(key, "", { ...opts, maxAge: 0 });
     return response;
   }
-  if (!access && !session) return error(401);
+  if (!intake && !access && !session) return error(401);
   const send = new Headers();
-  if (!access) send.set("authorization", "Bearer " + session);
+  if (!intake && !access) send.set("authorization", "Bearer " + session);
   for (const key of ["content-type", "accept", "accept-language"]) {
     const value = request.headers.get(key);
     if (value) send.set(key, value);
   }
   try {
     const entry =
-      access || (method === "GET" && pathname === "/api/v1/beta/session");
+      intake ||
+      access ||
+      (method === "GET" && pathname === "/api/v1/beta/session");
     if (entry && !(await waitForApi(base, request.signal))) return error(503);
     if (request.signal.aborted) return error(503);
     const upstream = await fetch(base + pathname + search, {

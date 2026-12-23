@@ -1,4 +1,5 @@
 "use client";
+import { Inbox } from "./inbox";
 
 import { useEffect, useState, useRef, useSyncExternalStore } from "react";
 import { BookOpen, ClipboardPenLine, ArrowRight } from "lucide-react";
@@ -415,6 +416,7 @@ export default function Beta() {
                     </div>
                   ))}
                 </details>
+                <Inbox call={call} />
                 <h2 className="my-5 text-xl">最新回饋</h2>
                 {overview.messages.length === 0 && <p>還沒有回饋</p>}
                 {overview.messages.map((m) => (

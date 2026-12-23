@@ -81,7 +81,7 @@
 .logo {
   white-space: nowrap;
   font:
-    bold 23px Georgia,
+    italic 23px Georgia,
     serif;
   letter-spacing: -0.025em;
 }
@@ -91,13 +91,14 @@
   margin-right: 6px;
 }
 .logo svg {
-  width: 47px;
+  width: 42px;
+  height: auto;
   margin-right: 10px;
   color: var(--green);
   transition: transform 0.45s;
 }
 .logo:hover svg {
-  transform: rotate(-9deg) translateY(-3px);
+  transform: translateY(-2px) scale(1.045);
 }
 .nav,
 .actions {
@@ -105,7 +106,7 @@
   white-space: nowrap;
 }
 .nav {
-  gap: clamp(15px, 2.2vw, 54px);
+  gap: clamp(12px, 1.55vw, 42px);
   font-size: clamp(15px, 1.2vw, 18px);
 }
 .nav > a,
@@ -587,12 +588,14 @@
 }
 .footer .logo svg {
   color: inherit;
-  --wing: #b9c6ab;
+  height: auto;
   width: 36px;
 }
 .footer nav {
   display: flex;
-  gap: 2.5vw;
+  gap: 12px 1.55vw;
+  justify-content: center;
+  flex-wrap: wrap;
   font-size: 15px;
 }
 .footer nav a:hover {
@@ -600,6 +603,7 @@
   text-underline-offset: 6px;
 }
 .footer small {
+  white-space: nowrap;
   opacity: 0.8;
 }
 .arrived {
@@ -1108,6 +1112,8 @@
     display: none;
   }
   .nav[data-open="true"] {
+    max-height: calc(100dvh - 64px);
+    overflow: auto;
     display: grid;
     position: absolute;
     top: 100%;
@@ -1700,5 +1706,51 @@
   .site .spread article:after,
   .site .spread .cta:active {
     transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .header .logo :is(b, span) {
+    animation: wordmark 0.54s 0.54s ease-out backwards;
+  }
+  .header .logo span {
+    animation-delay: 0.69s;
+  }
+}
+@keyframes wordmark {
+  from {
+    opacity: 0.25;
+    transform: translateX(-5px);
+  }
+}
+.guideNav {
+  grid-template-columns: repeat(3, 1fr);
+  padding-inline: max(12vw, calc((100vw - 960px) / 2));
+}
+@media (max-width: 760px) {
+  .guideNav {
+    padding-inline: 1%;
+  }
+  .guideNav a {
+    font-size: clamp(14px, 3.7vw, 16px);
+  }
+}
+@media (min-width: 931px) and (max-width: 1160px) {
+  .header {
+    padding-inline: 2.2%;
+    gap: 8px;
+  }
+  .nav {
+    font-size: 14px;
+    gap: 12px;
+  }
+  .header .logo {
+    font-size: 18px;
+  }
+  .header .logo b {
+    font-size: 23px;
+  }
+  .header .logo svg {
+    width: 34px;
   }
 }

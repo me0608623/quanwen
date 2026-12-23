@@ -1,0 +1,55 @@
+.receipt h3 {
+  margin-top: 10px;
+}
+.summary,
+.slip {
+  background: #efebdd;
+  padding: 16px 18px;
+  border-left: 3px solid #b87654;
+  margin: 16px 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.slip {
+  border-color: var(--green);
+  background: #e3eadf;
+}
+.slip code {
+  font-size: 16px;
+  color: var(--green);
+  user-select: all;
+  display: block;
+  line-height: 1.65;
+  letter-spacing: 0.02em;
+}
+.slip small:empty {
+  display: none;
+}
+.error {
+  color: #9c3318;
+  margin-top: 12px;
+}
+label.consent {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 14px;
+}
+label.consent input[type="checkbox"] {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  margin: 3px 0;
+  accent-color: var(--green);
+}
+.lookup {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-top: 12px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  color: var(--green);
+}

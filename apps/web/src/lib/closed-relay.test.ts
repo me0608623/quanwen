@@ -175,3 +175,44 @@ it("shares the Render hibernation cooldown and reports only a safe retry hint", 
   await vi.advanceTimersByTimeAsync(1000);
   expect((await closedRelay(readiness())).status).toBe(204);
 });
+it("only forwards same-origin public intake posts and never forwards a session on them", async () => {
+  const fetcher = vi.fn(async () => Response.json({ status: "ok" }));
+  vi.stubGlobal("fetch", fetcher);
+  const start = (path: string, origin = "https://quanwen.tw") =>
+    closedRelay(
+      new Request("https://quanwen.tw/api/v1/beta/" + path, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin,
+          cookie: "qw_closed=private",
+        },
+        body: "{}",
+      }),
+    );
+  expect((await start("progress", "https://elsewhere.invalid")).status).toBe(
+    403,
+  );
+  expect((await start("inquiries")).status).toBe(200);
+  expect((await start("progress")).status).toBe(200);
+  for (const args of fetcher.mock.calls as unknown as [string, RequestInit][]) {
+    expect(new Headers(args[1].headers).has("authorization")).toBe(false);
+  }
+  for (const path of [
+    "inbox",
+    "process",
+    "inquiries?extra=1",
+    "progress/list",
+  ]) {
+    expect(
+      (
+        await closedRelay(
+          new Request("https://quanwen.tw/api/v1/beta/" + path, {
+            method: "POST",
+            headers: { origin: "https://quanwen.tw" },
+          }),
+        )
+      ).status,
+    ).toBe(401);
+  }
+});

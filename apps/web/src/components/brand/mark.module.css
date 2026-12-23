@@ -1,0 +1,35 @@
+@keyframes unfurl {
+  0% {
+    transform: perspective(210px) rotateY(87deg);
+    opacity: 0.12;
+  }
+  78% {
+    transform: perspective(210px) rotateY(-12deg);
+  }
+  100% {
+    transform: perspective(210px) rotateY(0);
+  }
+}
+@keyframes answer {
+  0% {
+    transform: translateY(9px) scale(0.4);
+    opacity: 0;
+  }
+  70% {
+    transform: translateY(-1px) scale(1.08);
+  }
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .open .page {
+    transform-origin: 45px 50px;
+    animation: unfurl 0.86s cubic-bezier(0.26, 0.78, 0.2, 1) both;
+  }
+  .open .voice {
+    transform-origin: 50px 70px;
+    animation: answer 0.51s 0.48s ease-out both;
+  }
+}

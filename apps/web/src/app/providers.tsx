@@ -1,5 +1,6 @@
 'use client';
 
+import { Mark } from '@/components/brand/mark';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { useEffect, useState } from 'react';
@@ -25,7 +26,7 @@ function ClosedSite({ children }: { children: React.ReactNode }) {
   if (isBrandPath(pathname)) return children;
   return <AppProviders>
     <nav className="flex flex-wrap items-center justify-between gap-2 bg-[#224b46] py-3 px-[5%] text-sm text-white">
-      <a href="https://quanwen.tw/" className="font-serif text-lg">券問 QuanWen</a>
+      <a href="https://quanwen.tw/" className="inline-flex items-center gap-2 font-serif text-lg"><Mark reverse size={28}/>券問 QuanWen</a>
       <span className="text-xs">模擬問幣無現金價值</span>
       <a href="/beta" className="underline underline-offset-4">使用者中心</a>
     </nav>

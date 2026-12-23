@@ -4,9 +4,12 @@ import { useRef, useEffect, useState } from "react";
 import { ArrowRight, Copy, Mail, X } from "lucide-react";
 import { SUPPORT_EMAIL } from "@/lib/support-email";
 import s from "./home.module.css";
+import f from "./intake.module.css";
+import { Receipt, Track } from "./intake";
 
 const topics = {
   join: "申請加入券問",
+  track: "查詢進度",
   partner: "洽詢企業合作",
   contact: "聯絡券問",
   about: "關於券問",
@@ -39,7 +42,7 @@ const notes = {
     ],
     [
       "聯絡和申請",
-      "表單只在本頁產生郵件草稿。你自行寄出後，我們會收到寄件信箱及你填入的內容，用於聯繫、處理加入申請或回應需求。請勿提供身分證字號、密碼、金融資訊或真實問卷回覆。",
+      "加入申請和企業洽詢會在確認送出後，將信箱與填寫內容加密儲存，供管理員處理需求和聯繫。查詢碼僅能查狀態與更新時間。「聯絡我們」會產生郵件草稿，需自行寄出。請勿提供身分證字號、密碼、金融資訊或真實問卷回覆。",
     ],
     [
       "平台資料",
@@ -53,11 +56,11 @@ const notes = {
   terms: [
     [
       "參與範圍",
-      "首頁互動展示無須登入。進入平台需使用專屬邀請碼，邀請資格為期 14 天，實際期限以使用者中心顯示為準。寄出申請不代表已取得資格。請勿轉傳、出售或共用專屬邀請碼。",
+      "首頁互動展示無須登入。進入平台需使用專屬邀請碼，邀請資格為期 14 天，實際期限以使用者中心顯示為準。送出申請後，需等候團隊確認資格。請勿轉傳、出售或共用專屬邀請碼。",
     ],
     [
       "使用規範",
-      "只可使用模擬資料及有權使用的內容。禁止上傳個資、冒用身分、重複領獎或干擾服務。異常紀錄可能需要複核，若有疑問可來信說明。",
+      "只可使用模擬資料及有權使用的內容。問卷內禁止上傳個資，請勿冒用身分、重複領獎或干擾服務。異常紀錄可能需要複核，若有疑問可來信說明。",
     ],
     [
       "問幣與優惠券",
@@ -113,17 +116,42 @@ function Inquiry({ kind }: { kind: InquiryType }) {
   const [role, choose] = useState<string>(options[kind][0]);
   const [company, name] = useState("");
   const [message, write] = useState("");
+  const [email, setEmail] = useState("");
+  const [consent, agree] = useState(false);
+  const [website, honeypot] = useState("");
+  const online = kind !== "contact";
   const [preview, view] = useState(false);
   const [status, say] = useState("");
   const draft = draftMail(kind, role, company, message);
   const isCompany = kind === "partner";
   const join = kind === "join";
-  const valid = (join || !!message.trim()) && (!isCompany || !!company.trim());
+  const valid =
+    (!online || (consent && email.trim())) &&
+    (join || !!message.trim()) &&
+    (!isCompany || !!company.trim());
+  useEffect(() => {
+    document.getElementById("info-title")?.closest("dialog")?.scrollTo?.(0, 0);
+  }, [preview]);
+  if (online && preview)
+    return (
+      <Receipt
+        fields={{
+          kind,
+          role,
+          company,
+          email: email.trim(),
+          message,
+          website,
+          consent,
+        }}
+        back={() => view(false)}
+      />
+    );
   return (
     <>
       <p>
         {join
-          ? "想找到研究對象，還是分享自己的生活經驗？請選擇參與方式，寄出申請後，我們會透過你的寄件信箱聯絡。取得邀請碼後即可進入平台。"
+          ? "想找到研究對象，還是分享自己的生活經驗？請選擇參與方式，送出後請保留查詢碼。取得邀請碼後即可進入平台。"
           : isCompany
             ? "告訴我們你的店家與想了解的問題。我們會和你討論問卷設計、發券與成效追蹤方式。核銷僅供模擬，洽詢不會產生費用。"
             : "請說明想詢問的事項。若是操作問題，可附上時間和操作步驟，請勿提供邀請碼。"}
@@ -173,6 +201,32 @@ function Inquiry({ kind }: { kind: InquiryType }) {
             if (valid) view(true);
           }}
         >
+          {online && (
+            <>
+              <label>
+                聯絡信箱
+                <input
+                  aria-label="聯絡信箱"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  maxLength={254}
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </label>
+              <div hidden>
+                <input
+                  tabIndex={-1}
+                  autoComplete="off"
+                  aria-label="留空"
+                  value={website}
+                  onChange={(e) => honeypot(e.target.value)}
+                />
+              </div>
+            </>
+          )}
           {isCompany && (
             <label>
               公司或店家名稱
@@ -222,12 +276,43 @@ function Inquiry({ kind }: { kind: InquiryType }) {
               }
             />
           </label>
-          <small>
-            本頁只產生草稿。寄出後將使用你的信箱與內容回覆本次需求。請勿附上個資或真實答卷。
-          </small>
+          {online ? (
+            <>
+              <small>
+                請勿附上邀請碼、金融資料或真實答卷。相同內容 24
+                小時內只需送出一次。
+              </small>
+              <label className={f.consent}>
+                <input
+                  aria-label="同意券問保存信箱與填寫內容，僅用於處理本次需求及聯繫。"
+                  type="checkbox"
+                  required
+                  checked={consent}
+                  onChange={(e) => agree(e.target.checked)}
+                />
+                <span>
+                  同意券問保存信箱與填寫內容，僅用於處理本次需求及聯繫。可來信要求查詢、更正或刪除。
+                </span>
+              </label>
+            </>
+          ) : (
+            <small>
+              本頁只產生草稿。寄出後將使用你的信箱與內容回覆本次需求。請勿附上個資或真實答卷。
+            </small>
+          )}
           <button type="submit" className={s.cta} disabled={!valid}>
-            {join ? "預覽申請內容" : "預覽郵件內容"} <ArrowRight />
+            {join
+              ? "預覽申請內容"
+              : isCompany
+                ? "預覽合作內容"
+                : "預覽郵件內容"}{" "}
+            <ArrowRight />
           </button>
+          {online && (
+            <a href="#track" className={f.lookup}>
+              已送出？查詢進度
+            </a>
+          )}
         </form>
       )}
     </>
@@ -278,6 +363,8 @@ export function Information({
               <p>{text}</p>
             </div>
           ))
+        ) : topic === "track" ? (
+          <Track />
         ) : (
           <Inquiry key={topic} kind={topic} />
         )}

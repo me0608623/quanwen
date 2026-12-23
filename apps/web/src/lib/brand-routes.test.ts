@@ -15,6 +15,10 @@ it.each([
   "/",
   "/beta",
   "/paper/birds.webp",
+  "/about",
+  "/trust",
+  "/coins",
+  "/paper/quanwen-180.png",
   "/manifest.webmanifest",
   "/robots.txt",
   "/sitemap.xml",
@@ -54,6 +58,9 @@ it("opens demos without exposing arbitrary subpaths", () => {
   for (const path of [
     "/products/unknown",
     "/experience/admin",
+    "/trust/private",
+    "/coins/history",
+    "/about/team",
     "/products/create/edit",
   ])
     expect(visit(path).headers.get("location")).toBe("https://quanwen.tw/beta");

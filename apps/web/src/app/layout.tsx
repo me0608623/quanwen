@@ -15,6 +15,7 @@ export const metadata: Metadata = {
     default: "券問 QuanWen — 讓好問題找到對的人",
   },
   description: "臺灣雙邊問卷媒合平台，連結發卷者與填答者，提供問卷設計、逐題統計及問幣回饋體驗。",
+  icons: { apple: "/paper/quanwen-180.png" },
   alternates: {
     canonical: "/",
   },
@@ -34,6 +35,7 @@ export const metadata: Metadata = {
 const organizationLd = {
   "@context": "https://schema.org",
   "@type": "Organization",
+  logo: siteUrl+"/paper/quanwen-512.png",
   name: "券問 QuanWen",
   description: "臺灣雙邊問卷媒合平台，連結發卷者與填答者，提供問卷設計、逐題統計及問幣回饋體驗。",
   url: siteUrl,

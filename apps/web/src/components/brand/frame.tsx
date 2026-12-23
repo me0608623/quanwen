@@ -3,7 +3,15 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Menu, X } from "lucide-react";
 import { Information, isTopic, type Topic } from "./information";
-import { chapters, productIds, type Chapter } from "@/lib/brand-pages";
+import {
+  chapters,
+  productIds,
+  guides,
+  guideIds,
+  type Guide,
+  type Chapter,
+} from "@/lib/brand-pages";
+import { Mark } from "./mark";
 import s from "./home.module.css";
 const beta = "https://beta.quanwen.tw/beta";
 const links = [
@@ -12,6 +20,7 @@ const links = [
   ["/#stories", "使用情境"],
   ["/#business", "企業合作"],
   ["/#faq", "常見問題"],
+  ["/about", "關於券問"],
 ];
 export function Swallow() {
   return (
@@ -28,7 +37,7 @@ export function Swallow() {
     </svg>
   );
 }
-function Logo() {
+function Logo({ footer = false }: { footer?: boolean }) {
   return (
     <Link
       prefetch={false}
@@ -36,8 +45,9 @@ function Logo() {
       href="/#top"
       aria-label="券問 QuanWen 首頁"
     >
-      <Swallow />
-      <b>券問</b> QuanWen
+      <Mark reverse={footer} animate={!footer} />
+      <b>券問</b>
+      <span lang="en">QuanWen</span>
     </Link>
   );
 }
@@ -54,8 +64,9 @@ export function BrandFrame({
   section = "home",
 }: {
   children: ReactNode;
-  section?: "home" | "experience" | Chapter;
+  section?: "home" | "experience" | Chapter | Guide;
 }) {
+  const guide = Object.hasOwn(guides, section);
   const [menu, toggle] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const previous = useRef("");
@@ -137,10 +148,12 @@ export function BrandFrame({
                 section === "home" && id.startsWith("/#") ? id.slice(1) : id
               }
               aria-current={
-                section === "experience" && id === "/experience"
+                (section === "experience" && id === "/experience") ||
+                (guide && id === "/about")
                   ? "page"
                   : section !== "home" &&
                       section !== "experience" &&
+                      !guide &&
                       id === "/products/create"
                     ? "true"
                     : undefined
@@ -175,38 +188,53 @@ export function BrandFrame({
           if (menu) toggle(false);
         }}
       >
-        {section !== "home" && (
-          <nav aria-label="產品功能分類" className={s.chapters}>
-            {productIds.map((id) => (
+        {guide ? (
+          <nav aria-label="認識券問" className={s.chapters + " " + s.guideNav}>
+            {guideIds.map((id) => (
               <a
                 key={id}
+                href={"/" + id}
                 aria-current={section === id ? "page" : undefined}
-                href={"/products/" + id}
               >
-                {chapters[id]}
+                {guides[id]}
               </a>
             ))}
           </nav>
+        ) : (
+          section !== "home" && (
+            <nav aria-label="產品功能分類" className={s.chapters}>
+              {productIds.map((id) => (
+                <a
+                  key={id}
+                  aria-current={section === id ? "page" : undefined}
+                  href={"/products/" + id}
+                >
+                  {chapters[id]}
+                </a>
+              ))}
+            </nav>
+          )
         )}
         {children}
       </main>
       <footer className={s.footer}>
-        <Logo />
+        <Logo footer />
         <nav aria-label="頁尾導覽">
           {[
-            ["about", "關於券問"],
+            ...guideIds.map((id) => ["/" + id, guides[id]]),
+            ["track", "查詢進度"],
             ["contact", "聯絡我們"],
             ["terms", "服務條款"],
             ["privacy", "隱私權說明"],
           ].map(([k, v]) => (
-            <a key={k} href={"#" + k}>
+            <a key={k} href={k.startsWith("/") ? k : "#" + k}>
               {v}
             </a>
           ))}
         </nav>
         <small>© 2026 QuanWen</small>
       </footer>
-      {topic && <Information topic={topic} close={close} />}
+      {topic && <Information key={topic} topic={topic} close={close} />}
     </div>
   );
 }
