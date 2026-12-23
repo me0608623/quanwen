@@ -6,6 +6,15 @@ import { resolve } from 'path';
 // 從 monorepo root 載入 .env
 config({ path: resolve(__dirname, '../../../.env') });
 
+if (process.env.RENDER_SERVICE_ID === 'srv-d8hsdilckfvc73b4r8a0') process.env.QW_CLOSED_BETA = '1';
+const closed = process.env.QW_CLOSED_BETA === '1';
+if (closed) {
+  if (process.env.QUANWEN_PREVIEW === '1') throw Error('Conflicting deployment modes');
+  for (const key of Object.keys(process.env)) {
+    if (/^(ECPAY_|STRIPE_|SMTP_|RESEND_|LINE_|DEEPSEEK_|GOOGLE_|APPLE_|ZAI_|OPENROUTER_|NVIDIA_|CLOUDFLARE_|SENTRY_)/.test(key)) delete process.env[key];
+  }
+}
+
 import { z } from 'zod';
 import { surveyBody } from './common/survey-body';
 import { requestAudit } from './common/request-audit';
@@ -152,7 +161,7 @@ initSentry();
 async function bootstrap() {
   // Prestart: align live schema before accepting traffic (root-cause fix for
   // recurring Neon schema drift — idempotent, best-effort, never blocks boot).
-  if (process.env.QUANWEN_PREVIEW !== '1') await runStartupSchemaAlignment();
+  if (!closed && process.env.QUANWEN_PREVIEW !== '1') await runStartupSchemaAlignment();
 
   const app = await NestFactory.create(AppModule, {
     logger: ['error', 'warn', 'log'],
@@ -164,6 +173,11 @@ async function bootstrap() {
   // Enable URL-encoded body parsing (needed for Apple Sign In form_post callback)
    
   const expressApp = app.getHttpAdapter().getInstance() as { use: (...args: unknown[]) => void };
+  if (closed) {
+    const { DB } = await import('./db');
+    const { closedAccess } = await import('./deployment/closed-access');
+    expressApp.use(closedAccess(app.get(DB)));
+  }
   if (process.env.QUANWEN_PREVIEW === "1") {
     const { previewAccess } = await import("./deployment/preview-access");
     if (process.env.QW_TEST_PROJECT_REF === 'ocjpoevqxedjglxarteh' &&

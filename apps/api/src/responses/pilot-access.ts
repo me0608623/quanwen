@@ -1,7 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 
 export function pilotEnabled() {
-  return process.env.QUANWEN_PREVIEW === '1' || process.env.USE_PG_MEM === 'true';
+  return process.env.QW_CLOSED_BETA === '1' || process.env.QUANWEN_PREVIEW === '1' || process.env.USE_PG_MEM === 'true';
 }
 
 // Missing identity deliberately means ordinary surveys only. Keep this predicate

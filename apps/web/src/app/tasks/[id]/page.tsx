@@ -415,7 +415,7 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
             <div className="mx-auto mb-4 max-w-sm space-y-2 text-sm">
               <p className="break-words leading-6">「{survey.couponTitle}」須通過審核後才會發放。</p>
               <Link className="flex min-h-11 w-full items-center justify-center whitespace-nowrap rounded-xl border border-teal-200 bg-teal-50 px-4 font-semibold text-teal-900 hover:bg-teal-100 focus-visible:ring-2"
-                href="/wallet?tab=coupons">查看優惠券夾</Link>
+                href={process.env.NEXT_PUBLIC_CLOSED_BETA === '1' ? "/beta" : "/wallet?tab=coupons"}>查看優惠券夾</Link>
             </div>
           )}
           {justSubmitted && !flagged && survey.rewardMode === 'lottery' && (
@@ -465,8 +465,8 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
             )}
           </div>
         </GlassCard>
-        {justSubmitted && <div className="mx-auto max-w-lg"><PromotionSlot placement="complete" /></div>}
-        {survey.isBrandSurvey && <LeadOffer key={id} survey={id}/>}
+        {process.env.NEXT_PUBLIC_CLOSED_BETA !== '1' && justSubmitted && <div className="mx-auto max-w-lg"><PromotionSlot placement="complete" /></div>}
+        {process.env.NEXT_PUBLIC_CLOSED_BETA !== '1' && survey.isBrandSurvey && <LeadOffer key={id} survey={id}/>}
       </GlassShell>
     );
   }

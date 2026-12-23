@@ -456,3 +456,38 @@ it.each(['paused', 'closed'])('keeps unsaved published info available to copy wh
     client.clear();
   }
 });
+
+it.each(['button', 'shortcut'])('keeps edits made during a pending published info save via %s', async method => {
+  const { client, view, survey } = openPublishedInfo();
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  vi.mocked(api.patch).mockImplementationOnce(async (_, changes) => {
+    await pending;
+    return { data: { ...survey, ...(typeof changes === 'object' && changes) } };
+  });
+  const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
+  try {
+    const description = await screen.findByDisplayValue('原說明') as HTMLTextAreaElement;
+    fireEvent.change(description, { target: { value: '第一版說明' } });
+    if (method === 'shortcut') fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    else fireEvent.click(button('儲存變更'));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    fireEvent.change(description, { target: { value: '繼續編輯的第二版' } });
+    await act(async () => { finish(); });
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(description.value).toBe('繼續編輯的第二版');
+    expect(screen.getByText(/已儲存前一版/)).toBeTruthy();
+    expect(button('結案問卷').disabled).toBe(true);
+    expect(button('下架/暫停問卷').disabled).toBe(true);
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(button('儲存變更')); });
+    expect(api.patch).toHaveBeenNthCalledWith(2, '/surveys/created', expect.objectContaining({ description: '繼續編輯的第二版' }));
+    await waitFor(() => expect(button('結案問卷').disabled).toBe(false));
+    expect(description.value).toBe('繼續編輯的第二版');
+    expect(api.post).not.toHaveBeenCalled();
+  } finally {
+    finish();
+    view.unmount();
+    client.clear();
+  }
+});

@@ -80,6 +80,11 @@ export class SurveysService {
   // ─── CRUD ─────────────────────────────────────────────────────────────────
 
   async create(surveyorId: string, dto: CreateSurveyDto) {
+    if (process.env.QW_CLOSED_BETA === '1') {
+      if (dto.type === 'mutual' || dto.rewardMode === 'lottery' || dto.externalUrl)
+        throw new ForbiddenException('封測僅開放站內固定問幣問卷');
+      if (dto.aiReviewEnabled !== undefined) dto = { ...dto, aiReviewEnabled: false };
+    }
     const tier = (dto.deadlineTier ?? 'standard') as DeadlineTier;
     const rewardMode = dto.type === 'mutual' ? 'fixed' : (dto.rewardMode ?? 'fixed');
     const basePoints = dto.type === 'mutual' || rewardMode === 'lottery' ? 0 : (dto.rewardPoints ?? 0);
@@ -98,7 +103,7 @@ export class SurveysService {
           description: dto.description,
           type: dto.type ?? 'standard',
           category: dto.category,
-          aiReviewEnabled: dto.aiReviewEnabled ?? true,
+          aiReviewEnabled: process.env.QW_CLOSED_BETA === '1' ? false : dto.aiReviewEnabled ?? true,
           aiReviewModel: dto.type === 'mutual' ? null : dto.aiReviewModel,
           externalUrl: dto.externalUrl,
           estimatedMinutes: dto.estimatedMinutes,
@@ -332,6 +337,11 @@ export class SurveysService {
   }
 
   async update(surveyId: string, surveyorId: string, dto: UpdateSurveyDto) {
+    if (process.env.QW_CLOSED_BETA === '1') {
+      if (dto.type === 'mutual' || dto.rewardMode === 'lottery' || dto.externalUrl)
+        throw new ForbiddenException('封測僅開放站內固定問幣問卷');
+      if (dto.aiReviewEnabled !== undefined) dto = { ...dto, aiReviewEnabled: false };
+    }
     // 已發布問卷 → 走有限度編輯（資訊類欄位白名單）
     const [existing] = await this.db
       .select({ surveyorId: surveys.surveyorId, status: surveys.status })
@@ -478,7 +488,7 @@ export class SurveysService {
   }
 
   async lifecycle(id: string, owner: string) {
-    if (process.env.QUANWEN_PREVIEW !== '1' && process.env.USE_PG_MEM !== 'true' && process.env.NODE_ENV !== 'test')
+    if (process.env.QW_CLOSED_BETA !== '1' && process.env.QUANWEN_PREVIEW !== '1' && process.env.USE_PG_MEM !== 'true' && process.env.NODE_ENV !== 'test')
       throw new NotFoundException();
     const [survey] = await this.db.select({ id: surveys.id }).from(surveys)
       .where(and(eq(surveys.id, id), eq(surveys.surveyorId, owner)));

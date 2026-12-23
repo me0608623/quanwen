@@ -38,9 +38,10 @@ import { estimateFillMinutes } from '@/lib/fill-time';
 import { toCsv } from '@/lib/to-csv';
 import { lotteryWinnerActions } from '@/lib/lottery-result-actions';
 
+const closedBeta = process.env.NEXT_PUBLIC_CLOSED_BETA === '1';
 const TAB = { available: '一般問卷', drafts: '未完成問卷', history: '填答紀錄', lottery: '抽獎回饋', brand: '企業品牌問卷' } as const;
 type TabKey = keyof typeof TAB;
-const TAB_KEYS = ['available', 'drafts', 'history', 'lottery', 'brand'] as const satisfies readonly TabKey[];
+const TAB_KEYS = (['available', 'drafts', 'history', 'lottery', 'brand'] as const satisfies readonly TabKey[]).filter(key=>!closedBeta || key!=='lottery');
 
 const PAGE_SIZE = 20;
 
@@ -152,7 +153,7 @@ function TasksContent() {
   });
 
   return (
-    <PaperPage paper="tasks" title="填問卷賺獎勵" description="分享你的觀點，累積問幣兌換獎勵">
+    <PaperPage paper="tasks" title={closedBeta ? "封測問卷" : "填問卷賺獎勵"} description={closedBeta ? "請使用模擬資料作答，測試券與問幣均無兌換價值。" : "分享你的觀點，累積問幣兌換獎勵"}>
       {/* 申訴 modal */}
       {appealTarget && (
         <div
@@ -212,9 +213,11 @@ function TasksContent() {
         <TaskPicks key={viewer.id} member={viewer.id} tasks={filteredSurveys} drafts={drafts.items} now={drafts.now} />
       )}
 
+      {!closedBeta && <>
       <div className="mb-4 flex flex-wrap justify-end">
         <Link href="/tasks/external" className={p.button}><Ticket size={18} aria-hidden />外部問卷獎勵與抽獎</Link>
       </div>
+      </>}
       {/* Tabs — horizontally scrollable on mobile to prevent overflow */}
       <div
         role="tablist"
@@ -222,7 +225,7 @@ function TasksContent() {
         className={p.taskTabs}
         style={{ WebkitOverflowScrolling: 'touch' }}
       >
-        {(Object.entries(TAB) as [TabKey, string][]).map(([key, label]) => (
+        {(Object.entries(TAB) as [TabKey, string][]).filter(([key])=>TAB_KEYS.includes(key)).map(([key, label]) => (
           <button
             key={key}
             ref={(el) => registerTabRef(key, el)}
@@ -364,10 +367,12 @@ function TasksContent() {
                   查看 {brandSurveys.length} 份可填的企業品牌問卷 →
                 </button>
               ) : <p className="text-paper-muted">目前沒有符合條件的問卷</p>}
+      {!closedBeta && <>
               <p className="text-xs text-paper-muted mt-1">完善個人資料可接收到更多問卷推薦</p>
               <Link href="/profile/edit" className="mt-4 inline-block text-sm font-semibold text-paper-sage hover:underline">
                 編輯個人資料 →
               </Link>
+      </>}
             </div>
           )}
 
@@ -472,10 +477,10 @@ function TasksContent() {
                 </div>
               </div>
             </Link>
-            {index === Math.min(3, displayedSurveys.length) - 1 && <PromotionSlot placement="list" />}
+            {index === Math.min(3, displayedSurveys.length) - 1 && !closedBeta && <PromotionSlot placement="list" />}
             </Fragment>
           ))}
-          {!surveysLoading && !surveysError && regular.length === 0 && <PromotionSlot placement="list" />}
+          {!surveysLoading && !surveysError && regular.length === 0 && !closedBeta && <PromotionSlot placement="list" />}
 
           {availableLimit < displayedSurveys.length && (
             <button
@@ -501,7 +506,7 @@ function TasksContent() {
               這裡是企業品牌投放問卷的專屬空間。完成品牌問卷並通過品質審核，
               即可獲得該品牌提供的優惠券，自動存入你的「優惠券夾」。
             </p>
-            <Link href="/wallet?tab=coupons" className="mt-3 inline-block text-sm font-semibold text-paper-clay underline hover:text-paper-clay">
+            <Link href={closedBeta ? "/beta" : "/wallet?tab=coupons"} className="mt-3 inline-block text-sm font-semibold text-paper-clay underline hover:text-paper-clay">
               查看我的優惠券夾 →
             </Link>
           </div>
@@ -732,6 +737,7 @@ function TasksContent() {
           {lotteryResults.map((result) => <LotteryResultCard key={result.id} result={result} />)}
         </div>
       )}
+      {!closedBeta && <>
       <section aria-label="任務工具與獎勵" className="mt-8">
       <div className={p.tools}>
         {respondentProfile && <Link href="/profile" className="flex items-center">
@@ -782,6 +788,7 @@ function TasksContent() {
       </>}
 
       </section>
+      </>}
     </PaperPage>
   );
 }

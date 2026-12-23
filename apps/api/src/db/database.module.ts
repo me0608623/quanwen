@@ -11,7 +11,8 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema';
 import { WorkQueue, WORK_QUEUE_DDL } from './work-queue';
-import { PREVIEW_REWARDS_DDL } from './preview-rewards';
+import { connectClosed, closedTables } from '../deployment/closed-database';
+import { REWARD_TABLES, PREVIEW_REWARDS_DDL } from './preview-rewards';
 import { FILL_DRAFTS_DDL } from './fill-drafts';
 import { EDITOR_VERSIONS_DDL } from './editor-versions';
 import { connectPreview, initializePreview, type PreviewExecutor } from '../deployment/preview-postgres';
@@ -38,6 +39,23 @@ export { DB_TOKEN as DB };
     {
       provide: DB_TOKEN,
       useFactory: async (): Promise<AppDb> => {
+        if (process.env.QW_CLOSED_BETA === '1') {
+          const setup = async (client: PreviewExecutor) => {
+            await createEmptySchema(client);
+            for (const ddl of [EDITOR_VERSIONS_DDL, WORK_QUEUE_DDL, FILL_DRAFTS_DDL, REWARD_TABLES,
+              COMMERCE_DDL, GROWTH_DDL, PILOT_DDL, PROOF_DDL, CALIBRATION_DDL, EXTERNAL_DDL]) await client.exec(ddl);
+            await closedTables(client);
+          };
+          if (process.env.NODE_ENV === 'test' && process.env.USE_PG_MEM === 'true') {
+            const { PGlite } = await import('@electric-sql/pglite');
+            const { drizzle: inMemory } = await import('drizzle-orm/pglite');
+            const db = new PGlite();
+            await db.exec('CREATE SCHEMA qw_closed_v1; SET search_path TO qw_closed_v1');
+            await setup(db);
+            return inMemory(db, { schema }) as unknown as AppDb;
+          }
+          return drizzle(await connectClosed(setup), { schema });
+        }
         if (process.env.USE_PG_MEM === 'true' || process.env.QUANWEN_PREVIEW === '1') {
           if (process.env.QUANWEN_PREVIEW === '1' && process.env.USE_PG_MEM !== 'true') {
             const pool = await connectPreview();
@@ -86,9 +104,7 @@ export { DB_TOKEN as DB };
 })
 export class DatabaseModule {}
 
-// Seed only a fresh, isolated test schema. Persistent previews use a private
-// password. Keep the same fixtures for local PGlite and PostgreSQL tests.
-export async function seedPreview(client: PreviewExecutor, password: string) {
+async function createEmptySchema(client: PreviewExecutor) {
           // Sprint 1: users + oauth_accounts
           await client.exec(`
             CREATE TYPE user_role     AS ENUM ('surveyor', 'respondent', 'admin');
@@ -481,16 +497,6 @@ export async function seedPreview(client: PreviewExecutor, password: string) {
               created_at      TIMESTAMPTZ       NOT NULL DEFAULT NOW()
             );
 
-            -- Seed catalog（demo 商品）
-            INSERT INTO point_shop_items
-              (id, name, description, category, cost_points, face_value, sort_order)
-            VALUES
-              ('77777777-7777-7777-7777-777777777701', '7-ELEVEN 數位禮券 50', '可在全國 7-11 門市使用', 'voucher_711', 100, 50, 1),
-              ('77777777-7777-7777-7777-777777777702', '7-ELEVEN 數位禮券 100', '可在全國 7-11 門市使用', 'voucher_711', 200, 100, 2),
-              ('77777777-7777-7777-7777-777777777703', '7-ELEVEN 數位禮券 200', '可在全國 7-11 門市使用', 'voucher_711', 400, 200, 3),
-              ('77777777-7777-7777-7777-777777777704', '全家禮物卡 50', '全家便利商店通用', 'voucher_familymart', 100, 50, 4),
-              ('77777777-7777-7777-7777-777777777705', '星巴克中杯飲料券', '可換購任一中杯飲品（限定門市）', 'voucher_starbucks', 280, 140, 5),
-              ('77777777-7777-7777-7777-777777777706', 'PChome 商城禮券 100', '線上購物折抵', 'voucher_general', 200, 100, 6);
           `);
 
           // Phase B (9): kyc_verifications
@@ -692,6 +698,26 @@ export async function seedPreview(client: PreviewExecutor, password: string) {
             CREATE INDEX survey_logic_rules_target_idx  ON survey_logic_rules(target_question_id);
           `);
 
+          await client.exec(PROMOTIONS_DDL);
+          await client.exec(LIFECYCLE_DDL);
+}
+
+// Seed only a fresh, isolated test schema. Persistent previews use a private
+// password. Keep the same fixtures for local PGlite and PostgreSQL tests.
+export async function seedPreview(client: PreviewExecutor, password: string) {
+  await createEmptySchema(client);
+  await client.exec(`
+            -- Seed catalog（demo 商品）
+            INSERT INTO point_shop_items
+              (id, name, description, category, cost_points, face_value, sort_order)
+            VALUES
+              ('77777777-7777-7777-7777-777777777701', '7-ELEVEN 數位禮券 50', '可在全國 7-11 門市使用', 'voucher_711', 100, 50, 1),
+              ('77777777-7777-7777-7777-777777777702', '7-ELEVEN 數位禮券 100', '可在全國 7-11 門市使用', 'voucher_711', 200, 100, 2),
+              ('77777777-7777-7777-7777-777777777703', '7-ELEVEN 數位禮券 200', '可在全國 7-11 門市使用', 'voucher_711', 400, 200, 3),
+              ('77777777-7777-7777-7777-777777777704', '全家禮物卡 50', '全家便利商店通用', 'voucher_familymart', 100, 50, 4),
+              ('77777777-7777-7777-7777-777777777705', '星巴克中杯飲料券', '可換購任一中杯飲品（限定門市）', 'voucher_starbucks', 280, 140, 5),
+              ('77777777-7777-7777-7777-777777777706', 'PChome 商城禮券 100', '線上購物折抵', 'voucher_general', 200, 100, 6);
+  `);
           // ── Seed dev users (auto-created on every startup) ──
           // Fixed UUIDs so we can reference these users in other seeds (surveys, etc.)
           const AA_ID = '11111111-1111-1111-1111-111111111111';
@@ -701,8 +727,6 @@ export async function seedPreview(client: PreviewExecutor, password: string) {
           interface BcryptShape { hash: (s: string, rounds: number) => Promise<string> }
           const bcryptMod = (await import('bcryptjs')) as unknown as BcryptShape & { default?: BcryptShape };
           const bcrypt: BcryptShape = bcryptMod.default ?? bcryptMod;
-          await client.exec(PROMOTIONS_DDL);
-          await client.exec(LIFECYCLE_DDL);
           // Phase A 後：帳號與 seed.ts / e2e helper 同步 — 統一 user/user1/user2@quanwen.com，密碼皆 '000'
           // （UUID 維持不變，下方所有 demo 資料引用照舊）
           const devHash = await bcrypt.hash(password, password === '000' ? 4 : 10);

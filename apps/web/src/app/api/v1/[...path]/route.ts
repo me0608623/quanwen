@@ -1,3 +1,4 @@
+import { closedRelay } from '@/lib/closed-relay';
 import { isSurveyPreview, previewOrigin } from '@/lib/preview-origin';
 
 // Only the protected repair preview can proxy to the isolated Render instance.
@@ -6,6 +7,7 @@ export const maxDuration = 120;
 export const dynamic = 'force-dynamic';
 
 async function forward(request: Request) {
+  if (process.env.NEXT_PUBLIC_CLOSED_BETA === '1') return closedRelay(request);
   if (!isSurveyPreview()) {
     return new Response(null, { status: 404 });
   }

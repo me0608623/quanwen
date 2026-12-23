@@ -5,7 +5,7 @@ import axios from 'axios';
 import { getToken, removeToken } from './token';
 
 export const api = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1',
+  baseURL: process.env.NEXT_PUBLIC_CLOSED_BETA === '1' ? '/api/v1' : process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1',
   withCredentials: true,
 });
 

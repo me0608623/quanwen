@@ -1,0 +1,365 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { BookOpen, ClipboardPenLine, ArrowRight } from "lucide-react";
+import { Merchant } from "@/components/promotions/merchant";
+import { useMyCoupons } from "@/hooks/use-wallet";
+import { getToken, removeToken, setToken } from "@/lib/token";
+
+type Seat = {
+  kind: string;
+  label: string;
+  expires: string;
+  activated?: string;
+  revoked?: string;
+};
+type Overview = {
+  seats: Seat[];
+  messages: { body: string; label: string; created: string }[];
+};
+const names: Record<string, string> = {
+  surveyor: "發卷者",
+  merchant: "店家",
+  respondent: "填答者",
+  owner: "封測管理員",
+};
+const button =
+  "inline-flex items-center justify-center gap-2 rounded-full bg-[#224b46] text-white px-6 min-h-12 text-sm font-medium hover:bg-[#173832] disabled:opacity-60";
+const field =
+  "w-full rounded-xl border border-[#c6c8ba] bg-white/80 px-4 py-3 text-base focus:outline-[#224b46]";
+const card =
+  "rounded-3xl border border-[#d8d7c7] bg-[#fffef9] p-6 sm:p-9 shadow-sm";
+
+async function call<T>(path: string, data?: object): Promise<T> {
+  const res = await fetch("/api/v1/beta/" + path, {
+    cache: "no-store",
+    ...(data
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        }
+      : {}),
+  });
+  if (!res.ok)
+    throw new Error(
+      res.status === 401
+        ? "邀請碼無效、已停用或已到期，請重新確認。"
+        : res.status === 429
+          ? "操作次數已達上限，請稍後再試。"
+          : "暫時無法連線，請稍後再試。",
+    );
+  return res.json();
+}
+
+function destination(kind: string) {
+  if (kind === "owner") return "/beta";
+  if (kind !== "respondent") return "/dashboard";
+  const survey = new URLSearchParams(location.search).get("survey");
+  return survey && /^[a-f0-9-]{36}$/.test(survey)
+    ? "/tasks/" + survey
+    : "/tasks";
+}
+
+function Coupons() {
+  const { data = [], isError } = useMyCoupons();
+  if (isError) return <p>無法取得測試券，請重新整理。</p>;
+  return data.length ? (
+    <section className={card}>
+      <h2 className="text-xl">測試券夾</h2>
+      <p className="my-3 text-sm">僅供模擬核銷，無法兌換商品。</p>
+      {data.map((c) => (
+        <div key={c.id} className="border-t py-3">
+          <div className="break-words">
+            {c.brandName} · {c.title}
+          </div>
+          {c.status === "active" &&
+          (!c.expiresAt || Date.parse(c.expiresAt) > Date.now()) ? (
+            <details>
+              <summary className="cursor-pointer py-2">顯示測試券碼</summary>
+              <code className="break-all">{c.code}</code>
+            </details>
+          ) : (
+            <p>{c.status === "used" ? "已核銷" : "已到期"}</p>
+          )}
+        </div>
+      ))}
+    </section>
+  ) : null;
+}
+
+export default function Beta() {
+  const [seat, setSeat] = useState<Seat>();
+  const [overview, setOverview] = useState<Overview>();
+  const [notice, notify] = useState("");
+  const [busy, wait] = useState(false);
+  const [code, change] = useState("");
+  const [body, write] = useState("");
+  const [balance, setBalance] = useState<number>();
+  const [apex, setApex] = useState(false);
+  async function act(fn: () => Promise<void>) {
+    notify("");
+    wait(true);
+    try {
+      await fn();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "請稍後再試。");
+    } finally {
+      wait(false);
+    }
+  }
+  useEffect(() => {
+    setApex(location.hostname === "quanwen.tw" && location.pathname === "/");
+    if (!getToken()) return;
+    void act(async () => {
+      const user = await call<Seat>("session").catch((error) => {
+        if (error.message.includes("邀請碼")) removeToken();
+        throw error;
+      });
+      setSeat(user);
+      if (user.kind === "owner") setOverview(await call<Overview>("overview"));
+      else {
+        const res = await fetch("/api/v1/wallet", { cache: "no-store" });
+        if (res.ok) setBalance((await res.json()).cashBalance);
+      }
+    });
+  }, []);
+  if (process.env.NEXT_PUBLIC_CLOSED_BETA !== "1")
+    return <a href="/">返回首頁</a>;
+  return (
+    <main className="min-h-screen bg-[#f8f6ee] px-5 py-9 text-[#233f3b] sm:py-16">
+      <div className="mx-auto max-w-4xl space-y-7">
+        <header className="text-center">
+          <p className="text-xs tracking-[0.28em] text-[#8d513c]">
+            QUANWEN　/　第一期邀請制封測
+          </p>
+          <h1 className="my-5 font-serif text-3xl leading-snug sm:text-5xl">
+            {seat ? "封測中心" : "一份好奇，一份回應。"}
+          </h1>
+          <p className="text-sm leading-7">
+            {seat
+              ? names[seat.kind] +
+                " · " +
+                seat.label +
+                "　有效至 " +
+                new Date(seat.expires).toLocaleDateString("zh-TW", {
+                  timeZone: "Asia/Taipei",
+                })
+              : "券問串起發問的人與願意分享觀點的人。"}
+          </p>
+        </header>
+        {!seat ? (
+          <>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <section className="rounded-2xl bg-[#f5e3d7] p-6 text-[#7b432e] sm:rounded-l-[3rem] sm:p-9">
+                <BookOpen aria-hidden size={30} strokeWidth={1.3} />
+                <h2 className="my-3 font-serif text-2xl">我想發問卷</h2>
+                <p className="leading-7">
+                  從第一道題開始，設定回收目標、發放測試問幣，看看填答者怎麼想。
+                </p>
+              </section>
+              <section className="rounded-2xl bg-[#dceae2] p-6 sm:rounded-r-[3rem] sm:p-9">
+                <ClipboardPenLine aria-hidden size={30} strokeWidth={1.3} />
+                <h2 className="my-3 font-serif text-2xl">我想填問卷</h2>
+                <p className="leading-7">
+                  挑選感興趣的主題，隨時暫停續答，完成後追蹤審核與問幣紀錄。
+                </p>
+              </section>
+            </div>
+            <section className={card + " mx-auto max-w-xl"}>
+              {apex ? (
+                <a className={button} href="https://beta.quanwen.tw/beta">
+                  前往封測中心 <ArrowRight size={18} />
+                </a>
+              ) : (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void act(async () => {
+                      const user = await call<{ id: string; kind: string }>(
+                        "access",
+                        { code: code.trim() },
+                      );
+                      setToken(user.id, user.id);
+                      change("");
+                      location.replace(destination(user.kind));
+                    });
+                  }}
+                >
+                  <label className="font-semibold" htmlFor="code">
+                    專屬邀請碼
+                  </label>
+                  <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+                    <input
+                      id="code"
+                      required
+                      maxLength={64}
+                      type="password"
+                      autoComplete="off"
+                      value={code}
+                      onChange={(e) => change(e.target.value)}
+                      className={field + " min-w-0"}
+                      placeholder="請貼上你的邀請碼"
+                    />
+                    <button
+                      disabled={busy || !code.trim()}
+                      className={button + " shrink-0"}
+                    >
+                      {busy ? "確認中…" : "進入封測"}
+                      <ArrowRight size={17} />
+                    </button>
+                  </div>
+                </form>
+              )}
+              <p className="mt-4 text-sm leading-6">
+                本期為期 14
+                天，僅限受邀者。跨裝置請使用同一組邀請碼，請勿轉傳。請只用模擬資料，勿輸入個資。封測問幣無法購買、提領或折抵。
+              </p>
+            </section>
+          </>
+        ) : (
+          <>
+            <section
+              className={
+                card + " flex flex-wrap items-center justify-between gap-4"
+              }
+            >
+              {seat.kind !== "owner" && (
+                <a href={destination(seat.kind)} className={button}>
+                  {seat.kind === "respondent" ? "前往填答" : "管理問卷"}
+                  <ArrowRight size={17} />
+                </a>
+              )}
+              {typeof balance === "number" && (
+                <span>可用 {balance.toLocaleString("zh-TW")} 測試問幣</span>
+              )}
+              <button
+                className="min-h-11 underline underline-offset-4"
+                disabled={busy}
+                onClick={() =>
+                  void act(async () => {
+                    await call("end", {});
+                    removeToken();
+                    location.replace("/beta");
+                  })
+                }
+              >
+                退出封測
+              </button>
+            </section>
+            {seat.kind === "respondent" && <Coupons />}
+            {seat.kind === "merchant" && (
+              <section className={card}>
+                <p className="mb-4">
+                  此處僅供模擬核銷，所有測試券均無兌換價值。
+                </p>
+                <Merchant id={seat.label} />
+              </section>
+            )}
+            {overview ? (
+              <section className={card}>
+                <h2 className="mb-4 text-xl">
+                  已啟用{" "}
+                  {
+                    overview.seats.filter((s) => s.activated && !s.revoked)
+                      .length
+                  }{" "}
+                  / {overview.seats.length} 席
+                </h2>
+                <details>
+                  <summary className="cursor-pointer">
+                    管理席次與停用邀請
+                  </summary>
+                  {overview.seats.map((s) => (
+                    <div
+                      key={s.label}
+                      className="flex min-h-12 items-center justify-between border-b text-sm"
+                    >
+                      <span>{s.label}</span>
+                      <span>
+                        {s.revoked
+                          ? "已停用"
+                          : s.activated
+                            ? "已啟用"
+                            : "待啟用"}
+                      </span>
+                      {!s.revoked && (
+                        <button
+                          disabled={busy}
+                          className="min-h-11 text-[#963b2d]"
+                          onClick={() => {
+                            if (
+                              confirm(
+                                "停用 " +
+                                  s.label +
+                                  " 後，所有裝置將失去存取權。確定停用？",
+                              )
+                            )
+                              void act(async () => {
+                                await call("revoke", { label: s.label });
+                                setOverview(await call<Overview>("overview"));
+                              });
+                          }}
+                        >
+                          停用
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </details>
+                <h2 className="my-5 text-xl">最新回饋</h2>
+                {overview.messages.length === 0 && <p>還沒有回饋</p>}
+                {overview.messages.map((m) => (
+                  <p key={m.created} className="mb-3 break-all">
+                    {m.label} · {new Date(m.created).toLocaleString("zh-TW")}
+                    <br />
+                    {m.body}
+                  </p>
+                ))}
+              </section>
+            ) : (
+              <form
+                className={card}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void act(async () => {
+                    await call("feedback", { body });
+                    write("");
+                    notify("回饋已送出，謝謝你的參與。");
+                  });
+                }}
+              >
+                <label htmlFor="feedback" className="text-xl">
+                  提供封測回饋
+                </label>
+                <p className="my-3 text-sm">
+                  管理員會看到你的席次編號。請勿填入個資、邀請碼或真實答卷。
+                </p>
+                <textarea
+                  id="feedback"
+                  rows={4}
+                  className={field}
+                  value={body}
+                  maxLength={600}
+                  onChange={(e) => write(e.target.value)}
+                  required
+                />
+                <button
+                  disabled={busy || !body.trim()}
+                  className={button + " mt-3"}
+                >
+                  送出回饋
+                </button>
+              </form>
+            )}
+          </>
+        )}
+        {notice && (
+          <p role="status" className="text-center font-medium text-[#81452e]">
+            {notice}
+          </p>
+        )}
+      </div>
+    </main>
+  );
+}

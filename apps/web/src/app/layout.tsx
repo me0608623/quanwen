@@ -6,7 +6,7 @@ import { Providers } from "./providers";
 import { ConditionalNavbar } from "@/components/layout/conditional-navbar";
 import { DeepLinkHandler } from "@/components/deep-link-handler";
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+const siteUrl = process.env.NEXT_PUBLIC_CLOSED_BETA === '1' ? 'https://quanwen.tw' : process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
@@ -72,8 +72,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       >
         跳至主要內容
       </a>
-      <PreviewHealth />
-      <ConditionalNavbar />
+      {process.env.NEXT_PUBLIC_CLOSED_BETA === '1'
+        ? <nav className="flex flex-wrap items-center justify-between gap-2 bg-[#224b46] py-3 px-[5%] text-sm text-white">
+            <a href="/beta" className="font-serif text-lg">券問 QuanWen</a>
+            <span className="text-xs">封測問幣無現金價值</span>
+            <a href="/beta" className="underline underline-offset-4">封測中心</a>
+          </nav>
+        : <><PreviewHealth /><ConditionalNavbar /></>}
       <div id="main-content" tabIndex={-1} className="outline-none">{children}</div>
     </Providers></body>
   </html>;

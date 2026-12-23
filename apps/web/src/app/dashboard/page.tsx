@@ -16,6 +16,7 @@ import Link from 'next/link';
 import { useMe } from '@/hooks/use-auth';
 import { useMySurveys, useDeleteSurvey, useDuplicateSurvey, useSurveyorAssistant, SURVEY_CATEGORY_LABELS } from '@/hooks/use-surveys';
 
+const closed = process.env.NEXT_PUBLIC_CLOSED_BETA === '1';
 const PAGE_SIZE = 20;
 
 const STATUS_LABELS: Record<string, string> = {
@@ -125,7 +126,7 @@ export default function DashboardPage() {
 
   return (
     <PaperPage paper="dashboard" title="我的問卷" description="管理你發布的問卷，追蹤回收進度">
-      <InviteLink pendingOnly />
+      {!closed && <InviteLink pendingOnly />}
       <div className={p.toolbar}>
         <DashboardNav />
         <div className={p.actions}>
@@ -134,17 +135,19 @@ export default function DashboardPage() {
               <Download size={18} aria-hidden />匯出 CSV
             </button>
           )}
-          {hydrated && (me?.role === 'surveyor' || me?.role === 'admin') && (
+          {!closed && hydrated && (me?.role === 'surveyor' || me?.role === 'admin') && (
             <Link href="/dashboard/promotions" className={p.button}>
               <Megaphone size={18} aria-hidden />企業廣告
             </Link>
           )}
+          {!closed && <>
           <Link href="/dashboard/external" className={p.button}>
             <Gift size={18} aria-hidden />外部問卷獎勵
           </Link>
           <Link href="/dashboard/surveys/import" className={p.button}>
             <Upload size={18} aria-hidden />匯入問卷
           </Link>
+          </>}
           <Link href="/dashboard/surveys/new" className={`${p.primary} ${p.create}`}>
             <Plus size={19} aria-hidden />新增問卷
           </Link>
@@ -167,7 +170,7 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {!isLoading && surveys.length > 0 && <AssistantCard />}
+      {!isLoading && surveys.length > 0 && !closed && <AssistantCard />}
 
       {isLoading && (
         <div className="space-y-3" aria-hidden>
@@ -207,12 +210,12 @@ export default function DashboardPage() {
             >
               建立第一份問卷
             </Link>
-            <Link
+            {!closed && <Link
               href="/dashboard/surveys/import"
               className={p.button}
             >
               或匯入現有問卷
-            </Link>
+            </Link>}
           </div>
         </div>
       )}
@@ -349,7 +352,7 @@ export default function DashboardPage() {
                       <Link2 size={16} aria-hidden />{copiedId === survey.id ? '已複製!' : '複製連結'}
                     </button>
                   )}
-                  {isEditableDraft && (
+                  {!closed && isEditableDraft && (
                     <button
                       onClick={() => {
                         if (confirm('確定刪除？')) deleteSurvey.mutate(survey.id);

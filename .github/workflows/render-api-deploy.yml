@@ -10,6 +10,7 @@ on:
       - main
     paths:
       - 'apps/api/**'
+      - 'scripts/closed-acceptance.mjs'
       - 'packages/**'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
@@ -21,25 +22,54 @@ concurrency:
   group: render-api-production
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   deploy-api:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Download the exact production revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" | tar -xz --strip-components=1
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11.4.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+
+      - run: npm install --global pnpm@11.5.2
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Validate invite isolation and test-only settlement
+        timeout-minutes: 8
+        run: |
+          set -eu
+          pnpm --filter './packages/*' build
+          pnpm --filter api build
+          NODE_ENV=test QW_CLOSED_BETA=1 USE_PG_MEM=true QW_TRUST_FIXTURES=1 PORT=3461 \
+            DATABASE_URL=postgres://127.0.0.1:1/disabled JWT_SECRET="$(openssl rand -hex 32)" \
+            node apps/api/dist/main.js > "$RUNNER_TEMP/closed-check" 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..90}; do
+            if curl --silent --fail http://127.0.0.63:3461/health >/dev/null; then break; fi
+            kill -0 "$server" || exit 1
+            sleep 1
+          done
+          node scripts/closed-acceptance.mjs
+
+      - name: Pin isolated schema to the backed-up database
+        id: target
+        env:
+          URL_TO_CHECK: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          node -e "const url=new URL(process.env.URL_TO_CHECK); if(!url.hostname.endsWith('.neon.tech'))process.exit(1);console.log('identity='+require('crypto').createHash('sha256').update(url.hostname.replace('-pooler.', '.')+'/'+decodeURIComponent(url.pathname.slice(1))).digest('hex'))" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -57,44 +87,16 @@ jobs:
         with:
           context: .
           file: apps/api/Dockerfile
+          build-args: |
+            QW_CLOSED_BETA=1
+            QW_BACKED_UP_DB=${{ steps.target.outputs.identity }}
           push: true
           tags: ${{ secrets.DOCKERHUB_USERNAME }}/quanwen-api:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # 同步 Drizzle schema 到 Neon —— 必須在 Render redeploy 之前，否則新 image 開機查到缺的表會崩潰（42P01，2026-06-10 事故）。
-      # 安全設計：drizzle.config 的 strict 在 CI 關閉（DRIZZLE_PUSH_NONINTERACTIVE=true）→ 純新增（CREATE TABLE / ADD COLUMN）
-      # 自動套用；破壞性語句（drop / truncate / not-null on data）會跳 prompt，</dev/null 給 EOF → 中止此步 → fail-fast 不觸發
-      # redeploy，交由人工審查。schema 同步失敗就不部署，避免又部署一個會崩的 image。
-      - name: Sync Neon schema (drizzle-kit push)
-        working-directory: apps/api
-        timeout-minutes: 5
-        env:
-          DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
-          DRIZZLE_PUSH_NONINTERACTIVE: 'true'
-        run: |
-          if [ -z "$DATABASE_URL" ]; then
-            echo "::error::NEON_DATABASE_URL secret 未設定，無法同步 schema（部署中止以免新 image 開機崩潰）"
-            exit 1
-          fi
-          echo "同步 Drizzle schema 到 Neon（純新增自動套用；破壞性變更會中止此步交人工審查）..."
-          pnpm exec drizzle-kit push </dev/null
-
-      # drizzle-kit push 不會對既有 pgEnum 執行 ALTER TYPE ... ADD VALUE（只建新 type）。
-      # 這一步補上這個 gap：對所有 enum 值執行冪等 ALTER TYPE ... ADD VALUE IF NOT EXISTS。
-      # 根因：#103 加了 admin_adjustment 但 Neon enum 未同步 → #112 線上 500。
-      # scripts/ensure-enum-values.sql 覆蓋全部 pgEnum；新增值時同步更新該檔即可。
-      - name: Ensure enum values in Neon (idempotent ALTER TYPE)
-        timeout-minutes: 3
-        env:
-          DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
-        run: |
-          echo "安裝 postgresql-client..."
-          sudo apt-get install -y --no-install-recommends postgresql-client 2>/dev/null
-          echo "對 Neon 執行冪等 enum 對齊（ALTER TYPE ... ADD VALUE IF NOT EXISTS）..."
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/scripts/ensure-enum-values.sql
-          echo "Enum 對齊完成。"
-
+      # Closed beta creates only a new isolated schema in a single transaction.
+      # Never run drizzle-kit push against the existing production tables.
       # Render service autoDeploy=no → 必須用 API 觸發；deploy 會重新 pull latest image
       - name: Trigger Render redeploy
         run: |

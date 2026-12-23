@@ -41,6 +41,10 @@ FROM node:22-alpine AS runner
 RUN corepack enable && corepack prepare pnpm@11.4.0 --activate
 WORKDIR /app
 ENV NODE_ENV=production
+ARG QW_BACKED_UP_DB
+ENV QW_BACKED_UP_DB=$QW_BACKED_UP_DB
+ARG QW_CLOSED_BETA=0
+ENV QW_CLOSED_BETA=$QW_CLOSED_BETA
 # Run as non-root to reduce blast radius of any runtime exploit
 RUN addgroup -g 1001 -S nodejs && adduser -S nestjs -u 1001
 COPY --from=builder --chown=nestjs:nodejs /app/node_modules ./node_modules

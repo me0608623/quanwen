@@ -26,7 +26,7 @@ export type Job = { kind: Kind; ref: string; attempts: number; lease: string; re
 
 @Injectable()
 export class WorkQueue {
-  readonly enabled = process.env.QUANWEN_PREVIEW === '1' || process.env.USE_PG_MEM === 'true';
+  readonly enabled = process.env.QW_CLOSED_BETA === '1' || process.env.QUANWEN_PREVIEW === '1' || process.env.USE_PG_MEM === 'true';
 
   constructor(@Inject('DB') private readonly db: AppDb) {}
 

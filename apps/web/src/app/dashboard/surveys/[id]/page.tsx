@@ -341,6 +341,7 @@ export default function SurveyDetailPage() {
       }
     }
 
+    const savingRevision = editRevision.current;
     try {
       let updated: Survey;
       if (isPublishedEditing) {
@@ -363,7 +364,8 @@ export default function SurveyDetailPage() {
           ...rewardFields, ...scheduleFields,
         });
       }
-      if (canEdit && !recovery.saved()) {
+      // Published info is outside draft recovery. Only clear edits included in this save.
+      if ((canEdit && !recovery.saved()) || (isPublishedEditing && savingRevision !== editRevision.current)) {
         showToast('已儲存前一版，請再儲存最新變更', 'error');
         return false;
       }
@@ -981,7 +983,7 @@ export default function SurveyDetailPage() {
         )}
 
         {/* AI Draft panel */}
-        {canEdit && (
+        {process.env.NEXT_PUBLIC_CLOSED_BETA !== '1' && canEdit && (
           <AiDraftPanel
             onApply={(draft) => {
               setTitle(draft.title);
@@ -993,10 +995,10 @@ export default function SurveyDetailPage() {
         )}
 
         {/* AI Improve */}
-        {survey.questions.length > 0 && <AiImprovePanel surveyId={survey.id} />}
+        {process.env.NEXT_PUBLIC_CLOSED_BETA !== '1' && survey.questions.length > 0 && <AiImprovePanel surveyId={survey.id} />}
 
         {/* Anti-cheat */}
-        {canEdit && questions.length > 0 && (
+        {process.env.NEXT_PUBLIC_CLOSED_BETA !== '1' && canEdit && questions.length > 0 && (
           <AntiCheatPanel
             key={survey.updatedAt}
             surveyId={survey.id}

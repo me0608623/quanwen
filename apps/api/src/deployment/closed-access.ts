@@ -1,0 +1,210 @@
+import { createHash } from "node:crypto";
+import { JwtService } from "@nestjs/jwt";
+import { sql } from "drizzle-orm";
+import { json, type RequestHandler } from "express";
+import type { AppDb } from "../db";
+
+const publisher =
+  /^(GET surveys(\/[a-f0-9-]{36}(\/(stats|respondents|lifecycle|budget-check|export|trend|analyze\/cross-tab|export\.(xlsx|pdf|stats\.xlsx|responses\.json|stream\.csv)))?)?|POST surveys(\/[a-f0-9-]{36}\/(publish|pause|close|duplicate)|\/pricing-advice)?|PATCH surveys\/[a-f0-9-]{36}|(GET|POST) editor-drafts\/(new|[a-f0-9-]{36})(\/[a-f0-9-]+)?|GET user\/(subscription|usage))$/;
+const responder =
+  /^(GET tasks(\/(category-counts|history|districts|appeals|reputation\/history|[a-f0-9-]{36}(\/receipt)?))?|POST tasks\/(recommendations|visit|drafts|[a-f0-9-]{36}\/(draft|submit)|responses\/[a-f0-9-]{36}\/appeal))$/;
+const common =
+  /^GET (auth\/me|profile\/me|wallet(\/(balance|earnings-summary|transactions|points))?|notifications(\/unread-count)?)$/;
+
+export function permitted(key: string, kind: string) {
+  if (
+    kind === "merchant" &&
+    /^(GET promotions\/merchant\/report|POST promotions\/merchant\/(inspect|redeem))$/.test(
+      key,
+    )
+  )
+    return true;
+  if (kind === "respondent" && key === "GET wallet/coupons") return true;
+  if (common.test(key)) return true;
+  if (kind === "respondent") return responder.test(key);
+  return (kind === "surveyor" || kind === "merchant") && publisher.test(key);
+}
+
+export async function activate(db: AppDb, code: string) {
+  const hash = createHash("sha256").update(code).digest("hex");
+  return db.transaction(async (tx) => {
+    const seat = (
+      await tx.execute<{
+        label: string;
+        kind: string;
+        user_id: string | null;
+      }>(sql`
+      SELECT label,kind,user_id FROM beta_seats WHERE digest=${hash} AND revoked IS NULL
+      AND expires>now() FOR UPDATE`)
+    ).rows[0];
+    if (!seat) return;
+    const { kind, label } = seat;
+    const role =
+      kind === "respondent"
+        ? "respondent"
+        : kind === "owner"
+          ? "admin"
+          : "surveyor";
+    const email = label + "@closed.invalid";
+    let sub = seat.user_id;
+    if (!sub) {
+      const title = (
+        {
+          owner: "管理員",
+          respondent: "填答者",
+          merchant: "店家",
+          surveyor: "發卷者",
+        } as Record<string, string>
+      )[kind];
+      sub = (
+        await tx.execute<{
+          id: string;
+        }>(sql`INSERT INTO users(email,role,display_name,email_verified,role_selected_at,email_opt_out)
+        VALUES(${email},${role},${title + " " + label.slice(-2)},true,now(),true) RETURNING id`)
+      ).rows[0].id;
+      if (role === "respondent")
+        await tx.execute(
+          sql`INSERT INTO respondent_profiles(user_id,is_onboarding_done) VALUES(${sub},true)`,
+        );
+      if (role === "surveyor")
+        await tx.execute(
+          sql`INSERT INTO surveyor_profiles(user_id,is_onboarding_done,is_verified) VALUES(${sub},true,true)`,
+        );
+      // A synthetic issuer exists only in the isolated cohort, never in the production business directory.
+      if (kind === "merchant")
+        await tx.execute(sql`INSERT INTO promotion_enterprises
+        (owner_id,name,registration,registration_key,contact,website,status,reason,reviewed_at)
+        VALUES(${sub},${"模擬店家 " + label.slice(-2)},${label},${label},${email},'https://closed.invalid',
+        'approved','僅限封測模擬核銷，無真實兌換價值',now())`);
+      const credit = role === "surveyor" ? 5000 : 0;
+      await tx.execute(
+        sql`INSERT INTO wallets(user_id,cash_balance) VALUES(${sub},${credit})`,
+      );
+      if (credit) {
+        const entry = (
+          await tx.execute<{ id: string }>(sql`INSERT INTO transactions
+          (user_id,type,amount,status,note,completed_at,external_provider,external_ref,metadata)
+          VALUES(${sub},'admin_adjustment',${credit},'success','封測問幣・不可兌現',now(),'beta',${label},'{"direction":"increase"}') RETURNING id`)
+        ).rows[0];
+        await tx.execute(sql`INSERT INTO journal_entries(transaction_id,account_name,debit_amount,credit_amount)
+          VALUES(${entry.id},'platform_adjustment',${credit},0),(${entry.id},${"wallet_" + sub},0,${credit})`);
+      }
+      await tx.execute(
+        sql`UPDATE beta_seats SET user_id=${sub},activated=now() WHERE label=${label}`,
+      );
+    }
+    return { sub, role, email, kind, label };
+  });
+}
+
+// Mounted before static files, callbacks and Nest controllers. All paths
+// except liveness and invitation exchange require a live, unrevoked seat.
+export function closedAccess(db: AppDb): RequestHandler {
+  const jwt = new JwtService({ secret: process.env.JWT_SECRET });
+  const parse = json({ limit: "4kb" });
+  let windowStart = 0,
+    tries = 0;
+  return (req, res, next) => {
+    const path = req.path;
+    if (path === "/health" && req.method === "GET") return next();
+    res.set("Cache-Control", "private, no-store");
+    const deny = (status = 403) =>
+      res
+        .status(status)
+        .json({
+          message:
+            status === 401
+              ? "邀請碼無效、已停用或已到期"
+              : "封測期間未開放此操作",
+        });
+    if (
+      !/^\/api\/v1\/[a-zA-Z0-9./_-]+$/.test(path) ||
+      path.includes("..") ||
+      path.includes("//")
+    ) {
+      deny();
+      return;
+    }
+    const key = req.method + " " + path.slice(8);
+    const run = async () => {
+      if (key === "POST beta/access") {
+        if (Date.now() - windowStart >= 60000) {
+          tries = 0;
+          windowStart = Date.now();
+        }
+        if (++tries > 100) return deny(429);
+        const code = req.body?.code;
+        if (typeof code !== "string" || !/^[\w-]{16,64}$/.test(code))
+          return deny(401);
+        const identity = await activate(db, code);
+        if (!identity) return deny(401);
+        const token = jwt.sign(identity, {
+          audience: "closed-v1",
+          expiresIn: "12h",
+        });
+        return res.json({ token, id: identity.sub, kind: identity.kind });
+      }
+      let user: { sub: string; label: string };
+      try {
+        user = jwt.verify(
+          req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1] ?? "",
+          { audience: "closed-v1", algorithms: ["HS256"] },
+        );
+      } catch {
+        return deny(401);
+      }
+      const seat = (
+        await db.execute<{ label: string; kind: string; expires: string }>(sql`
+        SELECT label,kind,expires FROM beta_seats s JOIN users u ON u.id=s.user_id
+        WHERE s.label=${user.label} AND u.id=${user.sub} AND revoked IS NULL AND expires>now()
+        AND u.status='active' AND u.deleted_at IS NULL`)
+      ).rows[0];
+      if (!seat) return deny(401);
+      if (key === "GET beta/session") return res.json(seat);
+      if (key === "POST beta/feedback") {
+        const body =
+          typeof req.body?.body === "string" ? req.body.body.trim() : "";
+        if (!body || body.length > 600) return deny(400);
+        const result =
+          await db.execute(sql`INSERT INTO beta_feedback(label,body)
+          SELECT ${seat.label}::text,${body}::text WHERE
+          (SELECT count(*) FROM beta_feedback WHERE label=${seat.label} AND created>now()-interval '1 day')<20 RETURNING id`);
+        return result.rows.length ? res.json({ ok: true }) : deny(429);
+      }
+      if (seat.kind === "owner") {
+        if (key === "GET beta/overview")
+          return res.json({
+            seats: (
+              await db.execute(
+                sql`SELECT label,kind,activated,revoked,expires FROM beta_seats WHERE kind<>'owner' ORDER BY label`,
+              )
+            ).rows,
+            messages: (
+              await db.execute(
+                sql`SELECT label,body,created FROM beta_feedback ORDER BY id DESC LIMIT 100`,
+              )
+            ).rows,
+          });
+        if (key === "POST beta/revoke" && typeof req.body?.label === "string") {
+          const result =
+            await db.execute(sql`UPDATE beta_seats SET revoked=now() WHERE label=${req.body.label}
+            AND kind<>'owner' AND revoked IS NULL RETURNING label`);
+          return result.rows.length ? res.json({ ok: true }) : deny(400);
+        }
+      }
+      if (!permitted(key, seat.kind)) return deny();
+      return next();
+    };
+    const start = () => {
+      void run().catch(() =>
+        res.status(503).json({ message: "封測服務暫時無法連線，請稍後重試" }),
+      );
+    };
+    if (path.startsWith("/api/v1/beta/") && req.method === "POST") {
+      parse(req, res, (err) => {
+        if (err) deny(400);
+        else start();
+      });
+    } else start();
+  };
+}

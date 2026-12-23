@@ -1,0 +1,106 @@
+// Only the disposable, in-memory instance recognizes these fixture codes.
+import assert from "node:assert/strict";
+const root = "http://127.0.0.63:3461/api/v1/";
+async function call(path, token, data, status) {
+  const res = await fetch(root + path, {
+    method: data ? "POST" : "GET",
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { authorization: "Bearer " + token } : {}),
+    },
+    body: data && JSON.stringify(data),
+  });
+  const result = await res.json();
+  if (!(status ? status.includes(res.status) : res.ok))
+    throw Error(path + " " + res.status + " " + JSON.stringify(result.message));
+  return result;
+}
+const access = (label) =>
+  call("beta/access", null, { code: "local-test-only-" + label });
+await call("beta/access", null, { code: "not-a-valid-invite" }, [401]);
+await call("tasks", null, null, [401]);
+const [a, b] = await Promise.all([
+  access("surveyor-02"),
+  access("surveyor-02"),
+]);
+assert.equal(a.id, b.id);
+const balance = async (token) => (await call("wallet", token)).cashBalance;
+assert.equal(await balance(b.token), 5000);
+await call("auth/me", a.token);
+assert.equal((await call("surveys", a.token)).length, 0);
+for (const path of [
+  "wallet/deposit",
+  "wallet/withdraw",
+  "wallet/ecpay/order",
+  "wallet/ecpay/callback",
+  "auth/login",
+  "auth/register",
+  "beta/revoke",
+])
+  await call(path, a.token, {}, [403]);
+console.log(
+  "PASS invite, concurrent opening credit, empty cohort, payments and membership blocked",
+);
+const r = await access("respondent-02");
+await call("surveys", r.token, {}, [403]);
+await call("beta/overview", r.token, null, [403]);
+await call("beta/feedback", r.token, { body: "裝置切換測試" });
+const admin = await access("owner-01");
+const overview = await call("beta/overview", admin.token);
+assert.equal(overview.seats.length, 65);
+assert.ok(overview.messages.some((m) => m.body === "裝置切換測試"));
+const draft = await call("surveys", a.token, {
+  title: "封測流程意見調查",
+  type: "standard",
+  rewardPoints: 20,
+  targetCount: 10,
+  aiReviewEnabled: false,
+  questions: [{ type: "text", title: "本次填答體驗如何？", isRequired: true }],
+});
+const path = "surveys/" + draft.id;
+await call(path + "/publish", a.token, { editorRevision: draft.updatedAt });
+const task = "tasks/" + draft.id;
+const form = await call(task, r.token);
+assert.ok(form.questions.length);
+const dto = {
+  startToken: form.startToken,
+  answers: [
+    {
+      questionId: form.questions[0].id,
+      textAnswer: "我能順利使用兩台裝置進入封測，操作步驟也容易理解。",
+    },
+  ],
+};
+await call(task + "/submit", r.token, dto);
+await call(task + "/submit", r.token, dto, [400, 409, 403]);
+await call(path + "/stats", a.token);
+await call(path + "/close", a.token, {});
+console.log("PASS publish, submit, duplicate blocked, stats and close");
+await call("beta/revoke", admin.token, { label: "respondent-02" });
+await call("auth/me", r.token, null, [401]);
+await call(
+  "beta/access",
+  null,
+  { code: "local-test-only-respondent-02" },
+  [401],
+);
+console.log("PASS feedback and live session revocation");
+const shop = await access("merchant-01");
+const report = await call("promotions/merchant/report", shop.token);
+assert.equal(report.total.issued, 0);
+await call("promotions/merchant/report", a.token, null, [403]);
+const branded = await call("surveys", shop.token, {
+  title: "測試店家滿意度",
+  type: "standard",
+  rewardPoints: 10,
+  targetCount: 10,
+  aiReviewEnabled: false,
+  isBrandSurvey: true,
+  couponTitle: "模擬測試券",
+  couponExpiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
+  questions: [{ type: "text", title: "你喜歡什麼口味？", isRequired: true }],
+});
+await call("surveys/" + branded.id + "/publish", shop.token, {
+  editorRevision: branded.updatedAt,
+});
+console.log("PASS simulated merchant, scoped report and coupon campaign");

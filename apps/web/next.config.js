@@ -2,6 +2,9 @@ const path = require('node:path');
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  ...(process.env.VERCEL_ENV === 'production' || process.env.QW_CLOSED_BETA === '1'
+    ? { env: { NEXT_PUBLIC_CLOSED_BETA: '1', NEXT_PUBLIC_API_URL: '/api/v1', NEXT_PUBLIC_OAUTH_PREVIEW: '0', NEXT_PUBLIC_OAUTH_PROVIDERS: '' } }
+    : {}),
   ...(process.env.VERCEL_ENV === 'preview' &&
     process.env.VERCEL_GIT_COMMIT_REF === 'codex/repair-local-surveys'
     ? { env: { NEXT_PUBLIC_API_URL: '/api/v1', NEXT_PUBLIC_OAUTH_PROVIDERS: 'google,line,apple', NEXT_PUBLIC_OAUTH_PREVIEW: '1' } }

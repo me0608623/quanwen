@@ -78,7 +78,8 @@ export default function NewSurveyPage() {
   const [type, setType] = useState<'standard' | 'mutual'>('standard');
   const [category, setCategory] = useState<SurveyCategory | ''>('');
   const [reviewModel, setReviewModel] = useTaskModel('review');
-  const [aiReviewEnabled, setAiReviewEnabled] = useState(true);
+  const closedBeta = process.env.NEXT_PUBLIC_CLOSED_BETA === '1';
+  const [aiReviewEnabled, setAiReviewEnabled] = useState(!closedBeta);
   const [externalUrl, setExternalUrl] = useState('');
   // 標準問卷：是否為「外部問卷」（Google 表單等，填答者跳轉填寫，站內不出題）
   const [isExternal, setIsExternal] = useState(false);
@@ -316,6 +317,8 @@ export default function NewSurveyPage() {
         </button>
       </div>
 
+      {closedBeta && <p className="rounded-xl bg-[#f4e9dc] p-4 text-sm leading-6">本期僅開放站內固定問幣問卷，使用本地品質規則。請勿收集真實個資。僅店家席次可加發測試券。</p>}
+      {!closedBeta && <>
       {/* Type selector */}
       <section className="space-y-3 rounded-lg border border-border p-4">
         <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">問卷類型</h2>
@@ -387,8 +390,10 @@ export default function NewSurveyPage() {
           </button>
         </div>
       </section>
+      </>}
 
       {!linkOnly && (<>
+      {!closedBeta && <>
       {/* AI Draft */}
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-[1_1_16rem]">
@@ -402,6 +407,7 @@ export default function NewSurveyPage() {
           <FileInput aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 匯入表單
         </button>
       </div>
+      </>}
 
       <IndustryTemplates onApply={draft => {
         if (applyAiDraft(draft) === false) return false;
@@ -519,6 +525,7 @@ export default function NewSurveyPage() {
               </div>
             </div>
           )}
+      {!closedBeta && <>
           <div>
             <label className="mb-2 block text-sm font-medium">回饋方式</label>
             <div className="grid gap-2 sm:grid-cols-2">
@@ -540,6 +547,7 @@ export default function NewSurveyPage() {
               </button>
             </div>
           </div>
+      </>}
 
           {rewardMode==='fixed' ? (
           <div className="flex gap-4">
@@ -655,7 +663,7 @@ export default function NewSurveyPage() {
           </>
         )}
 
-        {type === 'standard' && !isExternal && (
+        {!closedBeta && type === 'standard' && !isExternal && (
           <div className="rounded-md border border-border bg-muted/20 px-3 py-3">
             <label className="flex items-start gap-2.5 cursor-pointer">
               <input

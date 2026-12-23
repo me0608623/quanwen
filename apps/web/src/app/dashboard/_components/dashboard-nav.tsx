@@ -16,7 +16,7 @@ export function DashboardNav() {
   const showNav =
     pathname === '/dashboard' || pathname === '/dashboard/profile' || pathname === '/dashboard/shop';
 
-  if (!showNav) return null;
+  if (process.env.NEXT_PUBLIC_CLOSED_BETA === '1' || !showNav) return null;
 
   return (
     <nav

@@ -46,6 +46,23 @@ function decodeJwtRole(token: string): string | null {
 }
 
 export function middleware(request: NextRequest) {
+  if (process.env.NEXT_PUBLIC_CLOSED_BETA === '1') {
+    const { pathname, hostname } = request.nextUrl;
+    if (hostname === 'www.quanwen.tw') return NextResponse.redirect(new URL('https://quanwen.tw/'),308);
+    if (pathname.startsWith('/api/v1/') || pathname === '/beta' || /^\/(icon\.svg|fonts\/|images\/|paper\/)/.test(pathname))
+      return NextResponse.next();
+    if (pathname === '/') return NextResponse.rewrite(new URL('/beta',request.url));
+    const seat = request.cookies.get('qw_closed')?.value;
+    const role = request.cookies.get('qw_kind')?.value;
+    const fill = pathname.match(/^\/s\/([a-f0-9-]{36})$/);
+    if (seat && role==='respondent' && fill) return NextResponse.redirect(new URL('/tasks/'+fill[1],request.url));
+    if (seat && (role==='respondent' ? /^\/tasks(\/[a-f0-9-]{36})?$/.test(pathname)
+      : (role==='surveyor'||role==='merchant') && /^\/dashboard(\/surveys(\/.*)?)?$/.test(pathname))) return NextResponse.next();
+    if (pathname.startsWith('/api/')) return new NextResponse(null,{status:403});
+    const target = new URL('/beta',request.url);
+    if (fill) target.searchParams.set('survey',fill[1]);
+    return NextResponse.redirect(target);
+  }
   const stable = previewNavigation(request);
   if (stable) return NextResponse.redirect(stable, {
     status: 307, headers: { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' },

@@ -7,7 +7,7 @@ export const legacyEvidence = sql<string | null>`(SELECT evidence FROM preview_r
 
 // Only the seven synthetic responses from the original preview seed are
 // in scope. Never infer a payment from a status, date, or amount alone.
-export const PREVIEW_REWARDS_DDL = `
+export const REWARD_TABLES = `
   CREATE TABLE IF NOT EXISTS preview_reward_checks (
     response_id uuid PRIMARY KEY REFERENCES survey_responses(id) ON DELETE CASCADE,
     amount integer NOT NULL CHECK (amount>0),
@@ -29,6 +29,8 @@ export const PREVIEW_REWARDS_DDL = `
   );
   REVOKE ALL ON preview_hold_reviews FROM PUBLIC;
 
+`;
+export const PREVIEW_REWARDS_DDL = `${REWARD_TABLES}
   -- This known opening credit belongs to the first delivery survey only.
   -- Require its original identity, beneficiary, note, date and both postings.
   -- This operation never creates a transaction or changes a wallet.
