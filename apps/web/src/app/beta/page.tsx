@@ -148,7 +148,6 @@ export default function Beta() {
   const [code, change] = useState("");
   const [body, write] = useState("");
   const [balance, setBalance] = useState<number>();
-  const [apex, setApex] = useState(false);
   async function act(fn: () => Promise<void>) {
     notify("");
     wait(true);
@@ -161,7 +160,6 @@ export default function Beta() {
     }
   }
   useEffect(() => {
-    setApex(location.hostname === "quanwen.tw" && location.pathname === "/");
     const controller = new AbortController();
     let loading = false;
     let loaded = false;
@@ -251,11 +249,6 @@ export default function Beta() {
               </section>
             </div>
             <section className={card + " mx-auto max-w-xl"}>
-              {apex ? (
-                <a className={button} href="https://beta.quanwen.tw/beta">
-                  前往封測中心 <ArrowRight size={18} />
-                </a>
-              ) : (
                 <form
                   onSubmit={(event) => {
                     event.preventDefault();
@@ -326,7 +319,6 @@ export default function Beta() {
                     </p>
                   )}
                 </form>
-              )}
               <p className="mt-4 text-sm leading-6">
                 本期為期 14
                 天，僅限受邀者。跨裝置請使用同一組邀請碼，請勿轉傳。請只用模擬資料，勿輸入個資。封測問幣無法購買、提領或折抵。

@@ -1,3 +1,4 @@
+import { BrandHome } from '@/components/brand/home';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Plus } from 'lucide-react';
@@ -10,7 +11,14 @@ import s from '@/components/marketing/agora.module.css';
 const title = '券問 QuanWen｜發問卷找對象，填問卷賺問幣';
 const description =
   '雙邊問卷媒合平台。發問卷找到合適的填答者，填問卷累積問幣、兌換好禮，也可以透過互填交換回覆。';
-export const metadata: Metadata = {
+const publicTitle = '券問 QuanWen｜發問卷、填問卷，讓好奇得到回應';
+const publicIntro = '臺灣雙邊問卷媒合平台。免登入體驗設計問卷、填答、統計與問幣獎勵，了解邀請制封測和企業合作。';
+const share = {title:publicTitle, description:publicIntro, images:['/paper/birds.webp']};
+export const metadata: Metadata = process.env.NEXT_PUBLIC_CLOSED_BETA === '1' ? {
+  title:{absolute:publicTitle}, description:publicIntro, alternates:{canonical:'https://quanwen.tw/'},
+  openGraph:{...share,locale:'zh_TW',type:'website',siteName:'券問 QuanWen',url:'https://quanwen.tw/'},
+  twitter:{...share,card:'summary_large_image'},
+} : {
   title: { absolute: title },
   description,
   openGraph: { title, description, locale: 'zh_TW', type: 'website', siteName: '券問 QuanWen' },
@@ -128,6 +136,7 @@ function Comparison() {
 }
 
 export default function HomePage() {
+  if (process.env.NEXT_PUBLIC_CLOSED_BETA === '1') return <BrandHome />;
   return (
     <div className={s.home}>
       <link rel="preload" as="image" href="/agora/paper.webp" fetchPriority="high" />

@@ -51,7 +51,13 @@ export function middleware(request: NextRequest) {
     if (hostname === 'www.quanwen.tw') return NextResponse.redirect(new URL('https://quanwen.tw/'),308);
     if (pathname.startsWith('/api/v1/') || pathname === '/beta' || /^\/(icon\.svg|fonts\/|images\/|paper\/)/.test(pathname))
       return NextResponse.next();
-    if (pathname === '/') return NextResponse.rewrite(new URL('/beta',request.url));
+    if (pathname === '/') {
+      return hostname === 'beta.quanwen.tw' ? NextResponse.redirect(new URL('/beta', request.url)) : NextResponse.next();
+    }
+    if (['/manifest.webmanifest', '/robots.txt', '/sitemap.xml'].includes(pathname)) return NextResponse.next();
+    if (['/privacy', '/terms', '/about', '/contact'].includes(pathname)) {
+      return NextResponse.redirect(new URL('/#' + pathname.slice(1), 'https://quanwen.tw'));
+    }
     const seat = request.cookies.get('qw_closed')?.value;
     const role = request.cookies.get('qw_kind')?.value;
     const fill = pathname.match(/^\/s\/([a-f0-9-]{36})$/);

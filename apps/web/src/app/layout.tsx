@@ -12,30 +12,30 @@ export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
     template: "%s · 券問 QuanWen",
-    default: "券問 QuanWen — 找到你的受試者",
+    default: "券問 QuanWen — 問卷媒合與邀請制封測",
   },
-  description: "雙邊問卷媒合平台，多元獎勵 + AI 品質審核",
+  description: "臺灣雙邊問卷媒合平台，連結發卷者與填答者，提供問卷設計、逐題統計及問幣回饋體驗。",
   alternates: {
     canonical: "/",
   },
   openGraph: {
-    title: "券問 QuanWen — 找到你的受試者",
-    description: "雙邊問卷媒合平台，多元獎勵 + AI 品質審核",
+    title: "券問 QuanWen — 問卷媒合與邀請制封測",
+    description: "臺灣雙邊問卷媒合平台，連結發卷者與填答者，提供問卷設計、逐題統計及問幣回饋體驗。",
     locale: "zh_TW",
     type: "website",
     siteName: "券問 QuanWen",
   },
   twitter: {
     card: "summary_large_image",
-    title: "券問 QuanWen — 找到你的受試者",
-    description: "雙邊問卷媒合平台，多元獎勵 + AI 品質審核",
+    title: "券問 QuanWen — 問卷媒合與邀請制封測",
+    description: "臺灣雙邊問卷媒合平台，連結發卷者與填答者，提供問卷設計、逐題統計及問幣回饋體驗。",
   },
 };
 const organizationLd = {
   "@context": "https://schema.org",
   "@type": "Organization",
   name: "券問 QuanWen",
-  description: "雙邊問卷媒合平台，多元獎勵 + AI 品質審核",
+  description: "臺灣雙邊問卷媒合平台，連結發卷者與填答者，提供問卷設計、逐題統計及問幣回饋體驗。",
   url: siteUrl,
 };
 
@@ -43,7 +43,7 @@ const websiteLd = {
   "@context": "https://schema.org",
   "@type": "WebSite",
   name: "券問 QuanWen",
-  description: "雙邊問卷媒合平台，多元獎勵 + AI 品質審核",
+  description: "臺灣雙邊問卷媒合平台，連結發卷者與填答者，提供問卷設計、逐題統計及問幣回饋體驗。",
   url: siteUrl,
   inLanguage: "zh-TW",
 };
@@ -72,13 +72,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       >
         跳至主要內容
       </a>
-      {process.env.NEXT_PUBLIC_CLOSED_BETA === '1'
-        ? <nav className="flex flex-wrap items-center justify-between gap-2 bg-[#224b46] py-3 px-[5%] text-sm text-white">
-            <a href="/beta" className="font-serif text-lg">券問 QuanWen</a>
-            <span className="text-xs">封測問幣無現金價值</span>
-            <a href="/beta" className="underline underline-offset-4">封測中心</a>
-          </nav>
-        : <><PreviewHealth /><ConditionalNavbar /></>}
+      {process.env.NEXT_PUBLIC_CLOSED_BETA !== '1' && <><PreviewHealth /><ConditionalNavbar /></>}
       <div id="main-content" tabIndex={-1} className="outline-none">{children}</div>
     </Providers></body>
   </html>;

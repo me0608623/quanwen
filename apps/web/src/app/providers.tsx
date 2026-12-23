@@ -7,10 +7,32 @@ import { rememberPosition } from '@/lib/nearby';
 import { sessionOwner } from '@/lib/session-owner';
 import { clearTabDrafts } from '@/lib/draft-storage';
 import { SESSION_OWNER, TOKEN_KEY } from '@/lib/token';
+import { usePathname } from 'next/navigation';
 import { ClosedConnection } from '@/components/closed-connection';
 import { WelcomeModal } from '@/components/welcome-modal';
 
 export function Providers({ children }: { children: React.ReactNode }) {
+  return process.env.NEXT_PUBLIC_CLOSED_BETA === '1'
+    ? <ClosedSite>{children}</ClosedSite>
+    : <AppProviders>{children}</AppProviders>;
+}
+
+// The public spread is a standalone static document. It never needs a seat,
+// account-change listeners, or requests to the sleeping application server.
+function ClosedSite({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  if (pathname === '/') return children;
+  return <AppProviders>
+    <nav className="flex flex-wrap items-center justify-between gap-2 bg-[#224b46] py-3 px-[5%] text-sm text-white">
+      <a href="https://quanwen.tw/" className="font-serif text-lg">券問 QuanWen</a>
+      <span className="text-xs">封測問幣無現金價值</span>
+      <a href="/beta" className="underline underline-offset-4">封測中心</a>
+    </nav>
+    {children}
+  </AppProviders>;
+}
+
+function AppProviders({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
     () =>
       new QueryClient({

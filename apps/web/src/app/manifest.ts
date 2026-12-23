@@ -5,11 +5,11 @@ export default function manifest(): MetadataRoute.Manifest {
     name: '券問 QuanWen',
     short_name: '券問',
     lang: 'zh-TW',
-    start_url: '/unfinished',
+    start_url: process.env.NEXT_PUBLIC_CLOSED_BETA === '1' ? '/' : '/unfinished',
     scope: '/',
     display: 'standalone',
-    theme_color: '#126b8a',
-    background_color: '#ffffff',
+    theme_color: '#193f2c',
+    background_color: '#fcf8ef',
     icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml' }],
   };
 }

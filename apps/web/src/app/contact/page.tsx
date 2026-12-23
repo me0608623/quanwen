@@ -4,7 +4,7 @@ import { useState } from "react";
 import { MarketingFooter } from "@/components/marketing/marketing-footer";
 import { MarketingNav } from "@/components/marketing/marketing-nav";
 
-const SUPPORT_EMAIL = "me0608623@gmail.com";
+import { SUPPORT_EMAIL } from "@/lib/support-email";
 
 export default function ContactPage() {
   const [name, setName] = useState("");
