@@ -66,6 +66,61 @@ await call("surveys", r.token, {}, [403]);
 await call("beta/overview", r.token, null, [403]);
 await call("beta/feedback", r.token, { body: "裝置切換測試" });
 const admin = await access("owner-01");
+const request = {
+  kind: "join",
+  role: "我想填問卷",
+  company: "",
+  message: "",
+  email: "fixture@example.test",
+  code: "123abcde".repeat(4),
+  website: "",
+  consent: true,
+};
+const submit = (item, expected) => call("beta/inquiries", null, item, expected);
+await submit({ ...request, consent: false }, [400]);
+await submit({ ...request, website: "spammer" }, [400]);
+await submit({ ...request, kind: "partner" }, [400]);
+await submit({ ...request, email: "bad" }, [400]);
+const pair = await Promise.all([
+  submit(request, [201, 200]),
+  submit(request, [201, 200]),
+]);
+assert.deepEqual(pair, [{ received: true }, { received: true }]);
+await submit({ ...request, code: "f".repeat(32) }, [409]);
+await submit({ ...request, message: "different" }, [409]);
+const enterprise = {
+  ...request,
+  company: "測試樣本",
+  kind: "partner",
+  role: "品牌推廣合作",
+  message: "測量回訪率",
+  code: "f".repeat(32),
+};
+await submit(enterprise, [201]);
+await call("beta/inbox", null, {}, [401]);
+await call("beta/inbox", r.token, {}, [403]);
+const { items } = await call("beta/inbox", admin.token, {});
+assert.equal(items.length, 2);
+assert.equal(items[0].company, enterprise.company);
+assert.equal(items[1].email, request.email);
+assert.ok(!JSON.stringify(items).includes(request.code));
+const change = { id: items[1].id, previous: "received", status: "reviewing" };
+await call("beta/process", a.token, change, [403]);
+await call("beta/process", admin.token, change);
+await call("beta/process", admin.token, change, [409]);
+await call("beta/progress", null, { code: "0".repeat(32) }, [404]);
+const state = await call("beta/progress", null, { code: request.code });
+assert.deepEqual(Object.keys(state).sort(), ["status", "updated"]);
+assert.equal(state.status, "reviewing");
+for (let n = 0; n < 3; n++)
+  await submit(
+    { ...request, code: String(n + 1).repeat(32), message: "f" + n },
+    [201],
+  );
+await submit({ ...request, code: "8".repeat(32), message: "limit" }, [429]);
+console.log(
+  "PASS public requests, owner isolation, idempotency, progress and quotas",
+);
 const overview = await call("beta/overview", admin.token);
 assert.equal(overview.seats.length, 65);
 assert.ok(overview.messages.some((m) => m.body === "裝置切換測試"));

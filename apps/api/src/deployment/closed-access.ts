@@ -1,3 +1,4 @@
+import { intake } from "./intake";
 import { createHash } from "node:crypto";
 import { JwtService } from "@nestjs/jwt";
 import { sql } from "drizzle-orm";
@@ -98,9 +99,10 @@ export async function activate(db: AppDb, code: string) {
 }
 
 // Mounted before static files, callbacks and Nest controllers. All paths
-// except liveness and invitation exchange require a live, unrevoked seat.
+// except liveness, public intake and invitation exchange require a live, unrevoked seat.
 export function closedAccess(db: AppDb): RequestHandler {
   const jwt = new JwtService({ secret: process.env.JWT_SECRET });
+  const requests = intake(db);
   const parse = json({ limit: "4kb" });
   let windowStart = 0,
     tries = 0;
@@ -113,8 +115,11 @@ export function closedAccess(db: AppDb): RequestHandler {
       res.set("Cache-Control", "private, no-store");
       res.vary("Origin");
       if (
-        (origin !== "https://quanwen.tw" && origin !== "https://beta.quanwen.tw") ||
-        req.headers.authorization || req.headers.cookie || req.originalUrl !== "/health"
+        (origin !== "https://quanwen.tw" &&
+          origin !== "https://beta.quanwen.tw") ||
+        req.headers.authorization ||
+        req.headers.cookie ||
+        req.originalUrl !== "/health"
       ) {
         res.status(403).end();
         return;
@@ -125,14 +130,12 @@ export function closedAccess(db: AppDb): RequestHandler {
     }
     res.set("Cache-Control", "private, no-store");
     const deny = (status = 403) =>
-      res
-        .status(status)
-        .json({
-          message:
-            status === 401
-              ? "邀請碼無效、已停用或已到期"
-              : "封測期間未開放此操作",
-        });
+      res.status(status).json({
+        message:
+          status === 401
+            ? "邀請碼無效、已停用或已到期"
+            : "封測期間未開放此操作",
+      });
     if (
       !/^\/api\/v1\/[a-zA-Z0-9./_-]+$/.test(path) ||
       path.includes("..") ||
@@ -143,6 +146,11 @@ export function closedAccess(db: AppDb): RequestHandler {
     }
     const key = req.method + " " + path.slice(8);
     const run = async () => {
+      if (key === "POST beta/inquiries" || key === "POST beta/progress") {
+        if (req.originalUrl !== path || !req.is("application/json"))
+          return deny(400);
+        return requests.receive(req.body, res, key === "POST beta/progress");
+      }
       if (key === "POST beta/access") {
         if (Date.now() - windowStart >= 60000) {
           tries = 0;
@@ -188,6 +196,8 @@ export function closedAccess(db: AppDb): RequestHandler {
         return result.rows.length ? res.json({ ok: true }) : deny(429);
       }
       if (seat.kind === "owner") {
+        if (key === "POST beta/inbox" || key === "POST beta/process")
+          return requests.manage(req.body, res, key === "POST beta/process");
         if (key === "GET beta/overview")
           return res.json({
             seats: (
