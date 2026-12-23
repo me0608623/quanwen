@@ -107,6 +107,8 @@ describe('Tasks category filter (integration)', () => {
         audience_criteria JSONB,
         target_count  INTEGER NOT NULL DEFAULT 100,
         completed_count INTEGER NOT NULL DEFAULT 0,
+        auto_close_at TIMESTAMPTZ,
+        auto_close_after_n INTEGER,
         expires_at    TIMESTAMPTZ,
         ai_score      INTEGER,
         ai_reject_reason TEXT,

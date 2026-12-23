@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { WalletService } from './wallet.service';
 import { eq, and, sql, inArray } from 'drizzle-orm';
 import type { AppDb } from '../db';
@@ -217,6 +217,8 @@ describe('WalletService', () => {
   });
 
   describe('processEcpayCallback', () => {
+    beforeEach(() => { vi.stubEnv('ECPAY_MERCHANT_ID','test-only'); });
+    afterEach(() => { vi.unstubAllEnvs(); });
     it('should return "0|ErrorCheckMacValue" when invalid', async () => {
       mockEcpay.parseCallback.mockReturnValue({ valid: false, merchantTradeNo: 'TEST001' });
       const result = await service.processEcpayCallback({ MerchantTradeNo: 'TEST001', CheckMacValue: 'bad' });
@@ -224,7 +226,7 @@ describe('WalletService', () => {
     });
 
     it('should treat missing txn as idempotent and return "1|OK"', async () => {
-      mockEcpay.parseCallback.mockReturnValue({ valid: true, merchantTradeNo: 'TEST001', rtnCode: '1', rtnMsg: 'OK', tradeNo: 'EC002' });
+      mockEcpay.parseCallback.mockReturnValue({ valid: true, tradeAmt: 1000, merchantTradeNo: 'TEST001', rtnCode: '1', rtnMsg: 'OK', tradeNo: 'EC002' });
       const mockSelect = {
         from: vi.fn().mockReturnThis(),
         where: vi.fn().mockReturnThis(),
@@ -232,12 +234,12 @@ describe('WalletService', () => {
       };
       mockDb.select.mockReturnValueOnce(mockSelect);
 
-      const result = await service.processEcpayCallback({ MerchantTradeNo: 'TEST001', RtnCode: '1' });
+      const result = await service.processEcpayCallback({ MerchantID: 'test-only', MerchantTradeNo: 'TEST001', RtnCode: '1' });
       expect(result).toBe('1|OK');
     });
 
     it('should return "1|OK" for duplicate processed (success) txn', async () => {
-      mockEcpay.parseCallback.mockReturnValue({ valid: true, merchantTradeNo: 'TEST001', rtnCode: '1', rtnMsg: 'OK', tradeNo: 'EC002' });
+      mockEcpay.parseCallback.mockReturnValue({ valid: true, tradeAmt: 1000, merchantTradeNo: 'TEST001', rtnCode: '1', rtnMsg: 'OK', tradeNo: 'EC002' });
       const mockSelect = {
         from: vi.fn().mockReturnThis(),
         where: vi.fn().mockReturnThis(),
@@ -245,12 +247,12 @@ describe('WalletService', () => {
       };
       mockDb.select.mockReturnValueOnce(mockSelect);
 
-      const result = await service.processEcpayCallback({ MerchantTradeNo: 'TEST001', RtnCode: '1' });
+      const result = await service.processEcpayCallback({ MerchantID: 'test-only', MerchantTradeNo: 'TEST001', RtnCode: '1' });
       expect(result).toBe('1|OK');
     });
 
     it('should handle failed payment', async () => {
-      mockEcpay.parseCallback.mockReturnValue({ valid: true, merchantTradeNo: 'TEST001', rtnCode: '0', rtnMsg: 'Failed', tradeNo: 'EC002' });
+      mockEcpay.parseCallback.mockReturnValue({ valid: true, tradeAmt: 1000, merchantTradeNo: 'TEST001', rtnCode: '0', rtnMsg: 'Failed', tradeNo: 'EC002' });
       const mockSelect = {
         from: vi.fn().mockReturnThis(),
         where: vi.fn().mockReturnThis(),
@@ -264,12 +266,12 @@ describe('WalletService', () => {
       };
       mockDb.update.mockReturnValueOnce(mockUpdate);
 
-      const result = await service.processEcpayCallback({ MerchantTradeNo: 'TEST001', RtnCode: '0' });
+      const result = await service.processEcpayCallback({ MerchantID: 'test-only', MerchantTradeNo: 'TEST001', RtnCode: '0' });
       expect(result).toBe('1|OK');
     });
 
     it('should credit wallet on successful payment', async () => {
-      mockEcpay.parseCallback.mockReturnValue({ valid: true, merchantTradeNo: 'TEST001', rtnCode: '1', rtnMsg: 'OK', tradeNo: 'EC002' });
+      mockEcpay.parseCallback.mockReturnValue({ valid: true, tradeAmt: 1000, merchantTradeNo: 'TEST001', rtnCode: '1', rtnMsg: 'OK', tradeNo: 'EC002' });
       const mockSelect = {
         from: vi.fn().mockReturnThis(),
         where: vi.fn().mockReturnThis(),
@@ -303,7 +305,7 @@ describe('WalletService', () => {
         });
       });
 
-      const result = await service.processEcpayCallback({ MerchantTradeNo: 'TEST001', RtnCode: '1' });
+      const result = await service.processEcpayCallback({ MerchantID: 'test-only', MerchantTradeNo: 'TEST001', RtnCode: '1' });
       expect(result).toBe('1|OK');
       expect(mockDb.transaction).toHaveBeenCalled();
     });

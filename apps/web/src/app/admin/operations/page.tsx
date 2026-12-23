@@ -126,7 +126,7 @@ function PreviewMonitor({ status }: { status: Monitoring }) {
       day: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
-      hour12: false,
+      hourCycle: 'h23',
     });
   return (
     <section aria-label="預覽站監控" className={shell}>
