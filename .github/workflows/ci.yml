@@ -162,8 +162,8 @@ jobs:
         # initialize a WASM database, so avoid competing with the web suite.
         run: |
           pnpm --parallel --filter './apps/*' --filter '!api' test
-          pnpm --filter api test --exclude '**/*.integration.test.ts'
-          pnpm --filter api test '.integration.test.ts' --testTimeout=20000 --hookTimeout=30000
+          pnpm --filter api exec vitest run --exclude '**/*.integration.test.ts'
+          pnpm --filter api exec vitest run '.integration.test.ts' --testTimeout=20000 --hookTimeout=30000
         env:
           DATABASE_URL: postgresql://quanwen:quanwen@localhost:5432/quanwen_test
           REDIS_URL: redis://localhost:6379
