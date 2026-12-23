@@ -31,7 +31,7 @@ test('設定基本時間及多選題，修改後發布，過快作答進入複�
   await expect(page.getByText('確認發布問卷')).toBeHidden();
 
   const respondent = await browser.newPage({ viewport: { width: 390, height: 844 } });
-  await login(respondent, 'aa');
+  await login(respondent, 'fastReview');
   await respondent.goto('/tasks/' + id);
   await expect(respondent.getByText(/基本填答時間 9 分鐘/).first()).toBeVisible();
   await respondent.getByText('紅茶', { exact: true }).first().click();

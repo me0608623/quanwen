@@ -176,21 +176,17 @@ test.describe('QUA-279: Image Feature E2E Tests', () => {
   });
 
   test('Should validate image file type and size', async ({ page }) => {
-    // Navigate to new survey
-    await page.goto('/dashboard/surveys/new');
-
-    // Try to upload a non-image file (txt)
-    const fileInput = page.locator('input[type="file"]').first();
-    await fileInput.setInputFiles({
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: /點擊上傳圖片/ }).first().click();
+    const fileInput = await chooser;
+    await fileInput.setFiles({
       name: 'test.txt',
       mimeType: 'text/plain',
       buffer: Buffer.from('test content'),
     });
 
-    await page.waitForTimeout(1000);
-
-    // Should show error message
-    const errorMessage = page.locator('text=僅支援 JPEG, PNG, GIF, WebP, SVG');
-    await expect(errorMessage).toBeVisible();
+    await expect(page.getByText('僅支援 JPEG, PNG, GIF, WebP, SVG')).toBeVisible();
+    await fileInput.setFiles({ name: 'large.png', mimeType: 'image/png', buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
+    await expect(page.getByText('圖片不能超過 5MB')).toBeVisible();
   });
 });

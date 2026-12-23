@@ -271,6 +271,17 @@ function eligibleSurveyAnswer(surveyId: string) {
   );
 }
 
+// Freshly bulk-loaded surveys can have no planner statistics. Resolve the
+// unique response by its PK instead of rescanning the entire survey for each
+// rating. Both survey IDs and the accepted statuses remain mandatory.
+function eligibleRatingAnswer(surveyId: string) {
+  return and(
+    eq(responseAnswers.surveyId, surveyId),
+    sql`(SELECT r.survey_id = ${surveyId} AND r.status IN ('submitted', 'rewarded')
+         FROM survey_responses r WHERE r.id = ${responseAnswers.responseId}) IS TRUE`,
+  );
+}
+
 @Injectable()
 export class AnalyticsService {
   private readonly logger = new Logger(AnalyticsService.name);
@@ -315,10 +326,9 @@ export class AnalyticsService {
         mode: sql<number | null>`MODE() WITHIN GROUP (ORDER BY ${responseAnswers.ratingValue})`,
       })
       .from(responseAnswers)
-      .innerJoin(surveyResponses, eq(responseAnswers.responseId, surveyResponses.id))
       .where(
         and(
-          eligibleSurveyAnswer(surveyId),
+          eligibleRatingAnswer(surveyId),
           eq(responseAnswers.questionId, questionId),
           validRating(question.config),
         ),
@@ -1370,10 +1380,9 @@ export class AnalyticsService {
         mode: sql<number | null>`MODE() WITHIN GROUP (ORDER BY ${responseAnswers.ratingValue})`,
       })
       .from(responseAnswers)
-      .innerJoin(surveyResponses, eq(responseAnswers.responseId, surveyResponses.id))
       .where(
         and(
-          eligibleSurveyAnswer(surveyId),
+          eligibleRatingAnswer(surveyId),
           or(...questions.map(q => and(eq(responseAnswers.questionId, q.id), validRating(q.config)))),
         ),
       )

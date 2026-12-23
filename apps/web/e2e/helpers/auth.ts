@@ -1,6 +1,8 @@
 ﻿import { Page, expect } from '@playwright/test';
 
 export const ACCOUNTS = {
+  spinJourney: { email: 'demo-3@dev.local', password: '000', landing: '/dashboard' as const },
+  fastReview: { email: 'demo-4@dev.local', password: '000', landing: '/dashboard' as const },
   continuation: { email: 'demo-7@dev.local', password: '000', landing: '/dashboard' as const },
   // Separate in-memory actors so rapid submissions in other specs cannot suspend these sessions.
   mixedDesktop: { email: 'demo-5@dev.local', password: '000', landing: '/dashboard' as const },

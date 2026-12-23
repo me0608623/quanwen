@@ -70,8 +70,12 @@ async function answerAll(guest: Page) {
   await guest.getByText('甲1', { exact: true }).click();
   await guest.getByText('乙1', { exact: true }).click();
   await fields.nth(2).locator('.sd-dropdown').first().click();
-  await guest.getByText('乙2', { exact: true }).click();
-  await expect(guest.locator('.surveyjs-wrapper')).toContainText('3/13');
+  await guest.keyboard.press('End');
+  await guest.keyboard.press('Enter');
+  await expect(fields.nth(2).locator('.sd-dropdown').first()).toContainText('乙2');
+  const progress = guest.getByRole('progressbar', { name: '目前可見題目的填答進度' });
+  await expect(progress).toHaveAttribute('aria-valuemax', '13');
+  await expect(progress).toHaveAttribute('aria-valuenow', '3');
   await fields.nth(3).getByText('是', { exact: true }).click();
   for (const [i, value] of [[4, '紅茶'], [5, '希望增加座位'], [6, '7'], [7, '2026-10-09'], [8, '11:30'], [12, '測試代號A']] as const) {
     const input = fields.nth(i).locator('input,textarea').first();
@@ -85,8 +89,8 @@ async function answerAll(guest: Page) {
   const cells = fields.nth(11).locator('label').filter({ has: guest.locator('input[type=checkbox]') });
   await cells.first().click();
   await cells.nth(1).click();
-  await expect(guest.locator('.surveyjs-wrapper')).toContainText('13/13');
-  await expect(guest.getByText('13/13', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(progress).toHaveAttribute('aria-valuenow', '13');
+  await expect(guest.getByText('已答 13 / 13 題', { exact: true })).toBeVisible();
   const done = guest.waitForResponse(r => r.url().endsWith('/submit') && r.request().method() === 'POST');
   await button(guest, '送出填答').click();
   const result = await done;

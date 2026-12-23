@@ -81,7 +81,7 @@ test.describe("QUA-35 Survey Editor Phase 1", () => {
   });
 
   test("AC4: survey can be published and opened from public link", async ({ page, request }) => {
-    const title = `QUA-35 AC4 ${Date.now()}`;
+    const title = `QUA-35 AC4 ${Date.now().toString(36)}`;
 
     // ?? Step 1: Create survey via API (bypasses UI Save Draft flakiness) ??
     const surveyorLogin = await request.post(`${API}/auth/login`, {
