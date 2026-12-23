@@ -1,7 +1,7 @@
-name: Isolated prelaunch archive
+name: Isolated pre-intake archive
 on:
   push:
-    branches: [codex/backup-before-closed-beta]
+    branches: [codex/pre-intake-snapshot]
 permissions: {}
 jobs:
   snapshot:
@@ -37,7 +37,7 @@ jobs:
           SQL
           cat > export.sql <<'SQL'
           BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
-          SELECT 1/(to_regclass('public.users') IS NOT NULL AND to_regclass('public.surveys') IS NOT NULL
+          SELECT 1/(to_regclass('qw_closed_v1.beta_seats') IS NOT NULL AND to_regclass('public.users') IS NOT NULL AND to_regclass('public.surveys') IS NOT NULL
             AND to_regclass('public.wallets') IS NOT NULL AND current_setting('transaction_read_only')='on')::int;
           SELECT pg_export_snapshot() AS snap \gset
           \setenv QW_SNAPSHOT :snap
@@ -117,11 +117,11 @@ jobs:
           =cF0k
           -----END PGP PUBLIC KEY BLOCK-----
           RECOVERY
-          gpg --batch --yes --recipient-file public.asc --output recovery/baseline.dump.gpg --encrypt data.dump
-          sha256sum recovery/baseline.dump.gpg
+          gpg --batch --yes --recipient-file public.asc --output recovery/before-intake.dump.gpg --encrypt data.dump
+          sha256sum recovery/before-intake.dump.gpg
       - name: Store ciphertext in the dedicated private vault
         env:
-          TRANSPORT: ${{ secrets.QW_ARCHIVE_TEMP_13 }}
+          TRANSPORT: ${{ secrets.QW_ARCHIVE_INTAKE_23 }}
         run: |
           set -eu
           umask 077
@@ -130,6 +130,6 @@ jobs:
           unset TRANSPORT
           export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o IdentitiesOnly=yes -i $RUNNER_TEMP/upload -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
           git init -q -b main
-          git add baseline.dump.gpg
+          git add before-intake.dump.gpg
           git -c user.name='Recovery' -c user.email='recovery@quanwen.invalid' commit -qm 'Sealed and verified recovery point'
-          git push git@github.com:me0608623/quanwen-recovery-vault.git HEAD:main
+          git push git@github.com:me0608623/quanwen-recovery-vault.git HEAD:refs/heads/codex/before-intake
