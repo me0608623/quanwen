@@ -17,7 +17,6 @@ jobs:
             gpg --show-keys --with-colons "$RUNNER_TEMP/pg.asc" | grep -q 'B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8'
             sudo install -m 644 "$RUNNER_TEMP/pg.asc" /usr/share/keyrings/postgres.asc
             echo 'deb [signed-by=/usr/share/keyrings/postgres.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' | sudo tee /etc/apt/sources.list.d/qwpg.list
-            echo 'create_main_cluster = false' | sudo tee /etc/postgresql-common/createcluster.d/99-no-cluster.conf
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends postgresql-18
           fi
