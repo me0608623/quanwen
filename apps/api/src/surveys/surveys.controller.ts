@@ -12,6 +12,7 @@ import {
   UploadedFile,
   Req,
   Res,
+  Header,
   HttpCode,
   HttpStatus,
   BadRequestException,
@@ -43,6 +44,9 @@ import { PricingAdviceSchema, PricingAdviceDto } from './pricing/pricing-advice.
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import { z } from 'zod';
 import { AttentionQuery, DesignModelQuery } from '../ai/survey-models';
+
+const PublishSurveySchema = z.object({ editorRevision: z.string().datetime().optional() }).default({});
+type PublishSurveyDto = z.infer<typeof PublishSurveySchema>;
 
 const FulfillLotterySchema = z.object({ note: z.string().trim().min(5).max(1000) });
 type FulfillLotteryDto = z.infer<typeof FulfillLotterySchema>;
@@ -158,6 +162,12 @@ export class SurveysController {
   }
 
   // ─── GET /surveys/:id ──────────────────────────────────────────────────────
+  @Get(':id/lifecycle')
+  @Header('Cache-Control', 'private, no-store')
+  lifecycle(@Param('id') id: string, @Req() req: Request) {
+    return this.surveysService.lifecycle(id, (req.user as AuthenticatedUser).id);
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string, @Req() req: Request) {
     const user = req.user as AuthenticatedUser;
@@ -178,9 +188,13 @@ export class SurveysController {
   // ─── POST /surveys/:id/publish ─────────────────────────────────────────────
   @Post(':id/publish')
   @HttpCode(HttpStatus.OK)
-  publish(@Param('id') id: string, @Req() req: Request) {
+  publish(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Body(new ZodValidationPipe(PublishSurveySchema)) dto: PublishSurveyDto,
+  ) {
     const user = req.user as AuthenticatedUser;
-    return this.surveysService.publish(id, user.id);
+    return this.surveysService.publish(id, user.id, dto.editorRevision);
   }
 
   // ─── POST /surveys/:id/pause — 下架/暫停（published → paused） ─────────────

@@ -271,6 +271,7 @@ export function useInterveneLotteryIssue() {
 }
 
 type RewardBacklogRow = {
+  review?: { step: 1 | 2; at: string } | null;
   scheduled?: boolean;
   evidence?: 'linked' | 'missing' | 'payee_mismatch' | 'conflict' | null;
   id: string;
@@ -285,6 +286,15 @@ export function useRewardBacklog() {
     queryKey: ['admin', 'responses', 'reward-backlog'],
     queryFn: async () => (await api.get('/admin/responses/reward-backlog')).data,
     refetchInterval: 60_000,
+  });
+}
+
+export function useHoldReview() {
+  const refresh = useRefreshReviewQueue();
+  return useMutation({
+    mutationFn: async ({ id, ...input }: { id: string; step: 1 | 2; amount: number; evidence: string }) =>
+      (await api.post<{ message: string }>(`/admin/responses/${id}/hold-review`, input)).data,
+    onSettled: refresh,
   });
 }
 

@@ -72,6 +72,10 @@ it('recovers one eligible payout, preserves the original fee and never spends an
     await expect(service.rejectResponse(entry.id)).rejects.toThrow('已入帳');
     await wallet.unlockSurveyBudget(owner.id, second.id, 0);
     expect((await wallet.getWallet(owner.id))?.lockedCash).toBe(110);
+    // An old close attempt must not refund an active survey.
+    await wallet.unlockSurveyBudget(owner.id, first.id, 0);
+    expect((await wallet.getWallet(owner.id))?.lockedCash).toBe(110);
+    await db.update(schema.surveys).set({ status: 'closed' }).where(eq(schema.surveys.id, first.id));
     await wallet.unlockSurveyBudget(owner.id, first.id, 0);
     await wallet.unlockSurveyBudget(owner.id, first.id, 0);
     expect(await wallet.getWallet(owner.id)).toMatchObject({ cashBalance: 110, lockedCash: 0 });
@@ -103,6 +107,7 @@ it('recovers one eligible payout, preserves the original fee and never spends an
     expect(await wallet.getWallet(owner.id)).toMatchObject({ cashBalance: 110, lockedCash: 110 });
     expect(await service.getRewardBacklog()).toHaveLength(0);
     await expect(service.retryReward(guestResponse.id, admin.id)).rejects.toThrow('符合補發條件');
+    await db.update(schema.surveys).set({ status: 'closed' }).where(eq(schema.surveys.id, third.id));
     await wallet.unlockSurveyBudget(owner.id, third.id, 1);
     expect(await wallet.getWallet(owner.id)).toMatchObject({ cashBalance: 220, lockedCash: 0 });
     const ledger = await db.select().from(schema.journalEntries);

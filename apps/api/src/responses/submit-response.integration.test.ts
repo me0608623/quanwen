@@ -1667,6 +1667,9 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
       }).returning();
       await db.update(schema.surveys).set({ status: 'published', targetCount: 3, completedCount: 1 })
         .where(eq(schema.surveys.id, survey.id));
+      await expect(service.getPublicSurvey(survey.id, SURVEYOR_ID)).rejects.toThrow('問卷不存在');
+      expect((await service.getAvailableSurveys(SURVEYOR_ID)).some(s => s.id === survey.id)).toBe(false);
+      expect(await service.getPublicSurvey(survey.id, RESPONDENT_ID)).toMatchObject({ alreadySubmitted: true, questions: [] });
       await expect(service.submitResponse(survey.id, SURVEYOR_ID, {
         answers: [{ questionId: question.id, textAnswer: 'ok' }],
       })).rejects.toThrow('不再開放填答');

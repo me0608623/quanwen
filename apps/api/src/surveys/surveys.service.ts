@@ -348,7 +348,9 @@ export class SurveysService {
     const survey = await this.assertOwnerAndDraft(surveyId, surveyorId);
 
     const { questions, logicRules, ...surveyFields } = dto;
-    const updateData: Record<string, unknown> = { updatedAt: new Date() };
+    const updateData: Record<string, unknown> = {
+      updatedAt: sql`greatest(clock_timestamp(), updated_at + interval '1 millisecond')`,
+    };
     const effectiveRewardMode = surveyFields.rewardMode ?? survey.rewardMode;
     if (effectiveRewardMode === 'lottery') {
       if (survey.type === 'mutual') throw new BadRequestException('互惠問卷不可設定抽獎回饋');
@@ -459,8 +461,10 @@ export class SurveysService {
     await this.db.transaction(async (tx) => {
       if (dto.editorVersion) await commitEditorVersion(tx, surveyorId, surveyId, dto.editorVersion, dto.editorRevision);
       const [changed] = await tx.update(surveys).set(updateData)
-        .where(and(eq(surveys.id, surveyId), eq(surveys.status, survey.status))).returning({ id: surveys.id });
-      if (!changed) throw new ConflictException('問卷已發布，請重新整理');
+        .where(and(eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId), eq(surveys.status, survey.status),
+          sql`date_trunc('milliseconds', updated_at) = ${survey.updatedAt.toISOString()}::timestamptz`,
+        )).returning({ id: surveys.id });
+      if (!changed) throw new ConflictException('問卷已發布或已變更，請重新整理');
       if (questions !== undefined) {
         await this.replaceQuestionsInTx(tx, surveyId, questions, logicRules);
       } else if (logicRules !== undefined) {
@@ -473,11 +477,33 @@ export class SurveysService {
     return this.findOneDetailed(surveyId, surveyorId);
   }
 
+  async lifecycle(id: string, owner: string) {
+    if (process.env.QUANWEN_PREVIEW !== '1' && process.env.USE_PG_MEM !== 'true' && process.env.NODE_ENV !== 'test')
+      throw new NotFoundException();
+    const [survey] = await this.db.select({ id: surveys.id }).from(surveys)
+      .where(and(eq(surveys.id, id), eq(surveys.surveyorId, owner)));
+    if (!survey) throw new NotFoundException('問卷不存在');
+    const changes = (await this.db.execute(sql`SELECT h.seq::text, h.previous, h.current_status AS status,
+      h.completed,h.target,h.changed_at AS "at" FROM preview_survey_transitions h
+      JOIN surveys s ON s.id=h.survey_id WHERE h.survey_id=${id} AND s.surveyor_id=${owner}
+      ORDER BY h.seq DESC LIMIT 20`)).rows;
+    // Successful transactions only. Do not infer a refund from a closed status.
+    const { rows: [summary] } = await this.db.execute(sql`
+      SELECT bool_and(coalesce(t.metadata->>'settled'='true',false)) FILTER
+          (WHERE t.metadata->>'event'='survey_budget_lock') AS settled,
+        coalesce(sum(t.amount) FILTER (WHERE t.type='refund' AND t.status='success'),0)::int AS refunded,
+        coalesce(sum(t.amount) FILTER (WHERE t.type='reward_out' AND t.related_response_id IS NOT NULL
+          AND t.status='success'),0)::int AS charged
+      FROM transactions t WHERE t.related_survey_id=${id} AND t.user_id=${owner}
+      HAVING bool_or(t.metadata->>'event'='survey_budget_lock')`);
+    return { changes, summary: summary ?? null };
+  }
+
   async publishFunded(tx: DbExecutor, survey: typeof surveys.$inferSelect) {
     await publishContract(tx, survey, this.wallet);
   }
 
-  async publish(surveyId: string, surveyorId: string) {
+  async publish(surveyId: string, surveyorId: string, editorRevision?: string) {
     // 允許 paused 問卷重新上架（預算已鎖定，直接改回 published）
     const [existing] = await this.db
       .select({ surveyorId: surveys.surveyorId, status: surveys.status })
@@ -487,26 +513,53 @@ export class SurveysService {
     if (!existing) throw new NotFoundException('問卷不存在');
     if (existing.surveyorId !== surveyorId) throw new ForbiddenException('無權操作此問卷');
     if (existing.status === 'paused') {
-      await this.db
+      // An editor confirmation is never permission to re-list a paused survey.
+      if (editorRevision !== undefined) throw new ConflictException('問卷已暫停，請重新整理');
+      const [resumed] = await this.db
         .update(surveys)
         .set({ status: 'published', updatedAt: new Date() })
-        .where(eq(surveys.id, surveyId));
+        .where(and(eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId), eq(surveys.status, 'paused'),
+          sql`(expires_at IS NULL OR expires_at > clock_timestamp())
+              AND (auto_close_at IS NULL OR auto_close_at > clock_timestamp())
+              AND (auto_close_after_n IS NULL OR completed_count < auto_close_after_n)
+              AND completed_count < target_count`))
+        .returning({ id: surveys.id });
+      if (!resumed) throw new ConflictException('問卷已截止、已收滿或狀態已變更，請重新整理');
       return { message: '問卷已重新上架', surveyId };
     }
 
     const survey = await this.assertOwnerAndDraft(surveyId, surveyorId);
+    if (editorRevision !== undefined && survey.updatedAt.toISOString() !== editorRevision) {
+      throw new ConflictException('問卷已更新，請重新確認內容與預算後再發布');
+    }
     if (survey.isBrandSurvey && (survey.externalUrl || survey.type !== 'standard'))
       throw new BadRequestException('只有站內一般問卷可加發優惠券');
     if (survey.rewardMode === 'lottery' && !survey.lotteryTermsAcceptedAt) {
       throw new BadRequestException('抽獎問卷發布前必須接受獎品履約條款');
     }
 
+    // Recheck under the row lock in case another tab saved after the initial read.
+    const lockDraft = async (tx: DbExecutor) => {
+      const [current] = await tx.select().from(surveys).where(and(
+        eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId), eq(surveys.status, survey.status),
+      )).for('update');
+      if (!current || current.updatedAt.getTime() !== survey.updatedAt.getTime()) {
+        throw new ConflictException('草稿狀態已改變，請重新整理後再發布');
+      }
+      if ((current.autoCloseAt && current.autoCloseAt <= new Date()) ||
+          ((current.externalUrl || current.type === 'mutual') && current.expiresAt && current.expiresAt <= new Date()))
+        throw new BadRequestException('問卷截止時間已過，請重新設定');
+      return current;
+    };
+
     // 標準外部問卷直接上架。互惠連結仍須走下方配對流程。
     if (survey.externalUrl && survey.type !== 'mutual') {
-      await this.db
-        .update(surveys)
-        .set({ status: 'published', publishedAt: new Date(), updatedAt: new Date() })
-        .where(eq(surveys.id, surveyId));
+      await this.db.transaction(async tx => {
+        await lockDraft(tx);
+        await tx.update(surveys)
+          .set({ status: 'published', publishedAt: new Date(), updatedAt: new Date() })
+          .where(eq(surveys.id, surveyId));
+      });
       return { message: '外部問卷已上架，填答者將跳轉至外部頁面填寫', surveyId };
     }
 
@@ -523,12 +576,7 @@ export class SurveysService {
     if (survey.type === 'mutual') {
       // 上架與進池是同一次操作，重按或進池失敗時不可留下孤立的已發布問卷。
       await this.db.transaction(async tx => {
-        const [current] = await tx.select().from(surveys).where(and(
-          eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId), eq(surveys.status, survey.status),
-        )).for('update');
-        if (!current || current.updatedAt.getTime() !== survey.updatedAt.getTime()) {
-          throw new ConflictException('草稿狀態已改變，請重新整理後再發布');
-        }
+        await lockDraft(tx);
         await this.assertNoPiiInMutualQuestions(surveyId, tx);
         await tx.update(surveys)
           .set({ status: 'published', publishedAt: new Date(), updatedAt: new Date() })
@@ -543,11 +591,7 @@ export class SurveysService {
     }
 
     await this.db.transaction(async tx => {
-      const [current] = await tx.select().from(surveys)
-        .where(and(eq(surveys.id, surveyId), eq(surveys.status, survey.status))).for('update');
-      if (!current || current.updatedAt.getTime() !== survey.updatedAt.getTime()) {
-        throw new ConflictException('草稿狀態已改變，請重新整理後再發布');
-      }
+      const current = await lockDraft(tx);
       await this.publishFunded(tx, current);
     });
     if (!survey.aiReviewEnabled) return { message: '問卷已直接上架（未開啟 AI 審核）', surveyId };
@@ -561,7 +605,7 @@ export class SurveysService {
   }
 
   /**
-   * 暫停問卷（published → paused）：停止收答，預算維持鎖定，可隨時重新上架。
+   * 暫停問卷（published → paused）：停止收答，預算維持鎖定，截止前且尚未收滿才能重新上架。
    */
   async pauseSurvey(surveyId: string, surveyorId: string) {
     const [survey] = await this.db
@@ -576,9 +620,12 @@ export class SurveysService {
     }
     await this.db.transaction(async tx => {
       const [row] = await tx.update(surveys).set({ status: 'paused', updatedAt: new Date() })
-        .where(and(eq(surveys.id, surveyId), eq(surveys.status, 'published'))).returning();
-      if (row?.lotteryCoinAmount) throw new BadRequestException('託管獎池會自動截止，無法中途暫停');
-      if (row?.deadlineTier === 'critical' && row.rewardPoints > 0) await this.cancelCoverage(tx, row.id);
+        .where(and(eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId), eq(surveys.status, 'published'),
+          sql`(expires_at IS NULL OR expires_at > clock_timestamp())
+            AND (auto_close_at IS NULL OR auto_close_at > clock_timestamp())`)).returning();
+      if (!row) throw new ConflictException('問卷狀態已變更，請重新整理後再操作');
+      if (row.lotteryCoinAmount) throw new BadRequestException('託管獎池會自動截止，無法中途暫停');
+      if (row.deadlineTier === 'critical' && row.rewardPoints > 0) await this.cancelCoverage(tx, row.id);
     });
     return { message: '問卷已暫停，填答者暫時無法作答', surveyId };
   }
@@ -599,7 +646,7 @@ export class SurveysService {
       throw new BadRequestException('只有已發布或已暫停的問卷才能結案');
     }
     await this.executeCloseSurvey(surveyId, surveyorId, survey.title, '問卷者手動結案');
-    return { message: '問卷已結案，未用預算將退回錢包', surveyId };
+    return { message: '問卷已結案，未用預算將在核對後退回錢包', surveyId };
   }
 
   /**
@@ -617,11 +664,15 @@ export class SurveysService {
     surveyorId: string,
     title: string,
     reason: string,
+    cutoff?: 'count' | 'time',
   ): Promise<void> {
+    // Recheck the scheduled condition after a concurrent rejection or correction.
+    const due = cutoff === 'count' ? sql`completed_count >= auto_close_after_n`
+      : cutoff === 'time' ? sql`(auto_close_at <= clock_timestamp() OR expires_at <= clock_timestamp())` : undefined;
     const closed = await this.db.transaction(async tx => {
       const rows = await tx.update(surveys)
         .set({ status: 'closed', updatedAt: new Date() })
-        .where(and(eq(surveys.id, surveyId), inArray(surveys.status, ['published', 'paused'])))
+        .where(and(eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId), inArray(surveys.status, ['published', 'paused']), due))
         .returning();
       const row = rows[0];
       if (row?.lotteryCoinAmount && row.completedCount < row.targetCount && row.expiresAt && row.expiresAt > new Date())
@@ -664,7 +715,11 @@ export class SurveysService {
     if (survey.lotteryDrawnAt || lotteryResult) {
       throw new BadRequestException('抽獎已開獎，平台須保留履約與稽核紀錄，不能刪除');
     }
-    await this.db.delete(surveys).where(eq(surveys.id, surveyId));
+    const [removed] = await this.db.delete(surveys).where(and(eq(surveys.id, surveyId),
+      eq(surveys.surveyorId, surveyorId), eq(surveys.status, survey.status),
+      sql`date_trunc('milliseconds', updated_at) = ${survey.updatedAt.toISOString()}::timestamptz`,
+    )).returning({ id: surveys.id });
+    if (!removed) throw new ConflictException('草稿已變更，請重新整理');
     return { message: '草稿已刪除' };
   }
 

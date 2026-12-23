@@ -1,3 +1,4 @@
+import { LIFECYCLE_DDL } from '../db/preview-lifecycle';
 import { PROOF_DDL } from '../mutual/proof-image';
 import { EXTERNAL_DDL } from '../db/preview-external';
 import { CALIBRATION_DDL } from '../db/preview-calibration';
@@ -80,6 +81,7 @@ export async function initializePreview(pool: Pool, ref: string, password: strin
     await client.query(EXTERNAL_DDL);
     await client.query(STORE_OPENING_DDL);
     await client.query(MONITOR_DDL);
+    await client.query(LIFECYCLE_DDL);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');

@@ -90,14 +90,16 @@ class MockJwtGuard {
   }
 }
 
-describe('PATCH /surveys/:id — ZodValidationPipe does not inject defaults into service.update()', () => {
+describe('Survey update and publish request validation', () => {
   let app: INestApplication;
+  let publishSpy: ReturnType<typeof vi.fn>;
   let updateSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     updateSpy = vi.fn().mockResolvedValue({ id: 'survey-aaa', title: '新標題' });
 
-    const mockSurveysService = { update: updateSpy };
+    publishSpy = vi.fn().mockResolvedValue({ surveyId: 'survey-aaa' });
+    const mockSurveysService = { update: updateSpy, publish: publishSpy };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [SurveysController],
@@ -127,6 +129,17 @@ describe('PATCH /surveys/:id — ZodValidationPipe does not inject defaults into
   });
 
   afterEach(() => app.close());
+
+  it('validates the editor revision on publish and supports a bodyless re-list', async () => {
+    const revision = '2026-01-01T00:01:00.000Z';
+    const publish = () => supertest(app.getHttpServer()).post('/surveys/survey-aaa/publish');
+    await publish().send({ editorRevision: 'invalid' }).expect(400);
+    expect(publishSpy).not.toHaveBeenCalled();
+    await publish().send({ editorRevision: revision }).expect(200);
+    expect(publishSpy).toHaveBeenCalledWith('survey-aaa', MOCK_USER.id, revision);
+    await publish().expect(200);
+    expect(publishSpy).toHaveBeenLastCalledWith('survey-aaa', MOCK_USER.id, undefined);
+  });
 
   it('PATCH with only {title, theme} — service.update receives dto without default fields', async () => {
     await supertest(app.getHttpServer())

@@ -8,6 +8,7 @@ import {
   useApproveResponse,
   useReviewBatch,
   useReviewOperations,
+  useHoldReview,
   useRewardBacklog,
   useRetryReward,
   useReAuditResponse,
@@ -55,6 +56,7 @@ function formatDuration(seconds: number | null): string {
 export default function AdminResponsesPage() {
   const { data: responses = [], isLoading, isError, refetch } = useSuspiciousResponses();
   const backlog = useRewardBacklog();
+  const reviewHold = useHoldReview();
   const operations = useReviewOperations();
   const batch = useReviewBatch();
   const [checked, setChecked] = useState<string[]>([]);
@@ -154,6 +156,18 @@ export default function AdminResponsesPage() {
                   <p className="text-xs">{item.evidence === 'payee_mismatch' ? '收款帳號不符'
                     : item.evidence === 'missing' ? '缺少入帳證據'
                       : item.evidence === undefined ? '等待後端核對' : '請核對交易連結'}</p>
+                  {item.review && <p className="text-xs">{item.review.step === 1 ? '核對中' : '待補證，維持暫停'} · {new Date(item.review.at).toLocaleString('zh-TW')}</p>}
+                  {item.evidence && item.evidence !== 'linked' && item.review?.step !== 2 && (
+                    <button className="mt-2 min-h-11 rounded-lg border border-amber-700 px-3 disabled:opacity-50"
+                      disabled={reviewHold.isPending} onClick={async () => {
+                        if (!item.evidence || !window.confirm(`確認記錄 ${item.id.slice(-8)} 的核對進度？本操作不會發放問幣。`)) return;
+                        try {
+                          const result = await reviewHold.mutateAsync({ id: item.id, amount: item.amount,
+                            evidence: item.evidence, step: item.review ? 2 : 1 });
+                          showToast(result.message, 'success');
+                        } catch (error) { showToast(extractApiError(error, '無法記錄核對進度'), 'error'); }
+                      }}>{item.review ? '記錄待補證' : '開始核對'}</button>
+                  )}
                 </div>
               ) : <PrimaryButton disabled={retryReward.isPending} onClick={async () => {
                 const reminder = item.scheduled ? '系統已排程，仍要立即處理嗎？' : '請先確認歷史帳務未曾入帳。';

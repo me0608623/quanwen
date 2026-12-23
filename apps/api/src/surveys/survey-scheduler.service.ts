@@ -38,6 +38,7 @@ export class SurveySchedulerService {
         id: surveys.id,
         surveyorId: surveys.surveyorId,
         title: surveys.title,
+        updatedAt: surveys.updatedAt,
         type: surveys.type,
         rewardMode: surveys.rewardMode,
         lotteryTermsAcceptedAt: surveys.lotteryTermsAcceptedAt,
@@ -56,11 +57,14 @@ export class SurveySchedulerService {
     this.logger.log(`Publishing ${due.length} scheduled survey(s)`);
 
     for (const s of due) {
+      const unchanged = and(eq(surveys.id, s.id), eq(surveys.status, 'draft'), lte(surveys.scheduledPublishAt, now),
+        sql`date_trunc('milliseconds', updated_at) = ${s.updatedAt.toISOString()}::timestamptz`);
       if (s.rewardMode === 'lottery' && !s.lotteryTermsAcceptedAt) {
-        await this.db
+        const [cancelled] = await this.db
           .update(surveys)
           .set({ scheduledPublishAt: null, updatedAt: now })
-          .where(eq(surveys.id, s.id));
+          .where(unchanged).returning({ id: surveys.id });
+        if (!cancelled) continue;
         try {
           await this.notifications.create({
             userId: s.surveyorId,
@@ -77,7 +81,7 @@ export class SurveySchedulerService {
       try {
         await this.db.transaction(async tx => {
           const [current] = await tx.select().from(surveys)
-            .where(and(eq(surveys.id, s.id), eq(surveys.status, 'draft'), lte(surveys.scheduledPublishAt, now)))
+            .where(unchanged)
             .for('update');
           if (!current) return;
           if (current.rewardMode === 'lottery' && !current.lotteryTermsAcceptedAt) return;
@@ -93,7 +97,7 @@ export class SurveySchedulerService {
         this.logger.warn('排程上架未完成，問卷仍為草稿');
         if (err instanceof BadRequestException) {
           const [changed] = await this.db.update(surveys).set({ scheduledPublishAt: null, updatedAt: now })
-            .where(and(eq(surveys.id, s.id), eq(surveys.status, 'draft'), lte(surveys.scheduledPublishAt, now))).returning();
+            .where(unchanged).returning();
           if (changed) await this.notifications.create({ userId: s.surveyorId, type: 'system',
             title: '排程未發布，請重新設定', body: err.message, metadata: { surveyId: s.id } });
         }
@@ -126,7 +130,7 @@ export class SurveySchedulerService {
     this.logger.log(`Auto-closing ${due.length} survey(s) by time`);
 
     for (const s of due) {
-      await this.closeSurveyAndNotify(s.id, s.surveyorId, s.title, '時間到自動截止');
+      await this.closeSurveyAndNotify(s.id, s.surveyorId, s.title, '時間到自動截止', 'time');
     }
   }
 
@@ -145,7 +149,7 @@ export class SurveySchedulerService {
       .from(surveys)
       .where(
         and(
-          eq(surveys.status, 'published'),
+          inArray(surveys.status, ['published','paused']),
           isNotNull(surveys.autoCloseAfterN),
           sql`${surveys.completedCount} >= ${surveys.autoCloseAfterN}`,
         ),
@@ -161,6 +165,7 @@ export class SurveySchedulerService {
         s.surveyorId,
         s.title,
         `已達 ${s.autoCloseAfterN} 份回應自動截止`,
+        'count',
       );
     }
   }
@@ -172,8 +177,9 @@ export class SurveySchedulerService {
     surveyorId: string,
     title: string,
     reason: string,
+    cutoff: 'time' | 'count',
   ): Promise<void> {
     this.logger.log(`Auto-closing survey ${surveyId} (${title}): ${reason}`);
-    await this.surveysService.executeCloseSurvey(surveyId, surveyorId, title, reason);
+    await this.surveysService.executeCloseSurvey(surveyId, surveyorId, title, reason, cutoff);
   }
 }

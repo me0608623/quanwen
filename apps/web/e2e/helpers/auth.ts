@@ -1,6 +1,7 @@
 ﻿import { Page, expect } from '@playwright/test';
 
 export const ACCOUNTS = {
+  continuation: { email: 'demo-7@dev.local', password: '000', landing: '/dashboard' as const },
   // Separate in-memory actors so rapid submissions in other specs cannot suspend these sessions.
   mixedDesktop: { email: 'demo-5@dev.local', password: '000', landing: '/dashboard' as const },
   mixedMobile: { email: 'demo-6@dev.local', password: '000', landing: '/dashboard' as const },

@@ -8,15 +8,19 @@ import { wenCoins } from '@/lib/rewards';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Check, Clock3, Flag, Gift, PencilLine, TriangleAlert } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { onlineManager, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
   DEADLINE_TIER_OPTIONS,
   type AudienceCriteria,
+  type BudgetCheck,
   type DeadlineTier,
+  type Survey,
   type SurveyQuestion,
   type SurveyTheme,
+  isMutationOutcomeUnknown,
   useBudgetCheck,
   useCloseSurvey,
   useDeleteSurvey,
@@ -49,7 +53,7 @@ import { usePricingAdvice } from '@/hooks/use-pricing';
 import { estimateFillMinutes } from '@/lib/fill-time';
 import { lotteryDrawRule } from '@/lib/lottery-display';
 import { SURVEY_TEMPLATES } from '@/lib/survey-templates';
-import { extractApiError } from '@/lib/extract-error';
+import { extractApiError, OfflineSurveyStatusError } from '@/lib/extract-error';
 import {
   firstCompletenessMessage,
   validateSurveyForPublish,
@@ -85,13 +89,18 @@ const isoToLocalInput = (iso?: string | null) => {
 };
 const localInputToIso = (v: string): string | null => (v ? new Date(v).toISOString() : null);
 
+function sameDraft(a: Survey, b: Survey | undefined) {
+  return a.id === b?.id && a.updatedAt === b.updatedAt && a.status === b.status;
+}
+
 export default function SurveyDetailPage() {
   const { id } = useParams<{ id: string }>();
   const searchParams = useSearchParams();
   // 已發布問卷的「資訊編輯模式」：可改標題/說明/圖片/樣式/感謝頁/受眾，題目與獎勵鎖定
   const editInfoMode = searchParams.get('edit') === '1';
   const router = useRouter();
-  const { data: survey, isLoading } = useSurvey(id);
+  const queryClient = useQueryClient();
+  const { data: survey, isLoading, refetch: refreshSurvey, fetchStatus } = useSurvey(id);
   const updateSurvey = useUpdateSurvey(id);
   const publishSurvey = usePublishSurvey();
   const pauseSurvey = usePauseSurvey();
@@ -130,21 +139,31 @@ export default function SurveyDetailPage() {
   const [thankYouRedirectUrl, setThankYouRedirectUrl] = useState('');
   const [dirty, setDirty] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
-  const [showPublishConfirm, setShowPublishConfirm] = useState(false);
+  const publishDialog = useRef<HTMLDivElement>(null);
+  const [publishConfirm, setPublishConfirm] = useState<{ draft: Survey; budget?: BudgetCheck } | null>(null);
   const [isPreparingPublish, setIsPreparingPublish] = useState(false);
+  const [unconfirmedPublishId, setUnconfirmedPublishId] = useState<string | null>(null);
+  const needsPublishCheck = unconfirmedPublishId === id;
   const [selectedQuestionIndex, setSelectedQuestionIndex] = useState<number | null>(null);
   const [initialized, setInitialized] = useState(false);
 
   const { showToast, toastNode } = useAppToast();
 
+  // A background refresh can replace the draft while the author reviews the quote.
+  if (publishConfirm && !isPreparingPublish && !sameDraft(publishConfirm.draft, survey)) {
+    setPublishConfirm(null);
+    setFeeAcknowledged(false);
+  }
+
+  // A status change in another tab must not navigate away from unsaved edits.
+  const redirectToStats = !dirty && (
+    survey?.status === 'closed' ||
+    survey?.status === 'paused' ||
+    (survey?.status === 'published' && !editInfoMode)
+  );
   useEffect(() => {
     if (!survey) return;
-    // 已發布/暫停/結案問卷 → 轉跳統計頁（帶 ?edit=1 除外）
-    if (
-      survey.status === 'closed' ||
-      survey.status === 'paused' ||
-      (survey.status === 'published' && !editInfoMode)
-    ) {
+    if (redirectToStats) {
       router.replace(`/dashboard/surveys/${survey.id}/stats`);
       return;
     }
@@ -177,7 +196,7 @@ export default function SurveyDetailPage() {
     setThankYouImages(survey.thankYouImages ?? []);
     setThankYouRedirectUrl(survey.thankYouRedirectUrl ?? '');
     setInitialized(true);
-  }, [dirty, initialized, router, survey, editInfoMode]);
+  }, [dirty, initialized, router, survey, redirectToStats]);
 
   const canEdit = survey?.status === 'draft' || survey?.status === 'rejected';
   // 資訊編輯模式（已發布）：標題/說明/圖片/樣式/感謝頁/受眾可改；題目與獎勵鎖定
@@ -207,7 +226,13 @@ export default function SurveyDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [questionsSig, initialized, survey?.type, description, adviseMutate]);
 
-  const markDirty = () => setDirty(true);
+  // The author can keep editing while a publish quote is in flight.
+  const editRevision = useRef(0);
+  const markDirty = () => {
+    editRevision.current += 1;
+    setDirty(true);
+    if (publishDialog.current) setPublishConfirm(null);
+  };
   const markLotteryChanged = () => {
     setLotteryTermsAccepted(false);
     markDirty();
@@ -263,7 +288,7 @@ export default function SurveyDetailPage() {
     showToast(extractApiError(err, fallback), 'error');
   };
 
-  const handleSave = async (opts?: { silent?: boolean }): Promise<boolean> => {
+  const handleSave = async (opts?: { silent?: boolean }): Promise<Survey | false> => {
     const audienceCriteria = {
       ...audience,
       minReputationScore: minReputation > 0 ? minReputation : undefined,
@@ -317,16 +342,17 @@ export default function SurveyDetailPage() {
     }
 
     try {
+      let updated: Survey;
       if (isPublishedEditing) {
         // 已發布問卷：只送資訊類白名單欄位（題目/獎勵/排程鎖定，後端亦會擋）
-        await updateSurvey.mutateAsync({
+        updated = await updateSurvey.mutateAsync({
           title, description, audienceCriteria, theme, coverImageUrl, welcomeImages,
           thankYouMessage: thankYouMessage.trim() || undefined,
           thankYouImages,
           thankYouRedirectUrl: thankYouRedirectUrl.trim() || undefined,
         });
       } else {
-        await updateSurvey.mutateAsync({
+        updated = await updateSurvey.mutateAsync({
           ...await recovery.prepareSave(),
           title, description, questions, audienceCriteria, theme, coverImageUrl, welcomeImages,
           aiReviewModel: survey?.type === 'standard' && survey.aiReviewEnabled && !survey.externalUrl ? reviewModel : undefined,
@@ -343,7 +369,7 @@ export default function SurveyDetailPage() {
       }
       setDirty(false);
       if (!opts?.silent) showToast('已儲存變更', 'success');
-      return true;
+      return updated;
     } catch (err) {
       recovery.failed(err);
       showAxiosError(err, '儲存失敗，請稍後再試。');
@@ -378,33 +404,108 @@ export default function SurveyDetailPage() {
       return;
     }
 
+    const requestedRevision = editRevision.current;
     setIsPreparingPublish(true);
     try {
-      if (dirty) {
-        const saved = await handleSave({ silent: true });
-        if (!saved) return;
+      const draft = dirty ? await handleSave({ silent: true }) : survey;
+      if (!draft) return;
+      // A failed refetch can still return the previous draft's cached quote.
+      const result = await refetchBudgetCheck();
+      if (editRevision.current !== requestedRevision) {
+        showToast('試算期間問卷已變更，請再按一次發布以重新確認預算。', 'info');
+        return;
       }
-      await refetchBudgetCheck();
-      setShowPublishConfirm(true);
+      const budget = result.isSuccess ? result.data : undefined;
+      const requiresBudget = survey?.type !== 'mutual' && (
+        rewardMode === 'lottery' ? poolCoins > 0 : !survey?.externalUrl && rewardPoints > 0
+      );
+      if (requiresBudget && (
+        !budget || !Number.isSafeInteger(budget.requiredAmount) || budget.requiredAmount <= 0 ||
+        !Number.isSafeInteger(budget.walletBalance) || typeof budget.sufficient !== 'boolean'
+      )) {
+        showToast('無法確認最新預算，請稍後再試。', 'error');
+        return;
+      }
+      setPublishConfirm({ draft, budget });
     } finally {
       setIsPreparingPublish(false);
     }
   };
 
+  const checkPublishStatus = async (manual: boolean) => {
+    if (!onlineManager.isOnline()) showToast('連線中斷，恢復後會自動查詢發布狀態。', 'info');
+    const latest = await refreshSurvey();
+    if (!latest.isSuccess || !latest.data?.status) {
+      showToast('未能確認發布結果，請稍後查詢發布狀態。', 'error');
+      return;
+    }
+    if (latest.data.status === 'draft' || latest.data.status === 'rejected') {
+      // The first read may reach the server before the original publish commits.
+      if (!manual) {
+        showToast('發布可能仍在處理，請稍後查詢發布狀態。', 'info');
+        return;
+      }
+      showToast('目前問卷尚未發布，請重新確認內容與預算。', 'info');
+    } else {
+      void queryClient.invalidateQueries({ queryKey: ['surveys', 'mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['wallet'] });
+    }
+    setUnconfirmedPublishId(null);
+  };
+
   const handlePublish = async () => {
+    const dialog = publishDialog.current;
+    if (!dialog || !publishConfirm || isPreparingPublish || publishSurvey.isPending) return;
+    // A paused refresh must not turn a reconnect into automatic publication.
+    let submitted = false;
+    let interrupted = !onlineManager.isOnline() || navigator.onLine === false;
+    const unsubscribe = onlineManager.subscribe(online => { if (!online) interrupted = true; });
+    setIsPreparingPublish(true);
     try {
+      if (interrupted) throw new OfflineSurveyStatusError();
+      let editorRevision = publishConfirm.draft.updatedAt;
       // 發布的是「伺服器上的」問卷 — 有未儲存變更（含一鍵補上的抽獎說明）先存再發布
       if (dirty) {
         const saved = await handleSave({ silent: true });
-        if (!saved) return;
+        // Saving the draft may finish after cancellation, navigation or a new confirmation.
+        if (!saved || publishDialog.current !== dialog) return;
+        editorRevision = saved.updatedAt;
+      } else {
+        // Another tab may have saved changes before the next background refresh.
+        const latest = await refreshSurvey();
+        if (publishDialog.current !== dialog) return;
+        if (!latest.isSuccess || !sameDraft(publishConfirm.draft, latest.data)) {
+          setPublishConfirm(null);
+          setFeeAcknowledged(false);
+          showToast(latest.isSuccess ? '問卷已更新，請重新檢查內容與預算。' : '無法確認最新問卷，請稍後再試。', 'error');
+          return;
+        }
       }
-      await publishSurvey.mutateAsync(id);
-      setShowPublishConfirm(false);
+      if (interrupted) throw new OfflineSurveyStatusError();
+      submitted = true;
+      await publishSurvey.mutateAsync({ id, editorRevision });
+      setPublishConfirm(null);
       showToast('問卷已發布', 'success');
       // Don't use alert() — it blocks Playwright and delays React re-render.
       // The UI updates via TanStack query invalidation (status badge changes).
     } catch (err) {
+      const code = (err as { response?: { status?: number } })?.response?.status;
+      if (submitted && (isMutationOutcomeUnknown(err) || code === 408 || (code ?? 0) >= 500)) {
+        setPublishConfirm(null);
+        setFeeAcknowledged(false);
+        setUnconfirmedPublishId(id);
+        await checkPublishStatus(false);
+        return;
+      }
+      if (code === 409) {
+        setPublishConfirm(null);
+        setFeeAcknowledged(false);
+        void refreshSurvey();
+      }
       showAxiosError(err, '發布問卷失敗，請稍後再試。');
+    } finally {
+      unsubscribe();
+      setIsPreparingPublish(false);
     }
   };
 
@@ -442,7 +543,8 @@ export default function SurveyDetailPage() {
     });
     const notice = `【抽獎說明】此問卷為抽獎項目：完成填答並通過品質審核即獲得抽獎資格。獎項：${poolCoins ? poolCoins+' 問幣' : lotteryPrize.trim() || '（請填寫獎項）'}，共 ${lotteryWinnerCount} 份。開獎方式：${drawRule}，中獎將以站內通知告知。`;
     setDescription((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${notice}` : notice));
-    markDirty();
+    // Only the description changes, so keep the current confirmation open.
+    setDirty(true);
   };
 
   const handleDelete = async () => {
@@ -539,13 +641,11 @@ export default function SurveyDetailPage() {
     markDirty();
   };
 
-  if (isLoading) return <LoadingSpinner label="正在載入問卷" />;
+  if (isLoading || (survey && !initialized && !redirectToStats)) {
+    return <LoadingSpinner label="正在載入問卷" />;
+  }
   if (!survey) return <div className="p-10 text-sm text-destructive">找不到問卷。</div>;
-  if (
-    survey.status === 'closed' ||
-    survey.status === 'paused' ||
-    (survey.status === 'published' && !editInfoMode)
-  ) {
+  if (redirectToStats) {
     return <div className="p-10 text-sm text-muted-foreground">正在開啟問卷分析工作台…</div>;
   }
 
@@ -795,7 +895,7 @@ export default function SurveyDetailPage() {
             <textarea
               value={thankYouMessage}
               onChange={(e) => { setThankYouMessage(e.target.value); markDirty(); }}
-              disabled={!canEditInfo}
+              readOnly={!canEditInfo}
               maxLength={1000}
               placeholder="例：感謝你的填寫！你的意見對我們非常重要。"
               className="h-28 w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-60"
@@ -819,7 +919,7 @@ export default function SurveyDetailPage() {
               type="url"
               value={thankYouRedirectUrl}
               onChange={(e) => { setThankYouRedirectUrl(e.target.value); markDirty(); }}
-              disabled={!canEditInfo}
+              readOnly={!canEditInfo}
               placeholder="https://example.com/thanks"
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-60"
             />
@@ -926,7 +1026,7 @@ export default function SurveyDetailPage() {
               setTitle(e.target.value);
               markDirty();
             }}
-            disabled={!canEditInfo}
+            readOnly={!canEditInfo}
             aria-label="問卷標題"
             className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm disabled:opacity-60"
           />
@@ -936,7 +1036,7 @@ export default function SurveyDetailPage() {
               setDescription(e.target.value);
               markDirty();
             }}
-            disabled={!canEditInfo}
+            readOnly={!canEditInfo}
             rows={3}
             maxLength={2000}
             aria-label="問卷說明"
@@ -1029,10 +1129,11 @@ export default function SurveyDetailPage() {
         canEdit={canEditInfo}
         canPublish={canEdit}
         statusLabel={STATUS_LABELS[survey.status] ?? survey.status}
-        surveyStatus={survey.status}
+        surveyStatus={dirty && !canEditInfo ? undefined : survey.status}
         dirty={dirty}
         savePending={updateSurvey.isPending}
-        publishPending={publishSurvey.isPending || isPreparingPublish}
+        publishPending={publishSurvey.isPending || isPreparingPublish || (needsPublishCheck && fetchStatus !== 'idle')}
+        onCheckPublish={needsPublishCheck ? () => checkPublishStatus(true) : undefined}
         onSave={handleSave}
         onPublish={openPublishConfirm}
         onBack={() => {
@@ -1080,29 +1181,32 @@ export default function SurveyDetailPage() {
       />
 
       {/* 發布確認 modal（含預算試算） */}
-      {showPublishConfirm && (() => {
+      {publishConfirm && (() => {
+        const { budget } = publishConfirm;
         // 與後端 wallet.service.ts feeFor/unitCostFor 同公式（對齊 PLATFORM_FEE_RATE = 0.10）
         const PLATFORM_FEE_RATE = 0.10;
-        const required = budgetCheck?.requiredAmount ?? 0;
+        const required = budget?.requiredAmount ?? 0;
         const publishIssues = validateSurveyForPublish({
           title,
           questions,
           isExternal: !!survey?.externalUrl,
         });
         const incomplete = publishIssues.length > 0;
-        const balance = budgetCheck?.walletBalance ?? 0;
-        const insufficient = required > 0 && !!budgetCheck && !budgetCheck.sufficient;
+        const balance = budget?.walletBalance ?? 0;
+        const insufficient = required > 0 && !!budget && !budget.sufficient;
         const hasReward = rewardMode==='fixed' && survey?.type !== 'mutual' && required > 0;
-        const coverage = hasReward && deadlineTier==='critical' ? budgetCheck?.guarantee : undefined;
+        const coverage = hasReward && deadlineTier==='critical' ? budget?.guarantee : undefined;
         const needAck = hasReward && !feeAcknowledged;
         const effectivePerShare = Math.round(rewardPoints * (DEADLINE_TIER_OPTIONS.find((o) => o.value === deadlineTier)?.multiplier ?? 1));
         const feePerShare = Math.ceil(effectivePerShare * PLATFORM_FEE_RATE);
         return (
           <div
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-            onClick={() => setShowPublishConfirm(false)}
+            onClick={() => { if (!publishSurvey.isPending) setPublishConfirm(null); }}
           >
             <div
+              key={id}
+              ref={publishDialog}
               className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-xl bg-white p-5 shadow-xl"
               onClick={(e) => e.stopPropagation()}
             >
@@ -1258,25 +1362,27 @@ export default function SurveyDetailPage() {
                 </p>
               )}
 
+              {publishSurvey.isPending && (
+                <p role="status" className="mt-3 text-sm">發布請求已送出，隱藏視窗後仍會繼續處理。</p>
+              )}
               <div className="mt-5 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowPublishConfirm(false)}
+                  onClick={() => setPublishConfirm(null)}
                   className="rounded-md border border-input px-4 py-2 text-sm text-muted-foreground hover:bg-muted"
                 >
-                  取消
+                  {publishSurvey.isPending ? '隱藏進度' : '取消'}
                 </button>
                 <button
                   type="button"
                   onClick={handlePublish}
-                  disabled={coverage?.allowed===false || insufficient || incomplete || needAck || publishSurvey.isPending || updateSurvey.isPending}
+                  disabled={coverage?.allowed===false || insufficient || incomplete || needAck || isPreparingPublish || publishSurvey.isPending || updateSurvey.isPending}
                   className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
                 >
-                  {publishSurvey.isPending || updateSurvey.isPending
-                    ? '發布中…'
-                    : dirty
-                      ? '儲存並發布'
-                      : '確認發布'}
+                  {publishSurvey.isPending ? '發布中…'
+                    : isPreparingPublish && !dirty ? '確認最新版本中…'
+                    : isPreparingPublish || updateSurvey.isPending ? '儲存草稿中…'
+                    : dirty ? '儲存並發布' : '確認發布'}
                 </button>
               </div>
             </div>

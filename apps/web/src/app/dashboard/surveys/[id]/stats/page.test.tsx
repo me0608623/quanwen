@@ -20,6 +20,7 @@ function renderStats(
   read45: () => unknown = () => ({ data: { report: null } }),
 ) {
   vi.mocked(api.post).mockReset();
+  const readSurvey = vi.fn().mockResolvedValue({ data: null });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.mocked(api.get).mockReset().mockImplementation(async (url, config) => {
     if (url === '/ai/analyze-responses/saved') {
@@ -28,6 +29,7 @@ function renderStats(
     if (url === '/ai/analyze-responses/history') return { data: {items: [{id:'1',report:saved('歷史合成版本').data.report}], more:false} };
     if (url === '/user/usage') return usage();
     if (url === '/ai/task-models') return taskModels;
+    if (url === '/surveys/survey') return readSurvey();
     if (url === '/surveys/survey/stats') return { data: {
       title: '測試問卷', totalResponses: 8, targetCount: 10, questionStats: [],
     } };
@@ -35,7 +37,7 @@ function renderStats(
     return { data: null };
   });
   const view = render(<QueryClientProvider client={client}><SurveyStatsPage /></QueryClientProvider>);
-  return { view, client };
+  return { view, client, readSurvey };
 }
 
 it('hides a superseded report when refresh fails and retries the read without generating again', async () => {
@@ -363,4 +365,149 @@ it('reads archived reports on demand and offers export without a generation', as
     expect(archive.closest('details')?.textContent).toContain('匯出報告');
     expect(api.post).not.toHaveBeenCalled();
   } finally {view.unmount();client.clear()}
+});
+
+it.each([
+  ['close', '結案', '確認結案', '問卷已結案'],
+  ['pause', '下架/暫停', '確認下架', '問卷已下架／暫停'],
+])('does not offer cancellation or another status change after sending %s', async (action, label, confirm, success) => {
+  const { view, client } = renderStats(() => saved('等待狀態變更'));
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  vi.mocked(api.post).mockImplementationOnce(async () => {
+    await pending;
+    return { data: {} };
+  });
+  const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
+  try {
+    await screen.findByText('等待狀態變更');
+    act(() => { client.setQueryData(['surveys', 'survey'], { status: 'published' }); });
+    fireEvent.click(await screen.findByRole('button', { name: label }));
+    fireEvent.click(button('取消'));
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.click(button(label));
+    fireEvent.click(button(confirm));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/surveys/survey/' + action));
+    expect(screen.queryByRole('button', { name: '取消' })).toBeNull();
+    fireEvent.click(button('隱藏進度'));
+    expect(button('結案').disabled).toBe(true);
+    expect(button('下架/暫停').disabled).toBe(true);
+    await act(async () => { finish(); });
+    expect(await screen.findByText(success)).toBeTruthy();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+    client.clear();
+    finish();
+  }
+});
+
+it.each([
+  ['published', '下架/暫停', '確認下架', 409],
+  ['paused', '重新上架', null, 409],
+  ['published', '結案', '確認結案', 400],
+] as const)('refreshes stale status after a rejected %s → %s without replaying the request', async (status, action, confirm, code) => {
+  const { view, client, readSurvey } = renderStats(() => saved('狀態衝突'));
+  vi.mocked(api.post).mockRejectedValueOnce({ response: { status: code, data: { message: '問卷狀態已變更' } } });
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  try {
+    await screen.findByText('狀態衝突');
+    act(() => { client.setQueryData(['surveys', 'survey'], { status }); });
+    readSurvey.mockClear().mockImplementationOnce(async () => {
+      await pending;
+      return { data: { status: 'closed' } };
+    });
+    fireEvent.click(await screen.findByRole('button', { name: action }));
+    if (confirm) fireEvent.click(screen.getByRole('button', { name: confirm }));
+    await screen.findByText('問卷狀態已變更');
+    expect(readSurvey).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: '取消' })).toBeNull();
+    expect(screen.queryByRole('button', { name: action })).toBeNull();
+    await act(async () => { finish(); });
+    expect(await screen.findByText(/問卷已結案，已停止收答/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^(下架\/暫停|重新上架|結案)$/ })).toBeNull();
+    expect(screen.queryByText(/開啟填答頁|編輯問卷資訊/)).toBeNull();
+    expect(api.post).toHaveBeenCalledOnce();
+  } finally {
+    finish();
+    view.unmount();
+    client.clear();
+  }
+});
+
+it('allows only a read retry if the status refresh fails after a conflict', async () => {
+  const { view, client, readSurvey } = renderStats(() => saved('讀取狀態失敗'));
+  vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 409, data: { message: '問卷狀態已變更' } } });
+  try {
+    await screen.findByText('讀取狀態失敗');
+    act(() => { client.setQueryData(['surveys', 'survey'], { status: 'paused' }); });
+    readSurvey.mockClear().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ data: { status: 'published' } });
+    fireEvent.click(await screen.findByRole('button', { name: '重新上架' }));
+    await screen.findByText('問卷狀態已變更');
+    expect(readSurvey).toHaveBeenCalledOnce();
+    const retry = await screen.findByRole('button', { name: '重新讀取問卷狀態' });
+    expect(screen.queryByRole('button', { name: /^(重新上架|結案)$/ })).toBeNull();
+    fireEvent.click(retry);
+    expect(await screen.findByRole('button', { name: '下架/暫停' })).toBeTruthy();
+    expect(readSurvey).toHaveBeenCalledTimes(2);
+    expect(api.post).toHaveBeenCalledOnce();
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it.each([
+  ['published', '結案', '確認結案', { code: 'ECONNABORTED' }, 'closed'],
+  ['published', '下架/暫停', '確認下架', { response: { status: 504 } }, 'paused'],
+  ['paused', '重新上架', null, { code: 'ERR_NETWORK' }, 'published'],
+] as const)('rechecks a lost status response for %s → %s without another write', async (before, label, confirm, error, after) => {
+  const { view, client, readSurvey } = renderStats(() => saved('狀態回應遺失'));
+  vi.mocked(api.post).mockRejectedValueOnce(error);
+  try {
+    await screen.findByText('狀態回應遺失');
+    client.setQueryData(['surveys', 'mine'], []);
+    client.setQueryData(['wallet'], {});
+    act(() => { client.setQueryData(['surveys', 'survey'], { status: before }); });
+    readSurvey.mockClear().mockResolvedValueOnce({ data: { status: after } });
+    fireEvent.click(await screen.findByRole('button', { name: label }));
+    if (confirm) fireEvent.click(screen.getByRole('button', { name: confirm }));
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(readSurvey).toHaveBeenCalledOnce();
+    if (after === 'closed') await screen.findByText(/問卷已結案，已停止收答/);
+    else await screen.findByRole('button', { name: after === 'paused' ? '重新上架' : '下架/暫停' });
+    expect(screen.queryByRole('button', { name: '取消' })).toBeNull();
+    expect(screen.queryByText(/失敗，請稍後再試/)).toBeNull();
+    expect(client.getQueryState(['surveys', 'mine'])?.isInvalidated).toBe(true);
+    if (after === 'closed') expect(client.getQueryState(['wallet'])?.isInvalidated).toBe(true);
+    expect(api.post).toHaveBeenCalledOnce();
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it('offers a read-only recheck if the first read after a lost status response still shows the old state', async () => {
+  const { view, client, readSurvey } = renderStats(() => saved('延遲結案'));
+  vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 500 } });
+  try {
+    await screen.findByText('延遲結案');
+    act(() => { client.setQueryData(['surveys', 'survey'], { status: 'published' }); });
+    readSurvey.mockClear().mockResolvedValueOnce({ data: { status: 'published' } })
+      .mockResolvedValueOnce({ data: { status: 'closed' } });
+    fireEvent.click(await screen.findByRole('button', { name: '結案' }));
+    fireEvent.click(screen.getByRole('button', { name: '確認結案' }));
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(readSurvey).toHaveBeenCalledOnce();
+    const retry = await screen.findByRole('button', { name: '重新讀取問卷狀態' });
+    expect(screen.queryByRole('button', { name: /^(確認結案|結案|下架\/暫停)$/ })).toBeNull();
+    fireEvent.click(retry);
+    await screen.findByText(/問卷已結案，已停止收答/);
+    expect(readSurvey).toHaveBeenCalledTimes(2);
+    expect(api.post).toHaveBeenCalledOnce();
+  } finally {
+    view.unmount();
+    client.clear();
+  }
 });

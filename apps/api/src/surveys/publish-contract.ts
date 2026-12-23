@@ -31,6 +31,8 @@ export async function publishContract(tx: DbExecutor, survey: typeof surveys.$in
   const expiresAt = survey.lotteryCoinAmount
     ? (survey.lotteryDrawMode === 'scheduled' ? survey.lotteryDrawAt : tierExpiresAt('standard', now))
     : funded ? tierExpiresAt(survey.deadlineTier as DeadlineTier, now) : survey.expiresAt;
+  if ((expiresAt && expiresAt <= now) || (survey.autoCloseAt && survey.autoCloseAt <= now))
+    throw new BadRequestException('問卷截止時間已過，請重新設定');
   if (funded && survey.deadlineTier === 'critical' &&
       ((survey.autoCloseAt && survey.autoCloseAt < expiresAt!) ||
        (survey.autoCloseAfterN && survey.autoCloseAfterN < survey.targetCount))) {

@@ -52,6 +52,16 @@ it('relinks one verified seed credit and freezes six unsupported claims without 
     expect(history.slice(2).filter(r => r.evidence === 'missing' && r.amount === 30)).toHaveLength(5);
     const held = await admin.getRewardBacklog();
     expect(held).toHaveLength(6);
+    const reviewer = '00000000-0000-0000-0000-000000000099';
+    const investigate = { step: 1, evidence: 'payee_mismatch', amount: 50 } as const;
+    await expect(admin.recordHold(id('01'),reviewer,investigate)).rejects.toThrow('核對資料');
+    await expect(admin.recordHold(id('03'),reviewer,{...investigate,step:2})).rejects.toThrow('核對進度');
+    const attempts = await Promise.allSettled([1,2].map(()=>admin.recordHold(id('03'),reviewer,investigate)));
+    expect(attempts.filter(a=>a.status==='fulfilled')).toHaveLength(1);
+    await admin.recordHold(id('03'),reviewer,{...investigate,step:2});
+    await client.exec(PREVIEW_REWARDS_DDL);
+    expect((await admin.getRewardBacklog()).find(r=>r.id===id('03'))?.review?.step).toBe(2);
+    expect(await checks()).toEqual(history);
     for (const item of held) await expect(admin.retryReward(item.id, adminId)).rejects.toThrow('暫停補發');
     await expect(admin.retryReward(id('01'), adminId)).resolves.toMatchObject({ message: expect.stringContaining('未重複') });
     await expect(wallet.issueReward({ surveyorId, respondentId: '99999999-9999-9999-9999-999999999903',

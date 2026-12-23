@@ -1,3 +1,4 @@
+import { inconsistentAwards } from '../wallet/settlement-integrity';
 import { sql } from 'drizzle-orm';
 import type { AppDb } from '../db';
 
@@ -106,6 +107,8 @@ export const MONITOR_DDL = `
      WHERE EXISTS (SELECT FROM recovery_jobs WHERE state='manual')
    UNION ALL SELECT 'late','背景任務逾期超過 15 分鐘，請檢查處理進度。'
      WHERE EXISTS (SELECT FROM recovery_jobs WHERE state IN ('running','ready') AND due_at<now()-interval '15 minutes')
+   UNION ALL SELECT 'award_mismatch','問卷獎勵收款人、扣款或分錄不符，請先核對交易再結算。'
+     WHERE EXISTS (${inconsistentAwards('all')})
    UNION ALL SELECT 'refund','測試退款已等待超過 30 分鐘，請先核對綠界狀態，避免重複操作。'
      WHERE EXISTS (SELECT FROM transactions WHERE external_provider='ecpay_stage_refund' AND status='processing'
        AND created_at<now()-interval '30 minutes')

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PREVIEW_WALLET_DDL } from '../db/preview-wallet';
+import { LIFECYCLE_DDL } from '../db/preview-lifecycle';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { eq } from 'drizzle-orm';
@@ -21,19 +23,21 @@ describe('SurveysService.publish 直接上架（integration）', () => {
   let service: SurveysService;
   let auditSurveyAsync: ReturnType<typeof vi.fn>;
   let lockSurveyBudget: ReturnType<typeof vi.fn>;
+  let unlockSurveyBudget: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     client = new PGlite();
-    await client.exec(FULL_SCHEMA_DDL);
+    await client.exec(FULL_SCHEMA_DDL + PREVIEW_WALLET_DDL + LIFECYCLE_DDL);
     db = drizzle(client, { schema }) as unknown as AppDb;
     auditSurveyAsync = vi.fn().mockResolvedValue(undefined);
     lockSurveyBudget = vi.fn().mockResolvedValue(undefined);
+    unlockSurveyBudget = vi.fn().mockResolvedValue(undefined);
     service = new SurveysService(
       db,
       {} as ZaiClient,
       { auditSurveyAsync } as unknown as AiAuditService,
-      { lockSurveyBudget } as unknown as WalletService,
-      {} as NotificationsService,
+      { lockSurveyBudget, unlockSurveyBudget } as unknown as WalletService,
+      { sendSurveyAutoCloseNotification: vi.fn() } as unknown as NotificationsService,
     );
     await client.exec(`
       INSERT INTO users (id, email, role, display_name)
@@ -47,12 +51,92 @@ describe('SurveysService.publish 直接上架（integration）', () => {
 
   afterEach(async () => client.close());
 
+  it('rejects a stale editor revision before locking funds or starting an audit', async () => {
+    const [confirmed] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, SURVEY));
+    const updatedAt = new Date(confirmed.updatedAt.getTime() + 1000);
+    await db.update(schema.surveys).set({ updatedAt, targetCount: 200 }).where(eq(schema.surveys.id, SURVEY));
+
+    await expect(service.publish(SURVEY, SURVEYOR, confirmed.updatedAt.toISOString()))
+      .rejects.toMatchObject({ status: 409 });
+    const [current] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, SURVEY));
+    expect(current).toMatchObject({ status: 'draft', targetCount: 200, publishedAt: null });
+    expect(lockSurveyBudget).not.toHaveBeenCalled();
+    expect(auditSurveyAsync).not.toHaveBeenCalled();
+
+    await service.publish(SURVEY, SURVEYOR, updatedAt.toISOString());
+    expect(lockSurveyBudget).toHaveBeenCalledOnce();
+    expect(auditSurveyAsync).toHaveBeenCalledOnce();
+  });
+
+  it('keeps an owner-only history, rejects expired transitions and stale deletes', async () => {
+    const query = client.query.bind(client);
+    vi.spyOn(client, 'query').mockImplementationOnce(async (...args) => {
+      const initial = await query(...args);
+      await service.publish(SURVEY, SURVEYOR);
+      return initial;
+    });
+    await expect(service.remove(SURVEY, SURVEYOR)).rejects.toMatchObject({ status: 409 });
+    await service.executeCloseSurvey(SURVEY, SURVEYOR, '重查門檻', '舊排程', 'count');
+    await service.executeCloseSurvey(SURVEY, SURVEYOR, '重查截止時間', '舊排程', 'time');
+    await service.pauseSurvey(SURVEY, SURVEYOR);
+    await client.exec("UPDATE surveys SET auto_close_at=now()-interval '1 minute'");
+    await expect(service.publish(SURVEY, SURVEYOR)).rejects.toMatchObject({ status: 409 });
+    await client.exec("UPDATE surveys SET auto_close_at=NULL");
+    await service.publish(SURVEY, SURVEYOR);
+    await client.exec("UPDATE surveys SET expires_at=now()-interval '1 minute'");
+    await expect(service.pauseSurvey(SURVEY, SURVEYOR)).rejects.toMatchObject({ status: 409 });
+    await service.closeSurvey(SURVEY, SURVEYOR);
+    await expect(service.lifecycle(SURVEY, SURVEY)).rejects.toMatchObject({ status: 404 });
+    expect((await service.lifecycle(SURVEY, SURVEYOR)).changes.map(r => r.status))
+      .toEqual(['closed','published','paused','published']);
+    expect(lockSurveyBudget).toHaveBeenCalledOnce();
+    expect(unlockSurveyBudget).toHaveBeenCalledOnce();
+  });
+
+  it.each(['paused', 'published'] as const)('keeps a %s survey closed when close wins the status race', async status => {
+    await db.update(schema.surveys).set({ status }).where(eq(schema.surveys.id, SURVEY));
+
+    // Finish closing after the initial status read but before the pending update.
+    const query = client.query.bind(client);
+    vi.spyOn(client, 'query').mockImplementationOnce(async (...args) => {
+      const initial = await query(...args);
+      await service.closeSurvey(SURVEY, SURVEYOR);
+      return initial;
+    });
+
+    const change = status === 'paused' ? service.publish(SURVEY, SURVEYOR) : service.pauseSurvey(SURVEY, SURVEYOR);
+    const [result] = await Promise.allSettled([change]);
+    const [row] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, SURVEY));
+    expect(row.status).toBe('closed');
+    expect(result).toMatchObject({ status: 'rejected', reason: { status: 409 } });
+    expect(unlockSurveyBudget).toHaveBeenCalledOnce();
+    expect(lockSurveyBudget).not.toHaveBeenCalled();
+    expect(auditSurveyAsync).not.toHaveBeenCalled();
+  });
+
+  it('a stale editor revision cannot re-list a paused survey', async () => {
+    await db.update(schema.surveys).set({ status: 'paused' }).where(eq(schema.surveys.id, SURVEY));
+    await expect(service.publish(SURVEY, SURVEYOR, '2020-01-01T00:00:00.000Z')).rejects.toMatchObject({ status: 409 });
+    const [row] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, SURVEY));
+    expect(row.status).toBe('paused');
+    await service.publish(SURVEY, SURVEYOR);
+    const [resumed] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, SURVEY));
+    expect(resumed.status).toBe('published');
+    await service.pauseSurvey(SURVEY, SURVEYOR);
+    const [paused] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, SURVEY));
+    expect(paused.status).toBe('paused');
+    expect(lockSurveyBudget).not.toHaveBeenCalled();
+    expect(unlockSurveyBudget).not.toHaveBeenCalled();
+  });
+
   it.each(['mutual', 'standard'])('publishes an external %s survey and queues only mutual links', async type => {
     const draft = await service.create(SURVEYOR, CreateSurveySchema.parse({
       type, title: '連結問卷', questions: [], externalUrl: 'https://example.test/form',
       estimatedMinutes: type === 'standard' ? 10 : undefined, rewardPoints: type === 'mutual' ? 30 : 0,
     }));
-    await service.publish(draft.id, SURVEYOR);
+    await expect(service.publish(draft.id, SURVEYOR, '2020-01-01T00:00:00.000Z')).rejects.toMatchObject({ status: 409 });
+    expect(await db.select().from(schema.mutualPairs)).toHaveLength(0);
+    await service.publish(draft.id, SURVEYOR, draft.updatedAt.toISOString());
     const [published] = await db.select().from(schema.surveys).where(eq(schema.surveys.id, draft.id));
     expect(published.status).toBe('published');
     expect(published.rewardPoints).toBe(0);

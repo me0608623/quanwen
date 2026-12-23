@@ -17,6 +17,18 @@ export const PREVIEW_REWARDS_DDL = `
     CHECK ((evidence='linked')=(receipt_id IS NOT NULL))
   );
 
+  -- Append-only investigation trail. Neither state is payment authority.
+  CREATE TABLE IF NOT EXISTS preview_hold_reviews (
+    response_id uuid NOT NULL REFERENCES preview_reward_checks(response_id),
+    step smallint NOT NULL CHECK (step IN (1,2)),
+    reviewer uuid NOT NULL REFERENCES users(id),
+    evidence text NOT NULL CHECK (evidence IN ('missing','conflict','payee_mismatch')),
+    amount integer NOT NULL CHECK (amount>0),
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (response_id,step)
+  );
+  REVOKE ALL ON preview_hold_reviews FROM PUBLIC;
+
   -- This known opening credit belongs to the first delivery survey only.
   -- Require its original identity, beneficiary, note, date and both postings.
   -- This operation never creates a transaction or changes a wallet.

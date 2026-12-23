@@ -1,3 +1,4 @@
+import { LIFECYCLE_DDL } from '../db/preview-lifecycle';
 import { AdminService } from '../admin/admin.service';
 import { it, expect, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
@@ -15,7 +16,7 @@ import { SurveySchedulerService } from '../surveys/survey-scheduler.service';
 it('requires full funding, closes by tier deadline and settles each confirmed award exactly once', async () => {
   const pg = new PGlite();
   try {
-    await pg.exec(FULL_SCHEMA_DDL + PREVIEW_WALLET_DDL);
+    await pg.exec(FULL_SCHEMA_DDL + PREVIEW_WALLET_DDL + LIFECYCLE_DDL);
     const db = drizzle(pg, { schema }) as unknown as AppDb;
     const messages = { create: vi.fn(async () => {}), sendSurveyAutoCloseNotification: vi.fn(async () => {}) } as never;
     const wallet = new WalletService(db, messages, {} as never, {} as never, {} as never, { getPlatformFeeRate: () => 0.1 } as never);
@@ -63,12 +64,25 @@ it('requires full funding, closes by tier deadline and settles each confirmed aw
       surveyId: id, respondentId: member.id, submittedAt: new Date(), status: 'submitted',
       qualityScore: 91, qualityBreakdown: { status: 'passed' },
     }).returning();
+    await db.update(schema.surveys).set({ status:'closed', completedCount:1 }).where(eq(schema.surveys.id,id));
+    await pg.exec("UPDATE wallets SET locked_cash=100 WHERE locked_cash=154");
+    await expect(wallet.unlockSurveyBudget(owner.id,id,0)).rejects.toThrow('暫停退款');
+    expect((await wallet.getWallet(owner.id))?.cashBalance).toBe(0);
+    await pg.exec("UPDATE wallets SET locked_cash=154 WHERE locked_cash=100");
+    await wallet.unlockSurveyBudget(owner.id,id,0);
+    expect(await wallet.getWallet(owner.id)).toMatchObject({ lockedCash:77, cashBalance:77 });
+    await db.update(schema.surveys).set({ status:'published' }).where(eq(schema.surveys.id,id));
     await wallet.issueReward({ surveyId: id, responseId: response.id, respondentId: member.id, surveyorId: owner.id, rewardAmount: 70 });
     await db.update(schema.surveys).set({ completedCount: 1, expiresAt: new Date(Date.now() - 1000) }).where(eq(schema.surveys.id,id));
+    await pg.exec(`UPDATE transactions SET user_id='${owner.id}' WHERE type='reward_in'`);
     await scheduler.autoCloseSurveysByTime();
+    await expect(wallet.unlockSurveyBudget(owner.id,id,0)).rejects.toThrow('暫停退款');
+    expect((await wallet.getWallet(owner.id))?.cashBalance).toBe(77);
+    await pg.exec(`UPDATE transactions SET user_id='${member.id}' WHERE type='reward_in'`);
     expect((await read()).status).toBe('closed');
     await Promise.all([wallet.reconcileClosedBudgets(), wallet.unlockSurveyBudget(owner.id, id, 1)]);
     expect(await wallet.getWallet(owner.id)).toMatchObject({ cashBalance: 154, lockedCash: 0 });
+    expect((await surveys.lifecycle(id, owner.id)).summary).toEqual({ charged: 77, refunded: 154, settled: true });
     expect((await wallet.getWallet(member.id))?.cashBalance).toBe(70);
     const report = await new ReconciliationService(db, messages).runDaily(false);
     expect(report.circulation.refunded).toBe(154);

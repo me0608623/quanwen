@@ -82,8 +82,8 @@ export function useSavedAiInsights(surveyId: string, options: InsightOptions, en
   });
 }
 
-// A lost response can follow a successful save and quota charge.
-export function isInsightOutcomeUnknown(error: unknown): boolean {
+// The server may have committed the change before the response was lost.
+export function isMutationOutcomeUnknown(error: unknown): boolean {
   const failure = error as { code?: string; response?: { status?: number } } | null;
   if (failure?.response) return [502, 503, 504].includes(failure.response.status ?? 0);
   return ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(failure?.code ?? '');
@@ -102,7 +102,7 @@ export function useGenerateAiInsights(surveyId: string) {
       return data;
     },
     onError: (error, options) => {
-      if (isInsightOutcomeUnknown(error)) {
+      if (isMutationOutcomeUnknown(error)) {
         void queryClient.invalidateQueries({ queryKey: ['user', 'ai-usage'] });
       } else if ((error as { response?: { status?: number } })?.response?.status !== 409) return;
       void queryClient.invalidateQueries({ queryKey: ['surveys',surveyId,'ai-history',options.reportType] });
@@ -438,26 +438,29 @@ export function useUpdateSurvey(id: string) {
 }
 
 // A queued close could run after the author dismisses the confirmation dialog.
-function surveyStatusMutation(action: 'publish' | 'pause' | 'close') {
-  return {
-    networkMode: 'always' as const,
-    retry: false,
-    mutationFn: async (id: string) => {
-      if (!onlineManager.isOnline() || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-        throw new OfflineSurveyStatusError();
-      }
-      const { data } = await api.post(`/surveys/${id}/${action}`);
-      return data;
-    },
-  };
+const statusMutationOptions = { networkMode: 'always', retry: false } as const;
+
+type PublishTarget = string | { id: string; editorRevision: string };
+
+async function changeSurveyStatus(action: 'publish' | 'pause' | 'close', target: PublishTarget) {
+  if (!onlineManager.isOnline() || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    throw new OfflineSurveyStatusError();
+  }
+  // Re-listing a paused survey uses the original bodyless request.
+  const { data } = typeof target === 'string'
+    ? await api.post(`/surveys/${target}/${action}`)
+    : await api.post(`/surveys/${target.id}/${action}`, { editorRevision: target.editorRevision });
+  return data;
 }
 
 export function usePublishSurvey() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    ...surveyStatusMutation('publish'),
-    onSuccess: (_data, id) => {
+    ...statusMutationOptions,
+    mutationFn: (target: PublishTarget) => changeSurveyStatus('publish', target),
+    onSuccess: (_data, target) => {
+      const id = typeof target === 'string' ? target : target.id;
       queryClient.invalidateQueries({ queryKey: ['surveys', id] });
       queryClient.invalidateQueries({ queryKey: ['surveys', 'mine'] });
       return queryClient.invalidateQueries({ queryKey: ['wallet'] });
@@ -469,7 +472,8 @@ export function usePauseSurvey() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    ...surveyStatusMutation('pause'),
+    ...statusMutationOptions,
+    mutationFn: (id: string) => changeSurveyStatus('pause', id),
     onSuccess: (_data, id) => {
       queryClient.invalidateQueries({ queryKey: ['surveys', id] });
       queryClient.invalidateQueries({ queryKey: ['surveys', 'mine'] });
@@ -481,7 +485,8 @@ export function useCloseSurvey() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    ...surveyStatusMutation('close'),
+    ...statusMutationOptions,
+    mutationFn: (id: string) => changeSurveyStatus('close', id),
     onSuccess: (_data, id) => {
       queryClient.invalidateQueries({ queryKey: ['surveys', id] });
       queryClient.invalidateQueries({ queryKey: ['surveys', 'mine'] });

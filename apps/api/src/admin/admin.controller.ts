@@ -26,6 +26,11 @@ type RejectSurveyDto = z.infer<typeof RejectSurveySchema>;
 const RejectWithdrawalSchema = z.object({ reason: z.string().min(1).max(200) });
 type RejectWithdrawalDto = z.infer<typeof RejectWithdrawalSchema>;
 
+const HoldReview = z.object({
+  step: z.union([z.literal(1),z.literal(2)]),
+  evidence: z.enum(['missing','payee_mismatch','conflict']),
+  amount: z.number().int().positive(),
+}).strict();
 const ReviewBatch = z.object({ ids: z.array(z.string().uuid()).min(1).max(20) });
 const RejectResponseSchema = z.object({ reason: z.string().trim().min(5).max(500) });
 const ApproveAppealSchema = z.object({ adminNote: z.string().max(500).optional() });
@@ -169,6 +174,13 @@ export class AdminController {
   @Get('responses/reward-backlog')
   rewardBacklog() {
     return this.adminService.getRewardBacklog();
+  }
+
+  @Post('responses/:id/hold-review')
+  @HttpCode(HttpStatus.OK)
+  recordHold(@Param('id', ParseUUIDPipe) id: string, @Req() req: Request,
+    @Body(new ZodValidationPipe(HoldReview)) dto: z.infer<typeof HoldReview>) {
+    return this.adminService.recordHold(id, (req.user as AuthenticatedUser).id, dto);
   }
 
   @Post('responses/:id/retry-reward')

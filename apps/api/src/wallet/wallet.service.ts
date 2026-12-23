@@ -1,3 +1,4 @@
+import { inconsistentAwards } from './settlement-integrity';
 import { assessGuarantee } from './guarantee-policy';
 import { WorkQueue } from '../db/work-queue';
 import { legacyEvidence } from '../db/preview-rewards';
@@ -1069,23 +1070,25 @@ export class WalletService {
 
   // ─── 退回未用預算（問卷關閉時呼叫）──────────────────────────────────────────
 
-  async unlockSurveyBudget(surveyorId: string, surveyId: string, completedCount?: number): Promise<void> {
-    const surveyRows = await this.db
-      .select({ rewardPoints: surveys.rewardPoints, targetCount: surveys.targetCount,
-        status: surveys.status, completedCount: surveys.completedCount })
-      .from(surveys)
-      .where(and(eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId)))
-      .limit(1);
-
-    const survey = surveyRows[0];
-    if (!survey || survey.rewardPoints === 0) return;
-
-    const unitCost = this.unitCostFor(survey.rewardPoints);
+  async unlockSurveyBudget(surveyorId: string, surveyId: string, _completedCount?: number): Promise<void> {
+    // The scheduler's count may predate an appeal or even a reopening. Lock
+    // in publication order and use the committed state for every calculation.
     await this.db.transaction(async (tx) => {
+      const [survey] = await tx.select().from(surveys)
+        .where(and(eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId))).for('update');
+      if (!survey || survey.rewardMode !== 'fixed' || survey.rewardPoints === 0) return;
+      const unitCost = this.unitCostFor(survey.rewardPoints);
       const [wallet] = await tx.select({ locked: wallets.lockedCash }).from(wallets)
         .where(eq(wallets.userId, surveyorId)).for('update');
       if (!wallet) return;
-      if (!wallet.locked) return this.settleGuarantee(tx, surveyorId, surveyId);
+      const { rows: [audit] } = await tx.execute<{ required: number; broken: boolean }>(sql`
+        SELECT (SELECT coalesce(sum(j.credit_amount-j.debit_amount),0)::int
+          FROM journal_entries j JOIN transactions t ON t.id=j.transaction_id
+          WHERE t.user_id=${surveyorId} AND j.account_name IN ('survey_escrow','stage_refund_hold')) AS required,
+          EXISTS (${sql.raw(inconsistentAwards('one'))}) AS broken
+        FROM surveys candidate WHERE candidate.id=${surveyId}`);
+      if (audit.broken || audit.required !== wallet.locked)
+        throw new ConflictException('問卷獎勵或鎖定餘額不符，已暫停退款，請核對帳務');
 
       // Query after locking the wallet, so a second refund observes the first.
       const [balance] = await tx.select({
@@ -1101,12 +1104,17 @@ export class WalletService {
           sql`NOT EXISTS (SELECT 1 FROM transactions paid
             WHERE paid.related_response_id = ${surveyResponses.id}
               AND paid.type = 'reward_in' AND paid.status = 'success')`));
-      const [pending] = await tx.select({ count: sql<number>`count(*)::int` }).from(surveyResponses)
-        .where(and(eq(surveyResponses.surveyId, surveyId), eq(surveyResponses.status, 'pending_review')));
-      const slots = Math.min(survey.targetCount, (completedCount ?? (survey.status === 'closed'
-        ? survey.completedCount : survey.targetCount)) + pending.count);
+      if (balance.escrow < 0 || balance.escrow > wallet.locked)
+        throw new ConflictException('問卷託管餘額異常，已暫停退款');
+      const [counts] = await tx.select({
+        pending: sql<number>`count(*) FILTER (WHERE status='pending_review')::int`,
+        submitted: sql<number>`count(*) FILTER (WHERE status IN ('submitted','rewarded'))::int`,
+      }).from(surveyResponses).where(eq(surveyResponses.surveyId, surveyId));
+      const slots = survey.status === 'closed'
+        ? Math.min(survey.targetCount, Math.max(counts.submitted, survey.completedCount) + counts.pending)
+        : survey.targetCount;
       const reserved = Math.max(0, slots - balance.paid - guests.count) * unitCost;
-      const toUnlock = Math.min(wallet.locked, balance.escrow - reserved);
+      const toUnlock = balance.escrow - reserved;
       if (toUnlock <= 0) return this.settleGuarantee(tx, surveyorId, surveyId);
 
       const updateResult = await tx
@@ -1133,7 +1141,7 @@ export class WalletService {
           amount: toUnlock,
           status: 'success',
           relatedSurveyId: surveyId,
-          note: completedCount == null
+          note: survey.status !== 'closed'
             ? `訪客填答，退回未用預算 ${toUnlock} 問幣`
             : `問卷關閉，退回未用預算 ${toUnlock} 問幣`,
           completedAt: new Date(),

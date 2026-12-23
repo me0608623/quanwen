@@ -505,11 +505,34 @@ export class AdminService {
       FROM preview_reward_checks ORDER BY response_id`)).rows;
   }
 
+  async recordHold(id: string, admin: string, input: { step: 1 | 2; amount: number; evidence: string }) {
+    if (!this.jobs?.enabled) throw new ConflictException('未啟用歷史核對');
+    return this.db.transaction(async tx => {
+      const check = await tx.execute(sql`SELECT c.response_id FROM preview_reward_checks c
+        JOIN survey_responses r ON c.response_id=r.id JOIN surveys s ON r.survey_id=s.id
+        WHERE c.response_id=${id} AND c.evidence<>'linked' AND c.receipt_id IS NULL
+          AND c.evidence=${input.evidence} AND c.amount=${input.amount} AND c.amount=s.reward_points
+          AND NOT EXISTS (SELECT FROM transactions WHERE related_response_id=r.id
+            AND type='reward_in' AND status='success') FOR UPDATE OF c,r`);
+      if (!check.rows.length) throw new ConflictException('核對資料已變更，請重新整理');
+      const result = await tx.execute(sql`INSERT INTO preview_hold_reviews(response_id,reviewer,step,evidence,amount)
+        SELECT ${id}::uuid,${admin}::uuid,${input.step}::smallint,${input.evidence},${input.amount}::int
+        WHERE ${input.step}::int=1 OR EXISTS (SELECT FROM preview_hold_reviews WHERE response_id=${id}
+          AND step=1 AND amount=${input.amount} AND evidence=${input.evidence})
+        ON CONFLICT DO NOTHING RETURNING step`);
+      if (!result.rows.length) throw new ConflictException('核對進度已變更，請重新整理');
+      return { message: '已記錄核對進度，問幣仍暫停補發' };
+    });
+  }
+
   async getRewardBacklog() {
     const rows = await this.db.select({
       id: surveyResponses.id, surveyTitle: surveys.title, amount: surveys.rewardPoints,
       submittedAt: surveyResponses.submittedAt, status: transactions.status,
       evidence: this.jobs?.enabled ? legacyEvidence : sql<null>`null`,
+      review: this.jobs?.enabled ? sql<{ step: number; at: string } | null>`(
+        SELECT json_build_object('step',step,'at',recorded_at) FROM preview_hold_reviews
+        WHERE response_id=${surveyResponses.id} ORDER BY step DESC LIMIT 1)` : sql<null>`null`,
       scheduled: this.jobs?.enabled
         ? sql<boolean>`EXISTS (SELECT 1 FROM recovery_jobs WHERE kind='reward'
             AND ref=${surveyResponses.id}::text AND state IN ('ready','running'))`

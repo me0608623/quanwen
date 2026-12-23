@@ -1,3 +1,4 @@
+import { LIFECYCLE_DDL } from '../db/preview-lifecycle';
 import { PROOF_DDL } from '../mutual/proof-image';
 import { EXTERNAL_DDL } from '../db/preview-external';
 import { CALIBRATION_DDL } from '../db/preview-calibration';
@@ -701,6 +702,7 @@ export async function seedPreview(client: PreviewExecutor, password: string) {
           const bcryptMod = (await import('bcryptjs')) as unknown as BcryptShape & { default?: BcryptShape };
           const bcrypt: BcryptShape = bcryptMod.default ?? bcryptMod;
           await client.exec(PROMOTIONS_DDL);
+          await client.exec(LIFECYCLE_DDL);
           // Phase A 後：帳號與 seed.ts / e2e helper 同步 — 統一 user/user1/user2@quanwen.com，密碼皆 '000'
           // （UUID 維持不變，下方所有 demo 資料引用照舊）
           const devHash = await bcrypt.hash(password, password === '000' ? 4 : 10);

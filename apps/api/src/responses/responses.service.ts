@@ -234,8 +234,7 @@ export class ResponsesService {
       .from(surveys)
       .where(and(
         whereClause,
-        sql`(${surveys.expiresAt} IS NULL OR ${surveys.expiresAt} > ${now.toISOString()}::timestamptz)`,
-        sql`${surveys.completedCount} < ${surveys.targetCount}`,
+        canReceive,
         sql`NOT EXISTS (SELECT FROM survey_responses r WHERE r.survey_id=surveys.id
           AND r.respondent_id=${respondentId})`,
         pilotVisible(respondentId),
@@ -298,7 +297,9 @@ export class ResponsesService {
     // A lost acknowledgement on the last slot must be recoverable without
     // reopening the form or exposing closed questions to other visitors.
     if (!alreadySubmitted) await this.assertAudience(survey.audienceCriteria, respondentId, position, survey.externalUrl ? 0 : survey.rewardPoints);
-    if (survey.status === 'closed' || (survey.expiresAt && survey.expiresAt <= new Date())) {
+    if (survey.status === 'closed' || (survey.expiresAt && survey.expiresAt <= new Date())
+      || (survey.autoCloseAt && survey.autoCloseAt <= new Date())
+      || survey.completedCount >= Math.min(survey.targetCount, survey.autoCloseAfterN ?? survey.targetCount)) {
       if (!alreadySubmitted) throw new NotFoundException('問卷不存在或尚未上架');
       return { id: survey.id, title: survey.title, alreadySubmitted: true, questions: [],
         ...(survey.isBrandSurvey ? {isBrandSurvey:true} : {}),

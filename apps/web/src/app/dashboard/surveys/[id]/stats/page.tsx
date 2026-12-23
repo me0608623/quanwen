@@ -40,9 +40,10 @@ import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FREE_MODEL_HINT, modelSwitchNote, MODEL_NAMES, SURVEY_MODELS } from '@/lib/survey-models';
 import { useTaskModel } from '@/hooks/use-task-model';
 import { SurveyModelSelect } from '@/components/survey-editor/survey-model-select';
+import { Lifecycle } from '@/components/stats/lifecycle';
 import { api } from '@/lib/api';
 import { getToken } from '@/lib/token';
-import { useSurvey, useSurveyTrend, useSavedAiInsights, useGenerateAiInsights, isInsightOutcomeUnknown, useQuestionSentiment, useRespondents, useAiUsage, useSurveyLottery, useDrawSurveyLottery, useFulfillSurveyLottery, useFulfillSurveyLotteryWinner, usePauseSurvey, useCloseSurvey, usePublishSurvey, type ReportType, type SurveyAiInsights } from '@/hooks/use-surveys';
+import { useSurvey, useSurveyTrend, useSavedAiInsights, useGenerateAiInsights, isMutationOutcomeUnknown, useQuestionSentiment, useRespondents, useAiUsage, useSurveyLottery, useDrawSurveyLottery, useFulfillSurveyLottery, useFulfillSurveyLotteryWinner, usePauseSurvey, useCloseSurvey, usePublishSurvey, type ReportType, type SurveyAiInsights } from '@/hooks/use-surveys';
 import { useSaveScaleSettings, useScaleReliability } from '@/hooks/use-analytics';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import type { BatchAnalysisResult } from '@/hooks/use-analytics';
@@ -315,8 +316,41 @@ export default function SurveyStatsPage() {
   const pauseSurvey = usePauseSurvey();
   const closeSurvey = useCloseSurvey();
   const republishSurvey = usePublishSurvey();
-  const { data: survey } = useSurvey(id);
+  const statusPending = pauseSurvey.isPending || closeSurvey.isPending || republishSurvey.isPending;
+  const { data: survey, refetch: readSurvey, isError: statusError } = useSurvey(id);
+  const queryClient = useQueryClient();
+  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [needsRecheck, setNeedsRecheck] = useState(false);
+  const status = checkingStatus || statusError || needsRecheck ? undefined : survey?.status;
   const { showToast, toastNode } = useAppToast();
+
+  const refreshStatus = async (uncertain = false) => {
+    setCheckingStatus(true);
+    try {
+      const latest = await readSurvey();
+      // An immediate read can race the original write. Offer a read, not a second submission.
+      setNeedsRecheck(!latest.data?.status || (uncertain && latest.data.status === survey?.status));
+      if (uncertain || latest.data?.status !== survey?.status) {
+        void queryClient.invalidateQueries({ queryKey: ['surveys', 'mine'] });
+        if (latest.data?.status === 'closed') void queryClient.invalidateQueries({ queryKey: ['wallet'] });
+      }
+    } finally {
+      setCheckingStatus(false);
+    }
+  };
+
+  const handleStatusError = (err: unknown, fallback: string) => {
+    const code = (err as { response?: { status?: number } })?.response?.status;
+    const uncertain = isMutationOutcomeUnknown(err) || code === 408 || (code ?? 0) >= 500;
+    if (uncertain) showToast('未收到操作結果，請核對最新問卷狀態。', 'info');
+    else showToast(extractApiError(err, fallback), 'error');
+    // The API rejects an already changed status with 400, or a concurrent update with 409.
+    if (uncertain || code === 400 || code === 409) {
+      setShowPauseConfirm(false);
+      setShowCloseConfirm(false);
+      void refreshStatus(uncertain);
+    }
+  };
 
   const handlePause = async () => {
     try {
@@ -324,7 +358,7 @@ export default function SurveyStatsPage() {
       setShowPauseConfirm(false);
       showToast('問卷已下架／暫停', 'success');
     } catch (err) {
-      showToast(extractApiError(err, '下架失敗，請稍後再試。'), 'error');
+      handleStatusError(err, '下架失敗，請稍後再試。');
     }
   };
 
@@ -334,7 +368,7 @@ export default function SurveyStatsPage() {
       setShowCloseConfirm(false);
       showToast('問卷已結案', 'success');
     } catch (err) {
-      showToast(extractApiError(err, '結案失敗，請稍後再試。'), 'error');
+      handleStatusError(err, '結案失敗，請稍後再試。');
     }
   };
 
@@ -343,7 +377,7 @@ export default function SurveyStatsPage() {
       await republishSurvey.mutateAsync(id);
       showToast('問卷已重新上架', 'success');
     } catch (err) {
-      showToast(extractApiError(err, '重新上架失敗，請稍後再試。'), 'error');
+      handleStatusError(err, '重新上架失敗，請稍後再試。');
     }
   };
 
@@ -454,7 +488,20 @@ export default function SurveyStatsPage() {
             <p className="mt-3 max-w-2xl text-sm leading-6 text-white/75">
               集中查看回收進度、樣本品質、量化圖表與 AI 洞察，將填答資料整理成可採取行動的結論。
             </p>
-            {survey?.status === 'paused' && (
+            {statusPending && !showPauseConfirm && !showCloseConfirm && (
+              <p role="status" className="mt-3 text-sm text-white">正在更新問卷狀態，請稍候。</p>
+            )}
+            {checkingStatus ? (
+              <p role="status" className="mt-3 text-sm">正在重新讀取問卷狀態…</p>
+            ) : statusError || needsRecheck ? (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+                <span role="alert">{statusError ? '無法確認最新問卷狀態。' : '操作可能仍在處理，請稍後再確認狀態。'}</span>
+                <button type="button" onClick={() => void refreshStatus()} className="min-h-11 px-2 underline">重新讀取問卷狀態</button>
+              </div>
+            ) : status === 'closed' && (
+              <p role="status" className="mt-3 text-sm">問卷已結案，已停止收答。</p>
+            )}
+            {status === 'paused' && (
               <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-yellow-400/20 px-3 py-1 text-xs font-semibold text-yellow-200">
                 <InlineIcon icon={Pause} /> 問卷已暫停，填答者目前無法作答
               </div>
@@ -466,47 +513,51 @@ export default function SurveyStatsPage() {
               >
                 <Link2 aria-hidden="true" className="inline-block size-3.5 align-text-bottom" /> {linkCopied ? '已複製' : '複製公開連結'}
               </button>
-              {survey?.status !== 'paused' && (
-                <a
-                  href={`/s/${id}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="rounded-md border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20"
-                >
-                  開啟填答頁 <InlineIcon icon={ArrowUpRight} size={14} />
-                </a>
+              {status === 'published' && (
+                <>
+                  <a
+                    href={`/s/${id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-md border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20"
+                  >
+                    開啟填答頁 <InlineIcon icon={ArrowUpRight} size={14} />
+                  </a>
+                  <Link
+                    href={`/dashboard/surveys/${id}?edit=1`}
+                    className="rounded-md border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20"
+                    title="可修改標題、說明、圖片、樣式、感謝頁與受眾條件；題目與獎勵已鎖定"
+                  >
+                    <InlineIcon icon={PencilLine} /> 編輯問卷資訊
+                  </Link>
+                </>
               )}
-              <Link
-                href={`/dashboard/surveys/${id}?edit=1`}
-                className="rounded-md border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20"
-                title="可修改標題、說明、圖片、樣式、感謝頁與受眾條件；題目與獎勵已鎖定"
-              >
-                <InlineIcon icon={PencilLine} /> 編輯問卷資訊
-              </Link>
-              {survey?.status === 'paused' && (
+              {status === 'paused' && (
                 <button
                   type="button"
                   onClick={handleRepublish}
-                  disabled={republishSurvey.isPending}
+                  disabled={statusPending}
                   className="rounded-md border border-green-300/60 bg-green-400/20 px-3 py-1.5 text-xs font-medium text-green-100 hover:bg-green-400/30 disabled:opacity-60"
                 >
                   {republishSurvey.isPending ? '上架中…' : '重新上架'}
                 </button>
               )}
-              {survey?.status === 'published' && (
+              {status === 'published' && (
                 <button
                   type="button"
                   onClick={() => setShowPauseConfirm(true)}
-                  className="rounded-md border border-yellow-300/60 bg-yellow-400/20 px-3 py-1.5 text-xs font-medium text-yellow-100 hover:bg-yellow-400/30"
+                  disabled={statusPending}
+                  className="rounded-md border border-yellow-300/60 bg-yellow-400/20 px-3 py-1.5 text-xs font-medium text-yellow-100 hover:bg-yellow-400/30 disabled:opacity-60"
                 >
                   <InlineIcon icon={Pause} /> 下架/暫停
                 </button>
               )}
-              {(survey?.status === 'published' || survey?.status === 'paused') && (
+              {(status === 'published' || status === 'paused') && (
                 <button
                   type="button"
                   onClick={() => setShowCloseConfirm(true)}
-                  className="rounded-md border border-red-300/60 bg-red-400/20 px-3 py-1.5 text-xs font-medium text-red-100 hover:bg-red-400/30"
+                  disabled={statusPending}
+                  className="rounded-md border border-red-300/60 bg-red-400/20 px-3 py-1.5 text-xs font-medium text-red-100 hover:bg-red-400/30 disabled:opacity-60"
                 >
                   <LockKeyhole aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 結案
                 </button>
@@ -521,6 +572,8 @@ export default function SurveyStatsPage() {
           </div>
         </div>
       </section>
+
+      {status && <Lifecycle id={id} status={status} />}
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="mb-3">
@@ -794,7 +847,7 @@ export default function SurveyStatsPage() {
       {showPauseConfirm && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={() => setShowPauseConfirm(false)}
+          onClick={() => { if (!statusPending) setShowPauseConfirm(false); }}
         >
           <div
             className="w-full max-w-sm rounded-xl bg-white p-6 shadow-xl"
@@ -802,15 +855,19 @@ export default function SurveyStatsPage() {
           >
             <h2 className="text-base font-semibold text-foreground">確認下架/暫停問卷</h2>
             <p className="mt-2 text-sm text-muted-foreground">
-              暫停後填答者<strong>無法作答</strong>，問卷從任務列表移除。預算維持鎖定，可隨時重新上架。
+              暫停後填答者<strong>無法作答</strong>，問卷從任務列表移除。已鎖定的問幣將保留，截止前且尚未收滿才能重新上架。
+              {survey?.deadlineTier === 'critical' && survey.rewardPoints > 0 && '超急方案暫停後只退未用預算，重新上架也不會恢復全額退款保障。'}
             </p>
+            {statusPending && (
+              <p role="status" className="mt-3 text-sm text-foreground">請求已送出，隱藏視窗後仍會繼續處理。</p>
+            )}
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowPauseConfirm(false)}
                 className="rounded-md border border-input px-4 py-2 text-sm text-muted-foreground hover:bg-muted"
               >
-                取消
+                {statusPending ? '隱藏進度' : '取消'}
               </button>
               <button
                 type="button"
@@ -829,7 +886,7 @@ export default function SurveyStatsPage() {
       {showCloseConfirm && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={() => setShowCloseConfirm(false)}
+          onClick={() => { if (!statusPending) setShowCloseConfirm(false); }}
         >
           <div
             className="w-full max-w-sm rounded-xl bg-white p-6 shadow-xl"
@@ -837,18 +894,22 @@ export default function SurveyStatsPage() {
           >
             <h2 className="text-base font-semibold text-foreground">確認結案</h2>
             <p className="mt-2 text-sm text-muted-foreground">
-              結案後<strong>永久無法再收答</strong>，問卷將進入統計分析模式。未用預算將退回錢包（cashBalance）。
+              結案後<strong>永久無法再收答</strong>，問卷將進入統計分析模式。待審核的獎勵會先保留，未用問幣核對後才會退回錢包。
+              {survey?.deadlineTier === 'critical' && survey.rewardPoints > 0 && '超急方案提前結案只退未用預算。'}
             </p>
             <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
               <CircleAlert aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 此操作<strong>不可撤銷</strong>，結案後無法重新上架。
             </div>
+            {statusPending && (
+              <p role="status" className="mt-3 text-sm text-foreground">請求已送出，隱藏視窗後仍會繼續處理。</p>
+            )}
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowCloseConfirm(false)}
                 className="rounded-md border border-input px-4 py-2 text-sm text-muted-foreground hover:bg-muted"
               >
-                取消
+                {statusPending ? '隱藏進度' : '取消'}
               </button>
               <button
                 type="button"
@@ -1491,7 +1552,7 @@ function AiInsightsPanel({
   const error = generate.error;
   const needsRead = readFailed && !temporary && !switched;
   const conflict = (error as { response?: { status?: number } } | null)?.response?.status === 409;
-  const uncertain = isInsightOutcomeUnknown(error);
+  const uncertain = isMutationOutcomeUnknown(error);
   // A 4.7 request may have saved its result in the 4.5 slot. The timestamp alone
   // cannot prove which request produced it, so let the author inspect it separately.
   const checkBackup = uncertain && model === 'glm-4.7-flash';

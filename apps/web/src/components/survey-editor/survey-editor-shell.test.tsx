@@ -95,3 +95,27 @@ it('keeps desktop question navigation and toolbar actions working', () => {
   for (const name of ['預覽', '儲存草稿', '發布']) fireEvent.click(screen.getByRole('button', { name }));
   for (const handler of [preview, save, publish]) expect(handler).toHaveBeenCalledTimes(1);
 });
+
+it.each(['pause', 'close'])('distinguishes hiding a pending %s from cancelling before submit', action => {
+  const run = vi.fn(() => new Promise<void>(() => {}));
+  const shell = (pending: boolean) => (
+    <SurveyEditorShell surveyTitle="早餐" statusLabel="已發布" surveyStatus="published"
+      canEdit={false} dirty={false} savePending={false} publishPending={false}
+      onTitleChange={vi.fn()} onBack={vi.fn()} onSave={vi.fn()} onPublish={vi.fn()}
+      onPreviewToggle={vi.fn()} previewOpen={false} previewPane={null}
+      questionsSidebar={null} flowSidebar={null} onPause={run} onClose={run}
+      pausePending={pending && action === 'pause'} closePending={pending && action === 'close'}>
+      編輯區
+    </SurveyEditorShell>
+  );
+  const { rerender } = render(shell(false));
+  const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
+  fireEvent.click(button(action === 'pause' ? '下架/暫停問卷' : '結案問卷'));
+  fireEvent.click(button(action === 'pause' ? '確認下架' : '確認結案'));
+  rerender(shell(true));
+  expect(screen.queryByRole('button', { name: '取消' })).toBeNull();
+  fireEvent.click(button('隱藏進度'));
+  expect(button('結案問卷').disabled).toBe(true);
+  expect(button('下架/暫停問卷').disabled).toBe(true);
+  expect(run).toHaveBeenCalledTimes(1);
+});

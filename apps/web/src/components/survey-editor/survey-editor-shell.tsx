@@ -32,6 +32,8 @@ interface SurveyEditorShellProps {
   onSave: () => void;
   /** Callback when user clicks Publish */
   onPublish: () => void;
+  /** A lost response requires a status read before another publish attempt. */
+  onCheckPublish?: () => void;
   /** Callback when user navigates back */
   onBack: () => void;
   /** Pause/unpublish the survey (published → paused) */
@@ -77,6 +79,7 @@ export function SurveyEditorShell({
   publishPending,
   onSave,
   onPublish,
+  onCheckPublish,
   onBack,
   onPause,
   pausePending = false,
@@ -101,6 +104,9 @@ export function SurveyEditorShell({
   const editor = useRef<HTMLElement>(null);
   const [showPauseConfirm, setShowPauseConfirm] = useState(false);
   const [showCloseConfirm, setShowCloseConfirm] = useState(false);
+  const statusPending = pausePending || closePending || republishPending;
+  const unsavedInfo = dirty && !canPublish;
+  const statusBlocked = statusPending || savePending || unsavedInfo;
 
   const sidebarContent = (() => {
     switch (activeTab) {
@@ -224,11 +230,13 @@ export function SurveyEditorShell({
           {canPublish && (
             <button
               type="button"
-              onClick={onPublish}
+              onClick={onCheckPublish ?? onPublish}
               disabled={publishPending}
               className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
             >
-              {publishPending ? '發布中…' : '發布'}
+              {onCheckPublish
+                ? (publishPending ? '查詢中…' : '查詢發布狀態')
+                : (publishPending ? '發布中…' : '發布')}
             </button>
           )}
 
@@ -237,7 +245,7 @@ export function SurveyEditorShell({
             <button
               type="button"
               onClick={() => setShowPauseConfirm(true)}
-              disabled={pausePending}
+              disabled={statusBlocked}
               aria-label="下架/暫停問卷"
               className="rounded-md border border-yellow-400 bg-yellow-50 px-3 py-1.5 text-xs font-medium text-yellow-700 hover:bg-yellow-100 disabled:opacity-60"
             >
@@ -250,7 +258,7 @@ export function SurveyEditorShell({
             <button
               type="button"
               onClick={onRepublish}
-              disabled={republishPending}
+              disabled={statusBlocked}
               aria-label="重新上架問卷"
               className="rounded-md border border-green-500 bg-green-50 px-3 py-1.5 text-xs font-medium text-green-700 hover:bg-green-100 disabled:opacity-60"
             >
@@ -263,7 +271,7 @@ export function SurveyEditorShell({
             <button
               type="button"
               onClick={() => setShowCloseConfirm(true)}
-              disabled={closePending}
+              disabled={statusBlocked}
               aria-label="結案問卷"
               className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-60"
             >
@@ -272,6 +280,13 @@ export function SurveyEditorShell({
           )}
         </div>
       </header>
+      {unsavedInfo && (
+        <p role="status" className="border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          {canEdit
+            ? '請先儲存變更，再暫停或結案。'
+            : '問卷狀態已變更，無法儲存。請先複製尚未儲存的內容，再離開此頁。'}
+        </p>
+      )}
 
       {/* ─── Main body: Sidebar + Content + Preview ──────────────── */}
       <div className="relative flex flex-1 overflow-hidden">
@@ -366,7 +381,7 @@ export function SurveyEditorShell({
       {showPauseConfirm && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={() => setShowPauseConfirm(false)}
+          onClick={() => { if (!statusPending) setShowPauseConfirm(false); }}
         >
           <div
             className="w-full max-w-sm rounded-xl bg-white p-6 shadow-xl"
@@ -376,13 +391,16 @@ export function SurveyEditorShell({
             <p className="mt-2 text-sm text-muted-foreground">
               暫停後填答者<strong>無法作答</strong>，問卷從任務列表移除。預算維持鎖定，可隨時重新上架。
             </p>
+            {statusPending && (
+              <p role="status" className="mt-3 text-sm text-foreground">請求已送出，隱藏視窗後仍會繼續處理。</p>
+            )}
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowPauseConfirm(false)}
                 className="rounded-md border border-input px-4 py-2 text-sm text-muted-foreground hover:bg-muted"
               >
-                取消
+                {statusPending ? '隱藏進度' : '取消'}
               </button>
               <button
                 type="button"
@@ -390,7 +408,7 @@ export function SurveyEditorShell({
                   await onPause?.();
                   setShowPauseConfirm(false);
                 }}
-                disabled={pausePending}
+                disabled={statusBlocked}
                 className="rounded-md bg-yellow-500 px-4 py-2 text-sm font-medium text-white hover:bg-yellow-600 disabled:opacity-60"
               >
                 {pausePending ? '處理中…' : '確認下架'}
@@ -404,7 +422,7 @@ export function SurveyEditorShell({
       {showCloseConfirm && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={() => setShowCloseConfirm(false)}
+          onClick={() => { if (!statusPending) setShowCloseConfirm(false); }}
         >
           <div
             className="w-full max-w-sm rounded-xl bg-white p-6 shadow-xl"
@@ -417,13 +435,16 @@ export function SurveyEditorShell({
             <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
               <TriangleAlert aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 此操作<strong>不可撤銷</strong>，結案後無法重新上架。
             </div>
+            {statusPending && (
+              <p role="status" className="mt-3 text-sm text-foreground">請求已送出，隱藏視窗後仍會繼續處理。</p>
+            )}
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowCloseConfirm(false)}
                 className="rounded-md border border-input px-4 py-2 text-sm text-muted-foreground hover:bg-muted"
               >
-                取消
+                {statusPending ? '隱藏進度' : '取消'}
               </button>
               <button
                 type="button"
@@ -431,7 +452,7 @@ export function SurveyEditorShell({
                   await onClose?.();
                   setShowCloseConfirm(false);
                 }}
-                disabled={closePending}
+                disabled={statusBlocked}
                 className="rounded-md bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground hover:bg-destructive/90 disabled:opacity-60"
               >
                 {closePending ? '結案中…' : '確認結案'}
