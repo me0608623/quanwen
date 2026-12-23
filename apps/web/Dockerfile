@@ -14,6 +14,7 @@ FROM base AS builder
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/web/node_modules ./apps/web/node_modules
 COPY pnpm-workspace.yaml pnpm-lock.yaml package.json ./
+COPY packages/shared-types ./packages/shared-types
 COPY apps/web ./apps/web
 ENV NEXT_TELEMETRY_DISABLED=1
 # next/font/google downloads fonts from fonts.gstatic.com at build time.
