@@ -1279,13 +1279,33 @@
     gap: 12px 16px;
   }
 }
-@media (max-width: 390px) {
+@media (max-width: 460px) {
   .header .logo {
     font-size: 0;
   }
   .header .logo b {
     font-size: 22px;
   }
+}
+@media (max-width: 360px) {
+  .header {
+    padding-inline: 3% 1%;
+  }
+  .enter svg {
+    display: none;
+  }
+  .header .logo svg {
+    width: 28px;
+    margin-right: 4px;
+  }
+  .header .logo b {
+    font-size: 20px;
+  }
+  .header .cta {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 390px) {
   .spread p {
     font-size: 13px;
   }
