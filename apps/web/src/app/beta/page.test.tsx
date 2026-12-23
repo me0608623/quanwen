@@ -1,0 +1,109 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ClosedConnection } from "@/components/closed-connection";
+import { closedDisconnected } from "@/lib/closed-ready";
+import Beta from "./page";
+
+vi.mock("@/components/promotions/merchant", () => ({ Merchant: () => null }));
+vi.mock("@/hooks/use-wallet", () => ({ useMyCoupons: () => ({ data: [] }) }));
+
+beforeEach(() => {
+  vi.stubEnv("NEXT_PUBLIC_CLOSED_BETA", "1");
+  vi.useFakeTimers();
+  closedDisconnected();
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
+function mount() {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ClosedConnection />
+      <Beta />
+    </QueryClientProvider>,
+  );
+}
+function enterCode() {
+  fireEvent.change(screen.getByLabelText("專屬邀請碼"), {
+    target: { value: "local-test-only-respondent-01" },
+  });
+  const button = screen.getByRole("button", { name: "進入封測" });
+  fireEvent.click(button);
+  fireEvent.click(button);
+}
+async function pass(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+it("keeps the code on the page and submits only once after a long startup", async () => {
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(null, { status: 202, headers: { "retry-after": "95" } }),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  vi.stubGlobal("fetch", send);
+  mount();
+  enterCode();
+  await pass(90000);
+  expect(screen.getByText(/這次啟動較久/)).toBeTruthy();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(
+    screen.getByRole("button", { name: "確認中…" }).hasAttribute("disabled"),
+  ).toBe(true);
+  await pass(6000);
+  expect(screen.getByText(/邀請碼無效/)).toBeTruthy();
+  expect(send.mock.calls.map(([url]) => url)).toEqual([
+    "/api/v1/beta/connection",
+    "/api/v1/beta/connection",
+    "/api/v1/beta/access",
+  ]);
+});
+
+it("reconnects after going online without posting a previously refused action", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", send);
+  mount();
+  enterCode();
+  await pass(10);
+  expect(screen.getByText(/目前離線/)).toBeTruthy();
+  expect(send).not.toHaveBeenCalled();
+  online.mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  await pass(5);
+  expect(screen.queryByText(/目前離線/)).toBeNull();
+  expect(send.mock.calls.map(([url]) => url)).toEqual([
+    "/api/v1/beta/connection",
+  ]);
+});
+it("does not send an invitation after leaving the waiting page", async () => {
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 202 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", send);
+  const page = mount();
+  enterCode();
+  await pass(100);
+  page.unmount();
+  await pass(6000);
+  expect(
+    send.mock.calls.every(([url]) => url === "/api/v1/beta/connection"),
+  ).toBe(true);
+});

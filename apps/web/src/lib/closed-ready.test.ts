@@ -1,0 +1,112 @@
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+beforeEach(() => {
+  vi.resetModules();
+  vi.useFakeTimers();
+  vi.stubEnv("NEXT_PUBLIC_CLOSED_BETA", "1");
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
+it("shares a wake beyond the old 80 second timeout, then stops probing while idle", async () => {
+  const start = Date.now();
+  const fetcher = vi.fn(async () =>
+    Date.now() - start >= 180000
+      ? new Response(null, { status: 204 })
+      : new Response(null, { status: 202, headers: { "retry-after": "20" } }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const { ensureClosedReady, closedState } = await import("./closed-ready");
+  const first = ensureClosedReady();
+  expect(ensureClosedReady(true)).toBe(first);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(closedState()).toBe("waking");
+  await vi.advanceTimersByTimeAsync(100000);
+  expect(closedState()).toBe("slow");
+  await vi.advanceTimersByTimeAsync(81000);
+  expect(await first).toBe(true);
+  expect(closedState()).toBe("ready");
+  expect(await ensureClosedReady()).toBe(true);
+  expect(fetcher).toHaveBeenCalledTimes(10);
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/v1/beta/connection",
+    expect.objectContaining({
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+    }),
+  );
+  await vi.advanceTimersByTimeAsync(16 * 60000);
+  expect(fetcher).toHaveBeenCalledTimes(10);
+  await ensureClosedReady();
+  expect(fetcher).toHaveBeenCalledTimes(11);
+});
+it("rejects HTML and 503, times out, then recovers on explicit retry", async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(new Response("<html>hold</html>"))
+    .mockResolvedValue(new Response("", { status: 503 }));
+  vi.stubGlobal("fetch", fetcher);
+  const { ensureClosedReady, closedState } = await import("./closed-ready");
+  const pending = ensureClosedReady();
+  await vi.advanceTimersByTimeAsync(301000);
+  expect(await pending).toBe(false);
+  expect(closedState()).toBe("unavailable");
+  expect(fetcher.mock.calls.length).toBeLessThanOrEqual(28);
+  fetcher.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  expect(await ensureClosedReady(true)).toBe(true);
+});
+it("blocks offline operations and recovers when online without automatic submission", async () => {
+  const online = vi
+    .spyOn(window.navigator, "onLine", "get")
+    .mockReturnValue(false);
+  const fetcher = vi
+    .fn()
+    .mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetcher);
+  const { ensureClosedReady, closedState } = await import("./closed-ready");
+  expect(await ensureClosedReady()).toBe(false);
+  expect(closedState()).toBe("offline");
+  expect(fetcher).not.toHaveBeenCalled();
+  online.mockReturnValue(true);
+  expect(await ensureClosedReady(true)).toBe(true);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+it("does not deliver a queued mutation after an account change", async () => {
+  const { api } = await import("./api");
+  const { setToken } = await import("./token");
+  setToken("old", "first");
+  const adapter = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      setToken("next", "second");
+      return new Response(null, { status: 204 });
+    }),
+  );
+  await expect(
+    api.post("/tasks/fixture/submit", {}, { adapter }),
+  ).rejects.toThrow(/Session changed/);
+  expect(adapter).not.toHaveBeenCalled();
+});
+it("does not retry an ambiguous HTTP 503 from a write", async () => {
+  const { api } = await import("./api");
+  const { setToken } = await import("./token");
+  setToken("first", "first");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValueOnce(new Response(null, { status: 204 })),
+  );
+  const adapter = vi.fn(async () => {
+    throw Object.assign(new Error("unavailable"), {
+      response: { status: 503 },
+    });
+  });
+  await expect(
+    api.post("/promotions/merchant/redeem", {}, { adapter }),
+  ).rejects.toThrow("unavailable");
+  expect(adapter).toHaveBeenCalledOnce();
+  expect((await import("./closed-ready")).closedState()).toBe("unavailable");
+});

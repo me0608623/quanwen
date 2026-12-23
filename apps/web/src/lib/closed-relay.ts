@@ -1,29 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 
-// Render may return an HTML wake-up page (even with a 200), or a routing
-// throttle. Retry only the credential-free probe. Never replay a POST.
+import { checkClosedHealth, forgetClosedHealth } from "./closed-health";
+
+// Compatibility for already-open clients without the short readiness requests.
+// This only waits before forwarding a request, never replays it.
 async function waitForApi(base: string, client: AbortSignal) {
-  const signal = AbortSignal.any([client, AbortSignal.timeout(80_000)]);
-  for (const delay of [0, 4000, 8000, 12000, 16000, 20000, 16000]) {
-    if (signal.aborted) return false;
+  const deadline = Date.now() + 70000;
+  for (const delay of [0, 4000, 8000, 12000, 16000, 20000]) {
+    if (client.aborted || Date.now() + delay >= deadline) break;
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-    if (signal.aborted) return false;
-    try {
-      const response = await fetch(base + "/health", {
-        cache: "no-store",
-        redirect: "error",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-      });
-      if (response.ok && (await response.json())?.status === "ok") return true;
-      if (
-        response.status >= 400 &&
-        response.status < 500 &&
-        response.status !== 429
-      )
-        return false;
-    } catch {
-      // Cold starts can interrupt the probe or respond with HTML.
-    }
+    if (client.aborted || Date.now() >= deadline) break;
+    if ((await checkClosedHealth(base)).ready) return true;
   }
   return false;
 }
@@ -46,6 +33,17 @@ export async function closedRelay(request: Request) {
     );
   if (method !== "GET" && request.headers.get("origin") !== origin)
     return error(403);
+  // The sole public probe returns a status only. It cannot forward a path,
+  // query, authorization header or user-provided payload to Render.
+  if (method === "GET" && pathname === "/api/v1/beta/connection") {
+    const { ready, retryAt } = await checkClosedHealth(base);
+    if (!ready)
+      headers.set(
+        "Retry-After",
+        String(Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))),
+      );
+    return new Response(null, { status: ready ? 204 : 202, headers });
+  }
   const access = pathname === "/api/v1/beta/access" && method === "POST";
   const logout = pathname === "/api/v1/beta/end" && method === "POST";
   const session = new NextRequest(request.url, {
@@ -84,6 +82,17 @@ export async function closedRelay(request: Request) {
       redirect: "error",
       signal: AbortSignal.timeout(entry ? 25000 : 90000),
     });
+    // A 200 HTML wake-up page is not a receipt or a successful write.
+    if (
+      upstream.status >= 500 ||
+      upstream.headers.get("content-type")?.includes("text/html") ||
+      (upstream.status === 429 && upstream.headers.has("x-render-routing"))
+    ) {
+      await upstream.body?.cancel().catch(() => undefined);
+      forgetClosedHealth(base);
+      headers.set("Retry-After", upstream.headers.get("retry-after") || "5");
+      return error(503);
+    }
     if (access && upstream.ok) {
       const { token, id, kind } = await upstream.json();
       if (!token || !id || !kind) return error(503);
@@ -104,6 +113,7 @@ export async function closedRelay(request: Request) {
     }
     return new Response(upstream.body, { status: upstream.status, headers });
   } catch {
+    forgetClosedHealth(base);
     return error(503);
   }
 }

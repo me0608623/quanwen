@@ -1,6 +1,10 @@
 // @vitest-environment node
-import { afterEach, expect, it, vi } from "vitest";
-import { closedRelay } from "./closed-relay";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+let closedRelay: typeof import("./closed-relay").closedRelay;
+beforeEach(async () => {
+  vi.resetModules();
+  ({ closedRelay } = await import("./closed-relay"));
+});
 
 function access() {
   return new Request("https://quanwen.tw/api/v1/beta/access", {
@@ -71,4 +75,83 @@ it("does not wake the API for uninvited users requesting survey data", async () 
     (await closedRelay(new Request("https://quanwen.tw/api/v1/tasks"))).status,
   ).toBe(401);
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+function readiness() {
+  return new Request(
+    "https://beta.quanwen.tw/api/v1/beta/connection?ignore=1",
+    {
+      headers: { cookie: "qw_closed=private", authorization: "Bearer test" },
+    },
+  );
+}
+it("coalesces 65 callers, forwards no credentials, honors backoff and refreshes", async () => {
+  vi.useFakeTimers();
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response("cold", { status: 429, headers: { "retry-after": "20" } }),
+    )
+    .mockResolvedValueOnce(Response.json({ status: "ok", env: "private" }));
+  vi.stubGlobal("fetch", fetcher);
+  const first = await Promise.all(
+    Array.from({ length: 65 }, () => closedRelay(readiness())),
+  );
+  expect(
+    first.every(
+      (r) => r.status === 202 && r.headers.get("retry-after") === "20",
+    ),
+  ).toBe(true);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher.mock.calls[0][0]).toBe(
+    "https://quanwen-api.onrender.com/health",
+  );
+  expect(fetcher.mock.calls[0][1].headers).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(19000);
+  expect((await closedRelay(readiness())).status).toBe(202);
+  await vi.advanceTimersByTimeAsync(1000);
+  const ready = await closedRelay(readiness());
+  expect(ready.status).toBe(204);
+  expect(await ready.text()).toBe("");
+  expect(ready.headers.get("cache-control")).toContain("no-store");
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+it.each(["tasks/id/submit", "promotions/merchant/redeem", "beta/feedback"])(
+  "never returns a wake page as a receipt for %s",
+  async (path) => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response("<html>Waking</html>", {
+          headers: { "content-type": "text/html" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetcher);
+    const res = await closedRelay(
+      new Request("https://beta.quanwen.tw/api/v1/" + path, {
+        method: "POST",
+        headers: {
+          origin: "https://beta.quanwen.tw",
+          cookie: "qw_closed=fixture",
+        },
+        body: "{}",
+      }),
+    );
+    expect(res.status).toBe(503);
+    expect(await res.text()).not.toContain("html");
+    expect(fetcher).toHaveBeenCalledOnce();
+  },
+);
+it("never forwards an invitation abandoned while waiting", async () => {
+  const controller = new AbortController();
+  const fetcher = vi.fn().mockImplementationOnce(async () => {
+    controller.abort();
+    return Response.json({ status: "ok" });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  expect(
+    (await closedRelay(new Request(access(), { signal: controller.signal })))
+      .status,
+  ).toBe(503);
+  expect(fetcher).toHaveBeenCalledOnce();
 });

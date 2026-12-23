@@ -7,6 +7,7 @@ import { rememberPosition } from '@/lib/nearby';
 import { sessionOwner } from '@/lib/session-owner';
 import { clearTabDrafts } from '@/lib/draft-storage';
 import { SESSION_OWNER, TOKEN_KEY } from '@/lib/token';
+import { ClosedConnection } from '@/components/closed-connection';
 import { WelcomeModal } from '@/components/welcome-modal';
 
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -57,6 +58,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
+      {process.env.NEXT_PUBLIC_CLOSED_BETA === '1' && <ClosedConnection />}
       {children}
       {process.env.NEXT_PUBLIC_CLOSED_BETA !== '1' && <WelcomeModal />}
       {process.env.NODE_ENV === 'development' && (

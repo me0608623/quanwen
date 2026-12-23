@@ -1,7 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { BookOpen, ClipboardPenLine, ArrowRight } from "lucide-react";
+import {
+  closedDisconnected,
+  closedState,
+  ensureClosedReady,
+  subscribeClosed,
+} from "@/lib/closed-ready";
+import { api } from "@/lib/api";
 import { Merchant } from "@/components/promotions/merchant";
 import { useMyCoupons } from "@/hooks/use-wallet";
 import { getToken, removeToken, setToken } from "@/lib/token";
@@ -30,9 +37,18 @@ const field =
 const card =
   "rounded-3xl border border-[#d8d7c7] bg-[#fffef9] p-6 sm:p-9 shadow-sm";
 
-async function call<T>(path: string, data?: object): Promise<T> {
+async function call<T>(
+  path: string,
+  data?: object,
+  signal?: AbortSignal,
+): Promise<T> {
+  const before = getToken();
+  if (path !== "end" && !(await ensureClosedReady()))
+    throw new Error("連線尚未恢復，這次請求未送出。");
+  if (signal?.aborted || before !== getToken()) throw new Error("已取消操作。");
   const res = await fetch("/api/v1/beta/" + path, {
     cache: "no-store",
+    signal,
     ...(data
       ? {
           method: "POST",
@@ -40,7 +56,11 @@ async function call<T>(path: string, data?: object): Promise<T> {
           body: JSON.stringify(data),
         }
       : {}),
+  }).catch(() => {
+    if (!signal?.aborted) closedDisconnected();
+    throw new Error("連線中斷，請先確認操作結果。");
   });
+  if (res.status >= 500) closedDisconnected();
   if (!res.ok)
     throw new Error(
       res.status === 401
@@ -93,6 +113,7 @@ export default function Beta() {
   const [overview, setOverview] = useState<Overview>();
   const [notice, notify] = useState("");
   const [busy, wait] = useState(false);
+  const entry = useRef<AbortController | null>(null);
   const [connecting, setConnecting] = useState(false);
   useEffect(() => {
     if (!busy || seat) return;
@@ -119,19 +140,46 @@ export default function Beta() {
   }
   useEffect(() => {
     setApex(location.hostname === "quanwen.tw" && location.pathname === "/");
-    if (!getToken()) return;
-    void act(async () => {
-      const user = await call<Seat>("session").catch((error) => {
-        if (error.message.includes("邀請碼")) removeToken();
-        throw error;
+    const controller = new AbortController();
+    let loading = false;
+    let loaded = false;
+    const restore = () => {
+      if (controller.signal.aborted || loading || loaded || !getToken()) return;
+      loading = true;
+      void act(async () => {
+        const user = await call<Seat>(
+          "session",
+          undefined,
+          controller.signal,
+        ).catch((error) => {
+          if (error.message.includes("邀請碼")) removeToken();
+          throw error;
+        });
+        setSeat(user);
+        if (user.kind === "owner")
+          setOverview(
+            await call<Overview>("overview", undefined, controller.signal),
+          );
+        else {
+          const wallet = await api.get("/wallet", {
+            signal: controller.signal,
+          });
+          setBalance(wallet.data.cashBalance);
+        }
+        loaded = true;
+      }).finally(() => {
+        loading = false;
       });
-      setSeat(user);
-      if (user.kind === "owner") setOverview(await call<Overview>("overview"));
-      else {
-        const res = await fetch("/api/v1/wallet", { cache: "no-store" });
-        if (res.ok) setBalance((await res.json()).cashBalance);
-      }
+    };
+    restore();
+    const unsubscribe = subscribeClosed(() => {
+      if (closedState() === "ready") restore();
     });
+    return () => {
+      unsubscribe();
+      controller.abort();
+      entry.current?.abort();
+    };
   }, []);
   if (process.env.NEXT_PUBLIC_CLOSED_BETA !== "1")
     return <a href="/">返回首頁</a>;
@@ -184,15 +232,20 @@ export default function Beta() {
                 <form
                   onSubmit={(event) => {
                     event.preventDefault();
-                    if (busy || !code.trim()) return;
+                    if (busy || entry.current || !code.trim()) return;
+                    const controller = new AbortController();
+                    entry.current = controller;
                     void act(async () => {
                       const user = await call<{ id: string; kind: string }>(
                         "access",
                         { code: code.trim() },
+                        controller.signal,
                       );
                       setToken(user.id, user.id);
                       change("");
                       location.replace(destination(user.kind));
+                    }).finally(() => {
+                      entry.current = null;
                     });
                   }}
                 >
@@ -222,7 +275,7 @@ export default function Beta() {
                   </div>
                   {connecting && (
                     <p role="status" className="mt-3 text-sm leading-6">
-                      正在連接封測服務。首次啟動可能需要一至兩分鐘，請保留此頁，無須重複送出。
+                      正在確認封測資格，無須重複送出。
                     </p>
                   )}
                 </form>
@@ -333,6 +386,8 @@ export default function Beta() {
                   </p>
                 ))}
               </section>
+            ) : seat.kind === "owner" ? (
+              <p role="status">正在讀取封測管理資料。</p>
             ) : (
               <form
                 className={card}

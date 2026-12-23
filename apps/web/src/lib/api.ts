@@ -1,3 +1,4 @@
+import { closedDisconnected, ensureClosedReady } from './closed-ready';
 import { sessionOwner } from './session-owner';
 import { ensurePreview, previewClient } from './preview-ready';
 import { nearbyPosition } from './nearby';
@@ -16,6 +17,13 @@ const requestOwners = new WeakMap<object, string | null>();
 api.interceptors.request.use(async (config) => {
   const token = getToken();
   requestOwners.set(config, sessionOwner());
+  if (process.env.NEXT_PUBLIC_CLOSED_BETA === '1' && token) {
+    const ready = await ensureClosedReady();
+    if (token !== getToken() || requestOwners.get(config) !== sessionOwner() || config.signal?.aborted) {
+      throw new axios.CanceledError('Session changed or request cancelled');
+    }
+    if (!ready) throw new Error('尚未連線，這次請求未送出。');
+  }
   if (previewClient() && (config.method === 'get' || config.url === '/tasks/visit' ||
       config.url === '/tasks/drafts' || config.url === '/public/tasks/drafts')) {
     const ready = await ensurePreview();
@@ -43,6 +51,10 @@ api.interceptors.response.use(
     return res;
   },
   (err) => {
+    if (process.env.NEXT_PUBLIC_CLOSED_BETA === '1' && !axios.isCancel(err) &&
+        (err.response?.status >= 500 || err.code === 'ERR_NETWORK')) {
+      closedDisconnected();
+    }
     if (
       err.response?.status === 401 &&
       typeof window !== 'undefined' &&
@@ -52,7 +64,7 @@ api.interceptors.response.use(
       const currentToken = getToken();
       if (currentToken && err.config?.headers?.get?.('Authorization') === `Bearer ${currentToken}`) {
         removeToken();
-        window.location.href = '/auth/login?expired=1';
+        window.location.href = process.env.NEXT_PUBLIC_CLOSED_BETA === '1' ? '/beta' : '/auth/login?expired=1';
       }
     }
     return Promise.reject(err as Error);
