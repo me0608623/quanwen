@@ -236,6 +236,9 @@ export function SurveyRendererSurveyJS({
           backdrop-filter: none;
           transform: none;
         }
+        .surveyjs-wrapper .sd-row:has(.sd-dropdown:focus-within),
+        .surveyjs-wrapper .sd-question:has(.sd-dropdown:focus-within),
+        .surveyjs-wrapper .sd-question:has(.sd-dropdown[aria-expanded="true"]),
         .surveyjs-wrapper .sd-question:has(.sd-dropdown [aria-expanded="true"]) {
           position: relative;
           z-index: 2;

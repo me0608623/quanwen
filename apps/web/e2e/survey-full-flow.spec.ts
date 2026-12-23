@@ -281,7 +281,8 @@ test.describe('QUA-250 問卷完整流程 E2E 測試', () => {
     test('AC5: 已填答用戶無法重複填答', async ({ page, request }) => {
       // 用固定 anon-token 匿名提交一次（dedup 以 anon-token 為準）
       const anon = `e2e-dup-${Date.now()}`;
-      const submitResp = await request.post(`${API}/public/tasks/${surveyId}/submit`, {
+      const url = `${API}/public/tasks/${surveyId}/submit`;
+      const submission = {
         headers: { 'x-anon-token': anon },
         data: {
           answers: [
@@ -290,22 +291,15 @@ test.describe('QUA-250 問卷完整流程 E2E 測試', () => {
             { questionId: surveyQuestions[2].id, textAnswer: '第一次填答' },
           ],
         },
-      });
-      expect(submitResp.ok()).toBeTruthy();
+      };
+      expect((await request.post(url, submission)).status()).toBe(201);
 
-      // 注入相同 anon-token 後再訪問填答頁，重複提交 → 後端 409
-      await page.addInitScript((t) => localStorage.setItem('quanwen_anon_token_v1', t as string), anon);
+      // 同一訪客重開頁面只看到收據，直接重送也必須由後端攔截。
+      await page.addInitScript((t) => localStorage.setItem('quanwen_anon_token_v1', t), anon);
       await page.goto(`/s/${surveyId}`);
-      await page.waitForLoadState('networkidle');
-      await page.locator('input[type="radio"]').first().check({ force: true });
-      await page.locator('input[type="checkbox"]').first().check({ force: true });
-      await page.locator('textarea').first().fill('第二次填答');
-      const repeat = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/submit'));
-      await page.getByRole('button', { name: /完成|提交|送出/ }).click();
-      expect((await repeat).status()).toBe(409);
-
-      // 應顯示「這份問卷你已經填過了」(s/[id] status 409)
-      await expect(page.locator('text=/已經填過|已填過|填過|已填答|already submitted/i').first()).toBeVisible({ timeout: 8000 });
+      await expect(page.getByRole('heading', { name: '這份問卷你已經填過了' })).toBeVisible();
+      await expect(page.getByRole('button', { name: '送出填答' })).toHaveCount(0);
+      expect((await request.post(url, submission)).status()).toBe(409);
     });
   });
 
@@ -354,26 +348,31 @@ test.describe('QUA-250 問卷完整流程 E2E 測試', () => {
       });
       await expect(publishResp).toBeOK();
 
-      // 提交測試資料（使用匿名 API）
-      await expect(await request.post(`${API}/public/tasks/${surveyId}/submit`, {
-        headers: anonHeaders(),
-        data: {
-          answers: [
-            { questionId: surveyQuestions[0].id, selectedOptionIds: [surveyQuestions[0].options![0].id] },
-            { questionId: surveyQuestions[1].id, textAnswer: '測試建議 1' },
-          ],
-        },
-      })).toBeOK();
-
-      await expect(await request.post(`${API}/public/tasks/${surveyId}/submit`, {
-        headers: anonHeaders(),
-        data: {
-          answers: [
-            { questionId: surveyQuestions[0].id, selectedOptionIds: [surveyQuestions[0].options![1].id] },
-            { questionId: surveyQuestions[1].id, textAnswer: '測試建議 2' },
-          ],
-        },
-      })).toBeOK();
+      // 模擬兩份完整作答。短答可能進入人工複核，不能用於有效樣本的驗算。
+      const feedback = [
+        '希望增加週末取貨的時段，方便平常需要上班的人。',
+        '建議在門口張貼清楚的指標，第一次來比較容易找到。',
+      ];
+      for (const [index, textAnswer] of feedback.entries()) {
+        const submitted = await request.post(`${API}/public/tasks/${surveyId}/submit`, {
+          headers: anonHeaders(),
+          data: {
+            startedAt: new Date(Date.now() - 9000).toISOString(),
+            answers: [
+              { questionId: surveyQuestions[0].id, selectedOptionIds: [surveyQuestions[0].options![index].id] },
+              { questionId: surveyQuestions[1].id, textAnswer },
+            ],
+          },
+        });
+        expect(submitted.status()).toBe(201);
+      }
+      await expect.poll(async () => {
+        const stats = await request.get(`${API}/surveys/${surveyId}/stats`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        expect(stats.status()).toBe(200);
+        return (await stats.json()).totalResponses;
+      }, { timeout: 10000 }).toBe(2);
     });
 
     test('AC6: 查看統計頁', async ({ page }) => {

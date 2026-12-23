@@ -70,9 +70,7 @@ async function answerAll(guest: Page) {
   await guest.getByText('甲1', { exact: true }).click();
   await guest.getByText('乙1', { exact: true }).click();
   await fields.nth(2).locator('.sd-dropdown').first().click();
-  await guest.keyboard.press('End');
-  await guest.keyboard.press('Enter');
-  await expect(fields.nth(2).locator('.sd-dropdown').first()).toContainText('乙2');
+  await guest.getByText('乙2', { exact: true }).filter({ visible: true }).click();
   const progress = guest.getByRole('progressbar', { name: '目前可見題目的填答進度' });
   await expect(progress).toHaveAttribute('aria-valuemax', '13');
   await expect(progress).toHaveAttribute('aria-valuenow', '3');

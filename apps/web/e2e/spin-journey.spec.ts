@@ -98,6 +98,7 @@ test.describe('轉盤抽獎', () => {
     await login(page, 'spinJourney');
     await page.goto('/tasks');
 
+    await page.getByRole('tab', { name: /企業品牌問卷/ }).click();
     await page.getByRole('link', { name: /上班族咖啡消費習慣/ }).first().click();
     await page.getByText('1–2 次', { exact: true }).first().click();
     await page.locator('textarea').first().fill('我通常會選擇離公司近、烘焙程度合適且品質穩定的咖啡店。');
