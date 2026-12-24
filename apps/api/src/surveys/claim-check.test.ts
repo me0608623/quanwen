@@ -31,3 +31,10 @@ describe("cautiousClaim", () => {
     expect(cautiousClaim("無法證明因果。A 導致 B。", false)).toBe(false);
   });
 });
+
+it('distinguishes sample caveats from later population claims', () => {
+  expect(cautiousClaim('此樣本不能代表全體消費者。',false)).toBe(true);
+  expect(cautiousClaim('不能代表全體，但結果可推論至所有人。',false)).toBe(false);
+  expect(cautiousClaim('A 导致 B。',false)).toBe(false);
+  expect(cautiousClaim('結果显著，Ｐ ≤ .05',true)).toBe(false);
+});
