@@ -272,6 +272,7 @@ export function useLotteryResults() {
       const { data } = await api.get<LotteryResult[]>('/tasks/lottery-results');
       return data;
     },
+    enabled: process.env.NEXT_PUBLIC_CLOSED_BETA !== '1',
     staleTime: 30_000,
   });
 }

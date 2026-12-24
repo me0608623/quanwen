@@ -74,7 +74,7 @@ export function UnfinishedList({ state }: { state: ListState }) {
   const { items, now, guest, loading, failed, fetching, refetch, reminders } = state;
   return (
     <section aria-label="草稿清單">
-      <DraftReminders state={state} />
+      {process.env.NEXT_PUBLIC_CLOSED_BETA !== '1' && <DraftReminders state={state} />}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-slate-600" role="status">
           {loading ? '正在載入草稿…' : failed ? '清單更新失敗' : items.length + ' 份未完成 · 依到期時間排序'}

@@ -55,6 +55,7 @@ async function readGuest(signal: AbortSignal): Promise<ReminderSettings> {
 }
 
 export function useDraftReminders(guest: boolean, owner: string | null) {
+  const closed = process.env.NEXT_PUBLIC_CLOSED_BETA === '1';
   const client = useQueryClient();
   const key = ['draft-reminders', guest ? 'guest' : 'member', guest ? null : owner];
   const query = useQuery({
@@ -62,6 +63,7 @@ export function useDraftReminders(guest: boolean, owner: string | null) {
     queryFn: async ({ signal }) => guest ? readGuest(signal) :
       (await api.get<ReminderSettings>(endpoint, { signal, timeout: REMINDER_TIMEOUT })).data,
     staleTime: 0, gcTime: 0, retry: 1,
+    enabled: !closed,
     refetchInterval: query => {
       const test = query.state.data?.test;
       if (test && !test.displayed && test.accepted !== false && Date.now() - test.requestedAt < 120000) return 5000;
@@ -70,17 +72,19 @@ export function useDraftReminders(guest: boolean, owner: string | null) {
   });
   const { refetch } = query;
   useEffect(() => {
+    if (closed) return;
     function onStorage(event: StorageEvent) {
       if (!event.key || event.key === (guest ? guestKey : changeKey)) void refetch();
     }
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [guest, refetch]);
+  }, [guest, refetch, closed]);
 
   const mutation = useMutation({
     retry: false,
     networkMode: 'always',
     mutationFn: async (next: PreferenceUpdate): Promise<ReminderSettings> => {
+      if (closed) throw new Error('此模式不提供提醒設定');
       if (!guest) {
         if (owner !== localStorage.getItem(SESSION_OWNER)) throw new Error('帳號已切換');
         return (await api.put<ReminderSettings>(endpoint, next, { timeout: REMINDER_TIMEOUT })).data;
@@ -116,6 +120,7 @@ export function useDraftReminders(guest: boolean, owner: string | null) {
   const probe = useMutation({
     retry: false, networkMode: 'always',
     mutationFn: async () => {
+      if (closed) throw new Error('此模式不提供測試推播');
       const device = await currentPushDevice();
       if (!device || device !== query.data?.device) {
         throw new PushSetupError('這部裝置尚未綁定。請在提醒設定中重新綁定後再測試。');
@@ -132,7 +137,7 @@ export function useDraftReminders(guest: boolean, owner: string | null) {
       await client.cancelQueries({ queryKey: key });
       client.setQueryData<ReminderSettings>(key, prior => prior?.device === device ? { ...prior, test } : prior);
     },
-    onError: () => { void refetch(); },
+    onError: () => { if (!closed) void refetch(); },
   });
   return { testPush: probe.mutateAsync, testing: probe.isPending, settings: query.data, error: query.isError || query.isPaused, refetch,
     save: mutation.mutateAsync, saving: mutation.isPending };

@@ -233,6 +233,9 @@ function TasksContent() {
         <Link href="/tasks/external" className={p.button}><Ticket size={18} aria-hidden />外部問卷獎勵與抽獎</Link>
       </div>
       </>}
+      {closedBeta && viewer?.id && viewer.role === 'respondent' && tab === 'available' && (
+        <div className="mb-5 empty:hidden"><ClosedGoal key={viewer.id} member={viewer.id} /></div>
+      )}
       {/* Tabs — horizontally scrollable on mobile to prevent overflow */}
       <div
         role="tablist"
@@ -798,9 +801,7 @@ function TasksContent() {
         />
       </div>
 
-      {viewer?.id && tab === 'available' && (closedBeta
-        ? <div className="mb-5 empty:hidden"><ClosedGoal member={viewer.id} /></div>
-        : <TaskCoinGoal userId={viewer.id} />)}
+      {viewer?.id && tab === 'available' && <TaskCoinGoal userId={viewer.id} />}
       <AssistantPanel />
       </>}
 
