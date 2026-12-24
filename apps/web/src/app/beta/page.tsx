@@ -1,4 +1,5 @@
 "use client";
+import { ServiceStatus, type ServiceData } from "./service-status";
 import { Inbox } from "./inbox";
 
 import { useEffect, useState, useRef, useSyncExternalStore } from "react";
@@ -22,6 +23,7 @@ type Seat = {
   revoked?: string;
 };
 type Overview = {
+  service?: ServiceData;
   seats: Seat[];
   messages: { body: string; label: string; created: string }[];
 };
@@ -367,6 +369,7 @@ export default function Beta() {
             )}
             {overview ? (
               <section className={card}>
+                {overview.service && <div className="mb-6"><ServiceStatus data={overview.service} /></div>}
                 <h2 className="mb-4 text-xl">
                   已啟用{" "}
                   {

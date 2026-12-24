@@ -123,6 +123,8 @@ console.log(
 );
 const overview = await call("beta/overview", admin.token);
 assert.equal(overview.seats.length, 65);
+assert.deepEqual(Object.keys(overview.service.jobs).sort(), ["late","manual","recovered"]);
+assert.deepEqual(overview.service.alerts, []);
 assert.ok(overview.messages.some((m) => m.body === "裝置切換測試"));
 const draft = await call("surveys", a.token, {
   title: "封測流程意見調查",

@@ -1111,6 +1111,12 @@ export class ResponsesService {
         const job = await this.jobs.claim('audit');
         if (!job) return;
         try {
+          // A restart can kill the worker before its catch handler runs.
+          // Bound attempts on the durable counter even for repeated crashes.
+          if (job.attempts > 3) {
+            await this.deferForManualReview(job);
+            continue;
+          }
           const result = await this.retryQualityAudit(job.ref, job);
           const [row] = await this.db.select({
             unavailable: sql<boolean>`${surveyResponses.qualityBreakdown} @> '{"llmUnavailable":true}'::jsonb`,

@@ -109,6 +109,20 @@ it('recovers claimed submissions, retries outages, queues only unresolved rows a
       models: [{ calls: 2, successful: 1, latency: 300 }],
     });
     expect(await writer.queueReviews([responseId, responseId, second], admin.id)).toEqual({ queued: 2, skipped: 0 });
+    // Three consecutive worker losses must not cause unbounded AI attempts.
+    const beforeCrashes = audit.mock.calls.length;
+    const abandonedAgain = (await queue.claim('audit'))!;
+    await db.execute(sql`UPDATE recovery_jobs SET attempts=3 WHERE kind='audit' AND ref=${abandonedAgain.ref}`);
+    await expire(abandonedAgain.ref);
+    const sibling = abandonedAgain.ref === second ? responseId : second;
+    await db.execute(sql`UPDATE recovery_jobs SET due_at=now()+interval '10 minutes' WHERE kind='audit' AND ref=${sibling}`);
+    await worker.drainAudits();
+    await queue.finish(abandonedAgain, 'stale');
+    expect(audit).toHaveBeenCalledTimes(beforeCrashes);
+    expect(await state(abandonedAgain.ref)).toMatchObject({ state: 'manual', attempts: 4 });
+    expect(issueReward).not.toHaveBeenCalled();
+    expect(await writer.queueReviews([abandonedAgain.ref], admin.id)).toMatchObject({queued:1});
+    await expire(sibling);
     const decision = await queue.claim('audit');
     await writer.approvePendingResponse(decision!.ref);
     const calls = audit.mock.calls.length;

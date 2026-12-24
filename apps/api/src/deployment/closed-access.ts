@@ -1,3 +1,4 @@
+import { serviceStatus } from "../common/operations";
 import { intake } from "./intake";
 import { createHash } from "node:crypto";
 import { JwtService } from "@nestjs/jwt";
@@ -200,6 +201,7 @@ export function closedAccess(db: AppDb): RequestHandler {
           return requests.manage(req.body, res, key === "POST beta/process");
         if (key === "GET beta/overview")
           return res.json({
+            service: await serviceStatus(db),
             seats: (
               await db.execute(
                 sql`SELECT label,kind,activated,revoked,expires FROM beta_seats WHERE kind<>'owner' ORDER BY label`,

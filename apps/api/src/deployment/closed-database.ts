@@ -1,6 +1,8 @@
 import { INTAKE_DDL } from "./intake";
 import { createHash } from "node:crypto";
 import { Pool } from "pg";
+import { operations } from "../common/operations";
+import { watchPool } from "../common/watch-pool";
 import type { PreviewExecutor } from "./preview-postgres";
 import { seats } from "./closed-seats";
 
@@ -75,6 +77,9 @@ export async function connectClosed(
       await c.query("SET search_path TO qw_closed_v1");
     },
   });
+  // Handle idle client disconnects (including server suspension). The next
+  // acquisition is a fresh health signal, never a reason to replay a write.
+  watchPool(pool, operations, () => Math.round(process.memoryUsage.rss() / 1048576));
   const c = await pool.connect();
   try {
     await c.query("BEGIN");

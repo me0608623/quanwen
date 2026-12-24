@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { operations } from '../common/operations';
 import { sql } from 'drizzle-orm';
 import type { AppDb, DbExecutor } from './database.module';
 
@@ -46,9 +47,14 @@ export class WorkQueue {
     const { rows } = await this.db.execute(sql`WITH stale AS (
       SELECT kind, ref FROM recovery_jobs WHERE state='running' AND due_at<=now()
       ORDER BY due_at,kind,ref LIMIT 50 FOR UPDATE SKIP LOCKED
-    ) UPDATE recovery_jobs j SET state='ready', lease=NULL, reason='lease_expired', updated_at=now()
-      FROM stale s WHERE j.kind=s.kind AND j.ref=s.ref RETURNING j.kind`);
-    return rows.length;
+    ), released AS (UPDATE recovery_jobs j SET state='ready', lease=NULL, reason='lease_expired', updated_at=now()
+      FROM stale s WHERE j.kind=s.kind AND j.ref=s.ref RETURNING j.kind)
+      SELECT (SELECT count(*)::int FROM released) AS reclaimed, EXISTS (
+        SELECT 1 FROM recovery_jobs WHERE state IN ('running','ready')
+          AND due_at < now() - interval '15 minutes'
+      ) AS late`);
+    operations.queue(rows[0]?.late === true);
+    return Number(rows[0].reclaimed);
   }
 
   // No database transaction is held while a model or payment is running.
