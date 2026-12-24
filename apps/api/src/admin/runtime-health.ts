@@ -58,7 +58,8 @@ export function checkAfterBoot(db: DbExecutor) {
 export async function runtimeHealth(db: DbExecutor) {
   if (!pilotEnabled()) throw new NotFoundException();
   const started = Date.now();
-  const result = { ...runtime.snapshot(started), deployment, at: started,
+  const { rss, heapUsed } = process.memoryUsage();
+  const result = { rssMiB: Math.round(rss / 1048576), heapMiB: Math.round(heapUsed / 1048576), ...runtime.snapshot(started), deployment, at: started,
     uptime: Math.floor(process.uptime()), commit: process.env.RENDER_GIT_COMMIT?.slice(0,7) ?? null };
   try {
     await db.execute(sql`SELECT 1`);

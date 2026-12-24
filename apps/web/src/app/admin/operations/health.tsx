@@ -11,6 +11,8 @@ const checks = { checking:'正在檢查資料庫', waiting:'等待受保護的�
   mismatch:'前後端版本不一致', ok:'測試資料庫與前後端版本已確認', error:'資料庫啟動檢查失敗', local:'本機測試環境' };
 const outcomes = { ok:'成功', failed:'失敗', limited:'限流', timeout:'逾時' };
 type HealthReport = {
+  p99?:number|null; slowRequests?:number; dbSamples?:number; dbP95?:number|null; slowQueries?:number;
+  rssMiB?:number; heapMiB?:number;
   requests:number; errors:number; p95:number|null; attempts:number; failures:number; limited:number;
   backups:number; rescued:number; at:number; uptime:number; commit:string|null;
   events:{at:number;model:string;outcome:keyof typeof outcomes;backup:boolean}[];
@@ -47,7 +49,8 @@ export function HealthView({data:d}:{data:HealthReport}) {
     d.deployment.state==='error' && '請檢查預覽資料庫',
     d.deployment.state==='mismatch' && '請核對前後端部署',
     d.reports && d.reports.expired>0 && '有 AI 報告逾時，重試前先檢查已存報告',
-    d.requests>=20 && (d.p95??0)>=3000 && 'API P95 超出 3 秒，請核對慢查詢和模型等待',
+    d.requests>=20 && (d.p95??0)>500 && 'API P95 超過 500 毫秒，請核對資料庫與模型等待時間',
+    !!d.slowQueries && '交卷前檢查出現慢查詢',
     d.errors>0 && '近 15 分鐘出現伺服器錯誤',
     d.failures>0 && 'AI 呼叫曾失敗，請核對備援結果',
   ].filter(Boolean);
@@ -64,6 +67,11 @@ export function HealthView({data:d}:{data:HealthReport}) {
       {[
         ['資料庫往返',ms(d.latency),'即時查詢'],
         ['API 第 95 百分位',ms(d.p95),d.requests+' 筆請求'],
+        ...(d.slowRequests == null ? [] : [
+          ['API P99',ms(d.p99 ?? null),d.slowRequests+' 筆超過 500 ms'],
+          ['交卷前查詢 P95',ms(d.dbP95 ?? null),(d.dbSamples ?? 0)+' 筆中有 '+(d.slowQueries ?? 0)+' 筆達 500 ms'],
+          ['常駐記憶體',d.rssMiB+' MiB','JS 堆積用量 '+d.heapMiB+' MiB'],
+        ]),
         ['伺服器錯誤率',d.requests ? (d.errors/d.requests*100).toFixed(1)+'%' : '—',d.errors+' 筆 5xx'],
         ['AI 備援成功',d.rescued+' / '+d.backups,d.limited+' 次限流'],
       ].map(([key,value,desc])=><div className={panel} key={key}>
@@ -71,6 +79,7 @@ export function HealthView({data:d}:{data:HealthReport}) {
       </div>)}
     </div>
     <div className={panel}>
+      <p className="mb-3 text-xs text-stone-600">近 15 分鐘單一執行個體的取樣上限為 API 2,048 筆、交卷前查詢 1,024 筆、AI 512 次。查詢時間含連線等待。</p>
       <h3 className="mb-4 text-lg font-bold">背景任務與復原</h3>
       {d.jobs ? d.jobs.map(j=><div key={j.kind} className="grid grid-cols-2 items-center gap-y-2 border-t py-3 sm:grid-cols-6">
         <strong className="col-span-2 sm:col-span-1">{names[j.kind]}</strong>

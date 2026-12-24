@@ -1,3 +1,4 @@
+import { timedRead } from '../common/runtime-signals';
 import { auditHistory } from './audit-history';
 import { SubmissionWindow } from './submission-window';
 import { isContactField } from '../common/pii';
@@ -1325,23 +1326,23 @@ export class ResponsesService {
   private async readPreflight(surveyId: string, respondentId: string, subject: string) {
     const {
       rows: [profile],
-    } = await this.db
+    } = await timedRead(this.db
       .execute<Preflight>(sql`SELECT p.id,p.suspended_until AS until,p.suspended_reason AS reason,limits.*,
       ${pilotVisible(subject, sql`${surveyId}::uuid`)} AS allowed,
       EXISTS(SELECT FROM survey_responses WHERE respondent_id=${respondentId} AND survey_id=${surveyId}) AS receipt
       FROM (${this.submissionCounts(respondentId)}) limits
-      LEFT JOIN respondent_profiles p ON p.user_id=${respondentId}`);
+      LEFT JOIN respondent_profiles p ON p.user_id=${respondentId}`));
     return profile;
   }
   private readonly preflights = new SubmissionWindow<string, Preflight>(async (surveyId, users) => {
     if (users.length === 1) return [await this.readPreflight(surveyId, users[0], users[0])];
-    const { rows } = await this.db.execute<Preflight & { member: string }>(sql`
+    const { rows } = await timedRead(this.db.execute<Preflight & { member: string }>(sql`
       SELECT u.member::text, p.id,p.suspended_until AS until,p.suspended_reason AS reason,limits.*,
         ${pilotVisible(sql`u.member`, sql`${surveyId}::uuid`)} AS allowed,
         EXISTS(SELECT FROM survey_responses WHERE respondent_id=u.member AND survey_id=${surveyId}) AS receipt
       FROM (SELECT jsonb_array_elements_text(${JSON.stringify(users)}::jsonb)::uuid AS member) u
       CROSS JOIN LATERAL (${this.submissionCounts(sql`u.member`)}) limits
-      LEFT JOIN respondent_profiles p ON p.user_id=u.member`);
+      LEFT JOIN respondent_profiles p ON p.user_id=u.member`));
     const results = new Map(rows.map((p) => [p.member, p]));
     return users.map((user) => {
       const entry = results.get(user.toLowerCase());
