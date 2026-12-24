@@ -36,4 +36,5 @@ it('never ranks an unconfirmed or lottery award as fixed compensation', () => {
   for (const rewardMode of ['lottery', undefined, 'unknown', null]) {
     expect(taskFit({ ...base, publishedAt:null, rewardMode }, now).bonus).toBe(0);
   }
+  expect(taskFit({ ...base, publishedAt: null, rewardPoints: 9, estimatedMinutes: 2 }, now).bonus).toBe(0);
 });
