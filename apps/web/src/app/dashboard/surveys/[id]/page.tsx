@@ -936,7 +936,7 @@ export default function SurveyDetailPage() {
     if (selectedQuestionIndex !== null && selectedQuestionIndex >= 0 && selectedQuestionIndex < questions.length) {
       const q = questions[selectedQuestionIndex];
       return canEdit ? (
-        <QuestionEditor
+        <QuestionEditor siblings={questions}
           onMove={handleMove}
           questionCount={questions.length}
           question={q}
@@ -1078,7 +1078,7 @@ export default function SurveyDetailPage() {
 
           {questions.map((q, index) =>
             canEdit ? (
-              <QuestionEditor
+              <QuestionEditor siblings={questions}
                 onMove={handleMove}
                 questionCount={questions.length}
                 key={q.id ?? index}

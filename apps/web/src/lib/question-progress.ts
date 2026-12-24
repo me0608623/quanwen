@@ -1,9 +1,13 @@
+import { customFields,invalidVector } from './advanced-fields';
 import { Model, type Question, type QuestionMatrixDropdownModel, type QuestionMatrixModel } from 'survey-core';
 
 // SurveyJS considers a partially filled matrix (even a single unchecked box)
 // non-empty. Count required rows the same way as the submission validator.
 export function isQuestionAnswered(q: Question) {
   if (q.isEmpty()) return false;
+  const advanced=customFields.get(q)?.config;
+  if (advanced && invalidVector(advanced,q.value)) return false;
+  if (q.getType()==='imagepicker' && Array.isArray(q.value) && q.value.length<Number(advanced?.minSelectedChoices??1)) return false;
   const type = q.getType();
   if (type === 'ranking') {
     const choices = (q as import('survey-core').QuestionRankingModel).choices;

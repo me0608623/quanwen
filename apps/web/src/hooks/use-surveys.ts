@@ -167,6 +167,9 @@ export interface AudienceCriteria {
  *   - skipToEnd: true 代表直接結束問卷
  */
 export interface SkipLogicRule {
+  metric?: number;
+  threshold?: number;
+  hasFile?: boolean;
   selectedOptionId?: string;     // for single_choice
   ratingOperator?: 'eq' | 'gte' | 'lte';
   selectedRating?: number;       // for rating

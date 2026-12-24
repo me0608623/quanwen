@@ -1,0 +1,54 @@
+.tour {
+  color: #263f35;
+  max-width: 1040px;
+  margin: auto;
+  padding: clamp(32px, 6vw, 80px) 6%;
+}
+.tour h2 {
+  font-size: clamp(26px, 2.4vw, 42px);
+  margin-bottom: 12px;
+}
+.tour dl {
+  margin: 28px 0;
+}
+.tour dl div {
+  display: grid;
+  grid-template-columns: 8em 1fr;
+  gap: 10px;
+  border-top: 1px solid #d3c9bc;
+  padding: 16px 0;
+}
+.tour dt {
+  font-weight: 650;
+}
+.tour dd,
+.tour > p {
+  line-height: 1.85;
+  color: #504131;
+}
+.tour > button {
+  min-height: 48px;
+  border-radius: 28px;
+  background: #314f40;
+  color: white;
+  padding: 10px 24px;
+}
+.sample {
+  margin-top: 24px;
+}
+.sample > p {
+  font-size: 15px;
+  margin-bottom: 15px;
+}
+@media (max-width: 650px) {
+  .tour dl div {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+  .sample {
+    margin-inline: -4vw;
+  }
+  .sample > p {
+    padding-inline: 4vw;
+  }
+}

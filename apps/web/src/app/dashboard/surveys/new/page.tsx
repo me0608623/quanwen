@@ -737,7 +737,7 @@ export default function NewSurveyPage() {
             {questions.map((q, i) => (
               <div id={'question-' + i} tabIndex={-1} key={i} onFocus={() => setCurrent(i)}
                 className="scroll-mt-36 rounded-lg focus-visible:ring-2 focus-visible:ring-primary">
-                <QuestionEditor
+                <QuestionEditor siblings={questions}
                 onMove={handleMove}
                 questionCount={questions.length}
                 question={q}

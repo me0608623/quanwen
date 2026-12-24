@@ -2,12 +2,18 @@
 
 import { ArrowDown, CornerDownRight, Flag, GitBranch, TriangleAlert } from 'lucide-react';
 import type { SurveyQuestion, SkipLogicRule } from '@/hooks/use-surveys';
+import {metricLabels} from '../../../../../packages/shared-types/survey-fields';
 import { questionKind } from './question-types';
 import { cn } from '@/lib/utils';
 
 type Rule = SkipLogicRule & { selectedOptionLabel?: string };
 
 function condition(q: SurveyQuestion, rule: Rule) {
+  if(rule.hasFile) return '已上傳圖片';
+  if(rule.metric!=null) {
+    const key=metricLabels(q.config??{})[rule.metric];
+    return key && rule.threshold!=null ? key+' '+(rule.ratingOperator==='eq'?'=':rule.ratingOperator==='lte'?'≤':'≥')+' '+rule.threshold:'';
+  }
   if (typeof rule.selectedRating === 'number') {
     const op = rule.ratingOperator === 'eq' ? '=' : rule.ratingOperator === 'lte' ? '≤' : '≥';
     return '評分 ' + op + ' ' + rule.selectedRating;

@@ -1,6 +1,6 @@
 import type { SurveyQuestion } from '@/hooks/use-surveys';
 import {
-  ListOrdered, Image, Gauge, SlidersHorizontal, AlignLeft, CalendarDays, CircleDot, Clock, Grid2X2, Hash, ListFilter,
+  Network, PieChart, ListRestart, Paperclip, Images, ArrowLeftRight, Tags, ListOrdered, Image, Gauge, SlidersHorizontal, AlignLeft, CalendarDays, CircleDot, Clock, Grid2X2, Hash, ListFilter,
   ListChecks, LockKeyhole, Star, Table2, ToggleLeft, Type, type LucideIcon,
 } from 'lucide-react';
 
@@ -34,6 +34,13 @@ export const questionTypes = [
   { group: '評分與矩陣', key: 'slider', value: 'rating', label: '滑桿題', icon: SlidersHorizontal, description: '拖動滑桿或用方向鍵選擇數值。間距須能整除整段範圍。', config: { variant: 'slider', scaleStart: 0, maxRating: 100, step: 1 } },
   { group: '評分與矩陣', key: 'matrix', value: 'matrix', label: '單選矩陣', icon: Table2, description: '多個項目共用選項，每列選一項。' },
   { group: '評分與矩陣', key: 'matrix_multi', value: 'matrix', label: '複選矩陣', icon: Grid2X2, description: '多個項目共用選項，每列可選多項。', config: { matrix: { multiple: true } } },
+  {group:'選擇',key:'cascade',value:'single_choice',label:'巢狀選擇題',icon:Network,description:'依層級逐步縮小選項範圍。',config:{variant:'cascade'}},
+  {group:'選擇',key:'carry',value:'multiple_choice',label:'重複核選題',icon:ListRestart,description:'只顯示前題勾選的項目。若來源未答或被跳過，本題也會略過。',config:{variant:'carry'}},
+  {group:'選擇',key:'image_multi',value:'multiple_choice',label:'圖片複選題',icon:Images,description:'勾選多張圖片，設定最少與最多張數。',config:{variant:'image_multi',imageUrls:['','']}},
+  {group:'數值與日期',key:'allocation',value:'text',label:'總計分配題',icon:PieChart,description:'分配整數點數，合計必須符合指定總數。',config:{variant:'allocation',total:100,items:['價格','品質','服務']}},
+  {group:'數值與日期',key:'price',value:'text',label:'價格敏感度題',icon:Tags,description:'依序詢問四個價格門檻。請在題目中標明產品、規格與計價單位。',config:{variant:'price'}},
+  {group:'文字與個資',key:'attachment',value:'text',label:'檔案上傳題',icon:Paperclip,description:'每份問卷限一題。收取一張 JPG 或 PNG 圖片，會壓縮並移除中繼資料。請勿收集個資。',config:{variant:'attachment',omitFromDraft:true}},
+  {group:'評分與矩陣',key:'semantic',value:'rating',label:'語意差異量表',icon:ArrowLeftRight,description:'用兩端相反的形容詞衡量受訪者印象。',config:{variant:'semantic',minLabel:'傳統',maxLabel:'創新',scaleStart:1,maxRating:7}},
 ] as const satisfies readonly TypeEntry[];
 
 export type DisplayQuestionType = typeof questionTypes[number]['key'];
@@ -43,6 +50,8 @@ export const typeGroups = groups.map(group => ({
 
 export function questionKind(q: SurveyQuestion) {
   const c = q.config;
+  const preset = questionTypes.find(t=>t.key===c?.variant && t.value===q.type);
+  if (preset) return preset;
   let key: DisplayQuestionType = q.type;
   if (q.type === 'text') {
     const input = c?.inputType;

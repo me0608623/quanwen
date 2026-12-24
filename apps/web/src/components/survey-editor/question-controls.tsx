@@ -1,5 +1,7 @@
 'use client';
 
+import './advanced-controls';
+import { customFields } from '@/lib/advanced-fields';
 import { ArrowDown, ArrowUp, Check, X } from 'lucide-react';
 import type { ImageItemValue, Question, QuestionImagePickerModel, QuestionRankingModel, QuestionSliderModel } from 'survey-core';
 import { ReactQuestionFactory, SurveyQuestionElementBase } from 'survey-react-ui';
@@ -66,13 +68,18 @@ class Slider extends SurveyQuestionElementBase {
 class PictureChoice extends SurveyQuestionElementBase {
   protected renderElement() {
     const q = this.questionBase as QuestionImagePickerModel;
+    const cfg=customFields.get(q)?.config;
+    const multi=cfg?.variant==='image_multi';
+    const ids:string[]=Array.isArray(q.value)?q.value:[];
+    const max=Number(cfg?.maxSelectedChoices??q.choices.length);
     return <fieldset disabled={q.isInputReadOnly} className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-3">
+      {multi && <legend className="pb-2 text-sm">可複選 {Number(cfg?.minSelectedChoices??1)} 至 {max} 張，已選 {ids.length} 張</legend>}
       {(q.choices as ImageItemValue[]).map(item => {
-        const selected = q.value === item.value;
+        const selected = multi?ids.includes(item.value):q.value === item.value;
         return <label key={item.value} className={'relative grid min-w-0 cursor-pointer gap-2 rounded-xl border-2 p-2 text-center focus-within:ring-2 ' +
           (selected ? 'border-[var(--qw-accent)] bg-slate-50' : 'border-slate-200 hover:border-slate-400')}>
-          <input className="sr-only" type="radio" name={q.name} value={item.value} checked={selected}
-            onChange={() => { q.value = item.value; }} />
+          <input className="sr-only" type={multi?'checkbox':'radio'} disabled={multi&&!selected&&ids.length>=max} name={q.name} value={item.value} checked={selected}
+            onChange={() => { q.value = !multi?item.value:selected?ids.filter(id=>id!==item.value):[...ids,item.value]; }} />
           {item.imageLink && <img src={item.imageLink} alt="" referrerPolicy="no-referrer" className="aspect-[4/3] w-full rounded-lg object-contain" />}
           <span className="break-words text-sm">{item.text}</span>
           {selected && <Check size={24} aria-hidden className="absolute right-1 top-1 rounded-full bg-[var(--qw-accent)] p-1 text-white" />}

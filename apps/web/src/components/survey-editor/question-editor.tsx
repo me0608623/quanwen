@@ -10,11 +10,14 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { ArrowDown, ArrowUp, LockKeyhole, Copy, GitBranch, PencilLine, Trash2 } from 'lucide-react';
 import { ImageUploader } from './image-uploader';
 
+import { metricLabels } from '../../../../../packages/shared-types/survey-fields';
+import { AdvancedSettings } from './advanced-settings';
 import { questionKind, typeGroups, type DisplayQuestionType } from './question-types';
 
 const DEFAULT_MATRIX_COLUMNS = ['非常不同意', '不同意', '普通', '同意', '非常同意'];
 
 interface QuestionEditorProps {
+  siblings?: SurveyQuestion[];
   question: SurveyQuestion;
   index: number;
   onChange: (q: SurveyQuestion) => void;
@@ -30,6 +33,7 @@ interface QuestionEditorProps {
 type ActiveTab = 'content' | 'logic';
 
 export function QuestionEditor({
+  siblings=[],
   question,
   index,
   onChange,
@@ -44,6 +48,8 @@ export function QuestionEditor({
   const section = question.config?.sectionBreak as { name: string; description?: string; color?: string } | undefined;
   const [activeTab, setActiveTab] = useState<ActiveTab>('content');
   const { key: displayType, description, icon: TypeIcon } = questionKind(question);
+  const metrics = metricLabels(question.config ?? {});
+  const imageOption = displayType === 'image_choice' || displayType === 'image_multi';
   const hintId = useId();
   const latest = useRef({ question, onChange });
   latest.current = { question, onChange };
@@ -51,7 +57,7 @@ export function QuestionEditor({
   // An upload can finish after the author edits a label or reorders options.
   const updateImage = (index: number, url: string) => {
     const { question: current, onChange: save } = latest.current;
-    if (current.config?.variant !== 'image_choice') return;
+    if (current.config?.variant !== 'image_choice' && current.config?.variant !== 'image_multi') return;
     const id = question.options?.[index]?.id;
     const urls = (current.config.imageUrls ?? []) as string[];
     const imageUrls = current.options?.map((o, i) => (id ? o.id === id : i === index) ? url : urls[i] ?? '');
@@ -111,7 +117,7 @@ export function QuestionEditor({
     const urls = new Map(original.map((o, i) => [o.id, images[i]]));
     const options = change(original).map((o, sortOrder) => ({ ...o, sortOrder }));
     const config = { ...question.config };
-    if (displayType === 'image_choice') config.imageUrls = options.map(o => o.id && urls.get(o.id) || '');
+    if (imageOption) config.imageUrls = options.map(o => o.id && urls.get(o.id) || '');
     if (rules.length) config.skipLogic = rules.flatMap(rule => {
       if (!rule.selectedOptionId) {
         if ('selectedOptionLabel' in rule && !options.some(o => o.label === rule.selectedOptionLabel)) return [];
@@ -174,9 +180,10 @@ export function QuestionEditor({
       next.selectedRating = displayType === 'slider' ? Number(question.config?.scaleStart ?? 0)
         : displayType === 'nps' ? 9 : Math.min(3, Number(question.config?.maxRating ?? 5));
       next.ratingOperator = 'gte';
-    } else {
-      return;
-    }
+    } else if (metrics.length) {
+      next.metric=0; next.threshold=1; next.ratingOperator='gte';
+    } else if(displayType==='attachment') next.hasFile=true;
+    else return;
     updateSkipLogic([...rules, next]);
   };
 
@@ -209,6 +216,10 @@ export function QuestionEditor({
       delete baseConfig.kind;
     }
     if (!keepsChoices) delete baseConfig.skipLogic;
+    for(const k of ['sourceIndex','items','total','omitFromDraft']) delete baseConfig[k];
+    if(['allocation','price','attachment','carry','semantic','cascade','image_multi'].includes(nextType)){
+      for(const k of ['isAttentionCheck','correctValue','kind']) delete baseConfig[k];
+    }
     for (const key of ['imageUrls', 'step', 'minValue', 'maxValue', 'maxLength', 'matrix', 'scaleStart', 'maxRating', 'reverseOfIndex', 'minLabel', 'maxLabel'])
       delete baseConfig[key];
     delete baseConfig.variant;
@@ -269,7 +280,7 @@ export function QuestionEditor({
     const options = preset.value.endsWith('_choice')
       ? (question.options?.length ? question.options : ['', ''].map((label, sortOrder) => ({ id: crypto.randomUUID(), label, sortOrder })))
       : undefined;
-    if (nextType === 'image_choice') config.imageUrls = options?.map(() => '');
+    if (nextType === 'image_choice' || nextType === 'image_multi') config.imageUrls = options?.map((_,i) => images[i] ?? '');
     onChange({ ...question, type: preset.value, options, config });
   };
 
@@ -426,11 +437,12 @@ export function QuestionEditor({
           </div>
 
           {displayType === 'yes_no' && <p className="text-sm text-muted-foreground">固定選項為「是」和「否」，可分別設定跳題。</p>}
-          {isChoiceType && displayType !== 'yes_no' && (
+          <AdvancedSettings {...{question,index,siblings,onChange}} />
+          {isChoiceType && displayType !== 'yes_no' && displayType !== 'carry' && (
             <div className="space-y-2 pl-2">
               {(question.options ?? []).map((opt, i) => (
                 <div key={opt.id ?? i} className="flex flex-wrap items-center gap-2">
-                  {displayType === 'image_choice' && <div className="w-full space-y-2 rounded-md border p-2">
+                  {imageOption && <div className="w-full space-y-2 rounded-md border p-2">
                     <ImageUploader compact label={'選項 ' + (i + 1) + ' 圖片'} value={images[i]}
                       onChange={url => updateImage(i, url ?? '')} />
                     <input type="url" aria-label={'選項 ' + (i + 1) + ' 圖片網址'} value={images[i] ?? ''}
@@ -457,7 +469,7 @@ export function QuestionEditor({
                 + 新增選項
               </button>
 
-              {displayType !== 'ranking' && displayType !== 'image_choice' && <button type="button" className="ml-3 text-xs text-primary disabled:opacity-40"
+              {displayType !== 'ranking' && !imageOption && displayType !== 'cascade' && <button type="button" className="ml-3 text-xs text-primary disabled:opacity-40"
                 disabled={(question.options?.length ?? 0) >= 50 || !!findOtherOption(question.options ?? [])}
                 onClick={() => addLabels(['其他（請填寫）'], true)}>＋ 其他（請填寫）</button>}
               <details className="text-sm">
@@ -468,7 +480,7 @@ export function QuestionEditor({
                   className="rounded bg-primary px-3 py-1 text-primary-foreground disabled:opacity-40">加入 {lines.length} 個選項</button>
                 <span className="ml-2 text-xs">還可加入 {remaining} 項</span>
               </details>
-              {displayType === 'multiple_choice' && (
+              {(displayType === 'multiple_choice' || displayType === 'image_multi') && (
                 <fieldset className="flex flex-wrap gap-3 rounded-md bg-muted/40 p-3">
                   <legend className="text-xs font-medium">選取數量（選填）</legend>
                   {(['minSelectedChoices', 'maxSelectedChoices'] as const).map(key => (
@@ -689,7 +701,7 @@ export function QuestionEditor({
 
       {activeTab === 'logic' && (
         <div className="space-y-3">
-          {(isChoiceType || isRatingLike) && (
+          {(isChoiceType || isRatingLike || metrics.length>0 || displayType==='attachment') && (
             <button type="button" onClick={addRule} className="text-xs text-primary hover:underline">
               + 新增跳題規則
             </button>
@@ -704,6 +716,16 @@ export function QuestionEditor({
             <div key={ruleIndex} className="rounded border border-border p-2 space-y-2">
               <div className="text-xs font-medium">規則 {ruleIndex + 1}</div>
 
+              {displayType==='attachment' && <p className="text-sm">若已上傳圖片</p>}
+              {metrics.length>0 && <div className="flex flex-wrap items-center gap-2 text-sm [&_select]:min-h-11">
+                <select aria-label="跳題項目" value={rule.metric ?? ''} onChange={e=>updateRule(ruleIndex,{metric:Number(e.target.value)})}>
+                  {metrics.map((label,i)=><option key={i} value={i}>{label}</option>)}
+                </select>
+                <select aria-label="比較方式" value={rule.ratingOperator} onChange={e=>updateRule(ruleIndex,{ratingOperator:e.target.value as SkipLogicRule['ratingOperator']})}>
+                  <option value="gte">大於等於</option><option value="lte">小於等於</option><option value="eq">等於</option>
+                </select>
+                <input aria-label="跳題門檻" className="w-28 rounded border p-2" type="number" min={0} value={rule.threshold??''} onChange={e=>updateRule(ruleIndex,{threshold:e.target.value===''?undefined:Number(e.target.value)})}/>
+              </div>}
               {isChoiceType && (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs text-muted-foreground">{displayType === 'ranking' ? '若第一名為' : '若選項為'}</span>

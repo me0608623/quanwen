@@ -28,6 +28,7 @@ interface SurveyJsQuestion {
   // QUA-279: question image
   imageLink?: string;
   choices?: SurveyJsChoice[];
+  multiSelect?: boolean;
   selectToRankEnabled?: boolean;
   step?: number;
   showLabel?: boolean;
@@ -381,7 +382,11 @@ function convertQuestion(q: PublicQuestion): SurveyJsQuestion {
     }
 
     case 'multiple_choice': {
-      const otherOpt = findOtherOption(q.options);
+      if(q.config?.variant==='image_multi') {
+        const urls=(q.config.imageUrls??[]) as string[];
+        return {...base,type:'imagepicker',multiSelect:true,showLabel:true,choices:q.options.map(o=>({value:o.id,text:o.label,imageLink:resolveAssetUrl(urls[o.sortOrder])}))};
+      }
+      const otherOpt = q.config?.variant==='carry'?undefined:findOtherOption(q.options);
       if (q.config?.variant === 'ranking') {
         return {
           ...base, type: 'ranking', selectToRankEnabled: true,

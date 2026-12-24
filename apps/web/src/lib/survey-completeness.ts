@@ -3,6 +3,7 @@
  * Messages are Traditional Chinese for surveyor-facing UX.
  */
 
+import {fieldError,metricRule} from '../../../../packages/shared-types/survey-fields';
 import { MAX_SURVEY_QUESTIONS } from './editor-order';
 
 export type SurveyQuestionLike = {
@@ -35,7 +36,9 @@ export function validateSurveyQuestions(questions: SurveyQuestionLike[]): Comple
     const n = i + 1;
     const warn = (detail: string) => issues.push({ path: 'questions.' + i + '.config', questionIndex: i, message: '第 ' + n + ' 題' + detail });
     const c = q.config ?? {};
-    if (c.variant === 'image_choice') {
+    const issue = fieldError(q,i,questions);
+    if (issue) warn(issue);
+    if (c.variant === 'image_choice' || c.variant === 'image_multi') {
       const urls = c.imageUrls;
       q.options?.forEach((_, index) => {
         const url = Array.isArray(urls) ? urls[index] : undefined;
@@ -57,6 +60,7 @@ export function validateSurveyQuestions(questions: SurveyQuestionLike[]): Comple
       if (typeof c.maxLength === 'number' && (!Number.isInteger(c.maxLength) || c.maxLength < 1 || c.maxLength > 5000)) warn('字數上限應為 1 至 5000');
     }
     if (Array.isArray(c.skipLogic)) for (const rule of c.skipLogic) {
+      if (q.type==='text' && !metricRule(c,rule)) warn('請確認跳題項目與門檻');
       if (!rule.skipToEnd && (!Number.isInteger(rule.skipToQuestionIndex) || rule.skipToQuestionIndex <= i || rule.skipToQuestionIndex >= questions.length))
         warn('請在邏輯頁籤重新選擇後續跳題目標');
       if (q.type === 'rating' && (!Number.isInteger(rule.selectedRating) || rule.selectedRating < Number(c.scaleStart ?? 1) || rule.selectedRating > Number(c.maxRating ?? 5))) warn('跳題分數超出量表範圍');

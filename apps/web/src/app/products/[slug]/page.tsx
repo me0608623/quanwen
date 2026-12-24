@@ -1,3 +1,4 @@
+import {FieldTour} from "@/components/brand/field-tour";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Image from "next/image";
@@ -126,6 +127,7 @@ function Product({ id }: { id: Chapter }) {
           )}
         </section>
       </div>
+      {id === "create" && <FieldTour />}
       <section className={p.questions}>
         <h2>常見問題</h2>
         {item.faq.map(([title, desc]) => (

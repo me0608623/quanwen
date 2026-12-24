@@ -4,6 +4,7 @@ import { QuestionnaireModel } from './question-progress';
 import { quanswenToSurveyJs } from './surveyjs-adapter';
 
 const answers: Record<DisplayQuestionType, unknown> = {
+  cascade: "a", carry: ["a"], image_multi: ["a", "b"], allocation: "[10,20,70]", price: "[1,2,3,4]", semantic: 4, attachment: "image",
   single_choice: 'a', multiple_choice: ['a', 'b'], image_choice: 'a', dropdown: 'b',
   ranking: ['b', 'a'], yes_no: false, short: '字', text: '作答內容', encrypted: '測試',
   numeric: 0, date: '2026-12-19', time: '00:00', rating: 3, nps: 0, slider: 0,

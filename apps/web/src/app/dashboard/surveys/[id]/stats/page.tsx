@@ -70,7 +70,23 @@ import { StatsPageSkeleton, StatsPanelSkeleton, PanelSkeletonContent } from '@/c
 import { EmptyCapabilityCard } from '@/components/stats/empty-capability-card';
 
 interface OptionCount { optionId: string; label: string; count: number }
+function UploadedImages({surveyId,questionId}:{surveyId:string;questionId:string}){
+  const [page,setPage]=useState(0);
+  const {data,isError,isLoading}=useQuery<{images:string[];more:boolean}>({
+    queryKey:['attachments',surveyId,questionId,page],enabled:page>0,gcTime:0,
+    queryFn:async()=> (await api.get('/surveys/'+surveyId+'/attachments',{params:{questionId,page}})).data,
+  });
+  return <div className="space-y-2 text-sm">
+    <button type="button" className="min-h-11 underline" onClick={()=>setPage(page?0:1)}>{page?'收起圖片':'查看壓縮圖片（僅發卷者）'}</button>
+    {page>0&&<>{isLoading?'載入中…':isError?'無法讀取圖片，請重新開啟。':null}
+      <div className="grid gap-3 sm:grid-cols-2">{data?.images.map((src,i)=><img key={i} alt={'上傳圖片 '+((page-1)*8+i+1)} src={src} className="max-w-full rounded-lg"/>)}</div>
+      <div className="flex gap-4"><button className="min-h-11 disabled:opacity-40" disabled={page===1} onClick={()=>setPage(page-1)}>上一頁</button>
+        <button className="min-h-11 disabled:opacity-40" disabled={!data?.more} onClick={()=>setPage(page+1)}>下一頁</button></div></>}
+  </div>
+}
+
 interface QuestionStat {
+  metrics?: {label:string;mean:number;median:number;min:number;max:number}[];
   questionId: string;
   title: string;
   type: string;
@@ -786,6 +802,14 @@ export default function SurveyStatsPage() {
           )}
 
           {q.descriptive && <NumberSummary summary={q.descriptive} />}
+          {q.variant==='attachment' && q.totalAnswers>0 && <UploadedImages surveyId={id} questionId={q.questionId}/>}
+          {!!q.metrics?.length && <div className="space-y-3 text-sm">
+            <p className="text-muted-foreground">{q.variant==='price'?'各價格門檻分開統計，中位數不代表最佳售價。':'每個項目均納入分配為零的回答。'}</p>
+            {q.metrics.map((m,i)=><div key={i} className="grid gap-1 rounded-lg border p-3">
+              <strong>{m.label}</strong>
+              <span className="tabular-nums">平均 {m.mean.toFixed(2)} · 中位數 {m.median} · 範圍 {m.min} 至 {m.max}</span>
+            </div>)}
+          </div>}
           {q.optionCounts && q.optionCounts.length > 0 && (
             <ChoiceSummary data={q.optionCounts} answered={q.totalAnswers} multiple={q.type==='multiple_choice' && q.variant!=='ranking'} />
           )}

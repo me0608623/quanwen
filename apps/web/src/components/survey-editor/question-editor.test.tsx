@@ -38,7 +38,7 @@ describe('QuestionEditor', () => {
     expect(props.onMove.mock.calls).toEqual([[0, 1], [1, 0]]);
   });
 
-  it('groups 17 choices and keeps matrix content when switching modes', () => {
+  it('groups 24 choices and keeps matrix content when switching modes', () => {
     const props = { index: 0, onChange: vi.fn(), onRemove: vi.fn() };
     const question: SurveyQuestion = {
       ...baseQuestion, type: 'matrix', options: undefined,
@@ -47,7 +47,7 @@ describe('QuestionEditor', () => {
     const { rerender } = render(<QuestionEditor {...props} question={question} />);
     const select = screen.getByLabelText('第 1 題類型');
     expect(within(select).getAllByRole('group')).toHaveLength(4);
-    expect(within(select).getAllByRole('option')).toHaveLength(17);
+    expect(within(select).getAllByRole('option')).toHaveLength(24);
     fireEvent.change(select, { target: { value: 'matrix_multi' } });
     const multi = props.onChange.mock.calls[0][0];
     expect(multi.config.matrix).toEqual({ rows: ['服務'], columns: ['好', '普通'], multiple: true });

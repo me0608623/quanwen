@@ -15,6 +15,11 @@ export function reindexQuestions(next: SurveyQuestion[]): SurveyQuestion[] {
         return { ...rule, skipToQuestionIndex: target > sortOrder ? target : undefined };
       });
     }
+    if (config.variant === 'carry' && typeof config.sourceIndex === 'number') {
+      const target=position(config.sourceIndex);
+      if (config.sourceIndex<0 || target<0 || target>=sortOrder) delete config.sourceIndex;
+      else config.sourceIndex=target;
+    }
     if (typeof config.reverseOfIndex === 'number') {
       const target = position(config.reverseOfIndex);
       if (target < 0) delete config.reverseOfIndex;
