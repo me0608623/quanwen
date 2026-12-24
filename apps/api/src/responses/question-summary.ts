@@ -1,3 +1,4 @@
+import { priceSensitivity } from './price-sensitivity';
 import { metricLabels, parseVector } from '../../../../packages/shared-types/survey-fields';
 import { meanEstimate, proportionInterval } from '../analytics/uncertainty';
 import { scaleBounds } from '../surveys/scale';
@@ -36,8 +37,10 @@ type Summary = {
   intervals?: Array<ReturnType<typeof proportionInterval>>;
   variant?: unknown;
   sampleTexts?: string[];
-  optionCounts?: { optionId: string; label: string; count: number }[];
+  optionCounts?: { optionId: string; label: string; count: number; meanRank?: number; points?: number }[];
   descriptive?: ReturnType<typeof describeValues>;
+  priceSensitivity?: ReturnType<typeof priceSensitivity>;
+  npsGroups?: { promoters: number; passives: number; detractors: number };
   npsScore?: number | null;
   ratingMin?: number;
   ratingMax?: number;
@@ -50,11 +53,14 @@ type Summary = {
 // One source of counts for the dashboard, insights and report exports.
 export function questionSummary(q: Question, answers: Answer[], options: Option[]): Summary {
   const cfg = (q.config ?? {}) as Record<string, unknown>;
-  if (cfg.variant === 'attachment') return {variant:cfg.variant,totalAnswers:answers.filter(a=>!!a.textAnswer).length};
+  if (cfg.variant === 'attachment') return {variant:cfg.variant,totalAnswers:answers.filter(a=>!!a.textAnswer?.trim()).length};
   const metrics = metricLabels(cfg);
   if (metrics.length) {
     const rows = answers.flatMap(a=>{const values=parseVector(cfg,a.textAnswer); return values?[values]:[];});
-    return {variant:cfg.variant,totalAnswers:rows.length,metrics: !rows.length || privateField(q) ? [] :
+    if (!rows.length || privateField(q)) return {variant:cfg.variant,totalAnswers:rows.length,metrics:[]};
+    return {variant:cfg.variant,totalAnswers:rows.length,
+      ...(cfg.variant === 'price' && {priceSensitivity: priceSensitivity(rows)}),
+      metrics:
       metrics.map((label,i)=>{
         const {mean,median,min,max}=describeValues(rows.map(row=>row[i]))!;
         return {label:redactPii(label),mean,median,min,max};
@@ -68,6 +74,7 @@ export function questionSummary(q: Question, answers: Answer[], options: Option[
         ? binary
         : [...options].sort((a, b) => a.sortOrder - b.sortOrder);
     const counts = new Map(labels.map((o) => [o.id, 0]));
+    const rankSums = new Map<string, number>();
     let totalAnswers = 0;
     for (const { selectedOptionIds: ids } of answers) {
       if (!Array.isArray(ids) || !ids.length) continue;
@@ -76,13 +83,26 @@ export function questionSummary(q: Question, answers: Answer[], options: Option[
       if (ranking && (chosen.size !== labels.length || ids.length !== labels.length)) continue;
       if (ids.some((id) => !counts.has(id))) continue;
       totalAnswers++;
+      if (ranking) {
+        ids.forEach((id, i) => rankSums.set(id, (rankSums.get(id) ?? 0) + i + 1));
+      }
       for (const id of ranking ? [ids[0]] : chosen) counts.set(id, counts.get(id)! + 1);
     }
-    const optionCounts = labels.map((o) => ({
-      optionId: o.id,
-      label: redactPii(o.label),
-      count: counts.get(o.id)!,
-    }));
+    const optionCounts = labels.map((o) => {
+      const count = counts.get(o.id)!;
+      const rankSum = rankSums.get(o.id) ?? 0;
+      return {
+        optionId: o.id,
+        label: redactPii(o.label),
+        count,
+        ...(ranking && totalAnswers > 0
+          ? {
+              meanRank: rankSum / totalAnswers,
+              points: (labels.length + 1) * totalAnswers - rankSum,
+            }
+          : {}),
+      };
+    });
     return { totalAnswers, variant: cfg.variant, optionCounts, intervals:optionCounts.map(o=>proportionInterval(o.count,totalAnswers)) };
   }
   if (q.type === 'rating') {
@@ -98,11 +118,16 @@ export function questionSummary(q: Question, answers: Answer[], options: Option[
     }));
     for (const value of ratings) ratingBuckets[(value - ratingMin) / step].count++;
     const descriptive = describeValues(ratings);
+    const npsGroups = cfg.variant === 'nps' ? {
+      promoters: ratings.filter(v => v >= 9).length,
+      passives: ratings.filter(v => v === 7 || v === 8).length,
+      detractors: ratings.filter(v => v <= 6).length,
+    } : undefined;
     return {
       totalAnswers: ratings.length,
       estimate: meanEstimate(ratings),
-      ...(cfg.variant === 'nps' && { npsScore: ratings.length
-        ? Math.round(100 * (ratings.filter(v => v >= 9).length - ratings.filter(v => v <= 6).length) / ratings.length)
+      ...(npsGroups && { npsGroups, npsScore: ratings.length
+        ? Math.round(100 * (npsGroups.promoters - npsGroups.detractors) / ratings.length)
         : null }),
       variant: cfg.variant,
       averageRating: descriptive?.mean ?? null,

@@ -50,6 +50,25 @@ export async function loadExportAnswers(db: AppDb, surveyId: string, responseIds
   ));
 }
 
+function summaryNotes(s: ReturnType<typeof questionSummary>): string[] {
+  const notes: string[] = [];
+  const g = s.npsGroups;
+  if (g) notes.push(`推薦者 ${g.promoters} 人 · 被動者 ${g.passives} 人 · 貶損者 ${g.detractors} 人`);
+  const p = s.priceSensitivity;
+  if (p) {
+    notes.push(`Van Westendorp 窄區間法 · 嚴格遞增 ${p.count} 份 · 排除同價 ${s.totalAnswers - p.count} 份`);
+    if (p.lower != null && p.upper != null && p.optimal != null && p.indifference != null) {
+      notes.push(`可接受區間 ${p.lower.toFixed(2)} 至 ${p.upper.toFixed(2)} · 最適價格點 ${p.optimal.toFixed(2)} · 無差異點 ${p.indifference.toFixed(2)}`);
+      if (p.count < 30) notes.push('樣本少於 30 份，交點僅供探索。');
+    } else notes.push('嚴格遞增回答不足 3 份，暫不估計交點。');
+  }
+  if (s.variant === 'ranking' && s.totalAnswers) {
+    notes.push('人數只計第一名。加權積分由選項數逐名遞減至 1 分。');
+    s.optionCounts?.forEach((o,i) => notes.push(`選項 ${i+1} · 平均名次 ${o.meanRank?.toFixed(2)} · 加權積分 ${o.points}`));
+  }
+  return notes;
+}
+
 export function reportQuestionLabel(type: string, config: Record<string, unknown>): string {
   const name=fieldName(config.variant);
   if (name) return config.variant==='semantic' ? name+'（'+redactPii(String(config.minLabel))+' → '+redactPii(String(config.maxLabel))+'）' : name;
@@ -328,6 +347,7 @@ export class ExportService {
               ...(q.unknownCount ? ['無法判定是否顯示 ' + q.unknownCount] : []),
               ...(q.npsScore != null ? ['NPS ' + q.npsScore] : []),
             ].join('  ·  '), fontSize: 9, color: '#555', margin: [0,0,0,5] },
+            ...q.notes.map(text => ({text,fontSize:10})),
             ...(q.metrics ?? []).map(m=>({text:m.label+' · 平均 '+m.mean.toFixed(2)+' · 中位數 '+m.median,fontSize:10})),
             ...(q.descriptive ? [{text: '平均數 ' + q.descriptive.mean.toFixed(2) + '  ·  中位數 ' +
               q.descriptive.median + '  ·  母體標準差 ' + q.descriptive.stddev.toFixed(2), fontSize: 10 }] : []),
@@ -715,6 +735,7 @@ export class ExportService {
         ranking:config.variant==='ranking',estimate:summary.estimate,intervals:summary.intervals,
         responseCount,
         ...coverage(q.id, responseCount),
+        notes: summaryNotes(summary),
         metrics: summary.metrics,
         descriptive: summary.descriptive,
         npsScore: summary.npsScore,
@@ -1105,6 +1126,7 @@ export class ExportService {
     for (const [index, q] of stats.questionStats.entries()) {
       lines.push('');
       lines.push(`### Q${index + 1}（${q.typeLabel}）：${q.title}`);
+      lines.push(...q.notes);
       for (const m of q.metrics ?? []) lines.push(m.label+' · 平均 '+m.mean.toFixed(2)+' · 中位數 '+m.median);
       lines.push('');
       lines.push(`類型：\`${q.type}\`　回應數：${q.responseCount}`);

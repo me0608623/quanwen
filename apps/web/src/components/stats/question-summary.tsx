@@ -39,7 +39,7 @@ export function ChoiceSummary({
   answered,
   multiple,
 }: {
-  data: { optionId: string; label: string; count: number }[];
+  data: { optionId: string; label: string; count: number; meanRank?: number; points?: number }[];
   answered: number;
   multiple: boolean;
 }) {
@@ -48,6 +48,8 @@ export function ChoiceSummary({
     <div className="space-y-3">
       <p className="text-xs leading-5 text-slate-600">
         比例以本題 {answered} 位作答者為分母。{multiple && '可複選，選取率合計可能超過 100%。'}
+        {data.some((o) => o.meanRank !== undefined) &&
+          '人數與比例只計第一名。加權積分由第一名取得與選項數相同的分數，每降一名少一分。'}
       </p>
       <ul className="space-y-3">
         {data.map((o) => (
@@ -58,6 +60,11 @@ export function ChoiceSummary({
                 {o.count} 人 · <strong>{percentage(o.count, answered)}</strong>
               </span>
             </div>
+            {o.meanRank !== undefined && (
+              <div className="mt-0.5 text-xs tabular-nums text-slate-500">
+                平均名次 {o.meanRank.toFixed(2)} · 加權積分 {o.points}
+              </div>
+            )}
             <div aria-hidden="true" className="mt-1.5 h-2 rounded bg-stone-100">
               <div
                 className="h-full rounded bg-[#36748b]"
@@ -68,5 +75,31 @@ export function ChoiceSummary({
         ))}
       </ul>
     </div>
+  );
+}
+
+export function PriceSummary({ data, answered }: {
+  data: { count: number; lower?: number; upper?: number; optimal?: number; indifference?: number };
+  answered: number;
+}) {
+  const { count, lower, upper, optimal, indifference } = data;
+  return (
+    <section aria-label="價格敏感度交點" className="space-y-2 rounded-lg border bg-[#faf9f5] p-4 text-sm">
+      <h4 className="font-semibold">Van Westendorp 價格敏感度分析</h4>
+      <p>窄區間法 · 嚴格遞增 {count} 份 · 排除同價 {answered - count} 份</p>
+      {lower != null && upper != null && optimal != null && indifference != null ? (
+        <>
+          <dl className="grid gap-3 text-[#164c62] sm:grid-cols-3">
+            <div><dt>可接受區間</dt><dd>{lower.toFixed(2)} 至 {upper.toFixed(2)}</dd></div>
+            <div><dt>最適價格點</dt><dd>{optimal.toFixed(2)}</dd></div>
+            <div><dt>無差異點</dt><dd>{indifference.toFixed(2)}</dd></div>
+          </dl>
+          <p className="text-xs leading-5 text-slate-600">
+            {count < 30 && '樣本少於 30 份，交點僅供探索。'}
+            最適價格點為「太便宜」與「太貴」兩條曲線的交點，未考慮成本與實際銷量。
+          </p>
+        </>
+      ) : <p>嚴格遞增回答不足 3 份，暫不估計交點。</p>}
+    </section>
   );
 }

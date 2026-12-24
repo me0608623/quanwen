@@ -54,7 +54,7 @@ import { useAppToast } from '@/components/ui/app-toast';
 import { BatchAnalysisModal } from '@/components/stats/batch-analysis-modal';
 import { FactorPanel } from '@/components/stats/hypothesis-lab';
 import { ResearchGuide } from '@/components/stats/research-guide';
-import { NumberSummary, ChoiceSummary, type Descriptive } from '@/components/stats/question-summary';
+import { PriceSummary, NumberSummary, ChoiceSummary, type Descriptive } from '@/components/stats/question-summary';
 import { percentage } from '@/components/stats/stat-format';
 import { QualityDonut, RatingDistribution } from '@/components/stats/charts';
 import { TrendLineChart } from '@/components/stats/trend-chart';
@@ -69,7 +69,7 @@ import { AiReportExport } from '@/components/stats/ai-report-export';
 import { StatsPageSkeleton, StatsPanelSkeleton, PanelSkeletonContent } from '@/components/stats/panel-skeleton';
 import { EmptyCapabilityCard } from '@/components/stats/empty-capability-card';
 
-interface OptionCount { optionId: string; label: string; count: number }
+interface OptionCount { optionId: string; label: string; count: number; meanRank?: number; points?: number }
 function UploadedImages({surveyId,questionId}:{surveyId:string;questionId:string}){
   const [page,setPage]=useState(0);
   const {data,isError,isLoading}=useQuery<{images:string[];more:boolean}>({
@@ -86,6 +86,8 @@ function UploadedImages({surveyId,questionId}:{surveyId:string;questionId:string
 }
 
 interface QuestionStat {
+  npsGroups?: { promoters: number; passives: number; detractors: number };
+  priceSensitivity?: { count: number; lower?: number; upper?: number; optimal?: number; indifference?: number };
   metrics?: {label:string;mean:number;median:number;min:number;max:number}[];
   questionId: string;
   title: string;
@@ -801,6 +803,10 @@ export default function SurveyStatsPage() {
             <p className="text-sm italic text-muted-foreground">尚無回答資料</p>
           )}
 
+          {q.npsGroups && q.totalAnswers > 0 && (
+            <p className="text-sm tabular-nums">推薦者 {q.npsGroups.promoters} 人 · 被動者 {q.npsGroups.passives} 人 · 貶損者 {q.npsGroups.detractors} 人</p>
+          )}
+          {q.priceSensitivity && <PriceSummary data={q.priceSensitivity} answered={q.totalAnswers} />}
           {q.descriptive && <NumberSummary summary={q.descriptive} />}
           {q.variant==='attachment' && q.totalAnswers>0 && <UploadedImages surveyId={id} questionId={q.questionId}/>}
           {!!q.metrics?.length && <div className="space-y-3 text-sm">
