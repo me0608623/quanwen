@@ -126,3 +126,7 @@
   text-underline-offset: 4px;
 }
 .actions button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.unanswered summary { cursor: pointer; padding-block: 12px; font-weight: 600; }
+.unanswered > div { display: flex; flex-wrap: wrap; gap: 6px; max-height: 18vh; overflow-y: auto; }
+.unanswered button { min-height: 44px; padding: 6px 12px; border-radius: 8px; border: 1px solid #969d89; }
+.unanswered p { margin-top: 6px; font-size: 0.8rem; }

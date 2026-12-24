@@ -48,7 +48,7 @@ export function recommendations(data: Question[]) {
       name: '相關與量表信度',
       target: 'scale',
       ok: scale.length >= 2,
-      why: '配對資料可看 Pearson 相關。同一構面的題目才適合一起算信度。',
+      why: '線性關係看 Pearson，序位資料看 Spearman。同尺度前後測可比較配對差值。同一構面的題目才適合一起算信度。',
       need: '需要至少兩道有變異的評分題。',
     },
     {

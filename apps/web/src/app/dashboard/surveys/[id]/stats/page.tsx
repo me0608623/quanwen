@@ -57,6 +57,7 @@ import { ResearchGuide } from '@/components/stats/research-guide';
 import { PriceSummary, NumberSummary, ChoiceSummary, type Descriptive } from '@/components/stats/question-summary';
 import { percentage } from '@/components/stats/stat-format';
 import { QualityDonut, RatingDistribution } from '@/components/stats/charts';
+import { PacePanel } from '@/components/stats/pace-panel';
 import { TrendLineChart } from '@/components/stats/trend-chart';
 import { CrossTabSection } from '@/components/stats/cross-tab-panel';
 import { NpsSection } from '@/components/stats/nps-gauge';
@@ -151,7 +152,7 @@ function useSurveyStats(id: string) {
 
 // ─── 趨勢圖（recharts AreaChart）──────────────────────────────────────────────
 
-function TrendChart({ surveyId }: { surveyId: string }) {
+function TrendChart({ surveyId, stats, active }: { surveyId: string; stats: SurveyStats; active:boolean }) {
   const { data: trend = [], isLoading } = useSurveyTrend(surveyId);
 
   if (isLoading) {
@@ -164,6 +165,7 @@ function TrendChart({ surveyId }: { surveyId: string }) {
         近 30 天填答趨勢
       </h2>
       <TrendLineChart data={trend} />
+      <PacePanel trend={trend} total={stats.totalResponses} target={stats.targetCount} items={stats.questionStats} active={active}/>
     </section>
   );
 }
@@ -737,7 +739,7 @@ export default function SurveyStatsPage() {
       </div>
 
       {/* 趨勢圖 */}
-      <div id="trend"><TrendChart surveyId={id} /></div>
+      <div id="trend"><TrendChart surveyId={id} stats={stats} active={status === 'published'} /></div>
 
       {/* 交叉分析 */}
       <div id="advanced" className="space-y-6">

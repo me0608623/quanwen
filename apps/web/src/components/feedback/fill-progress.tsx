@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CircleCheck, ListChecks } from 'lucide-react';
-import type { QuestionnaireModel } from '@/lib/question-progress';
+import { focusQuestion } from '@/lib/focus-question';
+import { isQuestionAnswered, questionNumbers, type QuestionnaireModel } from '@/lib/question-progress';
 import s from './feedback.module.css';
 
 type Progress = ReturnType<QuestionnaireModel['getProgressInfo']>;
@@ -26,10 +27,17 @@ export function FillProgress({ model, busy, estimatedMinutes, onFindRequired, pr
   onFindRequired?: () => void;
 }) {
   const [info, setInfo] = useState(() => model.getProgressInfo());
+  const [pending, setPending] = useState<{name:string;number:number}[]>([]);
   const [completed, setCompleted] = useState(() => model.state === 'completed');
   useEffect(() => {
     const refresh = () => {
       const next = model.getProgressInfo();
+      const numbers = questionNumbers(model);
+      const list = model.getAllQuestions(true)
+        .filter(q => q.isRequired && numbers.has(q.name) && !isQuestionAnswered(q))
+        .map(q => ({ name:q.name, number:numbers.get(q.name)! }));
+      setPending(old => old.length === list.length && old.every((q,i) =>
+        q.name === list[i].name && q.number === list[i].number) ? old : list);
       setInfo(old => old.questionCount === next.questionCount &&
         old.answeredQuestionCount === next.answeredQuestionCount &&
         old.requiredQuestionCount === next.requiredQuestionCount &&
@@ -79,6 +87,19 @@ export function FillProgress({ model, busy, estimatedMinutes, onFindRequired, pr
             <button type="button" onClick={onFindRequired}>前往未答必填題</button>
           )}
         </div>
+      )}
+      {showRow && onFindRequired && pending.length > 1 && (
+        <details className={s.unanswered}>
+          <summary>查看未答必填題（{pending.length}）</summary>
+          <div>
+            {pending.map(item => <button key={item.name} type="button" onClick={event => {
+              const details = event.currentTarget.closest('details');
+              if (details) details.open = false;
+              focusQuestion(model, item.name);
+            }}>第 {item.number} 題</button>)}
+          </div>
+          <p>跨頁前會先檢查本頁必填題。</p>
+        </details>
       )}
     </div>
   );

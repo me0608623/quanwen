@@ -165,3 +165,20 @@ it('keeps progress after a blocked submit, then clears it on completion and rest
   model.dispose();
   next.dispose();
 });
+
+it('lists only visible unanswered items with stable numbers when a branch changes', () => {
+  const model = new QuestionnaireModel({ elements:[
+    {type:'text', name:'a',isRequired:true},
+    {type:'text', name:'b',isRequired:true,visibleIf:"{a} = 'yes'"},
+    {type:'text', name:'c',isRequired:true},
+  ]});
+  render(<FillProgress model={model} busy={false} onFindRequired={()=>{}}/>);
+  expect(screen.getByText('第 3 題')).toBeTruthy();
+  expect(screen.queryByText('第 2 題')).toBeNull();
+  act(()=>model.setValue('a','yes'));
+  expect(screen.getByText('第 2 題')).toBeTruthy();
+  expect(screen.queryByText('第 1 題')).toBeNull();
+  act(()=>model.setValue('a','no'));
+  expect(screen.queryByText('第 2 題')).toBeNull();
+  model.dispose();
+});
