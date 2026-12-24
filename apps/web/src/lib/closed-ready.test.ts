@@ -194,3 +194,32 @@ it("interrupts cooldown on disconnect and checks again after reconnect", async (
   await vi.advanceTimersByTimeAsync(180000);
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
+
+it("keeps the new connection when an aborted request settles after reconnect", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  let finish!: (result: Response) => void;
+  const get = vi.fn()
+    .mockImplementationOnce(() => new Promise<Response>(r => {finish = r;}))
+    .mockResolvedValueOnce(new Response(null, {status:204}));
+  vi.stubGlobal("fetch",get);
+  const {ensureClosedReady, closedState} = await import("./closed-ready");
+  const stale = ensureClosedReady();
+  online.mockReturnValue(false);
+  window.dispatchEvent(new Event("offline"));
+  online.mockReturnValue(true);
+  const current = ensureClosedReady();
+  expect(ensureClosedReady()).toBe(current);
+  expect(await current).toBe(true);
+  finish(new Response(null, {status:503}));
+  expect(await stale).toBe(false);
+  expect(closedState()).toBe("ready");
+  expect(get).toHaveBeenCalledTimes(2);
+});
+
+it("never retries early when the server cooldown exceeds this visit", async () => {
+  const get = vi.fn(async () => new Response(null,{status:429, headers:{"retry-after":"900"}}));
+  vi.stubGlobal("fetch",get);
+  const {ensureClosedReady} = await import("./closed-ready");
+  expect(await ensureClosedReady()).toBe(false);
+  expect(get).toHaveBeenCalledTimes(1);
+});
