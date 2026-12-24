@@ -1,4 +1,5 @@
-const DAY_MS = 24 * 60 * 60 * 1000;
+// Drafts live at most 24h, so the urgent window is the default 2h reminder window.
+const URGENT_MS = 2 * 60 * 60 * 1000;
 
 type ResumableDraft = {
   id: string;
@@ -31,7 +32,7 @@ export function resumePriority<T extends ResumableDraft>(
   for (const draft of drafts) {
     if (!isResumable(draft, now)) continue;
 
-    if (draft.expiresAt - now <= DAY_MS) {
+    if (draft.expiresAt - now <= URGENT_MS) {
       if (!urgent || draft.expiresAt < urgent.expiresAt) urgent = draft;
       continue;
     }

@@ -39,48 +39,58 @@ describe("resumePriority", () => {
     expect(resumePriority([expired, boundary], NOW)).toBeUndefined();
   });
 
-  it("treats expiry at exactly 24 hours as urgent", () => {
-    const at24 = makeDraft("at24", NOW + DAY, 0, 10);
-    const later = makeDraft("later", NOW + 2 * DAY, 10, 10);
+  it("treats expiry at exactly 2 hours as urgent", () => {
+    const at2h = makeDraft("at2h", NOW + 2 * HOUR, 0, 10);
+    const later = makeDraft("later", NOW + 4 * HOUR, 10, 10);
 
-    expect(resumePriority([later, at24], NOW)).toBe(at24);
+    expect(resumePriority([later, at2h], NOW)).toBe(at2h);
   });
 
   it("picks the earliest expiry within the urgent band", () => {
-    const unsynced = makeDraft("unsynced", NOW + 20 * HOUR, 0, 10, true);
-    const soonest = makeDraft("soonest", NOW + 2 * HOUR, 5, 10);
-    const complete = makeDraft("complete", NOW + 10 * HOUR, 10, 10);
+    const unsynced = makeDraft("unsynced", NOW + 2 * HOUR, 0, 10, true);
+    const soonest = makeDraft("soonest", NOW + 0.5 * HOUR, 5, 10);
+    const complete = makeDraft("complete", NOW + HOUR, 10, 10);
 
     expect(resumePriority([unsynced, complete, soonest], NOW)).toBe(soonest);
   });
 
   it("prefers unsynced drafts outside the urgent band", () => {
-    const synced = makeDraft("synced", NOW + 3 * DAY, 10, 10);
-    const unsynced = makeDraft("unsynced", NOW + 5 * DAY, 1, 10, true);
+    const synced = makeDraft("synced", NOW + 4 * HOUR, 10, 10);
+    const unsynced = makeDraft("unsynced", NOW + 6 * HOUR, 1, 10, true);
 
     expect(resumePriority([synced, unsynced], NOW)).toBe(unsynced);
   });
 
+  it("falls back to progress and sync state outside the urgent window", () => {
+    const justPast = makeDraft("justPast", NOW + 2 * HOUR + 1, 0, 10);
+    const highProgress = makeDraft("highProgress", NOW + DAY, 10, 10);
+    expect(resumePriority([justPast, highProgress], NOW)).toBe(highProgress);
+
+    const synced = makeDraft("synced", NOW + 8 * HOUR, 10, 10);
+    const unsynced = makeDraft("unsynced", NOW + DAY, 1, 10, true);
+    expect(resumePriority([synced, unsynced], NOW)).toBe(unsynced);
+  });
+
   it("compares completion proportion, not answered count", () => {
-    const small = makeDraft("small", NOW + 3 * DAY, 1, 2);
-    const big = makeDraft("big", NOW + 2 * DAY, 3, 10);
+    const small = makeDraft("small", NOW + 12 * HOUR, 1, 2);
+    const big = makeDraft("big", NOW + 3 * HOUR, 3, 10);
 
     expect(resumePriority([big, small], NOW)).toBe(small);
   });
 
   it("breaks proportion ties by earliest expiry, then stable input order", () => {
-    const later = makeDraft("later", NOW + 5 * DAY, 2, 4);
-    const sooner = makeDraft("sooner", NOW + 4 * DAY, 1, 2);
+    const later = makeDraft("later", NOW + 12 * HOUR, 2, 4);
+    const sooner = makeDraft("sooner", NOW + 8 * HOUR, 1, 2);
     expect(resumePriority([later, sooner], NOW)).toBe(sooner);
 
-    const first = makeDraft("first", NOW + 4 * DAY, 1, 2);
-    const second = makeDraft("second", NOW + 4 * DAY, 2, 4);
+    const first = makeDraft("first", NOW + 8 * HOUR, 1, 2);
+    const second = makeDraft("second", NOW + 8 * HOUR, 2, 4);
     expect(resumePriority([first, second], NOW)).toBe(first);
     expect(resumePriority([second, first], NOW)).toBe(second);
   });
 
   it("ignores invalid drafts", () => {
-    const valid = makeDraft("valid", NOW + 3 * DAY, 0, 1);
+    const valid = makeDraft("valid", NOW + 4 * HOUR, 0, 1);
     const invalid: Draft[] = [
       makeDraft("", NOW + HOUR, 0, 1),
       makeDraft("nan", NaN, 0, 1),
@@ -99,9 +109,9 @@ describe("resumePriority", () => {
   });
 
   it("never mutates or reorders the input", () => {
-    const unsynced = makeDraft("unsynced", NOW + 30 * HOUR, 1, 4, true);
-    const urgent = makeDraft("urgent", NOW + 20 * HOUR, 3, 4);
-    const other = makeDraft("other", NOW + 40 * HOUR, 2, 4);
+    const unsynced = makeDraft("unsynced", NOW + 12 * HOUR, 1, 4, true);
+    const urgent = makeDraft("urgent", NOW + HOUR, 3, 4);
+    const other = makeDraft("other", NOW + DAY, 2, 4);
     const input = [unsynced, urgent, other];
     const order = [...input];
 
