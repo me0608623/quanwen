@@ -351,6 +351,10 @@ describe('固定統計驗算 · 實際資料庫查詢、逐題結果與報表', 
   it('按答卷配對並排除缺值，驗證 r、R²、係數及信度', async () => {
     const corr = await analytics.getCorrelation(survey, owner, question(13), question(15));
     expect(corr).toMatchObject({ n: 7, pearsonR: 0.971 });
+    // Q13 midranks [1,2.5,2.5,4.5,4.5,6.5,6.5] vs [1..7]
+    expect(corr.spearmanR).toBeCloseTo(Math.sqrt(26.5 / 28), 4);
+    expect(corr.paired).toBeNull(); // scales 1..5 and 0..60
+    expect(corr.pearsonCI![0]).toBeLessThan(corr.pearsonR!);
     const reg = await analytics.getRegression(survey, owner, question(15), [question(13)]);
     expect(reg).toMatchObject({
       n: 7,
@@ -359,6 +363,7 @@ describe('固定統計驗算 · 實際資料庫查詢、逐題結果與報表', 
       adjustedRSquared: 0.931,
       predictors: [{ coefficient: 18.846, standardizedBeta: 0.971 }],
     });
+    expect(reg.predictors[0].adjustedP).toEqual(reg.predictors[0].p);
     expect(reg.predictors[0].p).toBeCloseTo(0.000277228674, 8);
     expect(await analytics.getScaleReliability(survey, owner, [question(13), question(14)])).toMatchObject({
       completeResponseCount: 8,

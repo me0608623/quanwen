@@ -125,13 +125,15 @@ export function RegressionSection({
                     <th className="pb-2 text-right font-medium">係數 B</th>
                     <th className="pb-2 text-right font-medium">標準化 β</th>
                     <th className="pb-2 text-right font-medium">t</th>
-                    <th className="pb-2 text-right font-medium">p</th>
+                    <th className="pb-2 text-right font-medium">原始 p</th>
+                    <th className="pb-2 text-right font-medium">Holm 校正</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr className="border-b border-border/50 text-muted-foreground">
                     <td className="py-2">截距</td>
                     <td className="py-2 text-right">{data.intercept}</td>
+                    <td className="py-2 text-right">—</td>
                     <td className="py-2 text-right">—</td>
                     <td className="py-2 text-right">—</td>
                     <td className="py-2 text-right">—</td>
@@ -142,8 +144,9 @@ export function RegressionSection({
                       <td className="py-2 text-right font-semibold">{p.coefficient ?? '—'}</td>
                       <td className="py-2 text-right">{p.standardizedBeta ?? '—'}</td>
                       <td className="py-2 text-right text-muted-foreground">{p.tStat ?? '—'}</td>
-                      <td className={`py-2 text-right ${p.p !== null && p.p < 0.05 ? 'font-semibold text-emerald-700' : 'text-muted-foreground'}`}>
-                        {p.p === null ? '—' : probability(p.p)}
+                      <td className="py-2 text-right">{p.p === null ? '—' : probability(p.p)}</td>
+                      <td className={`py-2 text-right ${p.adjustedP != null && p.adjustedP < 0.05 ? 'font-semibold text-emerald-700' : 'text-muted-foreground'}`}>
+                        {p.adjustedP == null ? '—' : probability(p.adjustedP)}
                       </td>
                     </tr>
                   ))}

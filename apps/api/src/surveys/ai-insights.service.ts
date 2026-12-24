@@ -1,3 +1,4 @@
+import { cautiousClaim } from './claim-check';
 import { CF, OR, type FreeResultModel } from '../ai/provider-catalog';
 import { routeFree, withModelFallback } from '../ai/model-fallback';
 import { redactPayload, isContactField } from '../common/pii';
@@ -26,7 +27,7 @@ function reportClaimFilter(stats: SurveyStatsInput) {
       .split(/(?<=[。！？!?\n])|(?<=\.)(?=\s)/u)
       .filter((sentence) => {
         if (
-          unsupported.test(sentence) ||
+          !cautiousClaim(sentence, true) || unsupported.test(sentence) ||
           threshold.test(sentence) ||
           /(?:證明|確定|必然).{0,12}(?:導致|因果關係)/.test(sentence)
         )
@@ -97,6 +98,7 @@ function matchesNumber(value: number, token: string) {
 // Compare generated numbers only to the aggregate payload visible to the model.
 // A reported p-value cannot borrow a matching number from a different metric.
 function supportedInterpretation(text: string, payload: unknown) {
+  if (!cautiousClaim(text, !!payload && typeof payload === 'object' && ('pearsonR' in payload || 'predictors' in payload))) return false;
   const values: number[] = [],
     ps: number[] = [];
   function collect(x: unknown, key = '') {
@@ -422,6 +424,10 @@ export class AiInsightsService {
     if ((typeof size === 'number' && size < 3) || ['test','pearsonR','cronbachAlpha','rSquared'].some(k => rawStats[k] === null))
       return fallback('有效樣本或變異不足，請先查看原始統計並增加有效答卷。');
     const warnings = typeof size === 'number' && size < 30 ? ['有效樣本少於 30 份，結果僅供探索。'] : [];
+    const correlation = 'pearsonR' in Object(rawStats);
+    const regression = Array.isArray(rawStats.predictors);
+    if (correlation) warnings.push('只分析兩題皆有效的配對。相關程度不能用來推論因果或宣稱顯著。');
+    if (regression) warnings.push('各預測變數使用同一模型內的 Holm 校正 p 值。預測關係不代表因果。');
     try {
       const system = '你是資深問卷統計分析師，為非統計背景的問卷建立者解讀「已經算好的」統計結果。' +
         '所有數字都是後端精確計算的事實，你不可重算、不可更改、不可編造任何數字。' +
@@ -430,6 +436,7 @@ export class AiInsightsService {
         '嚴格遵守以下 JSON 結構，保留英文鍵名，interpretation 必須為一段文字。' +
         '{"interpretation":"用三到五句話說明結果與實務意義","caveats":["解讀限制一","解讀限制二"]}';
       const aggregateJson = JSON.stringify(redactPayload(result), (key,value) =>
+        (correlation && key === 'paired') || (regression && key === 'p') ? undefined :
         /^(?:id|[a-zA-Z]+Ids?)$/.test(key) ? undefined : value) ?? '{}';
       const prompt = [
         `問卷標題：${redactPii(surveyTitle)}`,
@@ -437,7 +444,10 @@ export class AiInsightsService {
         '統計結果（JSON）：',
         aggregateJson,
         '',
-        '請用白話解讀這個結果，並列出解讀時該注意的限制。p < 0.05 視為統計顯著。',
+        '限本次觀察，不作因果或全體推論。',
+        correlation ? '只描述 Pearson 線性與 Spearman 等級相關，不評論顯著性。'
+          : regression ? '只描述預測關係和解釋力。顯著性以系統的 Holm 校正表格為準，勿自行判定。'
+          : '請用白話解讀這個結果，並列出解讀時該注意的限制。p < 0.05 視為統計顯著。',
       ].join('\n');
       const { value: r, ...source } = await routeFree(this.zai, DEFAULT_SURVEY_MODEL, 'analysis', async options => {
         // A valid JSON envelope can still be missing a usable answer. Do not cache

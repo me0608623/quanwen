@@ -409,3 +409,14 @@ it.each(['達顯著。','p = .01。','共 200 人。'])('不採用與後端統�
   expect(result.interpretation).toBe('差異未達顯著，p = 0.29。');
   expect(jsonChat).toHaveBeenCalledTimes(2);
 });
+
+it('keeps paired significance out of correlation prompts and rejects causal claims', async () => {
+  const jsonChat = vi.fn().mockResolvedValueOnce({interpretation:'兩者顯著相關。'})
+    .mockResolvedValue({interpretation:'兩者呈正相關。', caveats:['A 導致 B。']});
+  const result = await new AiInsightsService({jsonChat} as never).interpretStatistics('相關性','測試',
+    {n:40, pearsonR:.7, spearmanR:.6, paired:{p:.001}, questionA:{id:'private-id'}});
+  expect(jsonChat.mock.calls[0][1]).not.toMatch(/paired|private-id|0\.001/);
+  expect(result.interpretation).toBe('兩者呈正相關。');
+  expect(result.caveats.join('')).not.toContain('導致');
+  expect(result.caveats.join('')).toContain('因果');
+});

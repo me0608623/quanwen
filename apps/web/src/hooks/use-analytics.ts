@@ -138,7 +138,8 @@ export function useCrossTab(
   });
 }
 
-export interface CorrelationResult {
+import type { PairedStats } from '@/components/stats/paired-summary';
+export interface CorrelationResult extends PairedStats {
   questionA: { id: string; title: string };
   questionB: { id: string; title: string };
   pearsonR: number | null;
@@ -226,6 +227,7 @@ export interface RegressionResult {
     coefficient: number | null;
     standardizedBeta: number | null;
     tStat: number | null;
+    adjustedP?: number | null;
     p: number | null;
   }>;
   intercept: number | null;

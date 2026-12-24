@@ -4,8 +4,8 @@ const Z975 = 1.959963984540054;
 
 function inverseT(p: number, df: number): number {
   let lo = 0;
-  let hi = 1e6;
-  for (let i = 0; i < 200; i++) {
+  let hi = 16;
+  for (let i = 0; i < 50; i++) {
     const mid = (lo + hi) / 2;
     if (tDistTwoTailedP(mid, df) > p) lo = mid;
     else hi = mid;
@@ -55,7 +55,7 @@ export function pairedInference(
   ) {
     const df = n - 1;
     const se = sd / Math.sqrt(n);
-    const t = (mean / se) as number;
+    const t = mean / se;
     const p = tDistTwoTailedP(t, df);
     const dz = mean / sd;
     const crit = inverseT(0.05, df);

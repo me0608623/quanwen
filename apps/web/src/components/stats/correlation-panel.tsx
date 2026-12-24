@@ -1,5 +1,6 @@
 'use client';
 
+import { PairedSummary } from './paired-summary';
 import { ChartScatter } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useState } from 'react';
@@ -39,7 +40,7 @@ export function CorrelationSection({
   if (ratingQuestions.length < 2) {
     return (
       <EmptyCapabilityCard
-        title="相關性分析（Pearson）"
+        title="相關性分析（Pearson）與等級相關"
         description="需要至少 2 題評分題，才能計算題目間的相關係數。"
       />
     );
@@ -48,14 +49,14 @@ export function CorrelationSection({
   return (
     <section className="rounded-lg border border-border p-5">
       <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-4">
-        <InlineIcon icon={ChartScatter} /> 相關性分析（Pearson）
+        <InlineIcon icon={ChartScatter} /> 相關性分析（Pearson）與等級相關
       </h2>
 
       <div className="flex flex-wrap items-end gap-3 mb-4">
         <div className="flex-1 min-w-[140px]">
           <label className="block text-[10px] font-medium text-muted-foreground mb-1">題目 A</label>
           <select
-            value={qA}
+            aria-label="題目 A" value={qA}
             onChange={(e) => { setQA(e.target.value); setAnalyze(false); }}
             className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
           >
@@ -67,7 +68,7 @@ export function CorrelationSection({
         <div className="flex-1 min-w-[140px]">
           <label className="block text-[10px] font-medium text-muted-foreground mb-1">題目 B</label>
           <select
-            value={qB}
+            aria-label="題目 B" value={qB}
             onChange={(e) => { setQB(e.target.value); setAnalyze(false); }}
             className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
           >
@@ -95,7 +96,7 @@ export function CorrelationSection({
         <p className="text-xs text-red-600">分析失敗，請稍後再試</p>
       )}
 
-      {data && !isLoading && (
+      {analyze && !error && data && !isLoading && (
         <div className="space-y-3">
           <div className="flex items-baseline gap-3">
             <span className="text-3xl font-bold text-[#126b8a]">
@@ -104,6 +105,7 @@ export function CorrelationSection({
             <span className="text-sm text-muted-foreground">Pearson r</span>
           </div>
 
+          <PairedSummary data={data}/>
           {/* Correlation strength bar */}
           {data.pearsonR !== null && (
             <div>

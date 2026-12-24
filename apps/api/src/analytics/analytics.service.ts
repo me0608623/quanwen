@@ -1,3 +1,4 @@
+import { holm, pairedInference, type PairedResult } from './paired';
 import { analyzeFactors, planPower } from './research-math';
 import { meanEstimate } from './uncertainty';
 import { maskIdentifiers } from '../common/pii';
@@ -112,6 +113,7 @@ export interface RegressionAnalysisResult {
     coefficient: number | null;
     standardizedBeta: number | null;
     tStat: number | null;
+    adjustedP?: number | null;
     p: number | null;
   }>;
   intercept: number | null;
@@ -744,7 +746,8 @@ export class AnalyticsService {
     surveyorId: string,
     questionAId: string,
     questionBId: string,
-  ): Promise<{
+  ): Promise<PairedResult & {
+    spearmanR: number | null;
     questionA: { id: string; title: string };
     questionB: { id: string; title: string };
     pearsonR: number | null;
@@ -764,11 +767,10 @@ export class AnalyticsService {
       throw new BadRequestException('相關性分析僅支援評分題');
     }
 
-    // 單一 SQL CORR() 查詢取代兩次全量載入 + JS Pearson 計算
-    const corrResult = await this.db.execute<{ pearsonr: number | null; n: number }>(sql`
-      SELECT
-        CORR(a.rating_value, b.rating_value)::float AS pearsonr,
-        COUNT(*)::int AS n
+    // Rank only complete, valid pairs. Midranks handle ties on ordinal scales.
+    const corrResult = await this.db.execute<{ pearsonr: number | null; rho:number|null; delta:number|null; sd:number|null; n: number }>(sql`
+      WITH pairs AS (
+      SELECT a.rating_value AS x, b.rating_value AS y
       FROM response_answers a
       JOIN survey_responses sr ON a.response_id = sr.id
       JOIN response_answers b ON a.response_id = b.response_id
@@ -780,16 +782,32 @@ export class AnalyticsService {
         AND sr.status IN ('submitted', 'rewarded')
         AND ${validRating(qA[0].config, sql`a.rating_value`)}
         AND ${validRating(qB[0].config, sql`b.rating_value`)}
+      ), ranks AS (
+        SELECT x, y,
+          rank() OVER (ORDER BY x) + (count(*) OVER (PARTITION BY x)-1)*0.5 AS rx,
+          rank() OVER (ORDER BY y) + (count(*) OVER (PARTITION BY y)-1)*0.5 AS ry
+        FROM pairs
+      )
+      SELECT corr(x,y) AS pearsonr, corr(rx,ry) AS rho, count(*)::int AS n,
+        avg(y-x)::float AS delta, stddev_samp(y-x)::float AS sd FROM ranks
     `);
 
     const row = corrResult.rows[0];
     const n = Number(row?.n ?? 0);
 
+    const left = scaleBounds(questionConfig(qA[0].config));
+    const right = scaleBounds(questionConfig(qB[0].config));
+    const comparable = left.min === right.min && left.max === right.max && left.step === right.step;
+    const inference = n > 1
+      ? pairedInference(n, row.pearsonr, row.delta, row.sd, comparable)
+      : { pearsonCI: null, paired: null };
+    const spearmanR = row?.rho == null ? null : Number(row.rho.toFixed(4));
+
     if (n < 2) {
       return {
         questionA: { id: questionAId, title: maskIdentifiers(qA[0].title) },
         questionB: { id: questionBId, title: maskIdentifiers(qB[0].title) },
-        pearsonR: null,
+        ...inference, spearmanR, pearsonR: null,
         n,
         interpretation: '樣本數不足（需至少 2 筆配對）',
       };
@@ -800,7 +818,7 @@ export class AnalyticsService {
       return {
         questionA: { id: questionAId, title: maskIdentifiers(qA[0].title) },
         questionB: { id: questionBId, title: maskIdentifiers(qB[0].title) },
-        pearsonR: null,
+        ...inference, spearmanR, pearsonR: null,
         n,
         interpretation: '回答沒有變異，無法計算相關係數',
       };
@@ -817,7 +835,7 @@ export class AnalyticsService {
     return {
       questionA: { id: questionAId, title: maskIdentifiers(qA[0].title) },
       questionB: { id: questionBId, title: maskIdentifiers(qB[0].title) },
-      pearsonR,
+      ...inference, spearmanR, pearsonR,
       n,
       interpretation,
     };
@@ -1316,6 +1334,8 @@ export class AnalyticsService {
     }
 
     const coefByIndex = new Map(result.coefficients.filter((c) => c.index !== null).map((c) => [c.index as number, c]));
+    // One family per model, excluding the intercept. Undefined tests cannot be discoveries.
+    const adjusted = holm(predictorMeta.map((_, i) => coefByIndex.get(i)?.p ?? 1));
     const predictors = predictorMeta.map((p, i) => {
       const c = coefByIndex.get(i);
       return {
@@ -1324,10 +1344,11 @@ export class AnalyticsService {
         standardizedBeta: c?.standardizedBeta ?? null,
         tStat: c?.tStat ?? null,
         p: c?.p ?? null,
+        adjustedP: c?.p == null ? null : adjusted[i],
       };
     });
     const fitLabel = result.rSquared >= 0.5 ? '強' : result.rSquared >= 0.25 ? '中等' : '弱';
-    const sigPredictors = predictors.filter((p) => p.p !== null && p.p < 0.05);
+    const sigPredictors = predictors.filter((p) => p.adjustedP !== null && p.adjustedP < 0.05);
     return {
       dependent: { id: dependentId, title: maskIdentifiers(byId.get(dependentId)!.title) },
       predictors,
@@ -1338,8 +1359,8 @@ export class AnalyticsService {
       interpretation:
         `模型解釋了應變數約 ${Math.round(result.rSquared * 100)}% 的變異（R²=${result.rSquared}，調整後 ${result.adjustedRSquared}），整體解釋力${fitLabel}。` +
         (sigPredictors.length > 0
-          ? `顯著預測變數：${sigPredictors.map((p) => `「${p.title}」(β=${p.standardizedBeta}, ${displayProbability(p.p!)})`).join('、')}。`
-          : '目前沒有達統計顯著的預測變數，建議增加樣本或檢視題目。'),
+          ? `經 Holm 校正後達顯著的預測變數為${sigPredictors.map((p) => `「${p.title}」(β=${p.standardizedBeta}, ${displayProbability(p.adjustedP!)})`).join('、')}。`
+          : 'Holm 校正後沒有可確認顯著的預測變數，請檢視樣本及殘差變異。'),
     };
   }
 
