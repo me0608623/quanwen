@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from 're
 import { useFillViewport } from '@/hooks/use-fill-viewport';
 import { useFillRecovery, type FillTimer } from '@/hooks/use-fill-recovery';
 import type { SurveyModel } from 'survey-core';
+import { findRequired } from '@/lib/focus-question';
+import { estimateFillMinutes } from '@/lib/fill-time';
 import { FillProgress } from '@/components/feedback/fill-progress';
 import { Survey } from 'survey-react-ui';
 import './question-controls';
@@ -17,7 +19,7 @@ import type { PublicSurvey, AnswerInput } from '@/hooks/use-responses';
 import { DEFAULT_ACCENT, DEFAULT_BACKGROUND, darkenHex, fontFamilyClass } from './survey-style-panel';
 
 export interface SurveyRendererSurveyJSProps {
-  survey: Pick<PublicSurvey, 'title' | 'description' | 'questions' | 'theme' | 'logicRules'> & Partial<Pick<PublicSurvey, 'id' | 'recoveryId' | 'startToken' | 'fillSync'>>;
+  survey: Pick<PublicSurvey, 'title' | 'description' | 'questions' | 'theme' | 'logicRules'> & Partial<Pick<PublicSurvey, 'id' | 'recoveryId' | 'startToken' | 'fillSync' | 'estimatedMinutes'>>;
   guestToken?: string;
   preview?: boolean;
   /** Resolve on success; reject (or throw) on failure so the form stays editable. */
@@ -88,7 +90,7 @@ export function SurveyRendererSurveyJS({
     model.showQuestionNumbers = 'on';
     model.questionTitlePattern = 'numRequireTitle';
     // 顯示填答進度（已答題數），讓受試者知道還剩多少；單頁問卷也適用
-    model.showProgressBar = preview ? 'top' : false;
+    model.showProgressBar = false;
     model.progressBarType = 'questions';
     // QUA-141: use Traditional Chinese for all built-in SurveyJS strings
     model.locale = 'zh-tw';
@@ -169,7 +171,11 @@ export function SurveyRendererSurveyJS({
       aria-busy={busy || undefined}
     >
       {recovery.notice}
-      {!preview && !recovery.pending && <FillProgress model={model} busy={busy} />}
+      {!recovery.pending && (
+        <FillProgress model={model} busy={busy} preview={preview}
+          estimatedMinutes={survey.estimatedMinutes || estimateFillMinutes(survey.questions.length)}
+          onFindRequired={() => findRequired(model)} />
+      )}
       {!recovery.pending && <Survey model={model} />}
       <style jsx global>{`
         .surveyjs-wrapper {

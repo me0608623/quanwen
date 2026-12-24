@@ -18,7 +18,13 @@ export function progressHint(info: Progress) {
   return '還有 ' + missing + ' 題必答';
 }
 
-export function FillProgress({ model, busy }: { model: QuestionnaireModel; busy: boolean }) {
+export function FillProgress({ model, busy, estimatedMinutes, onFindRequired, preview }: {
+  model: QuestionnaireModel;
+  busy: boolean;
+  estimatedMinutes?: number | null;
+  preview?: boolean;
+  onFindRequired?: () => void;
+}) {
   const [info, setInfo] = useState(() => model.getProgressInfo());
   useEffect(() => {
     const refresh = () => {
@@ -28,6 +34,7 @@ export function FillProgress({ model, busy }: { model: QuestionnaireModel; busy:
         old.requiredQuestionCount === next.requiredQuestionCount &&
         old.requiredAnsweredQuestionCount === next.requiredAnsweredQuestionCount ? old : next);
     };
+    refresh();
     model.onValueChanged.add(refresh);
     model.onQuestionVisibleChanged.add(refresh);
     model.onPageVisibleChanged.add(refresh);
@@ -42,17 +49,32 @@ export function FillProgress({ model, busy }: { model: QuestionnaireModel; busy:
   const { questionCount: total, answeredQuestionCount: answered } = info;
   if (!total) return null;
   const Mark = answered === total ? CircleCheck : ListChecks;
+  const missing = info.requiredQuestionCount - info.requiredAnsweredQuestionCount;
+  const known = typeof estimatedMinutes === 'number' && Number.isFinite(estimatedMinutes) && estimatedMinutes > 0;
+  const remainingMinutes = known
+    ? Math.ceil(estimatedMinutes * (total - answered) / total)
+    : 0;
+  const timeLabel = known && remainingMinutes > 0 ? `預估還需 ${remainingMinutes} 分鐘` : '';
+  const showRow = !busy && missing > 0 && (timeLabel !== '' || !!onFindRequired);
   return (
     <div className={s.fill}>
       <div className={s.fillRow}>
         <strong><Mark aria-hidden size={17} />已答 {answered} / {total} 題</strong>
-        <span role="status" aria-atomic="true">{busy ? '正在送出…' : progressHint(info)}</span>
+        <span role="status" aria-atomic="true">{busy ? '正在送出…' : preview && answered === total ? '全數已填，可完成預覽' : progressHint(info)}</span>
       </div>
       <div className={s.meter} role="progressbar" aria-label="目前可見題目的填答進度"
         aria-valuemin={0} aria-valuemax={total} aria-valuenow={answered}
         aria-valuetext={`已答 ${answered} 題，共 ${total} 題`}>
         <span style={{ width: `${100 * answered / total}%` }} />
       </div>
+      {showRow && (
+        <div className={s.actions}>
+          {timeLabel && <span>{timeLabel}</span>}
+          {onFindRequired && (
+            <button type="button" onClick={onFindRequired}>前往未答必填題</button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

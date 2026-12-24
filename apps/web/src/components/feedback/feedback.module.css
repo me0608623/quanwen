@@ -108,3 +108,21 @@
   .match a { width: 100%; }
   .fill { padding: 10px 12px; font-size: .8rem; }
 }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: .8125rem;
+}
+.actions button {
+  margin-left: auto;
+  min-height: 44px;
+  color: #22534d;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.actions button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

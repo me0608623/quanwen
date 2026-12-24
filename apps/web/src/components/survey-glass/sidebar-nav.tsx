@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { focusQuestion } from '@/lib/focus-question';
 import type { SurveyModel } from 'survey-core';
 import { isQuestionAnswered, questionNumbers } from '@/lib/question-progress';
 
@@ -169,34 +170,7 @@ export function SidebarNav({ model }: SidebarNavProps) {
   }, [currentIdx, total, missing?.name]);
 
   const scrollTo = (name: string) => {
-    if (!model) return;
-    const q = model.getQuestionByName(name);
-    if (!q || !q.isVisible) return;
-    const page = model.getPageByQuestion(q);
-    if (page && page !== model.currentPage) {
-      // Respect validation on every intervening page.
-      const target = model.visiblePages.indexOf(page);
-      if (target < 0) return;
-      while (model.currentPageNo > target) {
-        const before = model.currentPageNo;
-        model.prevPage();
-        if (model.currentPageNo >= before) return;
-      }
-      while (model.currentPageNo < target) {
-        const before = model.currentPageNo;
-        if (!model.nextPage() || model.currentPageNo <= before) return;
-      }
-    }
-    // SurveyJS may consider an input under the fixed mobile bar visible.
-    // Focus without choosing an option, then align the whole question.
-    const focus = () => {
-      if (!q.isVisible || page !== model.currentPage) return;
-      q.focus(false, true);
-      document.getElementById(q.id)?.scrollIntoView({ block: 'start', behavior: 'instant' });
-      setCurrentScrollName(name);
-    };
-    if (document.getElementById(q.id)) focus();
-    else requestAnimationFrame(focus);
+    if (model) focusQuestion(model, name, setCurrentScrollName);
   };
 
   if (total === 0) return null;

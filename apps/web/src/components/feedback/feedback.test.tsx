@@ -113,3 +113,39 @@ it('removes a confirmed match at its deadline even without a new server response
   act(() => vi.advanceTimersByTime(1000));
   expect(screen.queryByRole('status')).toBeNull();
 });
+
+it('estimates remaining time and finds the first visible required page without submitting', async () => {
+  const { findRequired } = await import('@/lib/focus-question');
+  const model = new QuestionnaireModel({ pages: [
+    { elements: [{ type:'text', name:'optional' }] },
+    { visibleIf: "{optional} = 'yes'", elements: [{type:'text',name:'hidden',isRequired:true}] },
+    { elements: [{ type:'text', name:'last',isRequired:true }] },
+  ] });
+  const submit = vi.fn();
+  model.onComplete.add(submit);
+  render(<FillProgress model={model} busy={false} estimatedMinutes={6} onFindRequired={() => findRequired(model)} />);
+  expect(screen.getByText('預估還需 6 分鐘')).toBeTruthy();
+  act(() => model.setValue('optional', 'no'));
+  expect(screen.getByText('預估還需 3 分鐘')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', {name:'前往未答必填題'}));
+  expect(model.currentPage.questions[0].name).toBe('last');
+  expect(model.data).toEqual({optional:'no'});
+  act(() => model.setValue('last','done'));
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.queryByText(/預估還需/)).toBeNull();
+  expect(submit).not.toHaveBeenCalled();
+  model.dispose();
+});
+
+it('does not skip invalid optional answers when navigating to the next required question', async () => {
+  const { findRequired } = await import('@/lib/focus-question');
+  const model = new QuestionnaireModel({ pages: [
+    {elements: [{ type:'text', name:'a', validators:[{type:'numeric',minValue:1}] }]},
+    {elements: [{ type:'text', name:'b', isRequired:true }]},
+  ] });
+  model.setValue('a', '-1');
+  findRequired(model);
+  expect(model.currentPageNo).toBe(0);
+  expect(model.getQuestionByName('a').errors.length).toBeGreaterThan(0);
+  model.dispose();
+});
