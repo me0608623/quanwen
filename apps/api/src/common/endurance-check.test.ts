@@ -42,9 +42,49 @@ describe('checkEndurance', () => {
     const nan = fiveHours((row, i) => (i === 5 ? { ...row, rss: Number.NaN } : row));
     expect(checkEndurance(nan).pass).toBe(false);
   });
-
   it('fails on non-increasing requests', () => {
     const flat = fiveHours((row) => ({ ...row, requests: 1 }));
     expect(checkEndurance(flat).pass).toBe(false);
+  });
+
+  it('passes with exactly +65536 KiB in all samples past 16200s', () => {
+    const rows = fiveHours((row) =>
+      row.sec >= 16200 ? { ...row, rss: row.rss + 65536 } : row,
+    );
+    expect(checkEndurance(rows).pass).toBe(true);
+  });
+
+  it('fails with leak at +65537 KiB on the same rows', () => {
+    const rows = fiveHours((row) =>
+      row.sec >= 16200 ? { ...row, rss: row.rss + 65537 } : row,
+    );
+    const result = checkEndurance(rows);
+    expect(result.pass).toBe(false);
+    expect(result.reason).toBe('leak');
+  });
+
+  it('passes with an exact 90s gap', () => {
+    const rows = fiveHours((row, i) =>
+      i === 11 ? { ...row, sec: row.sec + 30 } : row,
+    );
+    expect(checkEndurance(rows).pass).toBe(true);
+  });
+
+  it('fails with gap on a 91s gap', () => {
+    const rows = fiveHours((row, i) =>
+      i === 11 ? { ...row, sec: row.sec + 31 } : row,
+    );
+    const result = checkEndurance(rows);
+    expect(result.pass).toBe(false);
+    expect(result.reason).toBe('gap');
+  });
+
+  it('fails with errors on a non-final row even when later rows are zero', () => {
+    const rows = fiveHours((row, i) =>
+      i === 5 ? { ...row, errors: 1 } : { ...row, errors: 0 },
+    );
+    const result = checkEndurance(rows);
+    expect(result.pass).toBe(false);
+    expect(result.reason).toBe('errors');
   });
 });
