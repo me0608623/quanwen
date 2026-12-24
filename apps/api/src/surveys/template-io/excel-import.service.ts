@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { MAX_SURVEY_QUESTIONS } from '../dto/create-survey.dto';
+import { CreateSurveyBaseSchema, MAX_SURVEY_QUESTIONS } from '../dto/create-survey.dto';
 import { read, utils } from 'xlsx';
 import { V1_SCHEMA_TAG, type QuanWenSurveyV1 } from './quanwen-survey-v1.schema';
 import { SurveyImportService, type ImportResult } from './survey-import.service';
@@ -94,12 +94,17 @@ export class ExcelImportService {
   private getSheetRows(workbook: ReturnType<typeof read>, sheetName: string): SheetRows | undefined {
     const sheet = workbook.Sheets[sheetName];
     if (!sheet) return undefined;
-    return utils.sheet_to_json(sheet, {
-      header: 1,
-      raw: false,
-      defval: '',
-      blankrows: false,
-    }) as SheetRows;
+    const options = { header: 1, defval: '', blankrows: false } as const;
+    const rows = utils.sheet_to_json(sheet, { ...options, raw: false }) as SheetRows;
+    if (sheetName === 'Survey' && rows[1]) {
+      const index = this.findHeaderIndex(rows[0], 'estimatedMinutes');
+      if (index >= 0) {
+        // Excel can display 1.5 as 2. Preserve formatting for all other fields.
+        const raw = utils.sheet_to_json(sheet, { ...options, raw: true }) as SheetRows;
+        rows[1][index] = raw[1]?.[index];
+      }
+    }
+    return rows;
   }
 
   private parseSurveySheet(
@@ -128,6 +133,12 @@ export class ExcelImportService {
       issues.push({ sheet: 'Survey', row: 2, column: 'type', message: `type 必須是 ${VALID_TYPES.join('/')}` });
     }
 
+    const minutes = this.optString(get('estimatedMinutes'));
+    const estimatedMinutes = minutes === undefined ? undefined : Number(minutes);
+    if (!CreateSurveyBaseSchema.shape.estimatedMinutes.safeParse(estimatedMinutes).success) {
+      issues.push({ sheet: 'Survey', row: 2, column: 'estimatedMinutes', message: '基本填答時間請填 1 至 180 的整數分鐘' });
+    }
+
     const categoryRaw = String(get('category') ?? '').trim();
     const category = categoryRaw
       ? VALID_CATEGORIES.includes(categoryRaw as typeof VALID_CATEGORIES[number])
@@ -148,6 +159,7 @@ export class ExcelImportService {
       targetCount: this.int(get('targetCount'), 100),
       aiReviewEnabled: this.bool(get('aiReviewEnabled'), true),
       externalUrl: this.optString(get('externalUrl')),
+      estimatedMinutes,
       expiresAt: this.optString(get('expiresAt')),
       audienceCriteria: undefined,
       questions: [],

@@ -14,6 +14,7 @@ import type { WalletService } from '../wallet/wallet.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { CreateSurveyDto } from './dto/create-survey.dto';
 import { CreateSurveySchema } from './dto/create-survey.dto';
+import { UpdateSurveySchema } from './dto/update-survey.dto';
 
 const SURVEYOR = '11111111-1111-1111-1111-111111111111';
 
@@ -68,6 +69,25 @@ describe('SurveysService — 結束設定（感謝頁面）持久化 (integratio
     expect(r.thankYouRedirectUrl).toBe(thankYou.thankYouRedirectUrl); // 未動的欄位保留
   });
 
+  it.each(['draft', 'published'])('can clear thank-you fields independently on a %s survey', async status => {
+    const { id } = await service.create(SURVEYOR, {
+      title: '感謝頁', type: 'standard', ...thankYou,
+    } as unknown as CreateSurveyDto);
+    if (status === 'published') {
+      await client.exec(`UPDATE surveys SET status='published', published_at=NOW() WHERE id='${id}';`);
+    }
+    const patch = (fields: unknown) => service.update(id, SURVEYOR, UpdateSurveySchema.parse(fields));
+    await patch({ thankYouRedirectUrl: null });
+    expect(await service.findOneDetailed(id, SURVEYOR)).toMatchObject({
+      ...thankYou, thankYouRedirectUrl: null,
+    });
+    await patch({ thankYouMessage: null });
+    expect(await service.findOneDetailed(id, SURVEYOR)).toMatchObject({
+      thankYouMessage: null, thankYouImages: thankYou.thankYouImages, thankYouRedirectUrl: null,
+    });
+    expect(UpdateSurveySchema.safeParse({ thankYouRedirectUrl: 'javascript:alert(1)' }).success).toBe(false);
+  });
+
   it('3. DTO 驗證：導向連結拒絕非 http/https 協議', () => {
     const result = CreateSurveySchema.safeParse({
       title: 'T',
@@ -114,6 +134,25 @@ describe('SurveysService — 已發布問卷有限度編輯 (integration)', () =
     expect(r.title).toBe('改過的標題');
     expect(r.description).toBe('新說明');
     expect(r.thankYouMessage).toBe('謝謝！');
+  });
+
+  it('allows only one writer per published edit revision and accepts the next save', async () => {
+    const id = await createPublished();
+    const original = await service.findOneDetailed(id, SURVEYOR);
+    const editorRevision = original.updatedAt.toISOString();
+    const results = await Promise.allSettled(['甲', '乙'].map(description =>
+      service.update(id, SURVEYOR, { description, editorRevision }),
+    ));
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find(r => r.status === 'rejected')).toMatchObject({ reason: { status: 409 } });
+    const saved = await service.findOneDetailed(id, SURVEYOR);
+    expect(saved.description).toBe(results[0].status === 'fulfilled' ? '甲' : '乙');
+    expect(saved.updatedAt.getTime()).toBeGreaterThan(original.updatedAt.getTime());
+    await expect(service.update(id, SURVEYOR, { editorRevision, title: '舊分頁' }))
+      .rejects.toMatchObject({ status: 409 });
+    await expect(service.update(id, SURVEYOR, {
+      editorRevision: saved.updatedAt.toISOString(), description: '第二次更新',
+    })).resolves.toMatchObject({ title: original.title, description: '第二次更新' });
   });
 
   it('2. 已發布不可改題目或獎勵 → BadRequest', async () => {

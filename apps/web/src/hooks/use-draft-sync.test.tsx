@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { serializeDraft } from '@/lib/draft-storage';
+import { draftKey, serializeDraft } from '@/lib/draft-storage';
 import { api } from '@/lib/api';
 import { removeToken, setToken } from '@/lib/token';
+import { useEditorRecovery } from './use-editor-recovery';
 import { useDraftSync } from './use-draft-sync';
 
+vi.mock('./use-auth', () => ({ useMe: () => ({ data: { id: 'one' } }) }));
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 const head = { version: 2, title: '最新', savedAt: new Date().toISOString(), committed: false };
 const listing = { versions: [head, { ...head, version: 1, title: '舊版' }] };
@@ -184,4 +186,94 @@ it('does not repeatedly send an oversized draft and retries after it is edited',
   edit('縮小');
   await tick(1400);
   expect(screen.getByText('已同步 · 第 1 版')).toBeTruthy();
+});
+
+it.each(['quick', 'slow', 'failed'])('keeps typing during a %s manual save on the correct draft revision', async mode => {
+  const first = '2026-01-01T00:00:00.000Z';
+  const next = '2026-01-01T00:01:00.000Z';
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { revision: first, versions: [] } });
+  vi.mocked(api.post).mockResolvedValueOnce({ data: { ...head, version: 1 } })
+    .mockResolvedValueOnce({ data: head });
+  const form = renderHook(({ title, revision }) => useEditorRecovery({
+    scope: 'existing', revision, dirty: !!title, value: { title, questions: [] }, apply: vi.fn(),
+  }), { initialProps: { title: '', revision: first } });
+  await tick();
+  form.rerender({ title: '第一版', revision: first });
+  const saving = form.result.current;
+  await act(async () => {
+    expect(await saving.prepareSave()).toEqual({ editorRevision: first, editorVersion: 1 });
+  });
+  form.rerender({ title: '第二版', revision: first });
+  if (mode !== 'quick') {
+    await tick(2000);
+    expect(api.post).toHaveBeenCalledTimes(1);
+  }
+  const committed = mode !== 'failed';
+  const revision = committed ? next : first;
+  act(() => {
+    if (committed) expect(saving.saved(next)).toBe(false);
+    else saving.failed({ response: { status: 500 } });
+  });
+  form.rerender({ title: '第二版', revision });
+  await tick(1500);
+  expect(api.post).toHaveBeenCalledTimes(2);
+  expect(api.post).toHaveBeenLastCalledWith('/editor-drafts/existing', {
+    expectedVersion: 1, expectedCommitted: committed, revision, content: { title: '第二版', questions: [] },
+  }, expect.anything());
+  expect(JSON.parse(sessionStorage.getItem(draftKey('one', 'existing'))!)).toMatchObject({
+    revision, content: { title: '第二版' },
+  });
+  // A different tab's background refresh must not silently authorize overwriting it.
+  form.rerender({ title: '第二版', revision: '2026-01-01T00:02:00.000Z' });
+  await act(async () => {
+    expect(await form.result.current.prepareSave()).toEqual({ editorVersion: 2, editorRevision: revision });
+  });
+});
+
+it('keeps an autosynced version editable when manual save is attempted offline', async () => {
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { versions: [] } });
+  vi.mocked(api.post).mockResolvedValueOnce({ data: { ...head, version: 1 } })
+    .mockResolvedValueOnce({ data: head });
+  render(<Form />);
+  await tick();
+  edit('已同步');
+  await tick(1500);
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  fireEvent(window, new Event('offline'));
+  await act(async () => { await expect(manual()).rejects.toThrow(); });
+  edit('後續修改');
+  await tick(1600);
+  expect(api.post).toHaveBeenCalledTimes(1);
+  online.mockReturnValue(true);
+  fireEvent(window, new Event('online'));
+  await tick(1500);
+  expect(api.post).toHaveBeenLastCalledWith('/editor-drafts/new', expect.objectContaining({
+    expectedVersion: 1, expectedCommitted: false, content: { title: '後續修改' },
+  }), expect.anything());
+  expect(screen.getByText('已同步 · 第 2 版')).toBeTruthy();
+});
+
+it('does not commit an outdated new survey if its contents changed while syncing', async () => {
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { versions: [] } });
+  let finish!: () => void;
+  vi.mocked(api.post).mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { finish = resolve; });
+    return { data: { ...head, version: 1 } };
+  }).mockResolvedValueOnce({ data: head });
+  render(<Form />);
+  await tick();
+  edit('初版');
+  let saving!: Promise<unknown>;
+  await act(async () => { saving = manual(); });
+  edit('同步中更新');
+  await act(async () => {
+    finish();
+    await expect(saving).rejects.toThrow();
+  });
+  await tick(1600);
+  expect(api.post).toHaveBeenLastCalledWith('/editor-drafts/new', expect.objectContaining({
+    expectedVersion: 1, expectedCommitted: false, content: { title: '同步中更新' },
+  }), expect.anything());
+  await act(async () => { expect(await manual()).toMatchObject({ editorVersion: 2 }); });
+  expect(api.post).toHaveBeenCalledTimes(2);
 });

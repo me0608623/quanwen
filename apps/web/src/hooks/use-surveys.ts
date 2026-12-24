@@ -3,7 +3,7 @@
 import { onlineManager, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { preferredSlot, type ResultModel, type SurveyModel } from '@/lib/survey-models';
 import { api } from '@/lib/api';
-import { OfflineSurveyStatusError } from '@/lib/extract-error';
+import { OfflineSurveySaveError, OfflineSurveyStatusError } from '@/lib/extract-error';
 
 // ─── AI Insights ──────────────────────────────────────────────────────────────
 
@@ -258,13 +258,13 @@ export interface Survey {
   aiRejectReason?: string;
   audienceCriteria?: AudienceCriteria | null;
   // QUA-279: 封面圖片
-  coverImageUrl?: string;
+  coverImageUrl?: string | null;
   // 歡迎頁（作答第一頁）可插入的多張圖片，依序顯示
   welcomeImages?: string[];
   // 結束設定（感謝頁面）：自訂文字 / 圖片 / 完成後導向連結
-  thankYouMessage?: string;
+  thankYouMessage?: string | null;
   thankYouImages?: string[];
-  thankYouRedirectUrl?: string;
+  thankYouRedirectUrl?: string | null;
   // QUA-201: Scheduled publish and auto-close
   scheduledPublishAt?: string | null;
   autoCloseAt?: string | null;
@@ -411,11 +411,17 @@ export function useFulfillSurveyLotteryWinner(id: string) {
 
 // ─── Mutations ────────────────────────────────────────────────────────────────
 
+// A queued mutation could submit stale edits or replay a dismissed confirmation.
+const immediateWriteOptions = { networkMode: 'always', retry: false } as const;
+const surveyOffline = () => !onlineManager.isOnline() || (typeof navigator !== 'undefined' && navigator.onLine === false);
+
 export function useCreateSurvey() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    ...immediateWriteOptions,
     mutationFn: async (dto: Partial<Survey> & { questions?: SurveyQuestion[]; editorVersion?: number; editorRevision?: string }) => {
+      if (surveyOffline()) throw new OfflineSurveySaveError();
       const { data } = await api.post<Survey>('/surveys', dto);
       return data;
     },
@@ -429,24 +435,26 @@ export function useUpdateSurvey(id: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    ...immediateWriteOptions,
     mutationFn: async (dto: Partial<Survey> & { questions?: SurveyQuestion[]; editorVersion?: number; editorRevision?: string }) => {
+      if (surveyOffline()) throw new OfflineSurveySaveError();
       const { data } = await api.patch<Survey>(`/surveys/${id}`, dto);
       return data;
     },
     onSuccess: (data) => {
-      queryClient.setQueryData(['surveys', id], data);
+      // A background read started before the save can still return the old survey.
+      const key = ['surveys', id];
+      void queryClient.cancelQueries({ queryKey: key, exact: true });
+      queryClient.setQueryData(key, data);
       queryClient.invalidateQueries({ queryKey: ['surveys', 'mine'] });
     },
   });
 }
 
-// A queued close could run after the author dismisses the confirmation dialog.
-const statusMutationOptions = { networkMode: 'always', retry: false } as const;
-
 type PublishTarget = string | { id: string; editorRevision: string };
 
 async function changeSurveyStatus(action: 'publish' | 'pause' | 'close', target: PublishTarget) {
-  if (!onlineManager.isOnline() || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+  if (surveyOffline()) {
     throw new OfflineSurveyStatusError();
   }
   // Re-listing a paused survey uses the original bodyless request.
@@ -460,7 +468,7 @@ export function usePublishSurvey() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    ...statusMutationOptions,
+    ...immediateWriteOptions,
     mutationFn: (target: PublishTarget) => changeSurveyStatus('publish', target),
     onSuccess: (_data, target) => {
       const id = typeof target === 'string' ? target : target.id;
@@ -475,7 +483,7 @@ export function usePauseSurvey() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    ...statusMutationOptions,
+    ...immediateWriteOptions,
     mutationFn: (id: string) => changeSurveyStatus('pause', id),
     onSuccess: (_data, id) => {
       queryClient.invalidateQueries({ queryKey: ['surveys', id] });
@@ -488,7 +496,7 @@ export function useCloseSurvey() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    ...statusMutationOptions,
+    ...immediateWriteOptions,
     mutationFn: (id: string) => changeSurveyStatus('close', id),
     onSuccess: (_data, id) => {
       queryClient.invalidateQueries({ queryKey: ['surveys', id] });

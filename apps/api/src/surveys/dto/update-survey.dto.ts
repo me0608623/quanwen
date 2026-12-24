@@ -11,6 +11,10 @@ export const UpdateSurveySchema = CreateSurveyBaseSchema
     aiReviewEnabled: z.boolean().optional(),
     rewardPoints: z.number().int().min(0).max(1000).optional(),
     estimatedMinutes: CreateSurveyBaseSchema.shape.estimatedMinutes.nullable(),
+    // PATCH distinguishes omitted (unchanged) from null (clear).
+    coverImageUrl: CreateSurveyBaseSchema.shape.coverImageUrl.nullable(),
+    thankYouMessage: CreateSurveyBaseSchema.shape.thankYouMessage.nullable(),
+    thankYouRedirectUrl: CreateSurveyBaseSchema.shape.thankYouRedirectUrl.nullable(),
     targetCount: z.number().int().min(1).max(10000).optional(),
     isAnonymous: z.boolean().optional(),
   })

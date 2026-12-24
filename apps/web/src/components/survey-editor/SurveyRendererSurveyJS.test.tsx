@@ -247,3 +247,55 @@ it('preserves replacement drafts written while the cloud conflict prompt is open
   expect(sessionStorage.getItem(tabKey)).toBe(replacement);
   expect(localStorage.getItem(queueKey)).toBe(sibling);
 });
+
+it.each([true, false])('renders the question image once alongside choices (preview=%s)', async preview => {
+  setup();
+  const survey = {
+    title: '題圖測試',
+    questions: [{
+      id: 'q1', type: 'single_choice' as const, title: '選擇地點', sortOrder: 0, isRequired: true,
+      imageUrl: '/uploads/map.png',
+      options: [{ id: 'a', label: '北站', sortOrder: 0 }, { id: 'b', label: '南站', sortOrder: 1 }],
+    }],
+  };
+  const submit = vi.fn().mockResolvedValue(undefined);
+  render(<SurveyRendererSurveyJS survey={survey} preview={preview} onSubmit={submit} />);
+  const image = screen.getByRole('img', { name: /選擇地點/ });
+  expect(image.getAttribute('src')).toMatch(/\/uploads\/map\.png$/);
+  expect(image.getAttribute('referrerpolicy')).toBe('no-referrer');
+  expect(image.closest('.sd-question')?.textContent).toContain('北站');
+  fireEvent.click(screen.getByText('北站'));
+  expect(screen.getAllByRole('img', { name: /選擇地點/ })).toHaveLength(1);
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: preview ? '完成預覽' : '送出填答' })); });
+  expect(submit).toHaveBeenCalledExactlyOnceWith([{ questionId: 'q1', selectedOptionIds: ['a'] }]);
+});
+
+it('hides and restores the question image with its branch without adding progress items', async () => {
+  setup();
+  const survey = {
+    title: '跳題測試',
+    questions: [{
+      id: 'gate', type: 'single_choice' as const, title: '路線', sortOrder: 0, isRequired: true,
+      options: [{ id: 'show', label: '看圖', sortOrder: 0 }, { id: 'skip', label: '跳過', sortOrder: 1 }],
+      config: { skipLogic: [{ selectedOptionId: 'skip', skipToQuestionIndex: 2 }] },
+    }, {
+      ...form.questions[0], id: 'map', sortOrder: 1, title: '描述地圖', imageUrl: '/uploads/map.png',
+    }, { ...form.questions[0], sortOrder: 2 }],
+  };
+  const ready = vi.fn();
+  render(<SurveyRendererSurveyJS survey={survey} onSubmit={vi.fn()} onModelReady={ready} />);
+  const model = ready.mock.calls[0][0];
+  expect(model.getProgressInfo().questionCount).toBe(3);
+  expect(screen.getAllByRole('img', { name: /描述地圖/ })).toHaveLength(1);
+  fireEvent.click(screen.getByText('跳過'));
+  // SurveyJS removes the previous question after its exit transition. Check
+  // actual DOM removal and the model together, without repeated role scans.
+  const checkBranch = (count: number, images: number) => waitFor(() => {
+    expect(model.getProgressInfo().questionCount).toBe(count);
+    expect(document.querySelectorAll('img.qw-question-image')).toHaveLength(images);
+  }, { timeout: 5000 });
+  await checkBranch(2, 0);
+  fireEvent.click(screen.getByText('看圖'));
+  await checkBranch(3, 1);
+  expect(screen.getByRole('img', { name: /描述地圖/ }).getAttribute('src')).toMatch(/\/uploads\/map\.png$/);
+});

@@ -1,3 +1,4 @@
+import { portableConfig } from './portable-config';
 import { Injectable } from '@nestjs/common';
 import { SurveysService } from '../surveys.service';
 import {
@@ -17,8 +18,8 @@ import {
  *
  * 保留的欄位(可攜模板):
  *   title / description / type / category / isAnonymous / rewardPoints /
- *   targetCount / aiReviewEnabled / externalUrl / expiresAt /
- *   audienceCriteria / questions[].config / questions[].options[]
+ *   targetCount / aiReviewEnabled / externalUrl / estimatedMinutes / expiresAt /
+ *   audienceCriteria / questions[].imageUrl / questions[].config / questions[].options[]
  */
 
 const APP_VERSION = '0.1.0'; // 後續可改從 package.json 讀,但避開 require/build 路徑問題
@@ -41,15 +42,17 @@ export class SurveyExportService {
       targetCount: detail.targetCount,
       aiReviewEnabled: detail.aiReviewEnabled,
       externalUrl: detail.externalUrl ?? undefined,
+      estimatedMinutes: detail.estimatedMinutes ?? undefined,
       expiresAt: detail.expiresAt ? detail.expiresAt.toISOString() : undefined,
       audienceCriteria: (detail.audienceCriteria as QuanWenSurveyV1Body['audienceCriteria']) ?? undefined,
       questions: detail.questions.map((q, idx) => ({
         type: q.type,
         title: q.title,
         description: q.description ?? undefined,
+        imageUrl: q.imageUrl ?? undefined,
         sortOrder: q.sortOrder ?? idx,
         isRequired: q.isRequired,
-        config: (q.config as Record<string, unknown>) ?? {},
+        config: portableConfig(q.config, q.options),
         options: q.options.map((o, oi) => ({
           label: o.label,
           sortOrder: o.sortOrder ?? oi,

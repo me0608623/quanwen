@@ -1,8 +1,6 @@
 import { z } from 'zod';
 import {
-  SurveyQuestionSchema,
-  MAX_SURVEY_QUESTIONS,
-  QUESTION_LIMIT_MESSAGE,
+  CreateSurveyBaseSchema,
   AudienceCriteriaSchema,
   SURVEY_CATEGORIES,
 } from '../dto/create-survey.dto';
@@ -15,7 +13,7 @@ import {
  *
  * 核心約定:
  * - 只含模板層欄位;**不**含個資(surveyorId)、執行期狀態(aiScore/completedCount/status)
- * - questions 直接複用 SurveyQuestionSchema(對齊既有 5 題型 + config + options)
+ * - 沿用建立問卷的整組題目驗證，包含 24 種題型、核選來源及跳題目標
  * - audienceCriteria 直接複用 AudienceCriteriaSchema(跨環境 tagId 失效在 importer 處理)
  * - 版本欄位 `$schema = 'quanwen.survey.v1'` 寫死,日後加 v2 時 importer 用此分流
  */
@@ -39,9 +37,10 @@ export const QuanWenSurveyV1BodySchema = z.object({
   targetCount: z.number().int().min(1).max(10000).default(100),
   aiReviewEnabled: z.boolean().default(true),
   externalUrl: z.string().url().max(1000).refine(u => /^https?:\/\//i.test(u), { message: 'URL 必須使用 http 或 https 協議' }).nullable().optional(),
+  estimatedMinutes: CreateSurveyBaseSchema.shape.estimatedMinutes,
   expiresAt: z.string().datetime().nullable().optional(),
   audienceCriteria: AudienceCriteriaSchema.nullable().optional(),
-  questions: z.array(SurveyQuestionSchema).max(MAX_SURVEY_QUESTIONS, QUESTION_LIMIT_MESSAGE).default([]),
+  questions: CreateSurveyBaseSchema.shape.questions.unwrap().default([]),
 });
 
 export const QuanWenSurveyV1Schema = z.object({

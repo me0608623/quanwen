@@ -10,6 +10,7 @@ import './question-controls';
 import 'survey-core/survey-core.min.css';
 // QUA-141: load Traditional Chinese locale so navigation/validation strings display in zh-TW
 import 'survey-core/i18n/traditional-chinese';
+import { resolveAssetUrl } from '@/lib/resolve-asset-url';
 import { buildFillModel } from '@/lib/fill-model';
 import { extractAnswers } from '@/lib/surveyjs-adapter';
 import type { PublicSurvey, AnswerInput } from '@/hooks/use-responses';
@@ -58,6 +59,21 @@ export function SurveyRendererSurveyJS({
   // Build the SurveyJS model once from the QuanWen survey data
   const [model] = useState(() => {
     const model = buildFillModel(survey);
+    // SurveyJS supports imageLink on choices, but ignores it on ordinary questions.
+    // Keep the image inside its question so branching and progress stay in sync.
+    const images = new Map(survey.questions.map(q => [q.id, q.imageUrl]));
+    model.onAfterRenderQuestion.add((_, { question, htmlElement }) => {
+      const src = resolveAssetUrl(images.get(question.name));
+      if (!src || htmlElement.querySelector('.qw-question-image')) return;
+      const image = document.createElement('img');
+      image.className = 'qw-question-image';
+      image.alt = question.title + '（題目圖片）';
+      image.setAttribute('referrerpolicy', 'no-referrer');
+      image.src = src;
+      const header = htmlElement.querySelector('.sd-question__header');
+      if (header) header.after(image);
+      else htmlElement.prepend(image);
+    });
     model.onValidateQuestion.add((_, event) => {
       const q = survey.questions.find(item => item.id === event.name);
       const matrix = q?.config?.matrix as { multiple?: boolean; rows?: string[] } | undefined;
@@ -245,6 +261,13 @@ export function SurveyRendererSurveyJS({
         }
         .surveyjs-wrapper .sd-question__header {
           padding-bottom: 0.4rem;
+        }
+        .surveyjs-wrapper .qw-question-image {
+          display: block;
+          margin: .5rem auto 1rem;
+          max-width: 100%;
+          max-height: min(60vh, 32rem);
+          object-fit: contain;
         }
         .surveyjs-wrapper .sd-question__title {
           font-size: 1.12rem;

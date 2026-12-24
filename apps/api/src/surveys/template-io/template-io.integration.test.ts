@@ -20,6 +20,7 @@ import { FULL_SCHEMA_DDL } from '../../test-helpers/pglite-ddl';
 
 import * as schema from '../../db/schema';
 import type { AppDb } from '../../db';
+import { CreateSurveySchema } from '../dto/create-survey.dto';
 import { SurveysService } from '../surveys.service';
 import { SurveyExportService } from './survey-export.service';
 import { SurveyImportService } from './survey-import.service';
@@ -142,6 +143,7 @@ describe('Template IO (integration)', () => {
 
     const reloaded = await surveys.findOneDetailed(result.id, USER2);
     expect(reloaded.title).toBe('RT Survey');
+    expect(reloaded.estimatedMinutes).toBeNull();
     expect(reloaded.category).toBe('tech');
     expect(reloaded.isAnonymous).toBe(false);
     expect(reloaded.rewardPoints).toBe(20);
@@ -151,6 +153,159 @@ describe('Template IO (integration)', () => {
     expect(reloaded.questions[1].type).toBe('text');
     expect(reloaded.questions[1].config).toEqual({ multiline: true, maxLength: 500 });
   });
+
+  it.each([
+    { estimatedMinutes: 1, externalUrl: undefined },
+    { estimatedMinutes: 180, externalUrl: 'https://example.test/form' },
+  ])('keeps estimatedMinutes=$estimatedMinutes in direct and v1 imports', async ({ estimatedMinutes, externalUrl }) => {
+    const survey = {
+      title: '填答時間', estimatedMinutes, externalUrl,
+      questions: externalUrl ? [] : [{ type: 'text', title: '意見', sortOrder: 0 }],
+    };
+    const original = await surveys.create(USER1, CreateSurveySchema.parse(survey));
+    const payload = JSON.parse(JSON.stringify(await exporter.exportAsJson(original.id, USER1)));
+    expect.soft(payload.survey.estimatedMinutes).toBe(estimatedMinutes);
+    for (const input of [survey, payload]) {
+      const copy = await importer.importFromJson(USER2, input);
+      const restored = await surveys.findOneDetailed(copy.id, USER2);
+      expect.soft(restored.estimatedMinutes).toBe(estimatedMinutes);
+      expect(restored.externalUrl).toBe(externalUrl ?? null);
+    }
+  });
+
+  it.each([0, 1.5, 181])('rejects invalid estimatedMinutes=%s in both JSON formats', async estimatedMinutes => {
+    const survey = { title: '填答時間', estimatedMinutes };
+    const template = {
+      $schema: V1_SCHEMA_TAG, platform: { name: 'qa', version: '1' },
+      exportedAt: new Date().toISOString(), survey,
+    };
+    for (const input of [survey, template]) {
+      await expect(importer.importFromJson(USER1, input)).rejects.toBeInstanceOf(BadRequestException);
+    }
+  });
+
+  it('preserves question images separately from choice images across a JSON round trip', async () => {
+    const imageUrls = ['/uploads/west.png', '/uploads/east.png'];
+    const original = await surveys.create(USER1, CreateSurveySchema.parse({
+      title: '看圖選擇',
+      questions: [
+        {
+          type: 'single_choice', title: '選擇入口', sortOrder: 0, imageUrl: '/uploads/map.png',
+          options: [{ label: '西門', sortOrder: 0 }, { label: '東門', sortOrder: 1 }],
+          config: { variant: 'image_choice', imageUrls },
+        },
+        { type: 'text', title: '說明', sortOrder: 1 },
+      ],
+    }));
+
+    const payload = JSON.parse(JSON.stringify(await exporter.exportAsJson(original.id, USER1)));
+    expect(payload.survey.questions[0].imageUrl).toBe('/uploads/map.png');
+    expect(payload.survey.questions[1]).not.toHaveProperty('imageUrl');
+
+    const copy = await importer.importFromJson(USER2, payload);
+    const { questions } = await surveys.findOneDetailed(copy.id, USER2);
+    expect(questions[0].imageUrl).toBe('/uploads/map.png');
+    expect(questions[0].config).toMatchObject({ variant: 'image_choice', imageUrls });
+    expect(questions[1].imageUrl).toBeNull();
+  });
+
+  it('round-trips all 24 display types in one survey and rejects broken cross-question rules', async () => {
+    const images = ['/uploads/a.png', '/uploads/b.png'];
+    const matrix = { rows: ['甲', '乙'], columns: ['好', '差'] };
+    const kinds: [string, string, Record<string, unknown>?][] = [
+      ['single_choice', 'single_choice'],
+      ['multiple_choice', 'multiple_choice'],
+      ['ranking', 'multiple_choice', { variant: 'ranking' }],
+      ['image_choice', 'single_choice', { variant: 'image_choice', imageUrls: images }],
+      ['dropdown', 'single_choice', { renderAs: 'dropdown' }],
+      ['yes_no', 'single_choice', { variant: 'yes_no' }],
+      ['short', 'text', { inputType: 'short' }],
+      ['text', 'text'],
+      ['encrypted', 'text', { encrypted: true }],
+      ['numeric', 'text', { inputType: 'numeric', minValue: 0 }],
+      ['date', 'text', { inputType: 'date' }],
+      ['time', 'text', { inputType: 'time' }],
+      ['rating', 'rating'],
+      ['nps', 'rating', { variant: 'nps', scaleStart: 0, maxRating: 10 }],
+      ['slider', 'rating', { variant: 'slider', scaleStart: 0, maxRating: 100, step: 5 }],
+      ['matrix', 'matrix', { matrix }],
+      ['matrix_multi', 'matrix', { matrix: { ...matrix, multiple: true } }],
+      ['cascade', 'single_choice', { variant: 'cascade' }],
+      ['carry', 'multiple_choice', { variant: 'carry', sourceIndex: 1 }],
+      ['image_multi', 'multiple_choice', { variant: 'image_multi', imageUrls: images, minSelectedChoices: 2,
+        skipLogic: [{ selectedOptionId: 'option-1', skipToQuestionIndex: 22 }] }],
+      ['allocation', 'text', { variant: 'allocation', items: ['甲', '乙'], total: 100 }],
+      ['price', 'text', { variant: 'price' }],
+      ['attachment', 'text', { variant: 'attachment', omitFromDraft: true }],
+      ['semantic', 'rating', { variant: 'semantic', scaleStart: 1, maxRating: 7, minLabel: '少', maxLabel: '多' }],
+    ];
+    const questions = kinds.map(([title, type, config = {}], sortOrder) => {
+      const labels = title === 'cascade' ? ['北 > 甲', '南 > 乙'] : title === 'yes_no' ? ['是', '否'] : ['甲', '乙'];
+      return { title, type, sortOrder, config, options: type.endsWith('_choice')
+        ? labels.map((label, i) => ({ label, sortOrder: i })) : [] };
+    });
+    const source = await surveys.create(USER1, CreateSurveySchema.parse({ title: '題型全覽', questions }));
+    const first = await exporter.exportAsJson(source.id, USER1);
+    expect(first.survey.questions).toHaveLength(24);
+    expect(first.survey.questions).toMatchObject(questions);
+    const copied = await importer.importFromJson(USER2, JSON.parse(JSON.stringify(first)));
+    const second = await exporter.exportAsJson(copied.id, USER2);
+    expect(second.survey.questions).toStrictEqual(first.survey.questions);
+    for (const [index, patch] of [[18, { sourceIndex: 20 }], [19, { skipLogic: [
+      { selectedOptionId: 'missing', skipToEnd: true },
+    ] }], [22, { omitFromDraft: false }]] as const) {
+      const invalid = structuredClone(first);
+      const field = invalid.survey.questions[index];
+      field.config = { ...field.config, ...patch };
+      expect(parseV1(invalid).ok).toBe(false);
+      await expect(importer.importFromJson(USER2, invalid)).rejects.toThrow(BadRequestException);
+    }
+  });
+
+  it.each(['single_choice', 'multiple_choice', 'image_choice', 'image_multi', 'ranking', 'dropdown', 'yes_no'])(
+    'keeps %s skip conditions portable across JSON export and import',
+    async kind => {
+      const yesNo = kind === 'yes_no';
+      const ranking = kind === 'ranking';
+      const original = await surveys.create(USER1, CreateSurveySchema.parse({
+        title: '跳題範本',
+        questions: [
+          {
+            type: ranking || kind === 'multiple_choice' || kind === 'image_multi' ? 'multiple_choice' : 'single_choice',
+            title: '場地', sortOrder: 0,
+            options: [
+              { id: 'keep', label: yesNo ? '是' : '西側', sortOrder: 0 },
+              { id: 'skip', label: yesNo ? '否' : '東側', sortOrder: 1 },
+            ],
+            config: {
+              ...((kind === 'image_choice' || kind === 'image_multi') && { variant: kind, imageUrls: ['/uploads/w.png', '/uploads/e.png'] }),
+              ...(kind === 'dropdown' && { renderAs: 'dropdown' }),
+              ...((yesNo || ranking) && { variant: kind }),
+              skipLogic: [{ selectedOptionId: yesNo ? 'no' : 'skip', skipToQuestionIndex: 2 }],
+            },
+          },
+          { type: 'text', title: '補充', sortOrder: 1 },
+          { type: 'text', title: '結尾', sortOrder: 2 },
+        ],
+      }));
+      const json = JSON.stringify(await exporter.exportAsJson(original.id, USER1));
+      const copy = await importer.importFromJson(USER2, JSON.parse(json));
+      const restored = await surveys.findOneDetailed(copy.id, USER2);
+      for (const survey of [original, restored]) {
+        const [source, middle, last] = survey.questions;
+        const [keep, skip] = yesNo ? ['yes', 'no'] : source.options.map(o => o.id);
+        const route = (selectedOptionIds: string[]) =>
+          surveys.evaluateLogicRules(survey.id, { [source.id]: { selectedOptionIds } });
+        const branch = await route(ranking ? [skip, keep] : [skip]);
+        expect(branch.visibleQuestionIds.has(middle.id)).toBe(false);
+        expect(branch.visibleQuestionIds.has(last.id)).toBe(true);
+        expect((await route(ranking ? [keep, skip] : [keep])).visibleQuestionIds.has(middle.id)).toBe(true);
+      }
+      expect(json).not.toContain(original.questions[0].options[1].id);
+      expect(restored.questions[0].options[1].id).not.toBe(original.questions[0].options[1].id);
+      expect(CreateSurveySchema.safeParse(JSON.parse(json).survey).success).toBe(true);
+    },
+  );
 
   // ─── 3. 跨環境 tagId 失效 → 丟棄 + warning ────────────────────────────────
 

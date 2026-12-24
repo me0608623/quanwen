@@ -89,8 +89,6 @@ export function WelcomeImagesEditor({ value, onChange, max = 12, disabled = fals
 
       {!disabled && imgs.length < max && (
         <ImageUploader
-          // key 隨數量變動 → 每次新增後 uploader 重置為空白，可連續加圖
-          key={`welcome-add-${imgs.length}`}
           value={undefined}
           onChange={add}
           compact

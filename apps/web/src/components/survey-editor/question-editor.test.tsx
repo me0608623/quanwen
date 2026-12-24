@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 // Simple helper since @testing-library/jest-dom is not installed
@@ -9,6 +9,7 @@ function assertNotInDocument(element: HTMLElement | null, message?: string) {
   expect(element, message ?? 'Expected element NOT to be in document').toBeNull();
 }
 import { QuestionBlockList } from './question-block-list';
+import { api } from '@/lib/api';
 import { QuestionEditor } from './question-editor';
 import { validateSurveyQuestions } from '@/lib/survey-completeness';
 import type { SurveyQuestion } from '@/hooks/use-surveys';
@@ -442,6 +443,63 @@ describe('QuestionEditor', () => {
     fireEvent.click(screen.getByRole('button', { name: '內容' }));
     assertInDocument(screen.getByPlaceholderText('題目文字'));
   });
+});
+
+describe.each([
+  ['single_choice', 'image_choice'],
+  ['multiple_choice', 'image_multi'],
+] as const)('%s / %s', (type, variant) => {
+  it.each<[string, string[]]>([
+    ['上移選項 2', ['修改後的 B', 'A', 'C']],
+    ['刪除選項 1', ['修改後的 B', 'C']],
+    ['刪除選項 2', ['A', 'C']],
+    ['+ 新增選項', ['A', '修改後的 B', 'C', '']],
+  ])(
+    '匯入的圖片選項在上傳中%s，圖片和跳題仍跟著原選項',
+    async (action, expected) => {
+      let question: SurveyQuestion = {
+        ...baseQuestion, type,
+        options: ['A', 'B', 'C'].map((label, sortOrder) => ({ label, sortOrder })),
+        config: {
+          variant, imageUrls: ['/uploads/a.png', '/uploads/b.png', '/uploads/c.png'],
+          skipLogic: [{ selectedOptionId: 'option-1', skipToEnd: true }],
+        },
+      };
+      let finish!: () => void;
+      const post = vi.spyOn(api, 'post').mockImplementationOnce(() => new Promise(resolve => {
+        finish = () => resolve({ data: { data: { url: '/uploads/new.png' } } });
+      }));
+      const editor = () => <QuestionEditor question={question} index={0} onRemove={vi.fn()}
+        onChange={change => {
+          question = typeof change === 'function' ? change(question) : change;
+          view.rerender(editor());
+        }} />;
+      const view = render(editor());
+      try {
+        const input = screen.getByText('選項 2 圖片').parentElement!.querySelector('input[type=file]')!;
+        fireEvent.change(input, { target: { files: [new File(['test'], 'new.png', { type: 'image/png' })] } });
+        const target = action.startsWith('+') ? screen.getByText(action) : screen.getByLabelText(action);
+        fireEvent.click(target);
+        const position = expected.indexOf('修改後的 B');
+        if (position !== -1) {
+          fireEvent.change(screen.getByPlaceholderText('選項 ' + (position + 1)), { target: { value: '修改後的 B' } });
+        }
+        await act(async () => finish());
+        const urls = question.config!.imageUrls as string[];
+        expect(JSON.parse(JSON.stringify(question.options))).toEqual(expected.map((label, sortOrder) => ({
+          id: expect.any(String), label, sortOrder,
+        })));
+        expect(urls).toEqual(expected.map(label => label === '修改後的 B' ? '/uploads/new.png' :
+          label ? '/uploads/' + label.toLowerCase() + '.png' : ''));
+        const rules = question.config!.skipLogic as { selectedOptionId: string }[];
+        expect(rules).toEqual(position === -1 ? [] : [{ selectedOptionId: question.options![position].id, skipToEnd: true }]);
+        expect(post).toHaveBeenCalledOnce();
+      } finally {
+        post.mockRestore();
+        view.unmount();
+      }
+    },
+  );
 });
 
 it('moves picture URLs together with options and clears incompatible settings on switch', () => {

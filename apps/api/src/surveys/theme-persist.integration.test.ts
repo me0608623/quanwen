@@ -10,6 +10,7 @@ import * as schema from '../db/schema';
 import type { AppDb } from '../db';
 import { FULL_SCHEMA_DDL } from '../test-helpers/pglite-ddl';
 import { SurveysService } from './surveys.service';
+import { UpdateSurveySchema } from './dto/update-survey.dto';
 import type { ZaiClient } from '../ai-audit/zai.client';
 import type { AiAuditService } from '../ai-audit/ai-audit.service';
 import type { WalletService } from '../wallet/wallet.service';
@@ -56,6 +57,20 @@ describe('SurveysService — theme 持久化（published survey, issue #137）',
 
     return created.id;
   }
+
+  it.each(['draft', 'published'])('can remove the cover without clearing welcome images on %s', async status => {
+    const id = status === 'published' ? await createAndPublish() : (await service.create(SURVEYOR, {
+      title: '封面測試', type: 'standard', questions: [{ type: 'text', title: 'Q1' }],
+    } as unknown as CreateSurveyDto)).id;
+    const patch = (fields: unknown) => service.update(id, SURVEYOR, UpdateSurveySchema.parse(fields));
+    const images = { coverImageUrl: '/uploads/cover.jpg', welcomeImages: ['/uploads/welcome.png'] };
+    await patch(images);
+    await patch({ title: '只修改標題' });
+    expect(await service.findOneDetailed(id, SURVEYOR)).toMatchObject(images);
+    await patch({ coverImageUrl: null });
+    expect(await service.findOneDetailed(id, SURVEYOR)).toMatchObject({ ...images, coverImageUrl: null });
+    expect(UpdateSurveySchema.safeParse({ coverImageUrl: 'x'.repeat(501) }).success).toBe(false);
+  });
 
   it('1. published 問卷 update theme → findOneDetailed 回傳新 theme', async () => {
     const id = await createAndPublish();

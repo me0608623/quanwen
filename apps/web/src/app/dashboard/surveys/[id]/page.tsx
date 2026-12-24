@@ -34,11 +34,12 @@ import { AiDraftPanel } from '@/components/survey-editor/ai-draft-panel';
 import { AiImprovePanel } from '@/components/survey-editor/ai-improve-panel';
 import { AntiCheatPanel } from '@/components/survey-editor/anti-cheat-panel';
 import { AudienceTargeting, ReputationInfoIcon } from '@/components/survey-editor/audience-targeting';
-import { ImageUploader } from '@/components/survey-editor/image-uploader';
+import { ImageUploadContext, ImageUploader, useImageUploadGuard } from '@/components/survey-editor/image-uploader';
 import { WelcomeImagesEditor } from '@/components/survey-editor/welcome-images-editor';
 import { QuestionFlow } from '@/components/survey-editor/question-flow';
 import { QuestionBlockList } from '@/components/survey-editor/question-block-list';
 import { CompletionTimeField, validMinutes } from '@/components/survey-editor/completion-time-field';
+import { questionKey, useEditorQuestions } from '@/hooks/use-editor-questions';
 import { MAX_SURVEY_QUESTIONS, duplicateAt, moveQuestion, reindexQuestions } from '@/lib/editor-order';
 import { QuestionEditor } from '@/components/survey-editor/question-editor';
 import { RewardsPanel } from '@/components/survey-editor/rewards-panel';
@@ -111,7 +112,7 @@ export default function SurveyDetailPage() {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [minutes, setMinutes] = useState('');
-  const [questions, setQuestions] = useState<SurveyQuestion[]>([]);
+  const [questions, setQuestions, setQuestion] = useEditorQuestions();
   const [minReputation, setMinReputation] = useState(0);
   const [rewardPoints, setRewardPoints] = useState(0);
   const [brand, setBrand] = useState(emptyBrand);
@@ -142,12 +143,14 @@ export default function SurveyDetailPage() {
   const publishDialog = useRef<HTMLDivElement>(null);
   const [publishConfirm, setPublishConfirm] = useState<{ draft: Survey; budget?: BudgetCheck } | null>(null);
   const [isPreparingPublish, setIsPreparingPublish] = useState(false);
-  const [unconfirmedPublishId, setUnconfirmedPublishId] = useState<string | null>(null);
-  const needsPublishCheck = unconfirmedPublishId === id;
+  const [unconfirmedStatusId, setUnconfirmedStatusId] = useState<string | null>(null);
+  const needsStatusCheck = unconfirmedStatusId === id;
   const [selectedQuestionIndex, setSelectedQuestionIndex] = useState<number | null>(null);
   const [initialized, setInitialized] = useState(false);
+  const publishedRevision = useRef<string | undefined>(undefined);
 
   const { showToast, toastNode } = useAppToast();
+  const { trackUpload, uploadsPending, isUploading } = useImageUploadGuard(showToast);
 
   // A background refresh can replace the draft while the author reviews the quote.
   if (publishConfirm && !isPreparingPublish && !sameDraft(publishConfirm.draft, survey)) {
@@ -167,7 +170,10 @@ export default function SurveyDetailPage() {
       router.replace(`/dashboard/surveys/${survey.id}/stats`);
       return;
     }
-    if (dirty && initialized) return; // don't overwrite unsaved edits
+    // The editor is hidden until initialized. Reapplying the same snapshot
+    // when it becomes visible can overwrite the author's first edit.
+    if (dirty) return;
+    publishedRevision.current = survey.updatedAt;
     setTitle(survey.title);
     setDescription(survey.description ?? '');
     setQuestions(survey.questions.map((q, sortOrder) => ({ ...q, sortOrder })));
@@ -196,7 +202,7 @@ export default function SurveyDetailPage() {
     setThankYouImages(survey.thankYouImages ?? []);
     setThankYouRedirectUrl(survey.thankYouRedirectUrl ?? '');
     setInitialized(true);
-  }, [dirty, initialized, router, survey, redirectToStats]);
+  }, [dirty, router, survey, redirectToStats, setQuestions]);
 
   const canEdit = survey?.status === 'draft' || survey?.status === 'rejected';
   // 資訊編輯模式（已發布）：標題/說明/圖片/樣式/感謝頁/受眾可改；題目與獎勵鎖定
@@ -282,13 +288,21 @@ export default function SurveyDetailPage() {
       markDirty();
     },
   });
-  useUnsavedChangesGuard(dirty);
+  const hasUnsavedChanges = dirty || isUploading;
+  useUnsavedChangesGuard(hasUnsavedChanges);
 
   const showAxiosError = (err: unknown, fallback: string) => {
     showToast(extractApiError(err, fallback), 'error');
   };
 
   const handleSave = async (opts?: { silent?: boolean }): Promise<Survey | false> => {
+    if (uploadsPending()) return false;
+    // Never queue an old snapshot for reconnect.
+    if (isPublishedEditing && (!onlineManager.isOnline() || navigator.onLine === false)) {
+      showToast('目前離線，未儲存變更。請保留此分頁，恢復連線後再儲存。', 'error');
+      return false;
+    }
+
     const audienceCriteria = {
       ...audience,
       minReputationScore: minReputation > 0 ? minReputation : undefined,
@@ -341,31 +355,36 @@ export default function SurveyDetailPage() {
       }
     }
 
+    const infoFields = {
+      title, description, audienceCriteria, theme,
+      coverImageUrl: coverImageUrl ?? null,
+      welcomeImages,
+      thankYouMessage: thankYouMessage.trim() || null,
+      thankYouImages,
+      thankYouRedirectUrl: thankYouRedirectUrl.trim() || null,
+    };
     const savingRevision = editRevision.current;
     try {
       let updated: Survey;
       if (isPublishedEditing) {
         // 已發布問卷：只送資訊類白名單欄位（題目/獎勵/排程鎖定，後端亦會擋）
         updated = await updateSurvey.mutateAsync({
-          title, description, audienceCriteria, theme, coverImageUrl, welcomeImages,
-          thankYouMessage: thankYouMessage.trim() || undefined,
-          thankYouImages,
-          thankYouRedirectUrl: thankYouRedirectUrl.trim() || undefined,
+          editorRevision: publishedRevision.current,
+          ...infoFields,
         });
+        publishedRevision.current = updated.updatedAt;
       } else {
         updated = await updateSurvey.mutateAsync({
           ...await recovery.prepareSave(),
-          title, description, questions, audienceCriteria, theme, coverImageUrl, welcomeImages,
+          questions,
           aiReviewModel: survey?.type === 'standard' && survey.aiReviewEnabled && !survey.externalUrl ? reviewModel : undefined,
           estimatedMinutes: survey?.externalUrl ? undefined : minutes ? Number(minutes) : null,
-          thankYouMessage: thankYouMessage.trim() || undefined,
-          thankYouImages,
-          thankYouRedirectUrl: thankYouRedirectUrl.trim() || undefined,
+          ...infoFields,
           ...rewardFields, ...scheduleFields,
         });
       }
       // Published info is outside draft recovery. Only clear edits included in this save.
-      if ((canEdit && !recovery.saved()) || (isPublishedEditing && savingRevision !== editRevision.current)) {
+      if ((canEdit && !recovery.saved(updated.updatedAt)) || (isPublishedEditing && savingRevision !== editRevision.current)) {
         showToast('已儲存前一版，請再儲存最新變更', 'error');
         return false;
       }
@@ -373,6 +392,10 @@ export default function SurveyDetailPage() {
       if (!opts?.silent) showToast('已儲存變更', 'success');
       return updated;
     } catch (err) {
+      if (isPublishedEditing && (err as { response?: { status?: number } })?.response?.status === 409) {
+        showToast('問卷已更新，請先複製未儲存的內容，再重新整理。', 'error');
+        return false;
+      }
       recovery.failed(err);
       showAxiosError(err, '儲存失敗，請稍後再試。');
       return false;
@@ -394,6 +417,7 @@ export default function SurveyDetailPage() {
   }, [canEditInfo, dirty, updateSurvey.isPending, handleSave]);
 
   const openPublishConfirm = async () => {
+    if (uploadsPending()) return;
     const issues = validateSurveyForPublish({
       title,
       questions,
@@ -428,31 +452,34 @@ export default function SurveyDetailPage() {
         showToast('無法確認最新預算，請稍後再試。', 'error');
         return;
       }
-      setPublishConfirm({ draft, budget });
+      if (!uploadsPending()) setPublishConfirm({ draft, budget });
     } finally {
       setIsPreparingPublish(false);
     }
   };
 
-  const checkPublishStatus = async (manual: boolean) => {
-    if (!onlineManager.isOnline()) showToast('連線中斷，恢復後會自動查詢發布狀態。', 'info');
+  const checkSurveyStatus = async (uncertain: boolean) => {
+    const label = canEdit ? '發布狀態' : '問卷狀態';
+    if (!onlineManager.isOnline()) showToast(`連線中斷，恢復後會自動查詢${label}。`, 'info');
     const latest = await refreshSurvey();
     if (!latest.isSuccess || !latest.data?.status) {
-      showToast('未能確認發布結果，請稍後查詢發布狀態。', 'error');
+      showToast(`未能確認操作結果，請稍後查詢${label}。`, 'error');
       return;
     }
-    if (latest.data.status === 'draft' || latest.data.status === 'rejected') {
-      // The first read may reach the server before the original publish commits.
-      if (!manual) {
-        showToast('發布可能仍在處理，請稍後查詢發布狀態。', 'info');
-        return;
-      }
-      showToast('目前問卷尚未發布，請重新確認內容與預算。', 'info');
-    } else {
-      void queryClient.invalidateQueries({ queryKey: ['surveys', 'mine'] });
-      void queryClient.invalidateQueries({ queryKey: ['wallet'] });
+    const status = latest.data.status;
+    const unchanged = canEdit ? status === 'draft' || status === 'rejected' : status === survey?.status;
+    // The first read can arrive before the original write commits.
+    if (uncertain && unchanged) {
+      showToast(`${canEdit ? '發布' : '操作'}可能仍在處理，請稍後查詢${label}。`, 'info');
+      return;
     }
-    setUnconfirmedPublishId(null);
+    if (!unchanged) {
+      void queryClient.invalidateQueries({ queryKey: ['surveys', 'mine'] });
+      if (canEdit || status === 'closed') void queryClient.invalidateQueries({ queryKey: ['wallet'] });
+    } else if (canEdit) {
+      showToast('目前問卷尚未發布，請重新確認內容與預算。', 'info');
+    }
+    setUnconfirmedStatusId(null);
   };
 
   const handlePublish = async () => {
@@ -484,6 +511,10 @@ export default function SurveyDetailPage() {
         }
       }
       if (interrupted) throw new OfflineSurveyStatusError();
+      if (uploadsPending()) {
+        setPublishConfirm(null);
+        return;
+      }
       submitted = true;
       await publishSurvey.mutateAsync({ id, editorRevision });
       setPublishConfirm(null);
@@ -495,8 +526,8 @@ export default function SurveyDetailPage() {
       if (submitted && (isMutationOutcomeUnknown(err) || code === 408 || (code ?? 0) >= 500)) {
         setPublishConfirm(null);
         setFeeAcknowledged(false);
-        setUnconfirmedPublishId(id);
-        await checkPublishStatus(false);
+        setUnconfirmedStatusId(id);
+        await checkSurveyStatus(true);
         return;
       }
       if (code === 409) {
@@ -511,11 +542,22 @@ export default function SurveyDetailPage() {
     }
   };
 
+  const handleStatusError = (err: unknown, fallback: string) => {
+    const code = (err as { response?: { status?: number } })?.response?.status;
+    const uncertain = isMutationOutcomeUnknown(err) || code === 408 || (code ?? 0) >= 500;
+    if (!uncertain) showAxiosError(err, fallback);
+    // A competing status change can also cause a 400 or 409 rejection.
+    if (uncertain || code === 400 || code === 409) {
+      setUnconfirmedStatusId(id);
+      void checkSurveyStatus(uncertain);
+    }
+  };
+
   const handlePause = async () => {
     try {
       await pauseSurvey.mutateAsync(id);
     } catch (err) {
-      showAxiosError(err, '下架失敗，請稍後再試。');
+      handleStatusError(err, '下架失敗，請稍後再試。');
     }
   };
 
@@ -523,7 +565,7 @@ export default function SurveyDetailPage() {
     try {
       await closeSurvey.mutateAsync(id);
     } catch (err) {
-      showAxiosError(err, '結案失敗，請稍後再試。');
+      handleStatusError(err, '結案失敗，請稍後再試。');
     }
   };
 
@@ -531,7 +573,7 @@ export default function SurveyDetailPage() {
     try {
       await publishSurvey.mutateAsync(id);
     } catch (err) {
-      showAxiosError(err, '重新上架失敗，請稍後再試。');
+      handleStatusError(err, '重新上架失敗，請稍後再試。');
     }
   };
 
@@ -560,9 +602,15 @@ export default function SurveyDetailPage() {
     }
   };
 
-  const updateQuestion = (index: number, question: SurveyQuestion) => {
-    setQuestions((prev) => prev.map((old, idx) => (idx === index ? { ...question, sortOrder: index } : old)));
+  const updateQuestion: typeof setQuestion = (index, change) => {
+    setQuestion(index, change);
     markDirty();
+  };
+
+  // Switching panels unmounts the current image uploaders and cancels their requests.
+  const selectPanel = (index: number) => {
+    const next = index === -1 ? null : index;
+    if (next !== selectedQuestionIndex && !uploadsPending()) setSelectedQuestionIndex(next);
   };
 
   const handleMove = (from: number, to: number) => {
@@ -592,7 +640,7 @@ export default function SurveyDetailPage() {
     type: SurveyQuestion['type'] = 'single_choice',
     presetConfig?: Record<string, unknown>,
   ) => {
-    if (questions.length >= MAX_SURVEY_QUESTIONS) return;
+    if (questions.length >= MAX_SURVEY_QUESTIONS || uploadsPending()) return;
     const newIndex = questions.length;
     setQuestions((prev) => {
       if (prev.length >= MAX_SURVEY_QUESTIONS) return prev;
@@ -631,13 +679,14 @@ export default function SurveyDetailPage() {
   };
 
   const handleReorder = (reordered: SurveyQuestion[]) => {
+    if (selectedQuestionIndex !== null && uploadsPending()) return;
     setQuestions(reindexQuestions(reordered));
     setSelectedQuestionIndex(null);
     markDirty();
   };
 
   const duplicateQuestion = (index: number) => {
-    if (questions.length >= MAX_SURVEY_QUESTIONS) return;
+    if (questions.length >= MAX_SURVEY_QUESTIONS || uploadsPending()) return;
     setQuestions(prev => duplicateAt(prev, index));
     setSelectedQuestionIndex(index + 1);
     markDirty();
@@ -668,6 +717,7 @@ export default function SurveyDetailPage() {
                 key={t.key}
                 type="button"
                 onClick={() => {
+                  if (uploadsPending()) return;
                   setQuestions(t.build());
                   setSelectedQuestionIndex(null);
                   markDirty();
@@ -690,7 +740,7 @@ export default function SurveyDetailPage() {
         onDuplicate={duplicateQuestion}
         onUpdateQuestion={(idx, next) => updateQuestion(idx, next)}
         selectedIndex={selectedQuestionIndex ?? -1}
-        onSelect={(idx) => setSelectedQuestionIndex(idx === -1 ? null : idx)}
+        onSelect={selectPanel}
       />
     </div>
   );
@@ -940,7 +990,7 @@ export default function SurveyDetailPage() {
           onMove={handleMove}
           questionCount={questions.length}
           question={q}
-          key={selectedQuestionIndex}
+          key={q[questionKey]}
           index={selectedQuestionIndex}
           onChange={(next) => updateQuestion(selectedQuestionIndex, next)}
           onRemove={() => removeQuestion(selectedQuestionIndex)}
@@ -1081,7 +1131,7 @@ export default function SurveyDetailPage() {
               <QuestionEditor siblings={questions}
                 onMove={handleMove}
                 questionCount={questions.length}
-                key={q.id ?? index}
+                key={q[questionKey]}
                 question={q}
                 index={index}
                 onChange={(next) => updateQuestion(index, next)}
@@ -1120,7 +1170,7 @@ export default function SurveyDetailPage() {
   })();
 
   return (
-    <>
+    <ImageUploadContext.Provider value={trackUpload}>
       {toastNode}
       <SurveyEditorShell
         surveyTitle={title}
@@ -1130,16 +1180,17 @@ export default function SurveyDetailPage() {
         }}
         canEdit={canEditInfo}
         canPublish={canEdit}
-        statusLabel={STATUS_LABELS[survey.status] ?? survey.status}
-        surveyStatus={dirty && !canEditInfo ? undefined : survey.status}
+        statusLabel={needsStatusCheck ? '狀態待確認' : STATUS_LABELS[survey.status] ?? survey.status}
+        surveyStatus={needsStatusCheck || (dirty && !canEditInfo) ? undefined : survey.status}
         dirty={dirty}
+        imageUploadPending={isUploading}
         savePending={updateSurvey.isPending}
-        publishPending={publishSurvey.isPending || isPreparingPublish || (needsPublishCheck && fetchStatus !== 'idle')}
-        onCheckPublish={needsPublishCheck ? () => checkPublishStatus(true) : undefined}
+        publishPending={publishSurvey.isPending || isPreparingPublish || (needsStatusCheck && fetchStatus !== 'idle')}
+        onCheckStatus={needsStatusCheck ? () => checkSurveyStatus(false) : undefined}
         onSave={handleSave}
         onPublish={openPublishConfirm}
         onBack={() => {
-          if (dirty && !confirm('有未儲存的變更，確定要離開嗎？')) return;
+          if (hasUnsavedChanges && !confirm('有未儲存的變更，確定要離開嗎？')) return;
           router.push('/dashboard');
         }}
         onPause={handlePause}
@@ -1149,7 +1200,7 @@ export default function SurveyDetailPage() {
         onRepublish={handleRepublish}
         republishPending={publishSurvey.isPending}
         questionsSidebar={questionsSidebar}
-        flowSidebar={<QuestionFlow questions={questions} current={selectedQuestionIndex ?? undefined} onSelect={setSelectedQuestionIndex} />}
+        flowSidebar={<QuestionFlow questions={questions} current={selectedQuestionIndex ?? undefined} onSelect={selectPanel} />}
         stylingSidebar={stylingSidebar}
         rewardsSidebar={rewardsSidebar}
         settingsSidebar={settingsSidebar}
@@ -1391,6 +1442,6 @@ export default function SurveyDetailPage() {
           </div>
         );
       })()}
-    </>
+    </ImageUploadContext.Provider>
   );
 }

@@ -90,12 +90,14 @@ class MockJwtGuard {
   }
 }
 
-describe('Survey update and publish request validation', () => {
+describe('Survey update, publish and export requests', () => {
   let app: INestApplication;
   let publishSpy: ReturnType<typeof vi.fn>;
   let updateSpy: ReturnType<typeof vi.fn>;
+  let exportSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
+    exportSpy = vi.fn();
     updateSpy = vi.fn().mockResolvedValue({ id: 'survey-aaa', title: '新標題' });
 
     publishSpy = vi.fn().mockResolvedValue({ surveyId: 'survey-aaa' });
@@ -109,7 +111,7 @@ describe('Survey update and publish request validation', () => {
         { provide: WalletService, useValue: {} },
         { provide: SurveyorAssistantService, useValue: {} },
         { provide: PricingService, useValue: {} },
-        { provide: SurveyExportService, useValue: {} },
+        { provide: SurveyExportService, useValue: { exportAsJson: exportSpy } },
         { provide: SurveyImportService, useValue: {} },
         { provide: ExcelTemplateService, useValue: {} },
         { provide: ExcelImportService, useValue: {} },
@@ -129,6 +131,26 @@ describe('Survey update and publish request validation', () => {
   });
 
   afterEach(() => app.close());
+
+  it.each(['券問 滿意度調查', 'Survey 2026'])('downloads a JSON template named %s', async title => {
+    const payload = { survey: { title, questions: [] } };
+    exportSpy.mockResolvedValue(payload);
+    const response = await supertest(app.getHttpServer())
+      .get('/surveys/survey-aaa/export.json')
+      .expect('Content-Type', /application\/json/)
+      .expect(200);
+
+    expect(exportSpy).toHaveBeenCalledExactlyOnceWith('survey-aaa', MOCK_USER.id);
+    expect(response.body).toEqual(payload);
+    const disposition = response.headers['content-disposition'];
+    expect(disposition).toMatch(/^attachment; filename="/);
+    const filename = title + '.quanwen.v1.json';
+    if (title.startsWith('券問')) {
+      expect(disposition).toContain("filename*=UTF-8''" + encodeURIComponent(filename));
+    } else {
+      expect(disposition).toContain('filename="' + filename + '"');
+    }
+  });
 
   it('validates the editor revision on publish and supports a bodyless re-list', async () => {
     const revision = '2026-01-01T00:01:00.000Z';

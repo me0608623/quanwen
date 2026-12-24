@@ -1,9 +1,10 @@
 'use client';
 
 import { MAX_SURVEY_QUESTIONS, yesNoRuleValue } from '@/lib/editor-order';
-import { useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useState, type SetStateAction } from 'react';
 import { SECTION_COLORS, findOtherOption } from '@/lib/surveyjs-adapter';
-import { SurveyQuestion, type SkipLogicRule } from '@/hooks/use-surveys';
+import { optionKey, originalIndex, withOptionImage } from '@/lib/option-images';
+import { type SurveyQuestion, type SkipLogicRule } from '@/hooks/use-surveys';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -20,7 +21,7 @@ interface QuestionEditorProps {
   siblings?: SurveyQuestion[];
   question: SurveyQuestion;
   index: number;
-  onChange: (q: SurveyQuestion) => void;
+  onChange: (change: SetStateAction<SurveyQuestion>) => void;
   onRemove: () => void;
   onMove?: (from: number, to: number) => void;
   questionCount?: number;
@@ -32,6 +33,9 @@ interface QuestionEditorProps {
 
 type ActiveTab = 'content' | 'logic';
 
+// Imported options gain IDs on the first structural edit. Keep their original
+// React keys so moving an option does not unmount its uploader mid-request.
+// Object spreads retain the symbol, while draft and API JSON omit it.
 export function QuestionEditor({
   siblings=[],
   question,
@@ -51,17 +55,12 @@ export function QuestionEditor({
   const metrics = metricLabels(question.config ?? {});
   const imageOption = displayType === 'image_choice' || displayType === 'image_multi';
   const hintId = useId();
-  const latest = useRef({ question, onChange });
-  latest.current = { question, onChange };
   const images = (question.config?.imageUrls ?? []) as string[];
-  // An upload can finish after the author edits a label or reorders options.
   const updateImage = (index: number, url: string) => {
-    const { question: current, onChange: save } = latest.current;
-    if (current.config?.variant !== 'image_choice' && current.config?.variant !== 'image_multi') return;
-    const id = question.options?.[index]?.id;
-    const urls = (current.config.imageUrls ?? []) as string[];
-    const imageUrls = current.options?.map((o, i) => (id ? o.id === id : i === index) ? url : urls[i] ?? '');
-    save({ ...current, config: { ...current.config, imageUrls } });
+    const option = question.options?.[index];
+    if (!option) return;
+    const key = optionKey(option, index);
+    onChange(current => withOptionImage(current, key, url));
   };
 
   const rules = useMemo(() => {
@@ -112,7 +111,7 @@ export function QuestionEditor({
     const original = (question.options ?? []).map((o, i) => {
       const id = o.id ?? crypto.randomUUID();
       ids.set(o.id ?? 'option-' + i, id);
-      return { ...o, id };
+      return o.id == null ? { ...o, id, [originalIndex]: i } : { ...o, id };
     });
     const urls = new Map(original.map((o, i) => [o.id, images[i]]));
     const options = change(original).map((o, sortOrder) => ({ ...o, sortOrder }));
@@ -206,9 +205,9 @@ export function QuestionEditor({
   const applyDisplayType = (nextType: DisplayQuestionType) => {
     const baseConfig = { ...(question.config ?? {}) } as Record<string, unknown>;
     if (nextType === displayType) return;
-    const keepsChoices = ['dropdown', 'single_choice', 'multiple_choice', 'image_choice'].includes(nextType)
+    const keepsChoices = ['dropdown', 'single_choice', 'multiple_choice', 'image_choice', 'image_multi'].includes(nextType)
       && isChoiceType && displayType !== 'yes_no' && displayType !== 'ranking';
-    if (!isChoiceType || !['dropdown', 'single_choice', 'multiple_choice', 'image_choice', 'ranking'].includes(nextType))
+    if (!isChoiceType || !['dropdown', 'single_choice', 'multiple_choice', 'image_choice', 'image_multi', 'ranking'].includes(nextType))
       delete baseConfig.shuffleOption;
     if (nextType === 'ranking' && baseConfig.isAttentionCheck) {
       delete baseConfig.isAttentionCheck;
@@ -411,7 +410,7 @@ export function QuestionEditor({
           {/* QUA-279: Question image */}
           <ImageUploader
             value={question.imageUrl}
-            onChange={(url) => updateField('imageUrl', url)}
+            onChange={imageUrl => onChange(current => ({ ...current, imageUrl }))}
             compact
             label="題目圖片（選填）"
           />
@@ -441,7 +440,7 @@ export function QuestionEditor({
           {isChoiceType && displayType !== 'yes_no' && displayType !== 'carry' && (
             <div className="space-y-2 pl-2">
               {(question.options ?? []).map((opt, i) => (
-                <div key={opt.id ?? i} className="flex flex-wrap items-center gap-2">
+                <div key={optionKey(opt, i)} className="flex flex-wrap items-center gap-2">
                   {imageOption && <div className="w-full space-y-2 rounded-md border p-2">
                     <ImageUploader compact label={'選項 ' + (i + 1) + ' 圖片'} value={images[i]}
                       onChange={url => updateImage(i, url ?? '')} />

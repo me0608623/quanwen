@@ -16,11 +16,13 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCreateSurvey, SurveyQuestion, AiDraftResult, SURVEY_CATEGORY_LABELS, DEADLINE_TIER_OPTIONS, type SurveyCategory, type AudienceCriteria, type DeadlineTier } from '@/hooks/use-surveys';
 import { usePricingAdvice } from '@/hooks/use-pricing';
 import { CompletionTimeField, validMinutes } from '@/components/survey-editor/completion-time-field';
+import { questionKey, useEditorQuestions } from '@/hooks/use-editor-questions';
 import { MAX_SURVEY_QUESTIONS, duplicateAt, moveQuestion, reindexQuestions } from '@/lib/editor-order';
 import { Button } from '@/components/ui/button';
 import { QuestionFlow } from '@/components/survey-editor/question-flow';
@@ -34,7 +36,7 @@ import { SURVEY_TEMPLATES, type SurveyTemplate } from '@/lib/survey-templates';
 import { PricingAdviceCard } from '@/components/survey-editor/pricing-advice-card';
 import { AudienceTargeting } from '@/components/survey-editor/audience-targeting';
 import { SurveyPreviewPlayer } from '@/components/survey-editor/survey-preview-player';
-import { ImageUploader } from '@/components/survey-editor/image-uploader';
+import { ImageUploadContext, ImageUploader, useImageUploadGuard } from '@/components/survey-editor/image-uploader';
 import { WelcomeImagesEditor } from '@/components/survey-editor/welcome-images-editor';
 import { BrandReward, emptyBrand, brandFields } from '@/components/survey-editor/brand-reward';
 import { useEditorRecovery } from '@/hooks/use-editor-recovery';
@@ -74,6 +76,7 @@ export default function NewSurveyPage() {
   const router = useRouter();
   const createSurvey = useCreateSurvey();
   const { showToast, toastNode } = useAppToast();
+  const { trackUpload, uploadsPending, isUploading } = useImageUploadGuard(showToast);
 
   const [type, setType] = useState<'standard' | 'mutual'>('standard');
   const [category, setCategory] = useState<SurveyCategory | ''>('');
@@ -102,8 +105,9 @@ export default function NewSurveyPage() {
   const [targetCount, setTargetCount] = useState(100);
   const [audience, setAudience] = useState<AudienceCriteria>({});
   const [minutes, setMinutes] = useState('');
-  const [questions, setQuestions] = useState<SurveyQuestion[]>([defaultQuestion()]);
-  const savedRef = useRef(false);
+  const [questions, setQuestions, updateQuestion] = useEditorQuestions(() => [defaultQuestion()]);
+  const [saving, setSaving] = useState(false);
+  const createdId = createSurvey.data?.id;
 
   const [current, setCurrent] = useState(0);
   const recovery = useEditorRecovery({
@@ -145,7 +149,9 @@ export default function NewSurveyPage() {
     },
   });
   const hasContent = recovery.changed;
-  useUnsavedChangesGuard(hasContent && !savedRef.current);
+  const hasUnsavedChanges = (hasContent || isUploading) && !createdId;
+  useUnsavedChangesGuard(hasUnsavedChanges);
+  const confirmLeave = () => !hasUnsavedChanges || window.confirm('有未儲存的變更，確定要離開嗎？');
 
   // 定價顧問：依題目估算「建議單份獎勵」（debounced；發問卷者完全自訂）
   const pricingAdvice = usePricingAdvice();
@@ -202,10 +208,6 @@ export default function NewSurveyPage() {
     });
   };
 
-  const updateQuestion = (i: number, q: SurveyQuestion) => {
-    setQuestions((prev) => prev.map((old, idx) => (idx === i ? { ...q, sortOrder: i } : old)));
-  };
-
   const handleMove = (from: number, to: number) => {
     setQuestions(prev => moveQuestion(prev, from, to));
     goToQuestion(to);
@@ -231,6 +233,7 @@ export default function NewSurveyPage() {
   };
 
   const handleSaveDraft = async () => {
+    if (saving || uploadsPending()) return;
     if (linkOnly && !validExternalUrl(externalUrl.trim())) {
       showToast('請輸入有效的外部問卷網址，須以 http:// 或 https:// 開頭。', 'error');
       return;
@@ -253,6 +256,8 @@ export default function NewSurveyPage() {
         return;
       }
     }
+    // Draft synchronization starts before the create mutation enters its pending state.
+    setSaving(true);
     try {
       const survey = await createSurvey.mutateAsync({
         ...await recovery.prepareSave(),
@@ -287,16 +292,28 @@ export default function NewSurveyPage() {
         questions: linkOnly ? [] : questions,
       });
       recovery.saved();
-      savedRef.current = true;
       router.push(`/dashboard/surveys/${survey.id}`);
     } catch (err) {
+      setSaving(false);
       recovery.failed(err);
       showToast(extractApiError(err, '儲存失敗，請稍後再試'), 'error');
     }
   };
 
+  if (createdId) {
+    return (
+      <main className="mx-auto max-w-3xl space-y-3 p-4">
+        <p role="status">草稿已儲存，正在開啟編輯器…</p>
+        <Link className="inline-flex min-h-11 items-center text-primary underline" href={`/dashboard/surveys/${createdId}`}>
+          繼續編輯問卷
+        </Link>
+      </main>
+    );
+  }
+
   return (
-    <main inert={createSurvey.isPending} className="mx-auto max-w-[1440px] space-y-6" data-survey-workspace>
+    <ImageUploadContext.Provider value={trackUpload}>
+    <main inert={saving} className="mx-auto max-w-[1440px] space-y-6" data-survey-workspace>
       <div id="survey-settings" className="mx-auto max-w-3xl space-y-6 scroll-mt-20">
       {toastNode}
       {recovery.controls}
@@ -307,10 +324,7 @@ export default function NewSurveyPage() {
           onClick={() => document.getElementById('questions-workspace')?.scrollIntoView()}>前往題目編輯 ↓</button>}
         <button
           type="button"
-          onClick={() => {
-            if (hasContent && !savedRef.current && !window.confirm('有未儲存的變更，確定要離開嗎？')) return;
-            router.back();
-          }}
+          onClick={() => { if (confirmLeave()) router.back(); }}
           className="text-sm text-muted-foreground hover:underline"
         >
           ← 返回
@@ -401,7 +415,7 @@ export default function NewSurveyPage() {
         </div>
         <button
           type="button"
-          onClick={() => router.push('/dashboard/surveys/import')}
+          onClick={() => { if (confirmLeave()) router.push('/dashboard/surveys/import'); }}
           className="inline-flex h-10 items-center gap-1.5 self-start rounded-md border border-input bg-background px-4 text-sm font-medium hover:bg-accent transition-colors"
         >
           <FileInput aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 匯入表單
@@ -700,8 +714,9 @@ export default function NewSurveyPage() {
       )}
 
       </div>
-      {!linkOnly && (
-      <div id="questions-workspace" className="min-w-0 scroll-mt-[68px]">
+      {/* Keep pending question uploads mounted when the author tries an external link. */}
+      {(!linkOnly || isUploading) && (
+      <div id="questions-workspace" hidden={linkOnly} className="min-w-0 scroll-mt-[68px]">
         <div className="sticky top-[68px] z-20 mb-3 flex items-center justify-between gap-2 border-y border-border bg-background py-2">
           <h2 className="hidden text-sm font-semibold md:block">題目編輯 · {questions.length} / {MAX_SURVEY_QUESTIONS}</h2>
           <div className="flex w-full items-center gap-1 md:w-auto">
@@ -720,8 +735,8 @@ export default function NewSurveyPage() {
               </Button>
             ))}
           </div>
-          <Button type="button" className="min-h-11 shrink-0 px-2 sm:px-4" onClick={handleSaveDraft} disabled={createSurvey.isPending}
-            aria-label="儲存草稿">{createSurvey.isPending ? '儲存中…' : '儲存草稿'}</Button>
+          <Button type="button" className="min-h-11 shrink-0 px-2 sm:px-4" onClick={handleSaveDraft} disabled={saving}
+            aria-label="儲存草稿">{saving ? '儲存中…' : '儲存草稿'}</Button>
         </div>
         <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[14rem_minmax(0,1fr)] xl:grid-cols-[15rem_minmax(0,1fr)_minmax(22rem,31%)]">
           <aside className={cn('min-w-0 rounded-xl border bg-card lg:sticky lg:top-36 lg:max-h-[calc(100dvh-10rem)] lg:overflow-y-auto',view !== 'outline' && 'hidden lg:block')}>
@@ -735,7 +750,7 @@ export default function NewSurveyPage() {
           </div>}
           <section aria-label="編輯題目" className={cn('min-w-0 space-y-4',view === 'flow' && 'hidden',view === 'outline' && 'hidden lg:block',view === 'preview' && 'hidden xl:block')}>
             {questions.map((q, i) => (
-              <div id={'question-' + i} tabIndex={-1} key={i} onFocus={() => setCurrent(i)}
+              <div id={'question-' + i} tabIndex={-1} key={q[questionKey]} onFocus={() => setCurrent(i)}
                 className="scroll-mt-36 rounded-lg focus-visible:ring-2 focus-visible:ring-primary">
                 <QuestionEditor siblings={questions}
                 onMove={handleMove}
@@ -793,12 +808,13 @@ export default function NewSurveyPage() {
           hidden={!linkOnly}
           aria-label="儲存草稿"
           onClick={handleSaveDraft}
-          disabled={createSurvey.isPending}
+          disabled={saving}
           className="rounded-md bg-primary px-6 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
         >
-          {createSurvey.isPending ? '儲存中…' : '儲存草稿'}
+          {saving ? '儲存中…' : '儲存草稿'}
         </button>
       </div>
     </main>
+    </ImageUploadContext.Provider>
   );
 }

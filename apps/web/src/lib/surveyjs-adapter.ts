@@ -7,6 +7,8 @@
  * ADR-0007: Adopt SurveyJS survey-library (MIT) as the rendering runtime.
  */
 
+import { findOtherOption } from './choice-policy';
+export { findOtherOption };
 import type { PublicQuestion } from '@/hooks/use-responses';
 import type { SkipLogicRule } from '@/hooks/use-surveys';
 import { resolveAssetUrl } from '@/lib/resolve-asset-url';
@@ -25,8 +27,6 @@ interface SurveyJsQuestion {
   type: string;
   isRequired: boolean;
   description?: string;
-  // QUA-279: question image
-  imageLink?: string;
   choices?: SurveyJsChoice[];
   multiSelect?: boolean;
   selectToRankEnabled?: boolean;
@@ -58,11 +58,6 @@ interface SurveyJsQuestion {
   otherPlaceholder?: string;
   // 題目影片（type: 'html' 元素，由 buildVideoEmbedUrl 白名單組裝）
   html?: string;
-}
-
-// 只將獨立的「其他／其它」及附括號說明的形式當作自由填寫，保留「其他城市」等一般選項。
-export function findOtherOption<T extends { label: string }>(options: T[]): T | undefined {
-  return options.find((o) => /^其[他它](?:\s*(?:（.*）|\(.*\)))?[：:]?$/.test(o.label.trim()));
 }
 
 /**
@@ -299,7 +294,7 @@ function collectSkipEffects(questions: PublicQuestion[]): {
         } else {
           const selected = source.options.find(o => o.id === selectedOptionId);
           if (!selected || !/^[\w-]+$/.test(selectedOptionId)) continue;
-          const value = source.config?.variant !== 'image_choice' && selected === findOtherOption(source.options) ? 'other' : selectedOptionId;
+          const value = selected === findOtherOption(source.options, source.config?.variant) ? 'other' : selectedOptionId;
           const operator = source.type === 'multiple_choice' ? ' contains ' : ' = ';
           expression = source.config?.variant === 'ranking'
             ? "{" + source.id + "[0]} = '" + selectedOptionId + "'"
@@ -340,8 +335,6 @@ function convertQuestion(q: PublicQuestion): SurveyJsQuestion {
     type: 'text', // fallback
     isRequired: q.isRequired,
     description: q.description || undefined,
-    // QUA-279: question image — SurveyJS renders image above the question
-    imageLink: resolveAssetUrl(q.imageUrl) || undefined,
   };
 
   switch (q.type) {
@@ -370,7 +363,7 @@ function convertQuestion(q: PublicQuestion): SurveyJsQuestion {
         };
       }
       const isDropdown = renderAs === 'dropdown';
-      const otherOpt = findOtherOption(q.options);
+      const otherOpt = findOtherOption(q.options, q.config?.variant);
       return {
         ...base,
         type: isDropdown ? 'dropdown' : 'radiogroup',
@@ -386,7 +379,7 @@ function convertQuestion(q: PublicQuestion): SurveyJsQuestion {
         const urls=(q.config.imageUrls??[]) as string[];
         return {...base,type:'imagepicker',multiSelect:true,showLabel:true,choices:q.options.map(o=>({value:o.id,text:o.label,imageLink:resolveAssetUrl(urls[o.sortOrder])}))};
       }
-      const otherOpt = q.config?.variant==='carry'?undefined:findOtherOption(q.options);
+      const otherOpt = findOtherOption(q.options, q.config?.variant);
       if (q.config?.variant === 'ranking') {
         return {
           ...base, type: 'ranking', selectToRankEnabled: true,
@@ -543,8 +536,8 @@ export function extractAnswers(
         } else {
           if (typeof raw === 'string') {
             // SurveyJS 的「其他」選項回傳值為 'other'，輸入內容在 `${id}-Comment`
-            if (raw === 'other') {
-              const otherOpt = findOtherOption(q.options);
+            if (raw === 'other' && !q.options.some(o => o.id === raw)) {
+              const otherOpt = findOtherOption(q.options, q.config?.variant);
               if (otherOpt) {
                 answer.selectedOptionIds = [otherOpt.id];
                 const comment = surveyJsData[`${q.id}-Comment`];
@@ -562,8 +555,8 @@ export function extractAnswers(
         if (Array.isArray(raw)) {
           const ids = raw.map(String);
           const otherIdx = ids.indexOf('other');
-          if (otherIdx !== -1) {
-            const otherOpt = findOtherOption(q.options);
+          if (otherIdx !== -1 && !q.options.some(o => o.id === 'other')) {
+            const otherOpt = findOtherOption(q.options, q.config?.variant);
             if (otherOpt) {
               ids[otherIdx] = otherOpt.id;
               const comment = surveyJsData[`${q.id}-Comment`];

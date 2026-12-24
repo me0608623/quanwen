@@ -1,3 +1,4 @@
+import { imageChoiceError } from './choice-policy';
 import { fieldName } from '../../../../packages/shared-types/survey-fields';
 import { preparingImage, customFields, invalidVector, carryOptions } from './advanced-fields';
 import type { QuestionCheckboxModel } from 'survey-core';
@@ -88,7 +89,8 @@ export function buildFillModel({ title, description, questions, logicRules }: Fo
     if(preparingImage.has(event.question))event.error='圖片處理中，請稍後再送出。';
     const invalid=invalidVector(c,event.value);
     if(invalid)event.error=invalid;
-    if(c.variant==='image_multi' && event.value?.length && (event.value.length<Number(c.minSelectedChoices??1) || event.value.length>Number(c.maxSelectedChoices??50)))event.error='請確認圖片選取數量';
+    const choiceError = imageChoiceError(c, event.value);
+    if (choiceError) event.error = choiceError;
   });
   model.onValueChanged.add(() => model.route());
   model.route();

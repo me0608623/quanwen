@@ -24,6 +24,7 @@ interface SurveyEditorShellProps {
   surveyStatus?: 'draft' | 'pending_review' | 'published' | 'paused' | 'closed' | 'rejected';
   /** Whether there are unsaved changes */
   dirty: boolean;
+  imageUploadPending?: boolean;
   /** Is save in progress? */
   savePending: boolean;
   /** Is publish in progress? */
@@ -32,8 +33,8 @@ interface SurveyEditorShellProps {
   onSave: () => void;
   /** Callback when user clicks Publish */
   onPublish: () => void;
-  /** A lost response requires a status read before another publish attempt. */
-  onCheckPublish?: () => void;
+  /** A lost response requires a status read before another status change. */
+  onCheckStatus?: () => void;
   /** Callback when user navigates back */
   onBack: () => void;
   /** Pause/unpublish the survey (published → paused) */
@@ -75,11 +76,12 @@ export function SurveyEditorShell({
   statusLabel,
   surveyStatus,
   dirty,
+  imageUploadPending = false,
   savePending,
   publishPending,
   onSave,
   onPublish,
-  onCheckPublish,
+  onCheckStatus,
   onBack,
   onPause,
   pausePending = false,
@@ -106,7 +108,7 @@ export function SurveyEditorShell({
   const [showCloseConfirm, setShowCloseConfirm] = useState(false);
   const statusPending = pausePending || closePending || republishPending;
   const unsavedInfo = dirty && !canPublish;
-  const statusBlocked = statusPending || savePending || unsavedInfo;
+  const statusBlocked = statusPending || savePending || imageUploadPending || unsavedInfo;
 
   const sidebarContent = (() => {
     switch (activeTab) {
@@ -223,19 +225,21 @@ export function SurveyEditorShell({
               disabled={savePending || !dirty}
               className="rounded-md border border-primary px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/10 disabled:opacity-60"
             >
-              {savePending ? '儲存中…' : dirty ? (canPublish ? '儲存草稿' : '儲存變更') : '已儲存'}
+              {savePending ? '儲存中…'
+                : dirty ? (canPublish ? '儲存草稿' : '儲存變更')
+                : imageUploadPending ? '圖片上傳中…' : '已儲存'}
             </button>
           )}
 
-          {canPublish && (
+          {(canPublish || onCheckStatus) && (
             <button
               type="button"
-              onClick={onCheckPublish ?? onPublish}
+              onClick={onCheckStatus ?? onPublish}
               disabled={publishPending}
               className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
             >
-              {onCheckPublish
-                ? (publishPending ? '查詢中…' : '查詢發布狀態')
+              {onCheckStatus
+                ? (publishPending ? '查詢中…' : canPublish ? '查詢發布狀態' : '查詢問卷狀態')
                 : (publishPending ? '發布中…' : '發布')}
             </button>
           )}

@@ -173,8 +173,10 @@ export function useEditorRecovery<T extends Content>({ scope, revision, dirty, v
   });
 
   // A save may finish after the user has made another edit.
-  function saved() {
-    remote.saved();
+  function saved(savedRevision?: string) {
+    remote.saved(savedRevision);
+    // Edits made during this save are based on our own confirmed revision.
+    if (savedRevision) setRevisionAtEdit(savedRevision);
     if (history.current.json !== json) return false;
     remove();
     return true;

@@ -40,6 +40,13 @@ export function validateSurveyQuestions(questions: SurveyQuestionLike[]): Comple
     if (issue) warn(issue);
     if (c.variant === 'image_choice' || c.variant === 'image_multi') {
       const urls = c.imageUrls;
+      if (c.variant === 'image_choice' && q.type !== 'single_choice') {
+        warn('圖片題型與選項不相符');
+      } else if (c.variant === 'image_multi' && q.type !== 'multiple_choice') {
+        warn('圖片題型與選項不相符');
+      } else if (!Array.isArray(urls) || urls.length !== (q.options ?? []).length) {
+        warn('選項和圖片數量須一致');
+      }
       q.options?.forEach((_, index) => {
         const url = Array.isArray(urls) ? urls[index] : undefined;
         if (typeof url !== 'string' || url.length > 2048 ||

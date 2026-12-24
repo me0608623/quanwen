@@ -1,3 +1,5 @@
+export class NewDraftChangedError extends Error {}
+export class OfflineSurveySaveError extends Error {}
 export class OfflineSurveyStatusError extends Error {}
 
 /**
@@ -6,6 +8,12 @@ export class OfflineSurveyStatusError extends Error {}
  * provided fallback string when the structure doesn't match.
  */
 export function extractApiError(err: unknown, fallback = '操作失敗，請再試一次'): string {
+  if (err instanceof NewDraftChangedError) {
+    return '同步期間內容已更新，尚未建立問卷。請確認最新內容後再次儲存。';
+  }
+  if (err instanceof OfflineSurveySaveError) {
+    return '目前離線，未儲存變更。請保留此分頁，恢復連線後再儲存。';
+  }
   if (err instanceof OfflineSurveyStatusError) {
     return '目前離線，未送出問卷狀態變更。請恢復連線後重新操作。';
   }

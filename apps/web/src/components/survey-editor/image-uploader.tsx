@@ -2,9 +2,33 @@
 
 import { ImagePlus } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
-import { useState, useRef, useCallback } from 'react';
+import { createContext, useContext, useState, useRef, useCallback, useLayoutEffect } from 'react';
 import { api } from '@/lib/api';
 import { resolveAssetUrl } from '@/lib/resolve-asset-url';
+
+export const ImageUploadContext = createContext<((signal: AbortSignal) => () => void) | null>(null);
+
+// Track only this editor's uploads, including replacements that still show the old image.
+export function useImageUploadGuard(notify: (message: string) => void) {
+  const active = useRef(new Set<AbortSignal>());
+  const [isUploading, setIsUploading] = useState(false);
+  const trackUpload = useCallback((signal: AbortSignal) => {
+    const uploads = active.current;
+    uploads.add(signal);
+    setIsUploading(true);
+    return () => {
+      uploads.delete(signal);
+      setIsUploading(uploads.size > 0);
+    };
+  }, []);
+
+  function uploadsPending() {
+    if (![...active.current].some(signal => !signal.aborted)) return false;
+    notify('圖片正在上傳，請等上傳完成後再試。');
+    return true;
+  }
+  return { trackUpload, uploadsPending, isUploading };
+}
 
 interface ImageUploaderProps {
   /** Current image URL (from server) */
@@ -18,13 +42,30 @@ interface ImageUploaderProps {
 }
 
 export function ImageUploader({ value, onChange, compact = false, label = '圖片' }: ImageUploaderProps) {
-  const [uploading, setUploading] = useState(false);
+  const trackUpload = useContext(ImageUploadContext);
+  const [upload, setUpload] = useState<AbortSignal | null>(null);
+  const uploading = !!upload;
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const pending = useRef<AbortController | null>(null);
+  const applyImage = useRef(onChange);
+
+  // Keep the guard until React commits the updated image, not just the HTTP response.
+  useLayoutEffect(() => {
+    if (upload) return trackUpload?.(upload);
+  }, [upload, trackUpload]);
+
+  // Keep edits made while the file is in flight, but discard it if the image itself changed.
+  useLayoutEffect(() => { applyImage.current = onChange; }, [onChange]);
+  useLayoutEffect(() => () => pending.current?.abort(), [value]);
 
   const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.currentTarget.value = '';
+    pending.current?.abort();
+    setUpload(null);
 
     // Client-side validation
     if (file.size > 5 * 1024 * 1024) {
@@ -36,7 +77,9 @@ export function ImageUploader({ value, onChange, compact = false, label = '圖�
       return;
     }
 
-    setUploading(true);
+    const controller = new AbortController();
+    pending.current = controller;
+    setUpload(controller.signal);
     setError(null);
 
     try {
@@ -45,20 +88,25 @@ export function ImageUploader({ value, onChange, compact = false, label = '圖�
       const { data } = await api.post<{ success: boolean; data: { url: string } }>(
         '/upload/image',
         formData,
-        { headers: { 'Content-Type': 'multipart/form-data' } },
+        { headers: { 'Content-Type': 'multipart/form-data' }, signal: controller.signal },
       );
-      onChange(data.data.url);
+      if (!controller.signal.aborted) applyImage.current(data.data.url);
     } catch (err) {
+      if (controller.signal.aborted) return;
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? '上傳失敗';
       setError(msg);
     } finally {
-      setUploading(false);
-      // Reset input so same file can be re-selected
-      if (inputRef.current) inputRef.current.value = '';
+      if (pending.current === controller) {
+        pending.current = null;
+        setUpload(null);
+      }
     }
-  }, [onChange]);
+  }, []);
 
   const handleRemove = useCallback(() => {
+    pending.current?.abort();
+    setUpload(null);
+    setError(null);
     onChange(undefined);
   }, [onChange]);
 
@@ -73,7 +121,7 @@ export function ImageUploader({ value, onChange, compact = false, label = '圖�
               alt="已上傳圖片"
               className="w-full h-24 object-cover"
             />
-            <div className="absolute inset-0 bg-black/40 sm:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center justify-center gap-2">
+            <div className="absolute inset-0 bg-black/40 sm:[@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={() => inputRef.current?.click()}
@@ -122,7 +170,7 @@ export function ImageUploader({ value, onChange, compact = false, label = '圖�
             alt="封面圖片"
             className="w-full h-40 object-cover"
           />
-          <div className="absolute inset-0 bg-black/40 sm:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center justify-center gap-3">
+          <div className="absolute inset-0 bg-black/40 sm:[@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center justify-center gap-3">
             <button
               type="button"
               onClick={() => inputRef.current?.click()}

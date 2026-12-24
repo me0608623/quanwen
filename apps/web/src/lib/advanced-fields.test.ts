@@ -67,3 +67,29 @@ it('uses numeric vector thresholds only on complete answers, including zero', ()
   model.setValue('price', '[10,40,60,80]');
   expect(model.validate()).toBe(true);
 });
+
+it('keeps image count limits aligned with progress, clearing and restored branches', () => {
+  const photos = q('photos', 'multiple_choice', 0, {
+    variant: 'image_multi', imageUrls: ['/uploads/a.png', '/uploads/b.png', '/uploads/c.png'],
+    minSelectedChoices: 2, maxSelectedChoices: 2,
+    skipLogic: [{selectedOptionId: 'photos1', skipToEnd: true}],
+  });
+  photos.isRequired = false;
+  photos.options[1].label = '其他';
+  photos.options.push({id:'photos2', label:'丙', sortOrder:2});
+  const model = buildFillModel({title:'圖片',questions:[photos, q('follow','text',1,{})]});
+  model.restoreAnswers({photos:['photos0','photos1'], follow:'hidden'});
+  expect(model.getProgressInfo()).toMatchObject({questionCount:1, answeredQuestionCount:1});
+  expect(model.data).not.toHaveProperty('follow');
+  expect(model.validate()).toBe(true);
+  for (const selection of [['photos1'], ['photos0','photos1','photos2']]) {
+    model.setValue('photos',selection);
+    expect(model.getProgressInfo().answeredQuestionCount).toBe(0);
+    expect(model.validate()).toBe(false);
+  }
+  model.clearValue('photos');
+  expect(model.getQuestionByName('follow').isVisible).toBe(true);
+  model.setValue('follow', '補充');
+  expect(model.validate()).toBe(true);
+  model.dispose();
+});

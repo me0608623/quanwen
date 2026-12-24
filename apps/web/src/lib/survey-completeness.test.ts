@@ -6,6 +6,21 @@ import {
 } from './survey-completeness';
 
 describe('validateSurveyQuestions', () => {
+  it.each([
+    { variant: 'image_choice', type: 'single_choice' },
+    { variant: 'image_multi', type: 'multiple_choice' },
+  ])('validates $variant image questions', ({ variant, type }) => {
+    const base = {
+      title: '圖片題',
+      type,
+      options: [{ label: 'A' }, { label: 'B' }],
+      config: { variant, imageUrls: ['/uploads/a.png', '/uploads/b.png'] },
+    };
+    expect(validateSurveyQuestions([base])).toEqual([]);
+    expect(validateSurveyQuestions([{ ...base, config: { variant, imageUrls: ['/uploads/a.png', '/uploads/b.png', '/uploads/c.png'] } }]).length).toBeGreaterThan(0);
+    expect(validateSurveyQuestions([{ ...base, config: { variant, imageUrls: ['/uploads/a.png'] } }]).length).toBeGreaterThan(0);
+    expect(validateSurveyQuestions([{ ...base, type: 'text' }]).length).toBeGreaterThan(0);
+  });
   it('publishes imported yes/no questions with fixed choices but still validates their skip rules', () => {
     const check = (selectedOptionId: string) => validateSurveyForPublish({
       title: '匯入測試', questions: [{

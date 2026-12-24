@@ -286,8 +286,8 @@ export class SurveysController {
     const user = req.user as AuthenticatedUser;
     const payload = await this.exportService.exportAsJson(id, user.id);
     const filename = SurveyExportService.safeFilename(payload.survey.title);
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    // Express encodes non-ASCII titles in filename* and infers the JSON media type.
+    res.attachment(filename);
     return payload;
   }
 

@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncEx
 import { History } from 'lucide-react';
 import { serializeDraft } from '@/lib/draft-storage';
 import { api } from '@/lib/api';
+import { NewDraftChangedError, OfflineSurveySaveError } from '@/lib/extract-error';
 import { getToken, SESSION_OWNER } from '@/lib/token';
 
 type Version = { version: number; title: string; savedAt: string; committed: boolean };
@@ -13,7 +14,7 @@ type Session = {
   uncertain?: string; restored?: boolean; invalid?: string;
   writing?: Promise<void>; last?: string; blocked?: boolean; committed?: boolean; resolvedRevision?: string;
 };
-type State = 'loading' | 'ready' | 'conflict' | 'choice' | 'error' | 'invalid' | 'saving' | 'saved' | 'reading';
+type State = 'loading' | 'ready' | 'conflict' | 'choice' | 'error' | 'invalid' | 'saving' | 'committing' | 'saved' | 'reading';
 const button = 'inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-sm font-medium hover:bg-muted disabled:opacity-40';
 const label = (v: Version) => '第 ' + v.version + ' 版 · ' +
   new Date(v.savedAt).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -112,8 +113,8 @@ export function useDraftSync<T>({ owner, scope, json, edited, pending, revision,
     await s.loaded;
     while (s.writing) await s.writing;
     if (!active(s) || !s.listing || s.blocked || pending) throw new Error('請先確認草稿版本');
+    if (!isOnline()) throw new OfflineSurveySaveError();
     if (s.last === content && !s.committed) return;
-    if (!isOnline()) throw new Error('離線中，連線後會自動重試');
     s.invalid = undefined;
     const list = s.listing;
     setState('saving');
@@ -174,13 +175,18 @@ export function useDraftSync<T>({ owner, scope, json, edited, pending, revision,
     if (state === 'error') s.loaded = load(s, !!s.blocked);
     await save(s, json);
     if (!active(s)) throw new Error('請重新登入');
+    // Uploads can still finish during sync. Creating the old snapshot would leave the editor.
+    if (scope === 'new' && latest.current !== json) throw new NewDraftChangedError();
+    // The survey write must commit this exact version before autosync appends another.
+    setState('committing');
     return { editorVersion: s.listing!.versions[0].version, editorRevision: scope === 'new' ? undefined : s.resolvedRevision ?? revision };
   }
 
-  function saved() {
+  function saved(savedRevision?: string) {
     const s = current.current;
     if (s?.listing?.versions[0]) {
       s.listing.versions[0].committed = true;
+      if (savedRevision) s.listing.revision = savedRevision;
       s.committed = true;
       s.resolvedRevision = undefined;
       snapshot(s);
@@ -191,7 +197,7 @@ export function useDraftSync<T>({ owner, scope, json, edited, pending, revision,
   const session = view;
   const listing = session?.owner === owner && session?.url === '/editor-drafts/' + scope ? session?.listing : undefined;
   const head = listing?.versions[0];
-  const busy = state === 'loading' || state === 'saving' || state === 'reading';
+  const busy = state === 'loading' || state === 'saving' || state === 'reading' || state === 'committing';
 
   async function restore(version: number, historical: boolean) {
     const s = current.current;
@@ -268,5 +274,6 @@ export function useDraftSync<T>({ owner, scope, json, edited, pending, revision,
   </>;
   return { controls, prepareSave, saved, failed: (error: unknown) => {
     if (current.current && (error as { response?: { status?: number } }).response?.status === 409) failed(current.current, error);
+    else setState(previous => previous === 'committing' ? 'ready' : previous);
   } };
 }

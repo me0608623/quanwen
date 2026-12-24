@@ -18,7 +18,7 @@ const TEMPLATE_FILENAME = 'QuanWen_Survey_Template.xlsx';
 const SURVEY_HEADERS = [
   'title', 'description', 'type', 'category',
   'isAnonymous', 'rewardPoints', 'targetCount', 'aiReviewEnabled',
-  'externalUrl', 'expiresAt',
+  'externalUrl', 'expiresAt', 'estimatedMinutes',
 ] as const;
 
 const QUESTION_HEADERS = [
@@ -68,6 +68,7 @@ export class ExcelTemplateService {
       true,
       '',
       '',
+      '',
     ]);
     s.columns.forEach((col) => (col.width = 18));
   }
@@ -107,6 +108,7 @@ export class ExcelTemplateService {
       ['  - category: consumer | academic | wellness | workplace | lifestyle | tech | social | education | finance | other'],
       ['  - isAnonymous / aiReviewEnabled: TRUE / FALSE'],
       ['  - rewardPoints: 0..1000、targetCount: 1..10000'],
+      ['  - estimatedMinutes（基本填答時間）請填 1 至 180 的整數分鐘，留空表示未設定。'],
       ['  - expiresAt: ISO8601(例 2026-12-31T23:59:59Z),可留空'],
       [''],
       ['【Questions】 sheet(每列一題,最多 50 題)'],

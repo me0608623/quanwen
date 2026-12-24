@@ -1,3 +1,4 @@
+import { imageChoiceError } from './choice-policy';
 import { customFields,invalidVector } from './advanced-fields';
 import { Model, type Question, type QuestionMatrixDropdownModel, type QuestionMatrixModel } from 'survey-core';
 
@@ -7,7 +8,7 @@ export function isQuestionAnswered(q: Question) {
   if (q.isEmpty()) return false;
   const advanced=customFields.get(q)?.config;
   if (advanced && invalidVector(advanced,q.value)) return false;
-  if (q.getType()==='imagepicker' && Array.isArray(q.value) && q.value.length<Number(advanced?.minSelectedChoices??1)) return false;
+  if (advanced && imageChoiceError(advanced, q.value)) return false;
   const type = q.getType();
   if (type === 'ranking') {
     const choices = (q as import('survey-core').QuestionRankingModel).choices;

@@ -679,3 +679,19 @@ it.each([
   }
   model.dispose();
 });
+
+it.each(['image_multi', 'carry'])('preserves literal 其他 IDs for %s routing and submission', variant => {
+  const photos: PublicQuestion = {
+    ...baseQuestion, type:'multiple_choice',
+    config: {variant, imageUrls:['/uploads/a.png','/uploads/b.png'],
+      skipLogic:[{selectedOptionId:'opt-b',skipToEnd:true}]},
+    options:[baseQuestion.options[0],{...baseQuestion.options[1],label:'其他'}],
+  };
+  const questions = [photos, {...baseQuestion,id:'after',sortOrder:1}];
+  const model = new Model(quanswenToSurveyJs({questions}));
+  model.setValue(photos.id,['opt-b']);
+  expect(model.getQuestionByName('after').isVisible).toBe(false);
+  expect(extractAnswers(model.data, questions)[0].selectedOptionIds).toEqual(['opt-b']);
+  expect(extractAnswers({q1:['other'],'q1-Comment':'ignore'},questions)[0].selectedOptionIds).toEqual([]);
+  model.dispose();
+});

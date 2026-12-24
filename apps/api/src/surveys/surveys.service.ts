@@ -226,6 +226,11 @@ export class SurveysService {
       throw new ForbiddenException('無權存取此問卷');
     }
 
+    return this.withQuestions(survey);
+  }
+
+  private async withQuestions(survey: typeof surveys.$inferSelect) {
+    const surveyId = survey.id;
     const questions = await this.db
       .select()
       .from(surveyQuestions)
@@ -309,7 +314,7 @@ export class SurveysService {
    * 題目/選項/獎勵/抽獎設定一律鎖定 — 否則已收集的填答會失效，
    * 且可能被濫用（先低價收答案再換題目/降獎勵）。
    */
-  private async updatePublishedInfo(surveyId: string, dto: UpdateSurveyDto) {
+  private async updatePublishedInfo(surveyId: string, { editorRevision, ...dto }: UpdateSurveyDto) {
     const allowed = new Set<string>(SurveysService.PUBLISHED_EDITABLE_FIELDS);
     const blocked = Object.keys(dto).filter(
       (k) => !allowed.has(k) && (dto as Record<string, unknown>)[k] !== undefined,
@@ -321,19 +326,31 @@ export class SurveysService {
       );
     }
 
-    const updateData: Record<string, unknown> = { updatedAt: new Date() };
+    const updateData: Record<string, unknown> = {
+      updatedAt: sql`greatest(clock_timestamp(), updated_at + interval '1 millisecond')`,
+    };
     for (const key of SurveysService.PUBLISHED_EDITABLE_FIELDS) {
       const v = (dto as Record<string, unknown>)[key];
       if (v !== undefined) updateData[key] = v;
     }
     const [changed] = await this.db.update(surveys).set(updateData).where(and(
-      eq(surveys.id,surveyId),eq(surveys.status,'published'),
+      eq(surveys.id, surveyId), eq(surveys.status, 'published'),
+      editorRevision === undefined ? undefined
+        : sql`date_trunc('milliseconds', updated_at) = ${editorRevision}::timestamptz`,
       dto.audienceCriteria === undefined ? undefined : sql`(
         ((deadline_tier <> 'critical' OR reward_points=0 OR external_url IS NOT NULL) AND lottery_coin_amount IS NULL)
         OR coalesce(audience_criteria,'{}'::jsonb) = ${JSON.stringify(dto.audienceCriteria ?? {})}::jsonb
       )`,
-    )).returning({id:surveys.id});
-    if (!changed) throw new BadRequestException('問卷狀態已變更，或超急方案與託管獎池已鎖定受眾條件');
+    )).returning();
+    if (changed) return changed;
+    if (editorRevision !== undefined) {
+      const [current] = await this.db.select({ updatedAt: surveys.updatedAt }).from(surveys)
+        .where(eq(surveys.id, surveyId));
+      if (current?.updatedAt.toISOString() !== editorRevision) {
+        throw new ConflictException('問卷已更新，請先複製未儲存的內容，再重新整理。');
+      }
+    }
+    throw new BadRequestException('問卷狀態已變更，或超急方案與託管獎池已鎖定受眾條件');
   }
 
   async update(surveyId: string, surveyorId: string, dto: UpdateSurveyDto) {
@@ -351,8 +368,9 @@ export class SurveysService {
     if (!existing) throw new NotFoundException('問卷不存在');
     if (existing.surveyorId !== surveyorId) throw new ForbiddenException('無權操作此問卷');
     if (existing.status === 'published') {
-      await this.updatePublishedInfo(surveyId, dto);
-      return this.findOneDetailed(surveyId, surveyorId);
+      // Return this write's revision even if another tab saves before we load the questions.
+      const updated = await this.updatePublishedInfo(surveyId, dto);
+      return this.withQuestions(updated);
     }
 
     const survey = await this.assertOwnerAndDraft(surveyId, surveyorId);
