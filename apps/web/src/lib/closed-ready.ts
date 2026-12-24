@@ -1,5 +1,6 @@
 // Browser only. There is no timer keeping the service awake while idle.
 // A single foreground visit or action can wait across multiple short checks.
+import { connectionPause } from "./connection-pause";
 type State =
   | "idle"
   | "checking"
@@ -14,6 +15,11 @@ let until = 0;
 let nextCheck = 0;
 export const closedRetryAt = () => nextCheck;
 let pending: Promise<boolean> | undefined;
+// A connectivity loss aborts the in-flight check. That promise still settles
+// for the callers that already joined it, but once the browser is back online
+// the next caller must start a new check instead of joining the doomed one.
+let stale = false;
+let activeLifecycle: AbortController | undefined;
 const listeners = new Set<() => void>();
 export const closedState = () => state;
 export function subscribeClosed(fn: () => void) {
@@ -83,14 +89,18 @@ async function check() {
   let deadline = start + 300000;
   const lifecycle = new AbortController();
   const signal = lifecycle.signal;
-  const offlineListener = () => lifecycle.abort();
+  const offlineListener = () => {
+    if (activeLifecycle === lifecycle) stale = true;
+    lifecycle.abort();
+  };
+  activeLifecycle = lifecycle;
   window.addEventListener("offline", offlineListener);
   update("checking");
   const timer = window.setTimeout(() => {
-    if (state === "checking") update("waking");
+    if (activeLifecycle === lifecycle && state === "checking") update("waking");
   }, 1500);
   const slow = window.setTimeout(() => {
-    if (state === "waking") update("slow");
+    if (activeLifecycle === lifecycle && state === "waking") update("slow");
   }, 60000);
   try {
     for (let i = 0; i < 28 && Date.now() < deadline && !signal.aborted; i++) {
@@ -143,13 +153,14 @@ async function check() {
           deadline = start + 720000;
           pause = 60000 + Math.random() * 3000;
         }
-        const hint = res.headers.get("retry-after");
-        if (hint) {
-          const delay = /^\d+$/.test(hint)
-            ? Number(hint) * 1000
-            : Date.parse(hint) - Date.now();
-          if (Number.isFinite(delay)) pause = Math.max(pause, delay);
-        }
+        const paced = connectionPause(
+          res.headers.get("retry-after"),
+          pause,
+          Date.now(),
+          deadline,
+        );
+        if (paced === null) break;
+        pause = paced;
       } catch {
         // Only this anonymous GET can be retried, never a user's write.
       } finally {
@@ -174,6 +185,7 @@ async function check() {
       });
       if (signal.aborted) break;
     }
+    if (activeLifecycle !== lifecycle) return false;
     const offline = !navigator.onLine || signal.aborted;
     update(offline ? "offline" : "unavailable", offline ? 0 : 10000);
     return false;
@@ -182,6 +194,7 @@ async function check() {
     window.clearTimeout(slow);
     lifecycle.abort();
     window.removeEventListener("offline", offlineListener);
+    if (activeLifecycle === lifecycle) activeLifecycle = undefined;
   }
 }
 
@@ -191,14 +204,19 @@ export function ensureClosedReady(force = false): Promise<boolean> {
     process.env.NEXT_PUBLIC_CLOSED_BETA !== "1"
   )
     return Promise.resolve(true);
-  if (pending) return pending;
+  if (pending && !stale) return pending;
   if (!navigator.onLine) {
     update("offline");
     return Promise.resolve(false);
   }
-  if (!force && Date.now() < until) return Promise.resolve(state === "ready");
-  pending = check().finally(() => {
-    pending = undefined;
+  if (!stale && !force && Date.now() < until) return Promise.resolve(state === "ready");
+  const current = check().finally(() => {
+    if (pending === current) {
+      pending = undefined;
+      stale = false;
+    }
   });
-  return pending;
+  pending = current;
+  stale = false;
+  return current;
 }
