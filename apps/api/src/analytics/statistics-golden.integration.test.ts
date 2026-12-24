@@ -403,6 +403,24 @@ describe('固定統計驗算 · 實際資料庫查詢、逐題結果與報表', 
     expect(f.test?.p).toBeCloseTo(0.00912326882, 8);
   });
 
+  it('uses only complete valid pairs and reverses the signed difference when swapping questions', async () => {
+    await pg.exec('BEGIN');
+    try {
+      await pg.query('UPDATE survey_questions SET config=$1::jsonb WHERE id=$2',
+        [JSON.stringify({variant:'nps'}), question(13)]);
+      const forward = await analytics.getCorrelation(survey, owner, question(13), question(14));
+      const reverse = await analytics.getCorrelation(survey, owner, question(14), question(13));
+      // B - A = [-1,4,5,5,6,5,6,5], excluding review, rejected and in-progress.
+      expect(forward.paired).toMatchObject({difference:4.375,df:7});
+      expect(forward.paired!.t).toBeCloseTo(5.466081666, 7);
+      expect(reverse.paired!.difference).toBe(-4.375);
+      expect(reverse.paired!.p).toBeCloseTo(forward.paired!.p, 10);
+      expect(reverse.paired!.ci[0]).toBeCloseTo(-forward.paired!.ci[1], 8);
+    } finally {
+      await pg.exec('ROLLBACK');
+    }
+  });
+
   it('分流與失效量尺分開計數，圖表、進階分析、PDF 使用同一分母', async () => {
     await pg.exec('BEGIN');
     try {
