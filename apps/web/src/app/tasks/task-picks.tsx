@@ -7,6 +7,7 @@ import type { AvailableSurvey } from '@/hooks/use-responses';
 import type { UnfinishedSurvey } from '@/hooks/use-unfinished';
 import { api } from '@/lib/api';
 import { estimateFillMinutes } from '@/lib/fill-time';
+import { timeFit } from '@/lib/time-fit';
 import { requestResume } from '@/lib/draft-storage';
 import { timeLeft } from '@/components/unfinished-list';
 import { wenCoins } from '@/lib/rewards';
@@ -59,12 +60,10 @@ function duration(task: AvailableSurvey) {
 // Do not infer new interests from answer values or treat a draw as guaranteed.
 export function shortlist(tasks: AvailableSurvey[], drafts: UnfinishedSurvey[], limit: number, now: number) {
   const pending = new Set(drafts.map(d => d.id));
-  return tasks.filter(t => {
-    const minutes = duration(t);
-    return !pending.has(t.id) && !t.externalUrl && !(t.isBrandSurvey && t.couponTitle) &&
-      t.completedCount < t.targetCount && (!t.expiresAt || Date.parse(t.expiresAt) > now) &&
-      (!limit || (minutes != null && minutes <= limit));
-  });
+  const eligible = tasks.filter(t =>
+    !pending.has(t.id) && !t.externalUrl && !(t.isBrandSurvey && t.couponTitle) &&
+    t.completedCount < t.targetCount && (!t.expiresAt || Date.parse(t.expiresAt) > now));
+  return limit ? timeFit(eligible, duration, limit).fits : eligible;
 }
 
 export function ResumeTask({ item, now, count, view }: {
@@ -139,9 +138,11 @@ export function TaskPicks({ member, tasks, drafts, now }: Props) {
     setLimit(value);
     try { localStorage.setItem(key, String(value)); } catch { /* Session only */ }
   };
+  const shortest = limit && !task ? timeFit(shortlist(tasks, drafts, 0, now).filter(item => !hidden.has(item.id)), duration, limit).next ?? 0 : 0;
+  const nextBudget = shortest ? budgets.find(value => value >= shortest) ?? 0 : 0;
   return <section className={styles.picks} aria-label="個人化推薦">
     <div className={styles.heading}>
-      <h2>為你挑選</h2>
+      <h2>今日推薦</h2>
       <label><Clock3 size={18} aria-hidden/>
         <select aria-label="推薦填答時間" value={limit} onChange={e => change(Number(e.target.value))}>
           {budgets.map(value => <option key={value} value={value}>{value ? value+' 分鐘內' : '不限時間'}</option>)}
@@ -174,6 +175,7 @@ export function TaskPicks({ member, tasks, drafts, now }: Props) {
     </div> : <div className={styles.pick}>
       <p role="status">{candidates.length ? '已略過符合條件的推薦' : limit ? '目前沒有符合時間的推薦' : '暫時沒有新的推薦'}，仍可瀏覽下方所有問卷。</p>
       {!!limit && <button className={styles.go} onClick={() => change(0)}>不限時間</button>}
+      {!!nextBudget && <button className={styles.go} onClick={() => change(nextBudget)}>改看 {nextBudget} 分鐘內</button>}
     </div>}
     {!!active.length && <div className={styles.skipped}>
       <span role="status">本機已略過 {hidden.size} 份，24 小時後恢復推薦</span>

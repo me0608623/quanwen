@@ -1,6 +1,10 @@
 'use client';
 
 import { TaskPicks, ResumeTask, useTaskVisit, useWarmForm } from './task-picks';
+import { FirstGuide } from './first-guide';
+import { CoinTarget } from './coin-target';
+import { useWallet } from '@/hooks/use-wallet';
+import { resumePriority } from '@/lib/resume-priority';
 import { TaskCoinGoal } from '@/components/feedback/coin-goal';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { useMe } from '@/hooks/use-auth';
@@ -80,11 +84,18 @@ export default function TasksPage() {
   return <Suspense fallback={<LoadingSpinner />}><TasksContent /></Suspense>;
 }
 
+function ClosedGoal({ member }: {member: string}) {
+  const {data, isError} = useWallet();
+  if (isError || !data || data.userId !== member) return null;
+  return <CoinTarget member={member} balance={data.cashBalance} />;
+}
+
 function TasksContent() {
   const { data: viewer } = useMe();
 
   const params = useSearchParams();
   const drafts = useUnfinished(false);
+  const resume = !drafts.failed && resumePriority(drafts.items, drafts.now);
   const { data: earnings } = useEarningsSummary();
   const tab = TAB_KEYS.find(key => key === params.get('tab')) ?? 'available';
   const browsing = tab === 'available' || tab === 'brand';
@@ -206,9 +217,13 @@ function TasksContent() {
         </div>
       )}
 
-      {tab !== 'drafts' && !drafts.failed && drafts.items[0] && (
-        <ResumeTask item={drafts.items[0]} count={drafts.items.length} now={drafts.now} view={() => setTab('drafts')} />
+      {tab !== 'drafts' && resume && (
+        <ResumeTask item={resume} count={drafts.items.length} now={drafts.now} view={() => setTab('drafts')} />
       )}
+      {tab === 'available' && viewer?.id && viewer.role === 'respondent' && !historyLoading &&
+        !historyError && !history.length && !resume && (
+          <div className="mb-4"><FirstGuide member={viewer.id} /></div>
+        )}
       {tab === 'available' && viewer?.id && !surveysLoading && !surveysError && (
         <TaskPicks key={viewer.id} member={viewer.id} tasks={filteredSurveys} drafts={drafts.items} now={drafts.now} />
       )}
@@ -783,7 +798,9 @@ function TasksContent() {
         />
       </div>
 
-      {viewer?.id && tab === 'available' && <TaskCoinGoal userId={viewer.id} />}
+      {viewer?.id && tab === 'available' && (closedBeta
+        ? <div className="mb-5 empty:hidden"><ClosedGoal member={viewer.id} /></div>
+        : <TaskCoinGoal userId={viewer.id} />)}
       <AssistantPanel />
       </>}
 

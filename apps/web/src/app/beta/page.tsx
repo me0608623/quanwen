@@ -1,4 +1,5 @@
 "use client";
+import { GrowthStatus, type GrowthData } from "./growth-status";
 import { QualityStatus, type QualityData } from "./quality-status";
 import { ServiceStatus, type ServiceData } from "./service-status";
 import { Inbox } from "./inbox";
@@ -26,6 +27,7 @@ type Seat = {
 type Overview = {
   service?: ServiceData;
   quality?: QualityData | null;
+  growth?: GrowthData | null;
   seats: Seat[];
   messages: { body: string; label: string; created: string }[];
 };
@@ -371,6 +373,8 @@ export default function Beta() {
             )}
             {overview ? (
               <section className={card}>
+                {overview.growth === null && <p>媒合與留存資料暫時無法讀取。</p>}
+                {overview.growth && <div className="mb-4"><GrowthStatus data={overview.growth} /></div>}
                 {overview.quality === null && <p>審核品質資料暫時無法讀取。</p>}
                 {overview.quality && <div className="mb-4"><QualityStatus data={overview.quality} /></div>}
                 {overview.service && <div className="mb-6"><ServiceStatus data={overview.service} /></div>}

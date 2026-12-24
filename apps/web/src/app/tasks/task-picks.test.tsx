@@ -134,3 +134,13 @@ it('counts a card only after it stays half visible and attributes the clicked al
     expect(post.mock.calls[2][1]).toEqual({id:'B',event:'clicked',ticket:'fixture'});
   } finally { vi.useRealTimers(); }
 });
+
+it('offers a longer time only for eligible visible picks and does not start a survey', () => {
+  const tasks = [task('draft',{estimatedMinutes:4}),task('long',{estimatedMinutes:9})];
+  render(<TaskPicks member="m" tasks={tasks} drafts={[{id:'draft'} as UnfinishedSurvey]} now={Date.now()} />);
+  const limit = screen.getByRole('combobox', {name:'推薦填答時間'});
+  fireEvent.change(limit,{target:{value:'3'}});
+  expect(screen.queryByRole('link')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'改看 10 分鐘內'}));
+  expect(screen.getByRole('link').getAttribute('href')).toBe('/tasks/long');
+});
