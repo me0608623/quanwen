@@ -4,7 +4,8 @@ import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { extractSubmitError, SurveyChangedError } from '@/lib/extract-error';
 import { api } from '@/lib/api';
-import { usePublicLinkSurvey, useSubmitPublicResponse, useSubmitResponse } from './use-responses';
+import { useDraftReminders } from './use-draft-reminders';
+import { useLotteryResults, usePublicLinkSurvey, useSubmitPublicResponse, useSubmitResponse } from './use-responses';
 
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
@@ -226,4 +227,32 @@ it('automatically recovers a lost cloud acknowledgement through a read-only rece
   expect(api.post).toHaveBeenCalledOnce();
   form.unmount();
   client.clear();
+});
+
+
+it('does not fetch lottery results or draft reminders on storage events in closed beta', () => {
+  vi.stubEnv('NEXT_PUBLIC_CLOSED_BETA', '1');
+  const client = new QueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  let unmountHook: (() => void) | undefined;
+  try {
+    const { result, unmount } = renderHook(
+      () => ({ lottery: useLotteryResults(), reminders: useDraftReminders(false, 'member-x') }),
+      { wrapper }
+    );
+    unmountHook = unmount;
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage'));
+    });
+    expect(api.get).not.toHaveBeenCalled();
+    expect(api.post).not.toHaveBeenCalled();
+    expect(result.current.lottery).toBeDefined();
+    expect(result.current.reminders).toBeDefined();
+  } finally {
+    unmountHook?.();
+    vi.unstubAllEnvs();
+    client.clear();
+  }
 });
