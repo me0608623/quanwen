@@ -11,6 +11,7 @@ on:
     paths:
       - 'apps/api/**'
       - 'scripts/closed-acceptance.mjs'
+      - 'scripts/render-watch*.mjs'
       - 'packages/**'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
@@ -64,6 +65,22 @@ jobs:
           done
           node scripts/closed-acceptance.mjs
 
+      - name: Gate release on reference answers, submission handling and recovery
+        timeout-minutes: 6
+        env:
+          NODE_ENV: test
+          USE_PG_MEM: 'true'
+          DATABASE_URL: postgres://127.0.0.1:1/disabled
+        run: |
+          set -euo pipefail
+          node --test scripts/render-watch.test.mjs
+          export JWT_SECRET="$(openssl rand -hex 32)"
+          export PII_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+          pnpm --filter api exec vitest run --maxWorkers=1 --hookTimeout=30000 --testTimeout=20000 \
+            src/analytics/statistics-golden.integration.test.ts src/analytics/advanced-golden.test.ts \
+            src/analytics/paired.test.ts src/common/runtime-signals.test.ts src/responses/submission-window.test.ts \
+            src/surveys/claim-check.test.ts src/growth/fit.test.ts src/admin/runtime-health.integration.test.ts
+
       - name: Pin isolated schema to the backed-up database
         id: target
         env:
@@ -98,13 +115,9 @@ jobs:
       # Closed beta creates only a new isolated schema in a single transaction.
       # Never run drizzle-kit push against the existing production tables.
       # Render service autoDeploy=no → 必須用 API 觸發；deploy 會重新 pull latest image
-      - name: Trigger Render redeploy
-        run: |
-          echo "觸發 Render 重部署 (service ${{ secrets.RENDER_SERVICE_ID }})..."
-          RESP=$(curl -fsS -X POST \
-            "https://api.render.com/v1/services/${{ secrets.RENDER_SERVICE_ID }}/deploys" \
-            -H "Authorization: Bearer ${{ secrets.RENDER_API_KEY }}" \
-            -H "Content-Type: application/json" \
-            -d '{"clearCache":"do_not_clear"}')
-          DEP_ID=$(echo "$RESP" | grep -oE '"id":"[^"]+"' | head -1 | cut -d'"' -f4)
-          echo "Render deploy 已建立: $DEP_ID"
+      - name: Promote and verify the API, reverting confirmed regressions
+        timeout-minutes: 20
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+        run: node scripts/render-watch.mjs
