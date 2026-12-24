@@ -23,6 +23,7 @@ console.log("PASS anonymous liveness restricted to production web origins");
 
 async function call(path, token, data, status) {
   const res = await fetch(root + path, {
+    signal: AbortSignal.timeout(30000),
     method: data ? "POST" : "GET",
     headers: {
       "content-type": "application/json",
@@ -199,3 +200,11 @@ console.log("PASS simulated merchant, scoped report and coupon campaign");
 
 // Keep publication, private attachments, branch denominators and exports in the release gate.
 await import("./field-acceptance.mjs");
+
+if (process.argv[2] === "--soak" || process.argv[2] === "--smoke") {
+  const { runSoak } = await import("./closed-endurance.mjs");
+  await runSoak({
+    health, call, path, balance, surveyor: a.token, owner: admin.token,
+    pid: process.argv[3], smoke: process.argv[2] === "--smoke",
+  });
+}
