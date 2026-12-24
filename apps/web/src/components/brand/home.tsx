@@ -13,8 +13,8 @@ import p from "./story.module.css";
 const tools = [
   [
     "防止亂填",
-    "AI 怎麼協助？",
-    "平台會檢查重複交卷、異常速度和前後矛盾的回答。AI 可協助標出疑點，目前採規則檢查，未啟用外部 AI 審核。有爭議可申請人工複核。",
+    "找出可疑回答",
+    "券問依規則檢查重複交卷、異常速度與前後矛盾的回答。未來也會加入 AI 輔助審核，幫你找出值得複查的答卷。",
     "了解品質把關",
     "/trust",
   ],
@@ -28,23 +28,41 @@ const tools = [
   [
     "回收統計",
     "一眼看懂差異",
-    "每題的票數和比例自動彙整。想知道新客和熟客誰更願意回訪？切換客群就能比較，也能匯出 CSV。",
+    "新客和熟客，誰更願意回訪？用交叉分析比較兩組的票數與比例，還能匯出 CSV 或 Excel。",
     "看分群報告示範",
     "/experience#report",
   ],
 ];
 const questions = [
   [
-    "我已經有問卷，還需要券問嗎？",
-    "表單能收答案，券問幫你找對象、檢查填答品質，再依結果發放模擬問幣。目前開放站內問卷，尚未開放串接真實外部表單。",
+    "我已經有問卷，券問還能幫什麼忙？",
+    "未來串接 Google 表單與 SurveyCake 後，你就能沿用原本的問卷，不必重新出題。券問能依地區和條件幫你找到合適的填答者，檢查填答品質、代發問幣，還能自動彙整統計。",
+    "了解外部問卷整合",
+    "/products/external",
   ],
   [
-    "回答一定會有獎勵嗎？",
-    "先看問卷標示的條件與額度，通過審核後才會入帳。若判定有誤，可從交卷紀錄申請複核。目前可在體驗中心模擬用問幣換券。",
+    "想找人互填，怎麼確保彼此都完成？",
+    "互惠交換會先比對雙方的填答條件。兩人都交卷並通過審核，才會一起解鎖回答。你可以在體驗中心試試配對到解鎖的流程。",
+    "試試互惠配對",
+    "/experience#match",
   ],
   [
-    "我可以先逛逛嗎？",
-    "可以。體驗中心免登入，可直接看分群報告或模擬核銷，不必先填問卷。想使用平台，再申請加入並保留查詢碼。",
+    "填到一半有事，可以晚點繼續嗎？",
+    "可以。離開前確認草稿已同步，下次從「未完成問卷」就能接著填。清單會顯示填答進度、最後儲存時間和到期日。",
+    "看看如何續答",
+    "/products/answer",
+  ],
+  [
+    "填完問卷，怎麼知道有沒有拿到回饋？",
+    "填答前就能看到參與條件和問幣額度。交卷後可查審核進度，通過後再到問幣紀錄核對。我們也在規劃抽獎監督功能，讓參與者能查證開獎與發獎紀錄。",
+    "體驗問幣換券",
+    "/experience#rewards",
+  ],
+  [
+    "AI 報告能幫我看出什麼？",
+    "問顧客「還會再來嗎？」只看整體比例，可能錯過新客和熟客的差異。打開報告範例，切換客群，就能對照 AI 解讀、樣本數和回訪意願。",
+    "看 AI 報告範例",
+    "/experience#report",
   ],
 ];
 function Art({ name }: { name: string }) {
@@ -147,7 +165,7 @@ export function BrandHome() {
               <ArrowRight aria-hidden />
               <b>+10</b> 問幣
             </div>
-            <small>問幣未來可兌換禮券或商品，目前僅供模擬。</small>
+            <small>未來可用問幣兌換禮券或商品。現在就能試換示範券。</small>
             <Link prefetch={false} href="/coins" className={p.link}>
               看看問幣怎麼用 <ArrowRight />
             </Link>
@@ -164,10 +182,8 @@ export function BrandHome() {
             <dl>
               <dt>問幣先預留，再發放</dt>
               <dd>平台代發，入帳有紀錄，不用自己追問。</dd>
-              <dt>
-                抽獎監督 <small>尚未開放</small>
-              </dt>
-              <dd>規劃由平台追蹤開獎與發獎，讓參與者能查證。</dd>
+              <dt>審核有疑問，可以申請複核</dt>
+              <dd>從交卷紀錄提出申訴，讓專人重新檢視。</dd>
             </dl>
             <Link prefetch={false} className={p.link} href="/trust">
               前往信任安全中心 <ArrowRight />
@@ -202,13 +218,19 @@ export function BrandHome() {
           </a>
         </div>
         <div>
-          {questions.map(([q, a]) => (
+          {questions.map(([q, a, label, href]) => (
             <details key={q}>
               <summary>
                 {q}
                 <ChevronDown aria-hidden size={19} />
               </summary>
-              <p>{a}</p>
+              <p>
+                {a}
+                <br />
+                <Link prefetch={false} href={href}>
+                  {label} <ArrowUpRight aria-hidden size={16} />
+                </Link>
+              </p>
             </details>
           ))}
         </div>

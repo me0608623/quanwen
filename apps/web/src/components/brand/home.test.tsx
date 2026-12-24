@@ -3,6 +3,7 @@ import { it, expect, vi, afterEach } from "vitest";
 import { useState } from "react";
 import { Showcase, type Stage, distribution } from "./showcase";
 import { draftMail, isTopic } from "./information";
+import { catalog } from "./catalog";
 import { BrandHome } from "./home";
 import { SUPPORT_EMAIL } from "@/lib/support-email";
 
@@ -37,10 +38,10 @@ it("explains both benefits without a form on the homepage and keeps invitation e
   expect(screen.queryByText("試填問卷")).toBeNull();
   expect(
     screen.getByRole("region", { name: "填答者的收穫" }).textContent,
-  ).toContain("目前僅供模擬");
+  ).toContain("未來可用問幣兌換禮券或商品");
   expect(
     screen.getByRole("region", { name: "平台監督" }).textContent,
-  ).toContain("尚未開放");
+  ).toContain("申請複核");
   expect(
     screen.getByRole("link", { name: "洽詢企業合作" }).getAttribute("href"),
   ).toBe("#partner");
@@ -60,7 +61,7 @@ it("offers optional details for quality checks, rewards and statistics", () => {
     );
   }
   for (const [label, copy] of [
-    ["防止亂填", "未啟用外部 AI 審核"],
+    ["防止亂填", "依規則檢查重複交卷"],
     ["代發獎勵", "由平台發放"],
     ["回收統計", "匯出 CSV"],
   ]) {
@@ -69,6 +70,31 @@ it("offers optional details for quality checks, rewards and statistics", () => {
     expect(item.closest("details")?.open).toBe(true);
     expect(item.closest("details")?.textContent).toContain(copy);
   }
+});
+it("links each question to the relevant product or demo and labels planned integrations", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  const { container } = render(<BrandHome />);
+  const faq = container.querySelector("#faq")!;
+  for (const [name, href] of [
+    ["了解外部問卷整合", "/products/external"],
+    ["試試互惠配對", "/experience#match"],
+    ["看看如何續答", "/products/answer"],
+    ["體驗問幣換券", "/experience#rewards"],
+    ["看 AI 報告範例", "/experience#report"],
+  ]) {
+    const link = screen.getByText(name, { selector: "#faq a" });
+    fireEvent.click(link.closest("details")!.querySelector("summary")!);
+    expect(link.closest("details")?.open).toBe(true);
+    expect(link.getAttribute("href")).toBe(href);
+  }
+  expect(faq.textContent).toMatch(/未來.*Google 表單與 SurveyCake/);
+  expect(faq.textContent).toContain("規劃抽獎監督");
+  expect(catalog.external.description).toMatch(
+    /規劃串接 Google 表單與 SurveyCake/,
+  );
+  expect(catalog.external.steps[0][1]).toMatch(
+    /授權同步.*SurveyCake.*CSV 或 Excel/,
+  );
 });
 it("keeps sample counts separate from edits and only permits one simulated redemption", () => {
   const fetcher = vi.fn();
