@@ -115,8 +115,12 @@ it("rejects invalid or repeated ledger transitions", () => {
 });
 it("links the earned coupon and store, rejects a second redemption and resets both", () => {
   const fetch = start("rewards");
+  expect(screen.getByText(/未來可兌換禮券或商品/).textContent).toContain(
+    "領 10 問幣，試換一張咖啡升級券",
+  );
   choose("拿鐵");
   click("模擬交卷領問幣");
+  expect(screen.getByText(/僅限本頁示範，無法到店使用/)).toBeTruthy();
   click("模擬換券");
   click("取消");
   click("模擬換券");

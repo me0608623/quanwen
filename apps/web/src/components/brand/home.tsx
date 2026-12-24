@@ -40,7 +40,7 @@ const questions = [
   ],
   [
     "回答一定會有獎勵嗎？",
-    "先看問卷標示的條件與額度，通過審核後才會入帳。若判定有誤，可從交卷紀錄申請複核。問幣和優惠券目前只供模擬，沒有現金價值。",
+    "先看問卷標示的條件與額度，通過審核後才會入帳。若判定有誤，可從交卷紀錄申請複核。目前可在體驗中心模擬用問幣換券。",
   ],
   [
     "我可以先逛逛嗎？",
@@ -147,7 +147,7 @@ export function BrandHome() {
               <ArrowRight aria-hidden />
               <b>+10</b> 問幣
             </div>
-            <small>問幣與優惠券目前僅供模擬，不能兌現。</small>
+            <small>問幣未來可兌換禮券或商品，目前僅供模擬。</small>
             <Link prefetch={false} href="/coins" className={p.link}>
               看看問幣怎麼用 <ArrowRight />
             </Link>

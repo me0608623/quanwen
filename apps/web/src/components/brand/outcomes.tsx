@@ -117,7 +117,9 @@ export function Rewards({ state, dispatch }: Props) {
   return !state.earned ? (
     <>
       <p className={c.hint}>
-        完成一題即可取得 10 模擬問幣。問幣和券碼沒有現金價值。
+        累積問幣，未來可兌換禮券或商品。
+        <br />
+        先答一題，領 10 問幣，試換一張咖啡升級券。
       </p>
       <fieldset>
         <legend>哪種飲品最讓你期待？</legend>
