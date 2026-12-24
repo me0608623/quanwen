@@ -36,4 +36,26 @@ describe('PoolWatch', () => {
     expect(congested()).toEqual(['congested:on', 'congested:off']);
     expect(watch.snapshot().congested).toBe(false);
   });
+
+  it('runs a deterministic 24h lifecycle with two alert cycles', () => {
+    const { watch, events } = setup();
+    const bursts: Array<[number, number]> = [[500, 515], [1100, 1115]];
+    const inBurst = (minute: number) =>
+      bursts.some(([start, end]) => minute >= start && minute < end);
+    for (let minute = 0; minute < 1440; minute += 1) {
+      const burst = inBurst(minute);
+      watch.sample(burst ? 450 : 120, burst ? 4 : 0);
+      if (burst) {
+        watch.connection(true);
+      } else if (bursts.some(([, end]) => minute === end)) {
+        watch.connection(false);
+      }
+    }
+    for (const alert of ['high', 'congested', 'connection'] as const) {
+      expect(events.filter((event) => event === `${alert}:on`)).toHaveLength(2);
+      expect(events.filter((event) => event === `${alert}:off`)).toHaveLength(2);
+    }
+    expect(watch.snapshot().alerts).toEqual([]);
+    expect(watch.snapshot().samples).toBe(30);
+  });
 });
