@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   deploy-api:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Download the exact production revision
         env:
@@ -86,12 +86,21 @@ jobs:
         working-directory: apps/api
         run: |
           set -euo pipefail
-          for version in 17 16; do
+          # Hosted images rotate PostgreSQL majors. The harness uses a
+          # fresh Unix-socket cluster, never the runner's system database.
+          for version in 17 16 18; do
             if [[ -x /usr/lib/postgresql/$version/bin/postgres ]]; then
               export PG17_BIN=/usr/lib/postgresql/$version/bin
               break
             fi
           done
+          if [[ -z "${PG17_BIN:-}" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends postgresql-16
+            export PG17_BIN=/usr/lib/postgresql/16/bin
+          fi
+          test -x "$PG17_BIN/initdb"
+          "$PG17_BIN/postgres" --version
           bash scripts/latency-gate.sh
 
       - name: Pin isolated schema to the backed-up database
