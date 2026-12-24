@@ -199,6 +199,9 @@ export function invertMatrix(matrix: number[][]): number[][] | null {
 export interface RegressionCoefficient {
   /** null = 截距 */
   index: number | null;
+  standardError: number | null;
+  ci95: [number, number] | null;
+  vif: number | null;
   coefficient: number;
   standardizedBeta: number | null;
   tStat: number | null;
@@ -267,18 +270,50 @@ export function multipleLinearRegression(xRows: number[][], y: number[]): Regres
   const sigmaSq = sse / dfResid;
   const sdY = Math.sqrt(sampleVariance(y, yMean));
 
+  // 95% CI 臨界值：以 tDistTwoTailedP 在 [0,16] 二分 50 次，每個 fit 只算一次
+  let tCrit: number | null = null;
+  if (sigmaSq > 0) {
+    let lo = 0;
+    let hi = 16;
+    for (let i = 0; i < 50; i++) {
+      const mid = (lo + hi) / 2;
+      if (tDistTwoTailedP(mid, dfResid) > 0.05) lo = mid;
+      else hi = mid;
+    }
+    const t = (lo + hi) / 2;
+    tCrit = Number.isFinite(t) ? t : null;
+  }
+
   const coefficients: RegressionCoefficient[] = beta.map((b, j) => {
     const se = Math.sqrt(Math.max(0, sigmaSq * inv[j][j]));
     const tStat = se > 0 ? b / se : null;
     const pVal = tStat === null ? null : tDistTwoTailedP(tStat, dfResid);
+    const seOk = Number.isFinite(se) && se > 0;
+    const half = seOk && tCrit !== null ? se * tCrit : null;
+    const standardError = seOk ? round(se, 6) : null;
+    const ci95: [number, number] | null =
+      half !== null && Number.isFinite(b - half) && Number.isFinite(b + half)
+        ? [round(b - half, 6), round(b + half, 6)]
+        : null;
     if (j === 0) {
-      return { index: null, coefficient: round(b), standardizedBeta: null, tStat: tStat === null ? null : round(tStat), p: pVal };
+      return { index: null, coefficient: round(b), standardizedBeta: null, standardError, ci95, vif: null, tStat: tStat === null ? null : round(tStat), p: pVal };
     }
     const sdX = Math.sqrt(sampleVariance(xRows.map((row) => row[j - 1])));
     const standardizedBeta = sdY > 0 ? round((b * sdX) / sdY) : null;
-    return { index: j - 1, coefficient: round(b), standardizedBeta, tStat: tStat === null ? null : round(tStat), p: pVal };
+    const vif = inv[j][j] * (n - 1) * sdX ** 2;
+    return {
+      index: j - 1,
+      coefficient: round(b),
+      standardizedBeta,
+      standardError,
+      ci95,
+      vif: Number.isFinite(vif) ? round(Math.max(1, vif), 6) : null,
+      tStat: tStat === null ? null : round(tStat),
+      p: pVal,
+    };
   });
 
+  if (![...beta, rSquared, adjustedRSquared, sigmaSq].every(Number.isFinite)) return null;
   return {
     coefficients,
     intercept: round(beta[0]),

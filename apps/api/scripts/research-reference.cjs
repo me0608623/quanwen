@@ -37,6 +37,7 @@ for (const [name, rows] of Object.entries({
       fit.adjustedRSquared,
     ],
   ],
+  diagnostics: fit.coefficients.map(c => [c.standardError, ...c.ci95, c.vif ?? 0]),
   intervals: [intervals],
   power,
   loadings: f.loadings,

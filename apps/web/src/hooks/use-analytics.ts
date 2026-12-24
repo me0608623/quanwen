@@ -228,6 +228,9 @@ export interface RegressionResult {
     standardizedBeta: number | null;
     tStat: number | null;
     adjustedP?: number | null;
+    standardError?: number | null;
+    vif?: number | null;
+    ci95?: [number, number] | null;
     p: number | null;
   }>;
   intercept: number | null;

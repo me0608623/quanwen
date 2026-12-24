@@ -114,6 +114,9 @@ export interface RegressionAnalysisResult {
     standardizedBeta: number | null;
     tStat: number | null;
     adjustedP?: number | null;
+    standardError?: number | null;
+    vif?: number | null;
+    ci95?: [number, number] | null;
     p: number | null;
   }>;
   intercept: number | null;
@@ -1344,10 +1347,13 @@ export class AnalyticsService {
         standardizedBeta: c?.standardizedBeta ?? null,
         tStat: c?.tStat ?? null,
         p: c?.p ?? null,
+        standardError: c?.standardError ?? null,
+        ci95: c?.ci95 ?? null,
+        vif: c?.vif ?? null,
         adjustedP: c?.p == null ? null : adjusted[i],
       };
     });
-    const fitLabel = result.rSquared >= 0.5 ? '強' : result.rSquared >= 0.25 ? '中等' : '弱';
+    const overlap = predictors.some(p => (p.vif ?? 0) >= 5);
     const sigPredictors = predictors.filter((p) => p.adjustedP !== null && p.adjustedP < 0.05);
     return {
       dependent: { id: dependentId, title: maskIdentifiers(byId.get(dependentId)!.title) },
@@ -1357,7 +1363,8 @@ export class AnalyticsService {
       adjustedRSquared: result.adjustedRSquared,
       n: result.n,
       interpretation:
-        `模型解釋了應變數約 ${Math.round(result.rSquared * 100)}% 的變異（R²=${result.rSquared}，調整後 ${result.adjustedRSquared}），整體解釋力${fitLabel}。` +
+        `模型解釋了應變數約 ${Math.round(result.rSquared * 100)}% 的變異（R²=${result.rSquared}，調整後 ${result.adjustedRSquared}）。` +
+        (overlap ? '部分預測變數高度重疊，個別係數可能不穩定。' : '') +
         (sigPredictors.length > 0
           ? `經 Holm 校正後達顯著的預測變數為${sigPredictors.map((p) => `「${p.title}」(β=${p.standardizedBeta}, ${displayProbability(p.adjustedP!)})`).join('、')}。`
           : 'Holm 校正後沒有可確認顯著的預測變數，請檢視樣本及殘差變異。'),
