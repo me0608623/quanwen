@@ -41,7 +41,7 @@ export function allocate(tasks: Choice[], user:string, interests:Set<string>, vi
   const queues = {
     personal: ranked,
     urgent: ranked.filter(t=>t.urgent).sort((a,b)=>a.hits-b.hits),
-    new: ranked.filter(t=>t.fresh).sort((a,b)=>a.hits-b.hits),
+    new: ranked.filter(t=>t.fresh).sort((a,b)=>a.hits-b.hits || a.shuffle.localeCompare(b.shuffle)),
     discovery: ranked.filter(t=>t.discovery).sort((a,b)=>a.hits-b.hits || a.shuffle.localeCompare(b.shuffle)),
     random: [...ranked].sort((a,b)=>a.shuffle.localeCompare(b.shuffle)),
   };
@@ -52,8 +52,16 @@ export function allocate(tasks: Choice[], user:string, interests:Set<string>, vi
     while (cursor[source]<q.length && picks.has(q[cursor[source]].id)) cursor[source]++;
     return q[cursor[source]++];
   };
+  // Bring one existing discovery opportunity forward, preserving the
+  // twenty-card mix. Signed attribution follows the actual selection queue.
+  const rotation = cycle.map((_,i) => cycle[(seed+day+i)%cycle.length]);
+  const firstNew = rotation.indexOf('new');
+  const slot = Math.min(3, ranked.length-1);
+  if (slot >= 0 && firstNew > slot && queues.new.some(item => item.low)) {
+    [rotation[slot], rotation[firstNew]] = [rotation[firstNew], rotation[slot]];
+  }
   for (let i=0;i<ranked.length;i++) {
-    let source = cycle[(seed+day+i)%cycle.length];
+    let source = i < rotation.length ? rotation[i] : cycle[(seed+day+i)%cycle.length];
     let item = next(source);
     if (!item) {
       source = 'personal';

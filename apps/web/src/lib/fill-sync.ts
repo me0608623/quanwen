@@ -4,6 +4,7 @@ import { FILL_PREFIX, OUTBOX_PREFIX, clearFillDraft } from './draft-storage';
 import { getToken } from './token';
 
 export type FillSnapshot = {
+  pendingItem?: string;
   progress?: { answered: number; total: number };
   startedAt: string;
   startToken?: string;
@@ -282,7 +283,9 @@ export class FillSync {
   }
 
   private command(item: Pending) {
-    return { revision: item.revision, base: item.base, snapshot: item.snapshot };
+    const {pendingItem, ...snapshot} = item.snapshot ?? {};
+    return { revision: item.revision, base: item.base, snapshot: item.snapshot ? snapshot : null,
+      ...(!this.guest && pendingItem && {pendingItem}) };
   }
 
   private async write(item: Pending) {

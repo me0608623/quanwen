@@ -1293,7 +1293,9 @@ export class AnalyticsService {
     for (const id of allIds) {
       const q = byId.get(id);
       if (!q) throw new BadRequestException('題目不屬於此問卷');
-      if (q.type !== 'rating') throw new BadRequestException('迴歸分析僅支援評分題');
+      const cfg = questionConfig(q.config);
+      if (q.type !== 'rating' || cfg.encrypted === true || cfg.isAttentionCheck === true)
+        throw new BadRequestException('迴歸分析僅支援一般評分題');
     }
 
     const answers = await this.db

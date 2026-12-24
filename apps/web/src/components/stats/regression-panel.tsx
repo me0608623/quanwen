@@ -1,4 +1,5 @@
 'use client';
+import { ModelCheck } from './model-check';
 import { probability } from './stat-format';
 
 import { ChartLine, MessageSquareText } from 'lucide-react';
@@ -13,6 +14,7 @@ interface QuestionStat {
   questionId: string;
   title: string;
   type: string;
+  excludeFromInsights?: boolean;
 }
 
 /**
@@ -26,7 +28,7 @@ export function RegressionSection({
   questionStats: QuestionStat[];
   surveyId: string;
 }) {
-  const ratingQuestions = questionStats.filter((q) => q.type === 'rating');
+  const ratingQuestions = questionStats.filter((q) => q.type === 'rating' && !q.excludeFromInsights);
 
   const [dependentId, setDependentId] = useState(ratingQuestions[0]?.questionId ?? '');
   const [independentIds, setIndependentIds] = useState<string[]>([]);
@@ -155,9 +157,10 @@ export function RegressionSection({
             </div>
           )}
 
+          <ModelCheck rows={data.predictors} />
           <p className="text-sm text-slate-700">{data.interpretation}</p>
 
-          {data.intercept !== null && (
+          {data.intercept !== null && process.env.NEXT_PUBLIC_CLOSED_BETA !== '1' && (
             <div className="border-t border-border/60 pt-3">
               <button
                 onClick={runInterpret}

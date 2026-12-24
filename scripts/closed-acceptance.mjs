@@ -149,6 +149,15 @@ const dto = {
 await call(task + "/submit", r.token, dto);
 await call(task + "/submit", r.token, dto, [400, 409, 403]);
 await call(path + "/stats", a.token);
+const conversion = await call(path + "/conversion", a.token);
+assert.deepEqual(conversion, {funnel:null, paused:[]});
+await call(path + "/conversion", r.token, null, [403]);
+await call(path + "/conversion", a.token, {}, [403]);
+const plan = await call(path + "/analytics/power?n=64&d=0.5&goal=0.8", a.token);
+assert.equal(plan.minimum,64);
+await call(path + "/analytics/power?n=64&d=0.5&goal=0.8", r.token, null, [403]);
+await call(path + "/analytics/regression", a.token, null, [400]);
+await call(path + "/analytics/regression", r.token, null, [403]);
 await call(path + "/close", a.token, {});
 console.log("PASS publish, submit, duplicate blocked, stats and close");
 await call("beta/revoke", admin.token, { label: "respondent-02" });

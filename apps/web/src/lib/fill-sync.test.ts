@@ -324,3 +324,25 @@ it('換帳號後，即使舊分頁還沒收到 storage 事件也不能寫回或�
   expect(post).toHaveBeenCalledTimes(1);
   expect(localStorage.getItem(OUTBOX_PREFIX + scope)).toBeNull();
 });
+
+it('keeps the optional pause hint separate from the saved answer payload', async () => {
+  post.mockResolvedValueOnce(empty).mockImplementationOnce(async (_,data)=>({data} as never));
+  const s=new FillSync('example',scope);
+  stop.push(s.start());
+  await ready(s);
+  const pendingItem='90000000-0000-4444-8888-000000000000';
+  s.change({...snapshot,pendingItem});
+  await s.flush();
+  expect(post.mock.calls[1][1]).toMatchObject({pendingItem, snapshot});
+  expect((post.mock.calls[1][1] as {snapshot:object}).snapshot).not.toHaveProperty('pendingItem');
+});
+
+it('does not send pause hints for public guests',async()=>{
+  post.mockResolvedValueOnce(empty).mockImplementationOnce(async (_,data)=>({data} as never));
+  const s=open();
+  await ready(s);
+  s.change({...snapshot,pendingItem:'90000000-0000-4444-8888-000000000000'});
+  await s.flush();
+  expect(post.mock.calls[1][1]).not.toHaveProperty('pendingItem');
+  expect((post.mock.calls[1][1] as {snapshot:object}).snapshot).toEqual(snapshot);
+});

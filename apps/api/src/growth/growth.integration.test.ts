@@ -1,3 +1,5 @@
+import { pauses, conversion } from './conversion';
+import { FILL_DRAFTS_DDL } from '../db/fill-drafts';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { eq, sql } from 'drizzle-orm';
@@ -299,3 +301,36 @@ it('uses recent opens only for their owner and drops old or submitted activity',
     })[0].id).toBe('a');
   } finally { vi.stubEnv('USE_PG_MEM', mode); }
 });
+
+it('restricts attribution to this creator, counts viewers once and excludes stale or protected draft hints', async () => {
+  await pg.exec(FILL_DRAFTS_DDL);
+  const [s] = await db.insert(schema.surveys).values({
+    title:'conversion', surveyorId:owner, status:'published', rewardPoints:0,
+  }).returning();
+  const fields = await db.insert(schema.surveyQuestions).values([false,true].map(encrypted => ({
+    surveyId:s.id, type:'text' as const, title:'choice', config:{encrypted},
+  }))).returning();
+  await expect(conversion(db,s.id,other)).rejects.toMatchObject({status:404});
+  expect((await conversion(db,s.id,owner)).funnel).toBeNull();
+  const users = await db.insert(schema.users).values(Array.from({length:10},(_,i)=>({
+    displayName:'reader',email:'conversion'+i+'@growth.invalid',role:'respondent' as const,
+  }))).returning();
+  for (const [i,u] of users.entries()) {
+    const key = randomUUID();
+    const revision = randomUUID();
+    pauses.remember([s.id,key,revision].join(':'), fields[i%2].id, Date.now()-1200000);
+    await db.execute(sql`INSERT INTO fill_drafts (survey_id,owner_hash,scope,revision,payload,updated_at,expires_at)
+      VALUES (${s.id},${key},'scope',${revision},'never read',now()-interval '20 minutes',now()+interval '1 hour')`);
+    await db.execute(sql`INSERT INTO task_recommendations (member_id,survey_id,day,source,fresh,low,seen_at,clicked_at,started_at)
+      SELECT ${u.id},${s.id},current_date-j,'new',true,true,now()-interval '1 hour',
+        CASE WHEN ${i}::int<8 THEN now()-interval '30 minutes' END,
+        CASE WHEN ${i}::int<6 THEN now()-interval '20 minutes' END FROM generate_series(0,1) AS j`);
+    if(i<4) await db.execute(sql`INSERT INTO survey_responses (survey_id,respondent_id,status,submitted_at)
+      VALUES(${s.id},${u.id},${i<3?'rewarded':'submitted'},now())`);
+  }
+  expect(await conversion(db,s.id,owner)).toEqual({
+    funnel:{seen:10,clicked:8,started:6,sent:4,valid:3}, paused:[{question:fields[0].id,count:5}],
+  });
+  await db.execute(sql`UPDATE fill_drafts SET revision=gen_random_uuid() WHERE survey_id=${s.id}`);
+  expect((await conversion(db,s.id,owner)).paused).toEqual([]);
+},30000);

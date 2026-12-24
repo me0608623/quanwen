@@ -14,7 +14,7 @@ const scope = z.string().regex(/^[a-f0-9]{64}$/);
 export const FillCommand = z.discriminatedUnion('op', [
   z.object({ op: z.literal('read'), scope }),
   z.object({
-    op: z.literal('save'), scope, base: revision.nullable(), revision,
+    op: z.literal('save'), scope, pendingItem: z.string().uuid().optional(), base: revision.nullable(), revision,
     snapshot: z.object({
       startedAt: z.string().datetime(), startToken: z.string().max(100).optional(),
       progress: FillProgress.optional(),

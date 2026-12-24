@@ -88,8 +88,15 @@ export function useFillRecovery(model: QuestionnaireModel, form: Form, preview: 
         if (cloud) {
           const fields = model.getAllQuestions(true).filter(q => q.getType() !== 'html');
           const answered = fields.filter(q => Object.prototype.hasOwnProperty.call(answers, q.name) && isQuestionAnswered(q)).length;
+          // Only count a visible, unanswered required item on the saved page.
+          // Never infer an item from answered count across branches.
+          const next = fields.find(q => q.page === model.currentPage && q.isRequired && !isQuestionAnswered(q));
+          const field = form.questions.find(q => q.id === next?.name);
+          const pendingItem = field && !field.config?.encrypted && !field.config?.omitFromDraft &&
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(field.id)
+              ? field.id : undefined;
           cloud.change(Object.keys(answers).length
-            ? { ...timer.current, page: model.currentPage?.name, answers, progress: { answered, total: fields.length } } : null);
+            ? { ...timer.current, pendingItem, page: model.currentPage?.name, answers, progress: { answered, total: fields.length } } : null);
           return;
         }
         if (!Object.keys(answers).length) {

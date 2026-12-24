@@ -3,6 +3,7 @@ import { runtime, timedRead } from '../common/runtime-signals';
 import { auditHistory } from './audit-history';
 import { SubmissionWindow } from './submission-window';
 import { isContactField } from '../common/pii';
+import { conversion, pauses } from '../growth/conversion';
 import { pilotVisible } from './pilot-access';
 import { recommend } from '../growth/recommendations';
 import { lotteryTicket } from '../wallet/lottery-pool';
@@ -263,7 +264,21 @@ export class ResponsesService {
     if (!respondentId && !this.drafts.validGuest(token)) throw new ForbiddenException();
     const form = await this.getPublicSurvey(surveyId, respondentId, token, position);
     if (!form.alreadySubmitted && !form.fillSync) throw new ForbiddenException();
-    return this.drafts.run(form, respondentId ?? 'public:' + token, input);
+    const saved = await this.drafts.run(form, respondentId ?? 'public:' + token, input);
+    if (respondentId && input.op === 'save' && input.pendingItem && input.snapshot &&
+        'revision' in saved && saved.revision === input.revision) {
+      const field = form.questions.find(q => q.id === input.pendingItem);
+      const flags = field?.config as {omitFromDraft?: boolean; isAttentionCheck?: boolean} | undefined;
+      if (field?.isRequired && !flags?.omitFromDraft && !flags?.isAttentionCheck && !privateField(field)) {
+        const hash = createHash('sha256').update(respondentId).digest('hex');
+        pauses.remember([form.id, hash, input.revision].join(':'), field.id);
+      }
+    }
+    return saved;
+  }
+
+  conversion(id:string, owner:string) {
+    return conversion(this.db, id, owner);
   }
 
   async getPublicSurvey(surveyId: string, respondentId?: string, anonToken?: string, position?: Position) {

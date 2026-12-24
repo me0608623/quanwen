@@ -13,3 +13,16 @@ it('balances each twenty slots, excludes ineligible inventory and favours lesser
   expect(sources.map(key=>first.filter(t=>t.source===key).length)).toEqual([10,4,3,2,1]);
   expect(['personal','random']).toContain(result.get('0')!.source);
 });
+
+it('brings a fresh underexposed card into the first four across all rotations', () => {
+  const now = Date.now();
+  const cards = Array.from({length:30}, (_,i)=>({
+    id:String(i), category:null, publishedAt:new Date(now - (i===29 ? 0 : 7*86400000)), externalUrl:null,
+  }));
+  for (let day=0; day<20; day++) {
+    const picks = allocate(cards,'reader',new Set(),new Map(),now,day);
+    expect(picks.get('29')?.order).toBeLessThan(4);
+    expect(picks.size).toBe(30);
+    expect([...picks.values()].map(r=>r.order)).toEqual(cards.map((_,i)=>i));
+  }
+});

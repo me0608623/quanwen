@@ -57,6 +57,8 @@ import { ResearchGuide } from '@/components/stats/research-guide';
 import { PriceSummary, NumberSummary, ChoiceSummary, type Descriptive } from '@/components/stats/question-summary';
 import { percentage } from '@/components/stats/stat-format';
 import { QualityDonut, RatingDistribution } from '@/components/stats/charts';
+import { EvidenceBrief } from '@/components/stats/evidence-brief';
+import { RecruitmentPanel } from '@/components/stats/recruitment-panel';
 import { PacePanel } from '@/components/stats/pace-panel';
 import { TrendLineChart } from '@/components/stats/trend-chart';
 import { CrossTabSection } from '@/components/stats/cross-tab-panel';
@@ -87,6 +89,7 @@ function UploadedImages({surveyId,questionId}:{surveyId:string;questionId:string
 }
 
 interface QuestionStat {
+  excludeFromInsights?: boolean;
   npsGroups?: { promoters: number; passives: number; detractors: number };
   priceSensitivity?: { count: number; lower?: number; upper?: number; optimal?: number; indifference?: number };
   metrics?: {label:string;mean:number;median:number;min:number;max:number}[];
@@ -121,6 +124,7 @@ interface QualityDistribution {
   unaudited: number;
   avgScore: number | null;
 }
+const isolated = process.env.NEXT_PUBLIC_CLOSED_BETA === '1';
 interface SurveyStats {
   surveyId: string;
   title: string;
@@ -328,7 +332,7 @@ export default function SurveyStatsPage() {
   const { id } = useParams<{ id: string }>();
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchResults, setBatchResults] = useState<BatchAnalysisResult | undefined>();
-  const { data: aiUsage } = useAiUsage();
+  const { data: aiUsage } = useAiUsage(!isolated);
   const { data: pointsSummary } = usePointsSummary();
   const [linkCopied, setLinkCopied] = useState(false);
   const [showPauseConfirm, setShowPauseConfirm] = useState(false);
@@ -506,7 +510,7 @@ export default function SurveyStatsPage() {
             <p className="mt-6 text-xs font-bold uppercase tracking-[0.2em] text-cyan-100">Survey Analytics Workspace</p>
             <h1 className="mt-2 max-w-3xl text-3xl font-bold tracking-tight md:text-4xl">{stats.title}</h1>
             <p className="mt-3 max-w-2xl text-sm leading-6 text-white/75">
-              集中查看回收進度、樣本品質、量化圖表與 AI 洞察，將填答資料整理成可採取行動的結論。
+              集中查看回收進度、樣本品質、量化圖表與分析摘要，將填答資料整理成可採取行動的結論。
             </p>
             {statusPending && !showPauseConfirm && !showCloseConfirm && (
               <p role="status" className="mt-3 text-sm text-white">正在更新問卷狀態，請稍候。</p>
@@ -598,7 +602,7 @@ export default function SurveyStatsPage() {
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="mb-3">
           <p className="text-sm font-bold text-slate-900">分析工具列</p>
-          <p className="mt-0.5 text-xs text-slate-500">匯出原始資料、乾淨樣本，或往下查看 AI 分析簡報。</p>
+          <p className="mt-0.5 text-xs text-slate-500">匯出原始資料、乾淨樣本，或往下查看分析摘要。</p>
         </div>
         <div className="flex flex-wrap gap-x-6 gap-y-4">
           {/* 原始資料 */}
@@ -694,7 +698,7 @@ export default function SurveyStatsPage() {
       </section>
 
       <nav className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 text-xs font-semibold text-slate-600">
-        <a href="#ai-insights" className="rounded-lg px-3 py-2 hover:bg-white hover:text-[#126b8a]">AI 洞察簡報</a>
+        <a href="#ai-insights" className="rounded-lg px-3 py-2 hover:bg-white hover:text-[#126b8a]">{isolated ? '回覆摘要' : 'AI 洞察簡報'}</a>
         <a href="#quality" className="rounded-lg px-3 py-2 hover:bg-white hover:text-[#126b8a]">樣本品質</a>
         <a href="#trend" className="rounded-lg px-3 py-2 hover:bg-white hover:text-[#126b8a]">回收趨勢</a>
         <a href="#advanced" className="rounded-lg px-3 py-2 hover:bg-white hover:text-[#126b8a]">進階統計</a>
@@ -712,6 +716,8 @@ export default function SurveyStatsPage() {
 
       {/* AI 洞察 */}
       <div id="ai-insights" className="space-y-3">
+        <EvidenceBrief items={stats.questionStats} total={stats.totalResponses} />
+        {!isolated && <>
         <AiInsightsPanel surveyId={id} surveyTitle={stats.title} totalResponses={stats.totalResponses} />
         <div className="flex justify-end">
           <button
@@ -736,10 +742,17 @@ export default function SurveyStatsPage() {
             if (results) setBatchResults(results);
           }}
         />
+        </>}
       </div>
 
       {/* 趨勢圖 */}
       <div id="trend"><TrendChart surveyId={id} stats={stats} active={status === 'published'} /></div>
+
+      {survey && !survey.externalUrl && (
+        <RecruitmentPanel key={id} id={id} items={stats.questionStats} total={stats.totalResponses}
+          target={stats.targetCount} minutes={survey.estimatedMinutes}
+          fixed={stats.rewardMode === 'fixed' && !survey.isBrandSurvey} />
+      )}
 
       {/* 交叉分析 */}
       <div id="advanced" className="space-y-6">

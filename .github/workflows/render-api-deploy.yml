@@ -78,8 +78,8 @@ jobs:
           export PII_ENCRYPTION_KEY="$(openssl rand -hex 32)"
           pnpm --filter api exec vitest run --maxWorkers=1 --hookTimeout=30000 --testTimeout=20000 \
             src/analytics/statistics-golden.integration.test.ts src/analytics/advanced-golden.test.ts \
-            src/analytics/diagnostics.test.ts src/analytics/paired.test.ts src/common/runtime-signals.test.ts src/common/latency-budget.test.ts src/responses/submission-window.test.ts \
-            src/surveys/claim-check.test.ts src/growth/fit.test.ts src/admin/runtime-health.integration.test.ts
+            src/deployment/research-access.test.ts src/analytics/diagnostics.test.ts src/analytics/paired.test.ts src/common/runtime-signals.test.ts src/common/latency-budget.test.ts src/responses/submission-window.test.ts \
+            src/surveys/ai-insights.service.test.ts src/surveys/claim-check.test.ts src/growth/fit.test.ts src/growth/pauses.test.ts src/growth/allocation.test.ts src/growth/growth.integration.test.ts src/admin/runtime-health.integration.test.ts
 
       - name: Measure three independent 1000-member bursts in disposable PostgreSQL
         timeout-minutes: 5

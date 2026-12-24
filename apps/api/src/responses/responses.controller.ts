@@ -307,6 +307,12 @@ export class ResponsesController {
   }
 
   /** GET /surveys/:id/stats — 問券方查看填答統計 */
+  @Get(':id/conversion')
+  @Header('Cache-Control', 'private, no-store')
+  conversion(@Param('id', ParseUUIDPipe) id: string, @Req() req: Request) {
+    return this.responsesService.conversion(id, (req.user as AuthenticatedUser).id);
+  }
+
   @Get(':id/stats')
   getStats(@Param('id') id: string, @Req() req: Request) {
     const user = req.user as AuthenticatedUser;

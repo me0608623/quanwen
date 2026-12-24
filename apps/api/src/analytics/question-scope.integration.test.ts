@@ -144,4 +144,12 @@ describe('AnalyticsService question scope (integration)', () => {
     expect(crossTab.matrix).toEqual([[1, 0], [0, 1]]);
     expect(crossTab.cramersV).toBe(1);
   });
+  it('excludes protected and anti-cheat variables even when requested by ID', async () => {
+    await client.exec(`UPDATE survey_questions SET config='{"encrypted":true}' WHERE id='${RATING_2}';
+      UPDATE survey_questions SET config='{"isAttentionCheck":true}' WHERE id='${RATING_3}'`);
+    for (const field of [RATING_2,RATING_3]) {
+      await expect(service.getRegression(SURVEY,SURVEYOR,RATING,[field])).rejects.toMatchObject({status:400});
+      await expect(service.getRegression(SURVEY,SURVEYOR,field,[RATING])).rejects.toMatchObject({status:400});
+    }
+  });
 });
