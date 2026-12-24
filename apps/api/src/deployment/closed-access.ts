@@ -1,3 +1,4 @@
+import { growthOverview } from "../admin/growth-overview";
 import { qualityOverview } from "../admin/quality-overview";
 import { serviceStatus } from "../common/operations";
 import { intake } from "./intake";
@@ -204,6 +205,7 @@ export function closedAccess(db: AppDb): RequestHandler {
           return res.json({
             service: await serviceStatus(db),
             quality: await qualityOverview(db),
+            growth: await growthOverview(db),
             seats: (
               await db.execute(
                 sql`SELECT label,kind,activated,revoked,expires FROM beta_seats WHERE kind<>'owner' ORDER BY label`,

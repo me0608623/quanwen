@@ -1,3 +1,4 @@
+import { arm, balanceRotation } from './experiment';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -60,8 +61,11 @@ export function allocate(tasks: Choice[], user:string, interests:Set<string>, vi
   if (slot >= 0 && firstNew > slot && queues.new.some(item => item.low)) {
     [rotation[slot], rotation[firstNew]] = [rotation[firstNew], rotation[slot]];
   }
+  // Keep the same eligible inventory, signed attribution and source mix.
+  // B prioritizes one low-exposure urgent slot without displacing a new slot.
+  const slots = balanceRotation(rotation, arm(user, now) === 'B', queues.urgent.some(t => t.low));
   for (let i=0;i<ranked.length;i++) {
-    let source = i < rotation.length ? rotation[i] : cycle[(seed+day+i)%cycle.length];
+    let source = i < slots.length ? slots[i] : cycle[(seed+day+i)%cycle.length];
     let item = next(source);
     if (!item) {
       source = 'personal';

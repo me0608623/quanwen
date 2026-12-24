@@ -126,6 +126,8 @@ assert.equal(overview.seats.length, 65);
 assert.deepEqual(Object.keys(overview.service.jobs).sort(), ["late","manual","recovered"]);
 assert.deepEqual(overview.service.alerts, []);
 assert.equal(overview.quality.common, 0);
+assert.deepEqual(overview.growth.retention, [null,null,null]);
+assert.deepEqual(overview.growth.arms, []);
 assert.equal(overview.quality.eligible, false);
 assert.equal(overview.quality.reviewed, null);
 assert.equal(overview.quality.comparison[0].precision, null);
