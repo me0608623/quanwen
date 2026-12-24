@@ -1,9 +1,16 @@
 // Keep unrelated surveys and users separate. Do not retain completed decisions.
+interface Pending<Input, Result> {
+  value: Input;
+  resolve: (r: Result) => void;
+  reject: (e: unknown) => void;
+}
+interface Group<Input, Result> {
+  items: Pending<Input, Result>[];
+  timer: ReturnType<typeof setTimeout> | undefined;
+  flushed: boolean;
+}
 export class SubmissionWindow<Input, Result> {
-  private readonly groups = new Map<
-    string,
-    Array<{ value: Input; resolve: (r: Result) => void; reject: (e: unknown) => void }>
-  >();
+  private readonly groups = new Map<string, Group<Input, Result>>();
   constructor(
     private readonly batch: (survey: string, values: Input[]) => Promise<Result[]>,
     private readonly limit: number,
@@ -12,24 +19,40 @@ export class SubmissionWindow<Input, Result> {
     return new Promise((resolve, reject) => {
       let group = this.groups.get(survey);
       if (!group) {
-        group = [];
-        this.groups.set(survey, group);
+        group = { items: [], timer: undefined, flushed: false };
         const current = group;
-        setTimeout(() => {
-          if (this.groups.get(survey) === current) this.groups.delete(survey);
-          this.batch(
-            survey,
-            current.map((item) => item.value),
-          )
-            .then((results) => {
-              if (results.length !== current.length) throw new Error('Incomplete submission batch');
-              current.forEach((item, i) => item.resolve(results[i]));
-            })
-            .catch((error) => current.forEach((item) => item.reject(error)));
-        }, 4);
+        current.timer = setTimeout(() => this.flush(survey, current), 4);
+        this.groups.set(survey, current);
       }
-      group.push({ value, resolve, reject });
-      if (group.length >= this.limit) this.groups.delete(survey);
+      group.items.push({ value, resolve, reject });
+      if (group.items.length >= this.limit && !group.flushed) {
+        this.flush(survey, group);
+      }
     });
+  }
+  private flush(survey: string, group: Group<Input, Result>) {
+    if (group.flushed) return;
+    group.flushed = true;
+    if (this.groups.get(survey) === group) this.groups.delete(survey);
+    clearTimeout(group.timer);
+    void Promise.resolve().then(() => this.dispatch(survey, group.items));
+  }
+  private dispatch(survey: string, items: Pending<Input, Result>[]) {
+    let results: Promise<Result[]>;
+    try {
+      results = this.batch(
+        survey,
+        items.map((item) => item.value),
+      );
+    } catch (error) {
+      items.forEach((item) => item.reject(error));
+      return;
+    }
+    results
+      .then((r) => {
+        if (r.length !== items.length) throw new Error('Incomplete submission batch');
+        items.forEach((item, i) => item.resolve(r[i]));
+      })
+      .catch((error) => items.forEach((item) => item.reject(error)));
   }
 }

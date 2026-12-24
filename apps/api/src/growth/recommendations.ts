@@ -1,3 +1,4 @@
+import { taskFit } from './fit';
 import { allocate } from './allocation';
 import { sql } from 'drizzle-orm';
 import type { AppDb } from '../db';
@@ -24,6 +25,7 @@ type Signals = {
 
 // Only score tasks that the existing eligibility query has already admitted.
 export function rankEligible<T extends Candidate>(tasks: T[], signals: Signals) {
+  const now = Date.now();
   const tags = new Set(signals.tags);
   // Bounded, deterministic weights. Fresh accepted work outweighs curiosity.
   const history = new Map<string, number>();
@@ -68,7 +70,8 @@ export function rankEligible<T extends Candidate>(tasks: T[], signals: Signals) 
         score += Math.min(8, viewed * 3);
         if (!completed) reasons.push('與近期瀏覽的問卷同類');
       }
-      return { ...task, recommendation: { score, reasons } };
+      const fit = taskFit(task, now);
+      return { ...task, recommendation: { score: score + fit.bonus, reasons: reasons.concat(fit.reasons) } };
     })
     .sort(
       (a, b) =>
