@@ -24,6 +24,10 @@ export async function qualityOverview(db: AppDb) {
     // Real reviewed automatic decisions only. An incomplete or small cohort
     // cannot be certified by adding synthetic samples to its denominator.
     const bound = upperRisk(gate.automaticLabels.falseReject, gate.automaticLabels.valid);
+    const issues = [...gate.issues];
+    if (bound === null || bound >= 0.03) {
+      issues.push('已複核自動判定的誤退率上限仍未低於 3%，請繼續獨立抽查。');
+    }
     const resolved = rows.filter(r => r.policy === gate.policy && r.appeal && !r.pending);
     function panel(counts: DecisionCounts) {
       return { n: counts.valid + counts.invalid, ...decisionMetrics(counts) };
@@ -40,7 +44,8 @@ export async function qualityOverview(db: AppDb) {
       pending: gate.pending,
       resolved: resolved.reduce((n, r) => n + r.count, 0),
       riskUpper: gate.automaticLabels.valid >= 5 ? bound : null,
-      eligible: gate.eligibleForReview && bound !== null && bound < 0.03,
+      issues,
+      eligible: gate.eligibleForReview && issues.length === 0,
     };
   } catch {
     // An unavailable audit schema must not hide the rest of the owner panel.

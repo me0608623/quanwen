@@ -130,6 +130,7 @@ assert.equal(overview.quality.common, 0);
 assert.deepEqual(overview.growth.retention, [null,null,null]);
 assert.deepEqual(overview.growth.arms, []);
 assert.equal(overview.quality.eligible, false);
+assert.ok(overview.quality.issues.includes("兩款模型尚未完成同一批獨立驗證"));
 assert.equal(overview.quality.reviewed, null);
 assert.equal(overview.quality.comparison[0].precision, null);
 assert.ok(overview.messages.some((m) => m.body === "裝置切換測試"));
