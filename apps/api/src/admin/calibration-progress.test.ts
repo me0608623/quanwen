@@ -1,3 +1,4 @@
+import { qualityOverview } from './quality-overview';
 import { expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -84,6 +85,15 @@ it('resumes an incomplete independent batch five rows at a time without publishi
     expect(pending.gate.pending).toBe(1);
     expect(pending.gate.stats.valid).toBe(0);
     expect(pending.real).toEqual([]);
+    const masked = await qualityOverview(db as never);
+    expect(masked).toMatchObject({pending:1, resolved:0, reviewed:null, eligible:false});
+    expect(JSON.stringify(masked)).not.toMatch(/private|first|reputationDebit/);
+    await pg.exec("UPDATE response_appeals SET status='approved'");
+    await db.execute(sql`INSERT INTO survey_responses(id,quality_breakdown)
+      SELECT n,quality_breakdown FROM survey_responses CROSS JOIN generate_series(2,5) n WHERE id=1`);
+    expect(await qualityOverview(db as never)).toMatchObject({
+      pending:0, resolved:1, reviewed:{n:5,falsePositive:1,precision:0},eligible:false,
+    });
   } finally {
     vi.unstubAllEnvs();
     await pg.close();

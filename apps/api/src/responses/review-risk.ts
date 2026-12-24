@@ -1,4 +1,4 @@
-export const reviewPolicy = 'evidence-2';
+export const reviewPolicy = 'evidence-3';
 
 // First-person admissions warrant review, not automatic rejection. Do not
 // treat quotations, a negated claim or a hypothetical as an admission.

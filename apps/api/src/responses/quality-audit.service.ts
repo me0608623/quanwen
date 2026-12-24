@@ -1,3 +1,5 @@
+import { flatRating } from './flat-rating';
+import { uncertainty } from './caution';
 import {admittedGuessing,explainedItems,frequencyConflict,reviewRisk,reviewPolicy} from './review-risk';
 import { confident } from '../admin/calibration-cases';
 import { modelHealth, withModelFallback } from '../ai/model-fallback';
@@ -366,15 +368,26 @@ export class QualityAuditService {
     const risk = answers.filter(a=>proseIds.has(a.questionId) && !encrypted.has(a.questionId))
       .map(a=>reviewRisk(a.textAnswer??'') ?? (admittedGuessing(a.textAnswer??'') ? '疑似自述隨意填答，請人工確認' : null)).find(Boolean) ??
       frequencyConflict(questions,answers,questionOpts,proseIds);
-    // Text length and time alone are weak evidence. In particular, the low
-    // behavior-score path can bypass both AI judges entirely.
-    const weakRejection=decision.status==='rejected' && !secondReview &&
-      (signalScores.attentionCheck??100)===100 && (signalScores.reverseConsistency??100)>=60 &&
-      signalScores.choicePattern>=60;
-    const onlyCheck = checks.size===1 && signalScores.attentionCheck===0 &&
-      !secondReview && (signalScores.reverseConsistency??100)>=60 && signalScores.choicePattern>=60;
-    const caution=decision.status==='passed'?risk:weakRejection?'僅有速度或短答訊號，請人工確認':
-      decision.status==='rejected'&&onlyCheck?'單一檢核失誤，請人工確認':undefined;
+    // A single behavioral signal may route to review but cannot by itself
+    // substantiate rejection, even when a low score bypasses both judges.
+    const ratings = new Map(answers.map(a => [a.questionId, a.ratingValue]));
+    const repeated = decision.status === 'passed' && (signalScores.reverseConsistency ?? 100) < 60 &&
+      flatRating(questions.flatMap(q => {
+        const config = (q.config ?? {}) as Record<string, unknown>;
+        if (q.type !== 'rating' || config.variant || config.reverseOf || config.reverseOfIndex != null ||
+            !observable.has(q.number) || checks.has(q.number)) return [];
+        const { min, max, step } = scaleBounds(config);
+        const value = ratings.get(q.id);
+        return value == null || (value - min) % step ? [] : [{ id: q.id, min, max, value }];
+      }));
+    const caution = uncertainty({
+      decision: decision.status,
+      confirmed: secondReview?.outcome === 'confirmed',
+      failedCheck: (signalScores.attentionCheck ?? 100) < 100,
+      reverseConflict: (signalScores.reverseConsistency ?? 100) < 60,
+      patterned: repeated || signalScores.choicePattern < 60,
+      textRisk: risk,
+    });
     const {status,rescueFlag}=caution?{status:'suspicious' as const,rescueFlag:caution}:decision;
     const flags = rescueFlag ? [...legacy.flags, rescueFlag] : [...legacy.flags];
 

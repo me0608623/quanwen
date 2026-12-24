@@ -94,6 +94,7 @@ export function validatePairs(rows: Group[], blind = new Map<number, Label>()) {
     }
     return predictions;
   });
+  const comparator: Observation[] = [];
   const primary: Observation[] = [],
     paired: Observation[] = [],
     human: Observation[] = [],
@@ -104,6 +105,7 @@ export function validatePairs(rows: Group[], blind = new Map<number, Label>()) {
     if (!a || !b) continue;
     const verdict: Verdict =
       (a === 'rejected' && b !== 'rejected') || (a === 'passed' && reviewRisk(c.answer)) ? 'suspicious' : a;
+    comparator.push({ verdict: b, label: c.label });
     primary.push({ verdict: a, label: c.label });
     const decision = { verdict, label: c.label };
     paired.push(decision);
@@ -120,6 +122,7 @@ export function validatePairs(rows: Group[], blind = new Map<number, Label>()) {
     total: validation.length,
     completed: perModel.map((m) => m.size),
     common: paired.length,
+    comparator: metrics(comparator),
     primary: metrics(primary),
     paired: s,
     met,
