@@ -11,6 +11,7 @@ const checks = { checking:'正在檢查資料庫', waiting:'等待受保護的�
   mismatch:'前後端版本不一致', ok:'測試資料庫與前後端版本已確認', error:'資料庫啟動檢查失敗', local:'本機測試環境' };
 const outcomes = { ok:'成功', failed:'失敗', limited:'限流', timeout:'逾時' };
 type HealthReport = {
+  savedCount?:number; submitP95?:number|null;
   p99?:number|null; slowRequests?:number; dbSamples?:number; dbP95?:number|null; slowQueries?:number;
   rssMiB?:number; heapMiB?:number;
   requests:number; errors:number; p95:number|null; attempts:number; failures:number; limited:number;
@@ -50,6 +51,7 @@ export function HealthView({data:d}:{data:HealthReport}) {
     d.deployment.state==='mismatch' && '請核對前後端部署',
     d.reports && d.reports.expired>0 && '有 AI 報告逾時，重試前先檢查已存報告',
     d.requests>=20 && (d.p95??0)>500 && 'API P95 超過 500 毫秒，請核對資料庫與模型等待時間',
+    (d.savedCount ?? 0)>=20 && (d.submitP95 ?? 0)>=500 && '交卷 P95 未低於 500 毫秒，請檢查批次負載與資料庫等待',
     !!d.slowQueries && '交卷前檢查出現慢查詢',
     d.errors>0 && '近 15 分鐘出現伺服器錯誤',
     d.failures>0 && 'AI 呼叫曾失敗，請核對備援結果',
@@ -68,6 +70,7 @@ export function HealthView({data:d}:{data:HealthReport}) {
         ['資料庫往返',ms(d.latency),'即時查詢'],
         ['API 第 95 百分位',ms(d.p95),d.requests+' 筆請求'],
         ...(d.slowRequests == null ? [] : [
+          ['交卷 P95',ms(d.submitP95 ?? null),(d.savedCount ?? 0)+' 筆成功交卷 · 服務端'],
           ['API P99',ms(d.p99 ?? null),d.slowRequests+' 筆超過 500 ms'],
           ['交卷前查詢 P95',ms(d.dbP95 ?? null),(d.dbSamples ?? 0)+' 筆中有 '+(d.slowQueries ?? 0)+' 筆達 500 ms'],
           ['常駐記憶體',d.rssMiB+' MiB','JS 堆積用量 '+d.heapMiB+' MiB'],

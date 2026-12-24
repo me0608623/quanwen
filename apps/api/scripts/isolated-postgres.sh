@@ -42,7 +42,7 @@ done
 local_pg_tool psql -X -Atqc "select current_user='qw_local' AND inet_server_addr() IS NULL" | grep -qx t
 case "$1" in
  stress)
-   node_modules/.bin/tsx scripts/concurrency.cjs "${2:-50}" "${3:-duplicate}"
+   node_modules/.bin/tsx scripts/concurrency.cjs "${2:-50}" "${3:-duplicate}" "${4:-}"
    # Round-trip only this disposable cluster's synthetic data. No external URL,
    # credentials, archive from another environment or retained artifacts.
    if [[ ${4:-} == drill ]]; then

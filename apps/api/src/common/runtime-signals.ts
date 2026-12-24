@@ -23,6 +23,11 @@ class Ring<T> {
 }
 
 export class RuntimeSignals {
+  private readonly submissions = new Ring<QuerySample>(2048);
+  submission(ms: number, at = Date.now()) {
+    if (Number.isFinite(ms) && ms >= 0) this.submissions.push({ ms, at });
+  }
+
   private readonly http = new Ring<Sample>(2048);
   private readonly ai = new Ring<Attempt>(512);
   private readonly db = new Ring<QuerySample>(1024);
@@ -43,6 +48,7 @@ export class RuntimeSignals {
 
   snapshot(now = Date.now()) {
     const inWindow = (at: number) => at > now - windowMs && at <= now;
+    const saved = [...this.submissions.items()].filter(r => inWindow(r.at)).map(r => Math.ceil(r.ms)).sort((a,b) => a-b);
     const calls = [...this.http.items()].filter(r => inWindow(r.at));
     const latencies = calls.map(r => r.ms).sort((a, b) => a - b);
     const models = [...this.ai.items()].filter(r => inWindow(r.at));
@@ -50,6 +56,7 @@ export class RuntimeSignals {
     const dbLatencies = db.map(r => r.ms).sort((a, b) => a - b);
     const rank = (sorted: number[], q: number) => sorted[Math.max(1, Math.ceil(sorted.length * q)) - 1] ?? null;
     return {
+      savedCount: saved.length, submitP95: rank(saved, .95),
       requests: calls.length, errors: calls.filter(r => r.error).length,
       p95: rank(latencies, .95),
       attempts: models.length, limited: models.filter(r => r.outcome === 'limited').length,

@@ -99,3 +99,11 @@ it('counts successful and failed reads without retaining their contents', async 
   expect(runtime.snapshot().dbSamples).toBe(before + 2);
   expect(JSON.stringify(runtime.snapshot())).not.toContain('private-row');
 });
+
+it('isolates successful service timings from all HTTP timings', () => {
+  const s = new RuntimeSignals();
+  for (let i = 1; i <= 20; i++) s.submission(i + .2, T);
+  s.submission(NaN, T);
+  s.submission(99, T - 900000);
+  expect(s.snapshot(T)).toMatchObject({requests:0, savedCount:20, submitP95:20});
+});

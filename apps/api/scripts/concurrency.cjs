@@ -341,6 +341,16 @@ async function run() {
     console.log(JSON.stringify({ restoredDraftSubmittedOnce: true }));
   }
   assert.equal(+(await rows('SELECT count(*) n FROM response_answers'))[0].n, count);
+  if (mode === 'unique' && process.argv[4] === 'receipts-only') {
+    assert.equal(count, 1000);
+    const [state] = await rows(`SELECT
+      (SELECT count(DISTINCT respondent_id)::int FROM survey_responses) AS people,
+      (SELECT completed_count FROM surveys) AS reserved,
+      (SELECT count(DISTINCT a.response_id)::int FROM response_answers a
+        JOIN recovery_jobs j ON j.ref=a.response_id::text AND j.kind='audit') AS queued`);
+    assert.deepEqual(state, {people: count, reserved: count, queued: count});
+    return;
+  }
   const until = Date.now() + Math.max(90000, count * 400);
   while (Date.now() < until) {
     await service.drainAudits();

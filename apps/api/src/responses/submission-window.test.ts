@@ -55,3 +55,13 @@ describe('SubmissionWindow', () => {
     expect(batch).toHaveBeenCalledTimes(2);
   });
 });
+
+it('splits heavy payloads before dispatch without stranding a partial group', async () => {
+  vi.useFakeTimers();
+  const groups: number[][] = [];
+  const w = new SubmissionWindow<number, number>(async (_, v) => (groups.push(v), v), 4);
+  const pending = [3, 2, 2, 8, 1].map((cost, i) => w.schedule('x', i, cost));
+  await tick();
+  expect(await Promise.all(pending)).toEqual([0,1,2,3,4]);
+  expect(groups).toEqual([[0],[1,2],[3],[4]]);
+});

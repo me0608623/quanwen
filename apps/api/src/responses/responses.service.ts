@@ -1,4 +1,5 @@
-import { timedRead } from '../common/runtime-signals';
+import { retryDelay } from '../common/latency-budget';
+import { runtime, timedRead } from '../common/runtime-signals';
 import { auditHistory } from './audit-history';
 import { SubmissionWindow } from './submission-window';
 import { isContactField } from '../common/pii';
@@ -452,10 +453,13 @@ export class ResponsesService {
     // Only a committed response can turn a racing retry into a conflict.
     if (pending && await pending) throw new ConflictException('您已填寫過此問卷');
     const save = this.saveResponse(surveyId, respondentId, dto, timerSubject, position);
+    const started = performance.now();
     const committed = save.then(() => true, () => false);
     this.submitting.set(key, committed);
     try {
-      return await save;
+      const saved = await save;
+      runtime.submission(performance.now() - started);
+      return saved;
     } finally {
       if (this.submitting.get(key) === committed) this.submitting.delete(key);
     }
@@ -569,9 +573,13 @@ export class ResponsesService {
         ratingValue: a.ratingValue,
       };
     });
+    // One unit covers a short form. Bound JSON work on long forms and
+    // attachments; a submission larger than the window uses its own transaction.
+    const units = Math.ceil(answers.reduce((size, a) => size + 256 + 40 * (a.selectedOptionIds?.length ?? 0)
+      + 3 * (a.textAnswer?.length ?? 0), 0) / 8192);
     const batched =
       this.jobs?.enabled && timerSubject === respondentId && finalStatus === 'submitted'
-        ? await this.receipts.schedule(surveyId, { user: respondentId, row, answers, expected: dto.draft })
+        ? await this.receipts.schedule(surveyId, { user: respondentId, row, answers, expected: dto.draft }, units)
         : undefined;
     if (batched === null) throw new ConflictException('您已填寫過此問卷');
     const responseId =
@@ -1099,9 +1107,9 @@ export class ResponsesService {
           if (error instanceof NotFoundException) {
             await this.jobs.finish(job, 'deleted');
           } else {
-            const exhausted = job.attempts >= 3;
-            if (exhausted) await this.deferForManualReview(job);
-            else await this.jobs.finish(job, 'retry', job.attempts === 1 ? 60 : 180);
+            const delay = retryDelay(job.attempts);
+            if (delay === null) await this.deferForManualReview(job);
+            else await this.jobs.finish(job, 'retry', delay);
           }
         }
       }
@@ -1349,7 +1357,7 @@ export class ResponsesService {
       if (!entry) throw new ServiceUnavailableException();
       return entry;
     });
-  }, 128);
+  }, 256);
 
   // Ordinary member submissions only. Accepted receipts, answers, drafts, jobs and
   // quota commit as one unit. Re-run exceptional cases individually after rollback.
@@ -1438,7 +1446,7 @@ export class ResponsesService {
         throw error;
       }
     },
-    64,
+    128,
   );
 
   private async checkSubmissionLimits(tx: DbExecutor, user: string, survey: string, device?: string) {

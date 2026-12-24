@@ -8,6 +8,7 @@ interface Group<Input, Result> {
   items: Pending<Input, Result>[];
   timer: ReturnType<typeof setTimeout> | undefined;
   flushed: boolean;
+  units: number;
 }
 export class SubmissionWindow<Input, Result> {
   private readonly groups = new Map<string, Group<Input, Result>>();
@@ -15,17 +16,23 @@ export class SubmissionWindow<Input, Result> {
     private readonly batch: (survey: string, values: Input[]) => Promise<Result[]>,
     private readonly limit: number,
   ) {}
-  schedule(survey: string, value: Input): Promise<Result> {
+  schedule(survey: string, value: Input, cost = 1): Promise<Result> {
     return new Promise((resolve, reject) => {
       let group = this.groups.get(survey);
+      const units = Number.isFinite(cost) ? Math.max(1, Math.ceil(cost)) : this.limit;
+      if (group && group.units + units > this.limit) {
+        this.flush(survey, group);
+        group = undefined;
+      }
       if (!group) {
-        group = { items: [], timer: undefined, flushed: false };
+        group = { items: [], units: 0, timer: undefined, flushed: false };
         const current = group;
         current.timer = setTimeout(() => this.flush(survey, current), 4);
         this.groups.set(survey, current);
       }
       group.items.push({ value, resolve, reject });
-      if (group.items.length >= this.limit && !group.flushed) {
+      group.units += units;
+      if (group.units >= this.limit && !group.flushed) {
         this.flush(survey, group);
       }
     });
