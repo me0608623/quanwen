@@ -152,3 +152,45 @@ it("keeps the relay available when a browser cannot connect to the public health
   expect(await ensureClosedReady()).toBe(true);
   expect(send).toHaveBeenCalledTimes(2);
 });
+
+it("does not queue 500 callers behind a stuck direct visit and cancels it once ready", async () => {
+  vi.stubGlobal("location", { origin: "https://quanwen.tw" });
+  const cancelled = vi.fn();
+  const fetcher = vi.fn()
+    .mockImplementationOnce((_: string, {signal}: {signal: AbortSignal}) =>
+      new Promise((_, reject) => signal.addEventListener("abort", () => {
+        cancelled();
+        reject(new Error("cancelled"));
+      })))
+    .mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetcher);
+  const { ensureClosedReady } = await import("./closed-ready");
+  const results = Promise.all(Array.from({ length: 500 }, () => ensureClosedReady()));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(cancelled).toHaveBeenCalledOnce();
+  expect((await results).every(Boolean)).toBe(true);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("interrupts cooldown on disconnect and checks again after reconnect", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "retry-after": "120" } }))
+    .mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetcher);
+  const { ensureClosedReady, closedState, closedRetryAt } = await import("./closed-ready");
+  const start = Date.now();
+  const pending = ensureClosedReady();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(closedState()).toBe("limited");
+  expect(closedRetryAt()).toBeGreaterThanOrEqual(start + 120000);
+  online.mockReturnValue(false);
+  window.dispatchEvent(new Event("offline"));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(closedState()).toBe("offline");
+  expect(await pending).toBe(false);
+  online.mockReturnValue(true);
+  expect(await ensureClosedReady()).toBe(true);
+  await vi.advanceTimersByTimeAsync(180000);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});

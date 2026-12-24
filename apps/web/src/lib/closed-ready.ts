@@ -35,7 +35,12 @@ export function closedDisconnected() {
 // throttles shared serverless traffic. Never send visit data or credentials.
 // The same-origin relay still has to confirm that it can reach the API.
 let lastVisit = -Infinity;
-async function visit(deadline: number) {
+let visiting = false;
+
+function visit(deadline: number, signal: AbortSignal): void {
+  // Never block: the browser health visit is fire-and-forget and never
+  // gates the same-origin relay probe.
+  if (visiting) return;
   if (
     !["https://quanwen.tw", "https://beta.quanwen.tw"].includes(
       location.origin,
@@ -45,30 +50,41 @@ async function visit(deadline: number) {
   )
     return;
   lastVisit = Date.now();
-  const controller = new AbortController();
-  const timeout = window.setTimeout(
-    () => controller.abort(),
-    Math.min(65000, deadline - Date.now()),
-  );
-  try {
-    await fetch("https://quanwen-api.onrender.com/health", {
-      mode: "cors",
-      credentials: "omit",
-      cache: "no-store",
-      referrerPolicy: "no-referrer",
-      redirect: "error",
-      signal: controller.signal,
-    });
-  } catch {
-    // A network filter or a provider error need not affect the relay.
-  } finally {
-    window.clearTimeout(timeout);
-  }
+  visiting = true;
+  void (async () => {
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    const timeout = window.setTimeout(
+      () => controller.abort(),
+      Math.max(0, Math.min(65000, deadline - Date.now())),
+    );
+    try {
+      await fetch("https://quanwen-api.onrender.com/health", {
+        mode: "cors",
+        credentials: "omit",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+        redirect: "error",
+        signal: controller.signal,
+      });
+    } catch {
+      // A network filter or a provider error need not affect the relay.
+    } finally {
+      window.clearTimeout(timeout);
+      signal.removeEventListener("abort", onAbort);
+      visiting = false;
+    }
+  })();
 }
 
 async function check() {
   const start = Date.now();
   let deadline = start + 300000;
+  const lifecycle = new AbortController();
+  const signal = lifecycle.signal;
+  const offlineListener = () => lifecycle.abort();
+  window.addEventListener("offline", offlineListener);
   update("checking");
   const timer = window.setTimeout(() => {
     if (state === "checking") update("waking");
@@ -77,19 +93,22 @@ async function check() {
     if (state === "waking") update("slow");
   }, 60000);
   try {
-    for (let i = 0; i < 28 && Date.now() < deadline; i++) {
+    for (let i = 0; i < 28 && Date.now() < deadline && !signal.aborted; i++) {
       if (!navigator.onLine) break;
       if (i === 0 || state === "limited") {
         if (state === "limited") update("waking");
-        await visit(deadline);
-        if (!navigator.onLine || Date.now() >= deadline) break;
+        visit(deadline, signal);
+        if (!navigator.onLine || Date.now() >= deadline || signal.aborted)
+          break;
       }
       let limited = false;
       let pause = Math.min(4000 + 2000 * i, 15000) + Math.random() * 750;
       const controller = new AbortController();
+      const onLifecycleAbort = () => controller.abort();
+      signal.addEventListener("abort", onLifecycleAbort, { once: true });
       const timeout = window.setTimeout(
         () => controller.abort(),
-        Math.min(16000, deadline - Date.now()),
+        Math.max(0, Math.min(16000, deadline - Date.now())),
       );
       try {
         const res = await fetch("/api/v1/beta/connection", {
@@ -99,7 +118,13 @@ async function check() {
           redirect: "error",
           signal: controller.signal,
         });
-        if (res.status === 204 && Date.now() < deadline && navigator.onLine) {
+        // Only a fresh 204 marks readiness; never trust a stale probe.
+        if (
+          res.status === 204 &&
+          Date.now() < deadline &&
+          navigator.onLine &&
+          !signal.aborted
+        ) {
           update("ready", 240000);
           return true;
         }
@@ -110,7 +135,8 @@ async function check() {
         )
           break;
         limited =
-          res.status === 202 && res.headers.get("x-qw-wake") === "limited";
+          res.status === 429 ||
+          (res.status === 202 && res.headers.get("x-qw-wake") === "limited");
         if (limited) {
           // A routing cooldown can outlast a normal startup. Space requests out
           // even when multiple serverless workers see the same cold service.
@@ -128,19 +154,34 @@ async function check() {
         // Only this anonymous GET can be retried, never a user's write.
       } finally {
         window.clearTimeout(timeout);
+        signal.removeEventListener("abort", onLifecycleAbort);
       }
-      if (!navigator.onLine || Date.now() + pause >= deadline) break;
+      if (!navigator.onLine || signal.aborted) break;
+      if (Date.now() + pause >= deadline) break;
       if (limited) {
         nextCheck = Date.now() + pause;
         update("limited");
       } else if (state === "limited") update("waking");
-      await new Promise((resolve) => window.setTimeout(resolve, pause));
+      // Interruptible pause: wake early on lifecycle abort.
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          window.clearTimeout(wake);
+          signal.removeEventListener("abort", finish);
+          resolve();
+        };
+        const wake = window.setTimeout(finish, pause);
+        signal.addEventListener("abort", finish, { once: true });
+      });
+      if (signal.aborted) break;
     }
-    update(navigator.onLine ? "unavailable" : "offline", 10000);
+    const offline = !navigator.onLine || signal.aborted;
+    update(offline ? "offline" : "unavailable", offline ? 0 : 10000);
     return false;
   } finally {
     window.clearTimeout(timer);
     window.clearTimeout(slow);
+    lifecycle.abort();
+    window.removeEventListener("offline", offlineListener);
   }
 }
 
