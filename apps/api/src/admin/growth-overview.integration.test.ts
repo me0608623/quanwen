@@ -48,6 +48,16 @@ it('counts mature Taipei cohorts, deduplicates attribution and withholds small a
     expect(r?.arms).toEqual(['A','B'].map(a=>({arm:a,members:5,seen:5,clicks:5,valid:a==='A'?0:5})));
     expect(r?.distribution).toEqual({surveys:5,underserved:4,topShare:1,alert:false});
     expect(JSON.stringify(r)).not.toMatch(/sensitive|example|00000000-/);
+    const early=new Date(+day(4)-1000).toISOString();
+    await db.execute(sql`INSERT INTO task_recommendations(member_id,survey_id,day,source,fresh,low,seen_at,clicked_at)
+      VALUES(${users[1].id},${tasks[4].id},'2027-02-01','personal',false,false,${early},${early})`);
+    const doubleCount = await growthOverview(db,now);
+    expect(doubleCount?.arms?.[1]).toEqual({arm:'B',members:5,seen:6,clicks:6,valid:5});
+    const late=day(1).toISOString();
+    await db.execute(sql`INSERT INTO task_recommendations(member_id,survey_id,day,source,fresh,low,seen_at,clicked_at)
+      VALUES(${users[1].id},${tasks[4].id},'2027-02-04','personal',false,false,${late},${late})`);
+    const immatureDay = await growthOverview(db,now);
+    expect(immatureDay?.arms?.[1]).toEqual({arm:'B',members:5,seen:6,clicks:6,valid:5});
     await db.execute(sql`UPDATE task_recommendations SET seen_at=NULL,clicked_at=NULL WHERE member_id=${users[0].id}`);
     expect((await growthOverview(db,now))?.arms).toEqual([]);
     // The return day is incomplete one second before local midnight.
