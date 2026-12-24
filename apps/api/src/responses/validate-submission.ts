@@ -5,6 +5,7 @@ import { questionOptions, type SurveyLogicRule } from '../db/schema';
 import { scaleBounds } from '../surveys/scale';
 import { hasMatrixSelection } from './matrix-stats';
 import { validateAnswerFormat } from './answer-format';
+import { sanitizeProof } from '../mutual/proof-image';
 import { applyEditorSkips, needsOptionLabels } from './editor-skip';
 import type { AnswerDto } from './dto/submit-response.dto';
 
@@ -73,14 +74,22 @@ export async function validateSubmission(db: AppDb, surveyQRows: Question[], ans
       throw new BadRequestException(`評分答案必須介於 ${min} 至 ${max} 之間`);
     }
   }
+  for (const a of answers) {
+    const cfg = questionsById.get(a.questionId)?.config as {variant?:string}|null;
+    if (a.textAnswer && cfg?.variant !== 'attachment' && a.textAnswer.length > 5000)
+      throw new BadRequestException('文字回答過長');
+  }
   const choiceIds = answers.filter(a => a.selectedOptionIds?.length).map(a => a.questionId);
+  const carry = surveyQRows.some(q=>(q.config as {variant?:string})?.variant==='carry');
+  const labels = new Map<string,string>();
   const optionOrder = new Map<string, string[]>();
   if (choiceIds.length) {
     const optionRows = loadedOptions ?? await db
-      .select({ id: questionOptions.id, questionId: questionOptions.questionId })
+      .select({ id: questionOptions.id, questionId: questionOptions.questionId, label: questionOptions.label })
       .from(questionOptions)
       .where(inArray(questionOptions.questionId, choiceIds)).orderBy(questionOptions.sortOrder, questionOptions.id);
     for (const option of optionRows) {
+      if (carry) labels.set(option.id,option.label.trim());
       const list = optionOrder.get(option.questionId) ?? [];
       list.push(option.id);
       optionOrder.set(option.questionId, list);
@@ -143,7 +152,23 @@ export async function validateSubmission(db: AppDb, surveyQRows: Question[], ans
     }
     const visible = answers.filter(a => visibleIds.has(a.questionId));
     for (const answer of visible) {
-      validateAnswerFormat(questionsById.get(answer.questionId)!, answer.textAnswer);
+      const q = questionsById.get(answer.questionId)!;
+      const cfg = q.config as {variant?:string; sourceIndex?:number}|null;
+      if (cfg?.variant==='carry' && answer.selectedOptionIds?.length) {
+        const source = [...surveyQRows].sort((a,b)=>a.sortOrder-b.sortOrder)[cfg.sourceIndex ?? -1];
+        const allowed = new Set(answersByQuestionId.get(source?.id)?.selectedOptionIds?.map(id=>labels.get(id)));
+        if (answer.selectedOptionIds.some(id=>!labels.has(id)||!allowed.has(labels.get(id))))
+          throw new BadRequestException('只能核選前題已選項目');
+      }
+      if (cfg?.variant==='attachment' && answer.textAnswer) {
+        if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(answer.textAnswer) || answer.textAnswer.length>40000)
+          throw new BadRequestException('請重新選擇圖片檔案');
+        const bytes = Buffer.from(answer.textAnswer.split(',')[1],'base64');
+        if (bytes[0]!==255 || bytes[1]!==216) throw new BadRequestException('圖片格式不符');
+        const clean = await sanitizeProof(bytes);
+        answer.textAnswer='data:image/webp;base64,'+clean.toString('base64');
+      }
+      validateAnswerFormat(q, answer.textAnswer);
     }
     // Do not persist an empty optional grid as a response, including on mutual forms.
     const answered = visible.filter(a => questionsById.get(a.questionId)!.type !== 'matrix' || hasAnswerValue('matrix', a));

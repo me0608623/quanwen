@@ -32,9 +32,9 @@ function visibleBaselineSeconds(minutes: number | null, visible: number, total: 
 }
 
 export function isProse(q: { type: string; config: unknown; title?: string }) {
-  const cfg = q.config as { encrypted?: boolean; inputType?: string; isAttentionCheck?: boolean } | null;
+  const cfg = q.config as { variant?:string; encrypted?: boolean; inputType?: string; isAttentionCheck?: boolean } | null;
   // A fixed instruction such as “輸入 2” is scored by correctness, not writing length.
-  return q.type === 'text' && !isContactField(q.title ?? '') && !cfg?.encrypted && cfg?.isAttentionCheck !== true
+  return q.type === 'text' && !['allocation','price','attachment'].includes(cfg?.variant ?? '') && !isContactField(q.title ?? '') && !cfg?.encrypted && cfg?.isAttentionCheck !== true
     && !['numeric', 'date', 'time'].includes(cfg?.inputType ?? '');
 }
 

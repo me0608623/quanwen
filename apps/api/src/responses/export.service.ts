@@ -1,3 +1,4 @@
+import { fieldName,metricLabels,parseVector } from '../../../../packages/shared-types/survey-fields';
 import { AnalyticsService } from '../analytics/analytics.service';
 import { spssData } from './spss';
 import { businessDeck, researchPdf, researchWord } from './research-reports';
@@ -50,6 +51,8 @@ export async function loadExportAnswers(db: AppDb, surveyId: string, responseIds
 }
 
 export function reportQuestionLabel(type: string, config: Record<string, unknown>): string {
+  const name=fieldName(config.variant);
+  if (name) return config.variant==='semantic' ? name+'（'+redactPii(String(config.minLabel))+' → '+redactPii(String(config.maxLabel))+'）' : name;
   switch (type) {
     case 'single_choice':
       if (config.variant === 'image_choice') return '圖片選擇';
@@ -325,6 +328,7 @@ export class ExportService {
               ...(q.unknownCount ? ['無法判定是否顯示 ' + q.unknownCount] : []),
               ...(q.npsScore != null ? ['NPS ' + q.npsScore] : []),
             ].join('  ·  '), fontSize: 9, color: '#555', margin: [0,0,0,5] },
+            ...(q.metrics ?? []).map(m=>({text:m.label+' · 平均 '+m.mean.toFixed(2)+' · 中位數 '+m.median,fontSize:10})),
             ...(q.descriptive ? [{text: '平均數 ' + q.descriptive.mean.toFixed(2) + '  ·  中位數 ' +
               q.descriptive.median + '  ·  母體標準差 ' + q.descriptive.stddev.toFixed(2), fontSize: 10 }] : []),
             ...(q.matrixRows ?? []).map(row => ({text: row.label + '（' + row.answered + ' 人） ' +
@@ -711,6 +715,7 @@ export class ExportService {
         ranking:config.variant==='ranking',estimate:summary.estimate,intervals:summary.intervals,
         responseCount,
         ...coverage(q.id, responseCount),
+        metrics: summary.metrics,
         descriptive: summary.descriptive,
         npsScore: summary.npsScore,
         matrixRows: summary.matrixRows,
@@ -824,6 +829,13 @@ export class ExportService {
 
     questions.forEach((question, questionIndex) => {
       const qNumber = questionIndex + 1;
+      const fields=metricLabels(this.recordFromUnknown(question.config));
+      if(fields.length){
+        fields.forEach((label,i)=>variables.push({name:this.statVariableName(qNumber,i+1),
+          label:'Q'+qNumber+': '+redactPii(question.title)+' — '+redactPii(label),questionId:question.id,
+          questionType:question.type,measure:'scale',valueLabels:[]}));
+        return;
+      }
       if (question.type === 'multiple_choice') {
         const ranking = this.recordFromUnknown(question.config).variant === 'ranking';
         question.statOptions.forEach((option, optionIndex) => {
@@ -859,6 +871,13 @@ export class ExportService {
     question: StatExportQuestion,
     answer: typeof responseAnswers.$inferSelect | undefined,
   ): StatExportCell[] {
+    const cfg=this.recordFromUnknown(question.config);
+    const fields=metricLabels(cfg);
+    if(fields.length){
+      const hidden=privateField(question);
+      const vector=parseVector(cfg,answer?.textAnswer);
+      return fields.map((_,i)=>vector ? hidden ?? vector[i] : '');
+    }
     if (answer && isBlankTextAnswer(question, answer)) return [''];
     const hidden = privateField(question);
     if (answer && hidden) {
@@ -1086,6 +1105,7 @@ export class ExportService {
     for (const [index, q] of stats.questionStats.entries()) {
       lines.push('');
       lines.push(`### Q${index + 1}（${q.typeLabel}）：${q.title}`);
+      for (const m of q.metrics ?? []) lines.push(m.label+' · 平均 '+m.mean.toFixed(2)+' · 中位數 '+m.median);
       lines.push('');
       lines.push(`類型：\`${q.type}\`　回應數：${q.responseCount}`);
       if (q.optionCounts.length > 0) {

@@ -558,12 +558,12 @@ export class ResponsesService {
       suspiciousFlags: antiCheatResult.flags.length ? antiCheatResult.flags : null,
     };
     const answers = dto.answers.map((a) => {
-      const config = questionsById.get(a.questionId)?.config as { encrypted?: boolean } | null;
+      const config = questionsById.get(a.questionId)?.config as { encrypted?: boolean; variant?:string } | null;
       return {
         surveyId,
         questionId: a.questionId,
         textAnswer:
-          a.textAnswer && config?.encrypted === true ? this.crypto.encrypt(a.textAnswer) : a.textAnswer,
+          a.textAnswer && (config?.encrypted === true || config?.variant === 'attachment') ? this.crypto.encrypt(a.textAnswer) : a.textAnswer,
         selectedOptionIds: a.selectedOptionIds ?? null,
         ratingValue: a.ratingValue,
       };
@@ -1600,6 +1600,21 @@ export class ResponsesService {
   }
 
   // ─── 問券方：取得問卷填答統計 ────────────────────────────────────────────────
+
+  async attachments(surveyId:string, owner:string, questionId:string, page:number) {
+    const [field] = await this.db.select({config:surveyQuestions.config})
+      .from(surveyQuestions).innerJoin(surveys,eq(surveyQuestions.surveyId,surveys.id))
+      .where(and(eq(surveys.id,surveyId),eq(surveys.surveyorId,owner),eq(surveys.type,'standard'),eq(surveyQuestions.id,questionId)));
+    if ((field?.config as {variant?:string})?.variant !== 'attachment') throw new NotFoundException('查無上傳題');
+    const rows = await this.db.select({text:responseAnswers.textAnswer})
+      .from(responseAnswers).innerJoin(surveyResponses,eq(responseAnswers.responseId,surveyResponses.id))
+      .where(and(eq(responseAnswers.questionId,questionId),eq(responseAnswers.surveyId,surveyId),
+        eq(surveyResponses.surveyId,surveyId),inArray(surveyResponses.status,['submitted','rewarded']),
+        sql`length(${responseAnswers.textAnswer}) > 0`))
+      .orderBy(surveyResponses.id).limit(9).offset((page-1)*8);
+    return {more:rows.length>8, images:rows.slice(0,8).map(row=>this.crypto.tryDecrypt(row.text))
+      .filter((value):value is string=>!!value && value.startsWith('data:image/webp;base64,'))};
+  }
 
   async getSurveyStats(surveyId: string, surveyorId: string) {
     // 確認是問券方本人

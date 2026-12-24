@@ -1,11 +1,12 @@
 // @ts-check
+const { metricMatch } = require('./survey-fields');
 // The browser, API and stored-response reviewer consume the same dependency-free evaluator.
 /** @typedef {import('./survey-routing').Question} Question */
 /** @typedef {import('./survey-routing').Answer} Answer */
 /** @typedef {import('./survey-routing').BranchRule} Rule */
 /** @param {Question} question */
 function configFor(question) {
-  return /** @type {{variant?: string, skipLogic?: unknown}} */ (question.config || {});
+  return /** @type {{variant?: string, skipLogic?: unknown, sourceIndex?: number}} */ (question.config || {});
 }
 
 /** @param {Question} question */
@@ -42,6 +43,15 @@ function applyEditorSkips(questions, answers, options, visible, logicRules = [],
   // even an is_empty rule, while a visible unanswered source still can.
   for (const [index, source] of ordered.entries()) {
     if (!visible.has(source.id)) continue;
+    const cfg = configFor(source);
+    if (cfg.variant === 'carry') {
+      const origin = ordered[cfg.sourceIndex ?? -1];
+      if (!origin || !visible.has(origin.id) || !answers.get(origin.id)?.selectedOptionIds?.length) {
+        visible.delete(source.id);
+        skipped?.add(source.id);
+        continue;
+      }
+    }
     const answer = answers.get(source.id);
     for (const rule of bySource.get(source.id) ?? []) {
       const target = positions.get(rule.targetQuestionId);
@@ -86,7 +96,7 @@ function applyEditorSkips(questions, answers, options, visible, logicRules = [],
         if (matches.length !== 1) continue;
         optionId = matches[0].id;
       }
-      const matched = optionId
+      const matched = source.type === "text" ? metricMatch(cfg, rule, answer.textAnswer) : optionId
         ? configFor(source).variant === 'ranking'
           ? answer.selectedOptionIds?.[0] === optionId
           : answer.selectedOptionIds?.includes(optionId)

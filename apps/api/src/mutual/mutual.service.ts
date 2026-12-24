@@ -678,7 +678,7 @@ export class MutualService {
     const { visibleAnswers } = await validateSubmission(this.db, fields, answers);
     const rules = await this.db.select().from(surveyLogicRules).where(eq(surveyLogicRules.surveyId, targetSurveyId));
     answers = await visibleAnswers(rules);
-    const encryptedIds = new Set(fields.filter(q => (q.config as { encrypted?: boolean })?.encrypted).map(q => q.id));
+    const encryptedIds = new Set(fields.filter(q => (q.config as { encrypted?: boolean })?.encrypted || (q.config as {variant?:string})?.variant==='attachment').map(q => q.id));
     if (encryptedIds.size && !this.crypto) throw new BadRequestException('個資加密服務未就緒');
 
     const now = new Date();

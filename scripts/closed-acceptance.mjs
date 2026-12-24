@@ -179,3 +179,6 @@ await call("surveys/" + branded.id + "/publish", shop.token, {
   editorRevision: branded.updatedAt,
 });
 console.log("PASS simulated merchant, scoped report and coupon campaign");
+
+// Keep publication, private attachments, branch denominators and exports in the release gate.
+await import("./field-acceptance.mjs");

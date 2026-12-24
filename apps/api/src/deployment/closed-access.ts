@@ -6,7 +6,7 @@ import { json, type RequestHandler } from "express";
 import type { AppDb } from "../db";
 
 const publisher =
-  /^(GET surveys(\/[a-f0-9-]{36}(\/(stats|respondents|lifecycle|budget-check|export|trend|analyze\/cross-tab|export\.(xlsx|pdf|stats\.xlsx|responses\.json|stream\.csv)))?)?|POST surveys(\/[a-f0-9-]{36}\/(publish|pause|close|duplicate)|\/pricing-advice)?|PATCH surveys\/[a-f0-9-]{36}|(GET|POST) editor-drafts\/(new|[a-f0-9-]{36})(\/[a-f0-9-]+)?|GET user\/(subscription|usage))$/;
+  /^(GET surveys(\/[a-f0-9-]{36}(\/(stats|respondents|attachments|lifecycle|budget-check|export|trend|analyze\/cross-tab|export\.(xlsx|pdf|stats\.xlsx|responses\.json|stream\.csv)))?)?|POST surveys(\/[a-f0-9-]{36}\/(publish|pause|close|duplicate)|\/pricing-advice)?|PATCH surveys\/[a-f0-9-]{36}|(GET|POST) editor-drafts\/(new|[a-f0-9-]{36})(\/[a-f0-9-]+)?|GET user\/(subscription|usage))$/;
 const responder =
   /^(GET tasks(\/(category-counts|history|districts|appeals|reputation\/history|[a-f0-9-]{36}(\/receipt)?))?|POST tasks\/(recommendations|visit|drafts|[a-f0-9-]{36}\/(draft|submit)|responses\/[a-f0-9-]{36}\/appeal))$/;
 const common =

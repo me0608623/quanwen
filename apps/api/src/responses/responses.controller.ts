@@ -281,6 +281,14 @@ export class ResponsesController {
     private readonly exportSvc: ExportService,
   ) {}
 
+  @Get(':id/attachments')
+  @Header('Cache-Control','private, no-store')
+  attachments(@Param('id',ParseUUIDPipe) id:string, @Req() req:Request,
+    @Query('questionId',ParseUUIDPipe) questionId:string, @Query('page') page='1') {
+    return this.responsesService.attachments(id,(req.user as AuthenticatedUser).id,questionId,
+      /^[1-9]\d{0,5}$/.test(page) ? Number(page) : 1);
+  }
+
   /** GET /surveys/:id/respondents — 受訪者清單（匿名化 token） */
   @Get(':id/respondents')
   getRespondents(

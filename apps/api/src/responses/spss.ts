@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import type { WriteVariable, WriteValueLabel } from '@irbisadm/statfmt';
 import { maskIdentifiers, isContactField } from '../common/pii';
 import { scaleBounds } from '../surveys/scale';
+import { metricLabels, parseVector } from '../../../../packages/shared-types/survey-fields';
 import { redactExportAnswer } from './redact-export-answer';
 
 // The package exposes its ESM entry to import only. The Nest CJS build
@@ -60,7 +61,11 @@ export function spssData<Q extends Question, R>(
     const addGroup = (cells: (a: Answer) => (number | null)[]) => {
       if (variables.length > start) groups.push({ q, cells, width: variables.length - start });
     };
-    if (q.type === 'rating') {
+    const metrics = metricLabels(cfg);
+    if (metrics.length) {
+      metrics.forEach((title, i) => add('_M' + (i + 1), title, measure.SCALE));
+      addGroup((a) => parseVector(cfg, a.textAnswer) ?? metrics.map(() => null));
+    } else if (q.type === 'rating') {
       const { min, max, step } = scaleBounds(cfg);
       add('', '', measure.SCALE);
       addGroup(({ ratingValue: x }) => [

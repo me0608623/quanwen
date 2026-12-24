@@ -4,7 +4,7 @@ import { z } from 'zod';
 export const AnswerSchema = z.object({
   questionId: z.string().uuid(),
   // text / matrix
-  textAnswer: z.string().max(5000).optional(),
+  textAnswer: z.string().max(40000).refine(s=>s.length<=5000 || s.startsWith('data:image/jpeg;base64,')).optional(),
   // single_choice / multiple_choice
   selectedOptionIds: z.array(z.union([z.string().uuid(), z.literal('yes'), z.literal('no')])).max(50).optional(),
   // rating

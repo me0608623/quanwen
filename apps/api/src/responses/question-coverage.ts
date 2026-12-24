@@ -25,7 +25,7 @@ export function questionCoverage(
   const uncertain = new Map<string, number>();
   const filled = new Map<string, number>();
   const byPerson = new Map<string, Map<string, Answer>>();
-  const routed = rules.length > 0 || questions.some((q) => (q.config as { skipLogic?: unknown })?.skipLogic);
+  const routed = rules.length > 0 || questions.some((q) => (q.config as { skipLogic?: unknown })?.skipLogic || (q.config as {variant?:string})?.variant==='carry');
   const types = new Map(questions.map((q) => [q.id, q.type]));
   for (const a of answers) {
     const choices = Array.isArray(a.selectedOptionIds) ? a.selectedOptionIds : [];

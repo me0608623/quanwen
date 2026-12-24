@@ -1,3 +1,4 @@
+import { metricLabels, parseVector } from '../../../../packages/shared-types/survey-fields';
 import { BadRequestException } from '@nestjs/common';
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -11,6 +12,8 @@ export function validateAnswerFormat(
   if (!text?.trim()) return; // The visible-required check handles empty answers.
   const config = object(question.config) ? question.config : {};
   if (question.type === 'text') {
+    if (metricLabels(config).length && !parseVector(config, text))
+      throw new BadRequestException('請確認分配總和或價格順序');
     if (typeof config.maxLength === 'number' && text.length > config.maxLength)
       throw new BadRequestException('回答超過字數上限');
     if (config.inputType === 'numeric') {

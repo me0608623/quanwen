@@ -1,3 +1,4 @@
+import { fieldError, metricRule } from '../../../../../packages/shared-types/survey-fields';
 import { areaShape } from '../../profile/area';
 import { z } from 'zod';
 import { SurveyModelSchema } from '../../ai/survey-models';
@@ -42,17 +43,17 @@ export const SurveyQuestionSchema = z.object({
   }
   const cfg = question.config ?? {};
   const invalid = (message: string) => ctx.addIssue({ code: 'custom', path: ['config'], message });
-  if (cfg.variant === 'ranking' || cfg.variant === 'image_choice') {
+  if (cfg.variant === 'ranking' || cfg.variant === 'image_choice' || cfg.variant === 'image_multi') {
     const options = question.options ?? [];
     if (options.length < 2 || options.some(o => !o.label.trim()) ||
         new Set(options.map(o => o.label.trim())).size !== options.length) invalid('請設定至少兩個不同的選項');
     if (cfg.variant === 'ranking' && (question.type !== 'multiple_choice' ||
         cfg.minSelectedChoices !== undefined || cfg.maxSelectedChoices !== undefined)) invalid('排序題須排列全部選項');
-    if (cfg.variant === 'image_choice') {
+    if (cfg.variant === 'image_choice' || cfg.variant === 'image_multi') {
       const urls = cfg.imageUrls;
       const image = z.string().max(2048).refine(url => /^\/uploads\/[\w-]+\.(jpe?g|png|gif|webp|svg)$/i.test(url)
         || (/^https:\/\/[^\s\\]+$/i.test(url) && z.string().url().safeParse(url).success));
-      if (question.type !== 'single_choice' || !z.array(image).length(options.length).safeParse(urls).success ||
+      if (question.type !== (cfg.variant === 'image_multi' ? 'multiple_choice' : 'single_choice') || !z.array(image).length(options.length).safeParse(urls).success ||
         options.some((o, i) => o.sortOrder !== i)) invalid('請為每個選項設定有效的圖片並確認順序');
     }
   }
@@ -174,12 +175,14 @@ export const CreateSurveyBaseSchema = z.object({
   audienceCriteria: AudienceCriteriaSchema.optional(),
   questions: z.array(SurveyQuestionSchema).max(MAX_SURVEY_QUESTIONS, QUESTION_LIMIT_MESSAGE).superRefine((questions, ctx) => {
     questions.forEach((q, i) => {
+      const problem = fieldError(q, i, questions);
+      if (problem) ctx.addIssue({ code:'custom', path:[i,'config'], message: problem });
       const rules = q.config?.skipLogic;
       if (!Array.isArray(rules)) return;
       for (const rule of rules) {
         const target = rule?.skipToQuestionIndex;
         const validTarget = rule?.skipToEnd === true || (Number.isInteger(target) && target > i && target < questions.length);
-        const validCondition = q.type === 'rating'
+        const validCondition = q.type === 'text' ? metricRule(q.config ?? {}, rule) : q.type === 'rating'
           ? Number.isInteger(rule?.selectedRating) && rule.selectedRating >= Number(q.config?.scaleStart ?? 1)
             && rule.selectedRating <= Number(q.config?.maxRating ?? 5)
             && (q.config?.variant !== 'slider' || rule.ratingOperator !== 'eq' ||

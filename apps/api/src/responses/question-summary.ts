@@ -1,3 +1,4 @@
+import { metricLabels, parseVector } from '../../../../packages/shared-types/survey-fields';
 import { meanEstimate, proportionInterval } from '../analytics/uncertainty';
 import { scaleBounds } from '../surveys/scale';
 import { redactPii } from '../surveys/analysis/anonymizer';
@@ -29,6 +30,7 @@ export function describeValues(values: number[]) {
 }
 
 type Summary = {
+  metrics?: Array<{label:string; mean:number; median:number; min:number; max:number}>;
   totalAnswers: number;
   estimate?: ReturnType<typeof meanEstimate>;
   intervals?: Array<ReturnType<typeof proportionInterval>>;
@@ -48,6 +50,16 @@ type Summary = {
 // One source of counts for the dashboard, insights and report exports.
 export function questionSummary(q: Question, answers: Answer[], options: Option[]): Summary {
   const cfg = (q.config ?? {}) as Record<string, unknown>;
+  if (cfg.variant === 'attachment') return {variant:cfg.variant,totalAnswers:answers.filter(a=>!!a.textAnswer).length};
+  const metrics = metricLabels(cfg);
+  if (metrics.length) {
+    const rows = answers.flatMap(a=>{const values=parseVector(cfg,a.textAnswer); return values?[values]:[];});
+    return {variant:cfg.variant,totalAnswers:rows.length,metrics: !rows.length || privateField(q) ? [] :
+      metrics.map((label,i)=>{
+        const {mean,median,min,max}=describeValues(rows.map(row=>row[i]))!;
+        return {label:redactPii(label),mean,median,min,max};
+      })};
+  }
   if (q.type === 'matrix') return matrixStats(cfg, answers);
   if (q.type === 'single_choice' || q.type === 'multiple_choice') {
     const ranking = cfg.variant === 'ranking';
