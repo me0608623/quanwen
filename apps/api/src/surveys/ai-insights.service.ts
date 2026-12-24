@@ -23,7 +23,7 @@ function reportClaimFilter(stats: SurveyStatsInput) {
   const threshold =
     /(?:超過|高於|低於|不足|多於|少於|至少|至多|[<>≥≤]|(?:more|less) than|over|under)\s*\d+(?:\.\d+)?\s*[%％]/i;
   return (text: string, heading?: string) =>
-    text
+    text.normalize('NFKC').replace(/[\u200b-\u200d\ufeff]/g, '')
       .split(/(?<=[。！？!?\n])|(?<=\.)(?=\s)/u)
       .filter((sentence) => {
         if (
@@ -42,12 +42,14 @@ function reportClaimFilter(stats: SurveyStatsInput) {
           (q) => !numbers.length || numbers.includes(q.num),
         );
         if (!candidates.length) return false;
-        for (const [, n] of sentence.matchAll(/(?:共|總計|本次有|樣本數(?:為)?)\s*(\d+)\s*(?:份|人)/g)) {
-          if (
-            Number(n) !== stats.totalResponses &&
-            !(numbers.length === 1 && candidates[0].totalAnswers === Number(n))
-          )
-            return false;
+        // Never let a statistic borrow a matching value from another question.
+        if (numbers.length > 1 && /[%％]|平均|中位數|標準差|NPS|淨推薦值|\d\s*[份人]/i.test(sentence)) return false;
+        const scoped = numbers.length > 0 || byTitle.length > 0;
+        const count = scoped ? (candidates.length === 1 ? candidates[0].totalAnswers : null) : stats.totalResponses;
+        const sample = /(?:共|總計|本次有|樣本(?:數)?(?:為)?|有效回答(?:為)?|[nN]\s*=)\s*(\d+|[零一二兩三四五六七八九十]+)\s*(?:份|人)?/g;
+        for (const [, raw] of sentence.matchAll(sample)) {
+          const n = /^\d+$/.test(raw) ? Number(raw) : '零一二三四五六七八九十'.indexOf(raw.replace('兩','二'));
+          if (n < 0 || n !== count) return false;
         }
         for (const [, metric, v, max] of sentence.matchAll(
           /(平均(?:數|分數|分)?|中位數|標準差|NPS|淨推薦值)\s*(?:為|是|約為?|[:：=])?\s*([+-]?\d+(?:\.\d+)?)(?:\s*\/\s*(\d+))?/gi,
@@ -63,7 +65,7 @@ function reportClaimFilter(stats: SurveyStatsInput) {
             return value == null ? [] : [{ value, max: q.ratingMax ?? 5 }];
           });
           if (
-            !values.length ||
+            values.length !== 1 ||
             values.some((x) => !matchesNumber(x.value, v) || (max && x.max !== Number(max)))
           )
             return false;
@@ -78,9 +80,27 @@ function reportClaimFilter(stats: SurveyStatsInput) {
                   .map((o) => Math.round((100 * o.count) / q.totalAnswers))
               : [],
           );
-          if (!options.length || options.some((v) => v !== Number(pct))) return false;
+          if (options.length !== 1 || options[0] !== Number(pct)) return false;
         }
-        return true;
+        // Each surviving digit must be part of a checked span or a literal label.
+        let rest = sentence.replace(sample, ' ')
+          .replace(/(?:\bQ\s*|第\s*)\d+(?:\s*題)?/gi, ' ')
+          .replace(/(平均(?:數|分數|分)?|中位數|標準差|NPS|淨推薦值)\s*(?:為|是|約為?|[:：=])?\s*[+-]?\d+(?:\.\d+)?(?:\s*\/\s*\d+)?/gi, ' ')
+          .replace(/\d+(?:\.\d+)?\s*[%％]/g, ' ');
+        if (rest.includes('%')) return false;
+        let qualityOK = true;
+        rest = rest.replace(/品質(?:分數|分|評分)\s*(?:為|是|[:=])?\s*(\d+(?:\.\d+)?)/g, (_, raw) => {
+          const score = stats.qualityDistribution?.avgScore;
+          if (score == null || !matchesNumber(score, raw)) qualityOK = false;
+          return ' ';
+        });
+        if (!qualityOK) return false;
+        // A model identifier by itself contains version digits, not survey values.
+        if (/^[a-z]+-\d+(?:\.\d+)?-[a-z]+$/i.test(sentence.trim())) return true;
+        for (const q of candidates) for (const o of q.optionCounts ?? []) {
+          if (/\d/.test(o.label) && /[^\d.]/.test(o.label)) rest = rest.split(o.label).join(' ');
+        }
+        return !/\d|[零一二兩三四五六七八九十百千萬]+\s*(?:人|份|成|分之)/.test(rest);
       })
       .join('')
       .trim();
@@ -99,6 +119,20 @@ function matchesNumber(value: number, token: string) {
 // A reported p-value cannot borrow a matching number from a different metric.
 function supportedInterpretation(text: string, payload: unknown) {
   if (!cautiousClaim(text, !!payload && typeof payload === 'object' && ('pearsonR' in payload || 'predictors' in payload))) return false;
+  text = text.normalize('NFKC').replace(/[\u200b-\u200d\ufeff]/g, '');
+  if (payload && typeof payload === 'object') {
+    const data = payload as Record<string, unknown>;
+    // Models can repeat a true number under the wrong label. Bind each
+    // supported top-level metric before allowing the general token check.
+    for (const [, name, value, percent] of text.matchAll(/(調整後\s*R\^?2|R\^?2|Pearson|Spearman|樣本數|\bn\b)\s*(?:相關係數|相關)?\s*(?:為|是|約|[:=])?\s*([+-]?\d*\.?\d+)\s*(%?)/gi)) {
+      const key = name.startsWith('調整') ? 'adjustedRSquared' : /^r/i.test(name) ? 'rSquared'
+        : /^p/i.test(name) ? 'pearsonR' : /^s/i.test(name) ? 'spearmanR' : 'n';
+      const x = data[key];
+      if (typeof x !== 'number' || !matchesNumber(percent ? x * 100 : x, value)) return false;
+    }
+    if ('predictors' in data && /(?:VIF|信賴區間|標準誤|係數|β|\bSE\b)[^。；]{0,10}\d/i.test(text)) return false;
+    text = text.replace(/R\^?2/gi, 'R');
+  }
   const values: number[] = [],
     ps: number[] = [];
   function collect(x: unknown, key = '') {
@@ -427,7 +461,11 @@ export class AiInsightsService {
     const correlation = 'pearsonR' in Object(rawStats);
     const regression = Array.isArray(rawStats.predictors);
     if (correlation) warnings.push('只分析兩題皆有效的配對。相關程度不能用來推論因果或宣稱顯著。');
-    if (regression) warnings.push('各預測變數使用同一模型內的 Holm 校正 p 值。預測關係不代表因果。');
+    if (regression) {
+      warnings.push('各預測變數使用同一模型內的 Holm 校正 p 值。預測關係不代表因果。');
+      if ((rawStats.predictors as {vif?:number}[]).some(row => (row?.vif ?? 0) >= 5))
+        warnings.push('有預測變數的 VIF 達 5，個別係數可能不穩定，請對照迴歸診斷。');
+    }
     try {
       const system = '你是資深問卷統計分析師，為非統計背景的問卷建立者解讀「已經算好的」統計結果。' +
         '所有數字都是後端精確計算的事實，你不可重算、不可更改、不可編造任何數字。' +

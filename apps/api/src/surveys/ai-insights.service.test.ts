@@ -420,3 +420,21 @@ it('keeps paired significance out of correlation prompts and rejects causal clai
   expect(result.caveats.join('')).not.toContain('導致');
   expect(result.caveats.join('')).toContain('因果');
 });
+
+it('ties full-width observations to the selected denominator and drops unverified units', async () => {
+  const {svc} = makeService(async () => JSON.stringify({summary:'本次共１２份。多出 90 點。', keyFindings:[
+    'Q2 共 12 份。','Q2 共 8 份。','流失率達 ８０％。','滿意度增加 3 倍。','共九人。','樣本 12 份，品質分 99。',
+  ]}));
+  const result = await svc.analyze({...stats,title:'分母查核',questionStats:[stats.questionStats[0],{...stats.questionStats[1],totalAnswers:8}]});
+  expect(result.summary).toBe('本次共12份。');
+  expect(result.keyFindings).toEqual(['Q2 共 8 份。']);
+});
+
+it('does not exchange adjusted R squared and raw R squared', async () => {
+  const jsonChat=vi.fn().mockResolvedValueOnce({interpretation:'R² = 0.60。'})
+    .mockResolvedValue({interpretation:'R² = 0.72。'});
+  const result = await new AiInsightsService({jsonChat} as never).interpretStatistics('迴歸','合成',
+    {n:45, predictors:[{vif:6}], rSquared:.72, adjustedRSquared:.6});
+  expect(result.interpretation).toContain('0.72');
+  expect(result.caveats.join('')).toContain('VIF');
+});
