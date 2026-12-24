@@ -26,6 +26,7 @@ export function FillProgress({ model, busy, estimatedMinutes, onFindRequired, pr
   onFindRequired?: () => void;
 }) {
   const [info, setInfo] = useState(() => model.getProgressInfo());
+  const [completed, setCompleted] = useState(() => model.state === 'completed');
   useEffect(() => {
     const refresh = () => {
       const next = model.getProgressInfo();
@@ -34,20 +35,24 @@ export function FillProgress({ model, busy, estimatedMinutes, onFindRequired, pr
         old.requiredQuestionCount === next.requiredQuestionCount &&
         old.requiredAnsweredQuestionCount === next.requiredAnsweredQuestionCount ? old : next);
     };
+    const onComplete = () => setCompleted(true);
+    setCompleted(model.state === 'completed');
     refresh();
     model.onValueChanged.add(refresh);
     model.onQuestionVisibleChanged.add(refresh);
     model.onPageVisibleChanged.add(refresh);
     model.onCurrentPageChanged.add(refresh);
+    model.onComplete.add(onComplete);
     return () => {
       model.onValueChanged.remove(refresh);
       model.onQuestionVisibleChanged.remove(refresh);
       model.onPageVisibleChanged.remove(refresh);
       model.onCurrentPageChanged.remove(refresh);
+      model.onComplete.remove(onComplete);
     };
   }, [model]);
   const { questionCount: total, answeredQuestionCount: answered } = info;
-  if (!total) return null;
+  if (!total || completed) return null;
   const Mark = answered === total ? CircleCheck : ListChecks;
   const missing = info.requiredQuestionCount - info.requiredAnsweredQuestionCount;
   const known = typeof estimatedMinutes === 'number' && Number.isFinite(estimatedMinutes) && estimatedMinutes > 0;

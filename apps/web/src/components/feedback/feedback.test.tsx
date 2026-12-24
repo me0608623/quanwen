@@ -149,3 +149,19 @@ it('does not skip invalid optional answers when navigating to the next required 
   expect(model.getQuestionByName('a').errors.length).toBeGreaterThan(0);
   model.dispose();
 });
+
+it('keeps progress after a blocked submit, then clears it on completion and restores it on model change', () => {
+  const make = () => new QuestionnaireModel({ elements:[{type:'text',name:'answer',isRequired:true}] });
+  const model = make();
+  const {rerender} = render(<FillProgress model={model} busy={false}/>);
+  act(() => { model.completeLastPage(); });
+  expect(screen.getByRole('progressbar')).toBeTruthy();
+  act(() => { model.setValue('answer','test'); model.completeLastPage(); });
+  expect(screen.queryByRole('progressbar')).toBeNull();
+  expect(screen.queryByText(/尚未送出/)).toBeNull();
+  const next = make();
+  rerender(<FillProgress model={next} busy={false}/>);
+  expect(screen.getByText('已答 0 / 1 題')).toBeTruthy();
+  model.dispose();
+  next.dispose();
+});
