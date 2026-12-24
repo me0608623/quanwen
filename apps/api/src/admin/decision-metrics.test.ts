@@ -58,4 +58,42 @@ describe('decisionMetrics', () => {
     expect(() => decisionMetrics({ ...base, invalid: 2 ** 53 })).toThrow(RangeError);
     expect(() => decisionMetrics({ ...base, manual: NaN })).toThrow(RangeError);
   });
+
+  it("matches independently computed ratios across a small exhaustive matrix", () => {
+    const splits = (n: number): Array<[number, number, number]> => {
+      const out: Array<[number, number, number]> = [];
+      for (let passed = 0; passed <= n; passed += 1) {
+        for (let rejected = 0; rejected + passed <= n; rejected += 1) {
+          out.push([passed, rejected, n - passed - rejected]);
+        }
+      }
+      return out;
+    };
+    const expectRatio = (actual: number | null, numerator: number, denominator: number): void => {
+      if (denominator === 0) {
+        expect(actual).toBeNull();
+      } else {
+        expect(actual).toBeCloseTo(numerator / denominator);
+      }
+    };
+    for (let valid = 0; valid <= 3; valid += 1) {
+      for (let invalid = 0; invalid <= 3; invalid += 1) {
+        for (const [validPassed, validRejected, validManual] of splits(valid)) {
+          for (const [invalidPassed, invalidRejected, invalidManual] of splits(invalid)) {
+            const falseReject = validRejected;
+            const falsePass = invalidPassed;
+            const caught = invalidRejected;
+            const manual = validManual + invalidManual;
+            const total = valid + invalid;
+            const decided = validPassed + validRejected + invalidPassed + invalidRejected;
+            const metrics = decisionMetrics({ valid, invalid, falseReject, falsePass, caught, manual });
+            expectRatio(metrics.coverage, decided, total);
+            expectRatio(metrics.precision, caught, falseReject + caught);
+            expectRatio(metrics.recall, caught, invalid);
+            expectRatio(metrics.miss, falsePass, invalid);
+          }
+        }
+      }
+    }
+  });
 });
