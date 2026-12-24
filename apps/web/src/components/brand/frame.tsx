@@ -17,7 +17,7 @@ const beta = "https://beta.quanwen.tw/beta";
 const links = [
   ["/products/create", "產品功能"],
   ["/experience", "體驗中心"],
-  ["/#stories", "使用情境"],
+  ["/#stories", "如何媒合"],
   ["/#business", "企業合作"],
   ["/#faq", "常見問題"],
   ["/about", "關於券問"],

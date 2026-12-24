@@ -16,7 +16,7 @@ function Demo() {
 }
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const press = (name: string | RegExp) => fireEvent.click(button(name));
-it("gives both roles a public demo and keeps the invitation gate separate", () => {
+it("explains both benefits without a form on the homepage and keeps invitation entry separate", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);
@@ -30,26 +30,45 @@ it("gives both roles a public demo and keeps the invitation gate separate", () =
   expect(
     screen.getByRole("link", { name: "進入平台" }).getAttribute("href"),
   ).toBe("https://beta.quanwen.tw/beta");
-  expect(button("開始設計")).toBeTruthy();
-  expect(button("試填問卷")).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toContain(
+    "讓好問題，遇見對的人。",
+  );
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.queryByText("試填問卷")).toBeNull();
+  expect(
+    screen.getByRole("region", { name: "填答者的收穫" }).textContent,
+  ).toContain("目前僅供模擬");
+  expect(
+    screen.getByRole("region", { name: "平台監督" }).textContent,
+  ).toContain("尚未開放");
   expect(
     screen.getByRole("link", { name: "洽詢企業合作" }).getAttribute("href"),
   ).toBe("#partner");
   expect(fetcher).not.toHaveBeenCalled();
 });
-it("connects both sides of the story to one working survey", () => {
+it("offers optional details for quality checks, rewards and statistics", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   render(<BrandHome />);
-  const demo = screen.getByRole("region", { name: "互動體驗" });
-  demo.scrollIntoView = vi.fn();
-  expect(
-    screen.getByRole("link", { name: "使用情境" }).getAttribute("href"),
-  ).toBe("#stories");
-  press("看看逐題統計");
-  expect(screen.getByText(/含 20 份範例，共 20 份/)).toBeTruthy();
-  press("試填咖啡小調查");
-  expect(screen.getAllByRole("radio")).toHaveLength(4);
-  expect(demo.scrollIntoView).toHaveBeenCalledTimes(2);
+  for (const [link, id] of [
+    ["如何媒合", "#stories"],
+    ["看看怎麼發問卷", "/products/create"],
+    ["看看問幣怎麼用", "/coins"],
+    ["逛逛體驗中心", "/experience"],
+  ]) {
+    expect(screen.getByRole("link", { name: link }).getAttribute("href")).toBe(
+      id,
+    );
+  }
+  for (const [label, copy] of [
+    ["防止亂填", "未啟用外部 AI 審核"],
+    ["代發獎勵", "由平台發放"],
+    ["回收統計", "匯出 CSV"],
+  ]) {
+    const item = screen.getByText(label);
+    fireEvent.click(item);
+    expect(item.closest("details")?.open).toBe(true);
+    expect(item.closest("details")?.textContent).toContain(copy);
+  }
 });
 it("keeps sample counts separate from edits and only permits one simulated redemption", () => {
   const fetcher = vi.fn();

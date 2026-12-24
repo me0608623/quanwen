@@ -11,9 +11,9 @@ import s from '@/components/marketing/agora.module.css';
 const title = '券問 QuanWen｜發問卷找對象，填問卷賺問幣';
 const description =
   '雙邊問卷媒合平台。發問卷找到合適的填答者，填問卷累積問幣、兌換好禮，也可以透過互填交換回覆。';
-const publicTitle = '券問 QuanWen｜發問卷、填問卷，讓好奇得到回應';
-const publicIntro = '券問是臺灣的雙向問卷媒合平台，讓研究者找到合適的填答者，讓分享經驗的人獲得回饋。免登入體驗問卷設計、試填、逐題統計與問幣換券，探索企業合作方式。';
-const share = {title:publicTitle, description:publicIntro, images:['/paper/birds.webp']};
+const publicTitle = '券問 QuanWen｜讓好問題，遇見對的人。';
+const publicIntro = '券問是臺灣的問卷媒合平台。發卷者按地區和條件找對象，交由平台檢查填答品質、代發問幣並統計結果。每天花幾分鐘分享經驗，體驗累積問幣的樂趣。';
+const share = {title:publicTitle, description:publicIntro, images:['/paper/together.webp']};
 export const metadata: Metadata = process.env.NEXT_PUBLIC_CLOSED_BETA === '1' ? {
   title:{absolute:publicTitle}, description:publicIntro, alternates:{canonical:'https://quanwen.tw/'},
   openGraph:{...share,locale:'zh_TW',type:'website',siteName:'券問 QuanWen',url:'https://quanwen.tw/'},
