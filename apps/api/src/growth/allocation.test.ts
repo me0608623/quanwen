@@ -26,3 +26,23 @@ it('brings a fresh underexposed card into the first four across all rotations', 
     expect([...picks.values()].map(r=>r.order)).toEqual(cards.map((_,i)=>i));
   }
 });
+
+it('keeps the urgent card in the first three and the fresh card in the first four across rotations for a B user', () => {
+  const now = Date.parse('2027-01-15T00:00:00+08:00');
+  const cards = Array.from({length:30}, (_,i)=>({
+    id:String(i), category:null, publishedAt:new Date(now - (i===29 ? 0 : 7*86400000)), externalUrl:null,
+    ...(i===28 ? {expiresAt: new Date(now + 86400000)} : {}),
+  }));
+  const views = new Map<string,number>();
+  for (let day=0; day<20; day++) {
+    const picks = allocate(cards,'00000000-0000-4000-8000-000000000001',new Set(),views,now,day);
+    expect(picks.get('28')?.order).toBeLessThan(3);
+    expect(picks.get('29')?.order).toBeLessThan(4);
+    expect(picks.size).toBe(30);
+    const orders = [...picks.values()].map(r=>r.order);
+    expect(new Set(orders).size).toBe(30);
+    const repeat = allocate(cards,'00000000-0000-4000-8000-000000000001',new Set(),views,now,day);
+    expect([...repeat.keys()]).toEqual([...picks.keys()]);
+    expect([...repeat.values()].map(r=>r.order)).toEqual(orders);
+  }
+});
