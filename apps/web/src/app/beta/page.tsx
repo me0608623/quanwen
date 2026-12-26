@@ -5,7 +5,8 @@ import { ServiceStatus, type ServiceData } from "./service-status";
 import { Inbox } from "./inbox";
 
 import { useEffect, useState, useRef, useSyncExternalStore } from "react";
-import { BookOpen, ClipboardPenLine, ArrowRight } from "lucide-react";
+import { GuestChoices } from "./guest-choices";
+import { ArrowRight } from "lucide-react";
 import {
   closedDisconnected,
   closedState,
@@ -52,12 +53,13 @@ async function call<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const before = getToken();
+  const invite = data && "code" in data;
   if (path !== "end") {
     const ready = ensureClosedReady();
     if (signal && path === "access") {
       // Cancel the invitation only. Other components can still need the shared check.
       await new Promise<void>((resolve, reject) => {
-        const cancel = () => reject(new Error("已取消等待，邀請碼未送出。"));
+        const cancel = () => reject(new Error("已取消等待。"));
         if (signal.aborted) return cancel();
         signal.addEventListener("abort", cancel, { once: true });
         ready.then(() => {
@@ -87,7 +89,9 @@ async function call<T>(
   if (!res.ok)
     throw new Error(
       res.status === 401
-        ? "邀請碼無效、已停用或已到期，請重新確認。"
+        ? invite
+          ? "邀請碼無效、已停用或已到期，請重新確認。"
+          : "使用期限已過或權限已停用，請重新進入平台。"
         : res.status === 429
           ? "操作次數已達上限，請稍後再試。"
           : "暫時無法連線，請稍後再試。",
@@ -137,7 +141,28 @@ export default function Beta() {
   const [notice, notify] = useState("");
   const [busy, wait] = useState(false);
   const entry = useRef<AbortController | null>(null);
-  const [entering, setEntering] = useState(false);
+  const [entering, setEntering] = useState<
+    "surveyor" | "respondent" | "invite"
+  >();
+  function enter(guest?: "surveyor" | "respondent") {
+    if (busy || entry.current || (!guest && !code.trim())) return;
+    const controller = new AbortController();
+    entry.current = controller;
+    setEntering(guest ?? "invite");
+    void act(async () => {
+      const user = await call<{ id: string; kind: string }>(
+        "access",
+        guest ? { guest } : { code: code.trim() },
+        controller.signal,
+      );
+      setToken(user.id, user.id);
+      change("");
+      location.replace(destination(user.kind));
+    }).finally(() => {
+      entry.current = null;
+      setEntering(undefined);
+    });
+  }
   const connection = useSyncExternalStore(
     subscribeClosed,
     closedState,
@@ -179,7 +204,7 @@ export default function Beta() {
           undefined,
           controller.signal,
         ).catch((error) => {
-          if (error.message.includes("邀請碼")) removeToken();
+          if (error.message.includes("使用期限")) removeToken();
           throw error;
         });
         setSeat(user);
@@ -229,7 +254,7 @@ export default function Beta() {
             {seat
               ? names[seat.kind] +
                 " · " +
-                seat.label +
+                (seat.label.startsWith("guest-") ? "訪客" : seat.label) +
                 "　有效至 " +
                 new Date(seat.expires).toLocaleDateString("zh-TW", {
                   timeZone: "Asia/Taipei",
@@ -239,98 +264,72 @@ export default function Beta() {
         </header>
         {!seat ? (
           <>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <section className="rounded-2xl bg-[#f5e3d7] p-6 text-[#7b432e] sm:rounded-l-[3rem] sm:p-9">
-                <BookOpen aria-hidden size={30} strokeWidth={1.3} />
-                <h2 className="my-3 font-serif text-2xl">我想發問卷</h2>
-                <p className="leading-7">
-                  從第一道題開始，設定回收目標、發放模擬問幣，看看填答者怎麼想。
-                </p>
-              </section>
-              <section className="rounded-2xl bg-[#dceae2] p-6 sm:rounded-r-[3rem] sm:p-9">
-                <ClipboardPenLine aria-hidden size={30} strokeWidth={1.3} />
-                <h2 className="my-3 font-serif text-2xl">我想填問卷</h2>
-                <p className="leading-7">
-                  挑選感興趣的主題，隨時暫停續答，完成後追蹤審核與問幣紀錄。
-                </p>
-              </section>
-            </div>
-            <section className={card + " mx-auto max-w-xl"}>
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (busy || entry.current || !code.trim()) return;
-                    const controller = new AbortController();
-                    entry.current = controller;
-                    setEntering(true);
-                    void act(async () => {
-                      const user = await call<{ id: string; kind: string }>(
-                        "access",
-                        { code: code.trim() },
-                        controller.signal,
-                      );
-                      setToken(user.id, user.id);
-                      change("");
-                      location.replace(destination(user.kind));
-                    }).finally(() => {
-                      entry.current = null;
-                      setEntering(false);
-                    });
-                  }}
-                >
-                  <label className="font-semibold" htmlFor="code">
-                    專屬邀請碼
-                  </label>
-                  <div className="mt-3 flex flex-col gap-3 sm:flex-row">
-                    <input
-                      id="code"
-                      readOnly={busy}
-                      required
-                      maxLength={64}
-                      type="password"
-                      autoComplete="off"
-                      value={code}
-                      onChange={(e) => change(e.target.value)}
-                      className={field + " min-w-0"}
-                      placeholder="請貼上你的邀請碼"
-                    />
+            <GuestChoices busy={busy} enter={enter} />
+            <p className="text-center text-sm leading-6">
+              選擇身分即可進入，無須註冊。訪客資料限本瀏覽器存取，最長 14 天。
+              <br />
+              離開平台或清除 Cookie
+              後無法找回。請只使用模擬資料，問幣無法購買或提領。
+            </p>
+            <details className={card + " mx-auto max-w-xl"}>
+              <summary className="cursor-pointer">
+                已有專屬權限？使用原有憑證
+              </summary>
+              <form
+                className="mt-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  enter();
+                }}
+              >
+                <label className="font-semibold" htmlFor="code">
+                  專屬邀請碼
+                </label>
+                <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+                  <input
+                    id="code"
+                    readOnly={busy}
+                    required
+                    maxLength={64}
+                    type="password"
+                    autoComplete="off"
+                    value={code}
+                    onChange={(e) => change(e.target.value)}
+                    className={field + " min-w-0"}
+                    placeholder="請貼上你的邀請碼"
+                  />
+                  <button
+                    disabled={busy || !code.trim()}
+                    className={button + " shrink-0"}
+                  >
+                    {entering === "invite" ? "確認中…" : "進入平台"}
+                    <ArrowRight size={17} />
+                  </button>
+                </div>
+              </form>
+            </details>
+            {connecting && entering && (
+              <p role="status" className="mt-3 text-sm leading-6">
+                {["checking", "waking", "slow", "limited"].includes(
+                  connection,
+                ) && entering ? (
+                  <>
+                    正在連線，連線後會自動繼續。
                     <button
-                      disabled={busy || !code.trim()}
-                      className={button + " shrink-0"}
+                      type="button"
+                      className="ml-2 min-h-11 underline"
+                      onClick={() => {
+                        if (closedState() !== "ready") entry.current?.abort();
+                      }}
                     >
-                      {busy ? "確認中…" : "進入平台"}
-                      <ArrowRight size={17} />
+                      取消等待
                     </button>
-                  </div>
-                  {connecting && (
-                    <p role="status" className="mt-3 text-sm leading-6">
-                      {["checking", "waking", "slow", "limited"].includes(
-                        connection,
-                      ) && entering ? (
-                        <>
-                          邀請碼尚未送出，連線後會自動確認。
-                          <button
-                            type="button"
-                            className="ml-2 min-h-11 underline"
-                            onClick={() => {
-                              if (closedState() !== "ready")
-                                entry.current?.abort();
-                            }}
-                          >
-                            取消等待
-                          </button>
-                        </>
-                      ) : (
-                        "正在確認邀請碼，無須重複送出。"
-                      )}
-                    </p>
-                  )}
-                </form>
-              <p className="mt-4 text-sm leading-6">
-                邀請資格為期 14
-                天。跨裝置請使用同一組邀請碼，請勿轉傳。請只用模擬資料，勿輸入個資。模擬問幣無法購買、提領或折抵。
+                  </>
+                ) : (
+                  "正在進入平台，無須重複操作。"
+                )}
               </p>
-            </section>
+            )}
           </>
         ) : (
           <>
@@ -362,6 +361,22 @@ export default function Beta() {
                 離開平台
               </button>
             </section>
+            {seat.label.startsWith("guest-") && (
+              <section className={card}>
+                <button
+                  className="min-h-11 underline underline-offset-4"
+                  disabled={busy}
+                  onClick={() =>
+                    enter(seat.kind === "surveyor" ? "respondent" : "surveyor")
+                  }
+                >
+                  {seat.kind === "surveyor" ? "切換為填答者" : "切換為發卷者"}
+                </button>
+                <p className="text-sm">
+                  切換身分可保留兩邊的進度。離開平台將清除本機的訪客憑證，無法再取回進度。
+                </p>
+              </section>
+            )}
             {seat.kind === "respondent" && <Coupons />}
             {seat.kind === "merchant" && (
               <section className={card}>
@@ -373,11 +388,25 @@ export default function Beta() {
             )}
             {overview ? (
               <section className={card}>
-                {overview.growth === null && <p>媒合與留存資料暫時無法讀取。</p>}
-                {overview.growth && <div className="mb-4"><GrowthStatus data={overview.growth} /></div>}
+                {overview.growth === null && (
+                  <p>媒合與留存資料暫時無法讀取。</p>
+                )}
+                {overview.growth && (
+                  <div className="mb-4">
+                    <GrowthStatus data={overview.growth} />
+                  </div>
+                )}
                 {overview.quality === null && <p>審核品質資料暫時無法讀取。</p>}
-                {overview.quality && <div className="mb-4"><QualityStatus data={overview.quality} /></div>}
-                {overview.service && <div className="mb-6"><ServiceStatus data={overview.service} /></div>}
+                {overview.quality && (
+                  <div className="mb-4">
+                    <QualityStatus data={overview.quality} />
+                  </div>
+                )}
+                {overview.service && (
+                  <div className="mb-6">
+                    <ServiceStatus data={overview.service} />
+                  </div>
+                )}
                 <h2 className="mb-4 text-xl">
                   已啟用{" "}
                   {

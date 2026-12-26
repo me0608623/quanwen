@@ -28,7 +28,7 @@ export async function closedRelay(request: Request) {
   const headers = new Headers({ "Cache-Control": "private, no-store" });
   const error = (status: number) =>
     NextResponse.json(
-      { message: status === 401 ? "請重新輸入邀請碼" : "平台服務目前無法連線" },
+      { message: status === 401 ? "請重新進入平台" : "平台服務目前無法連線" },
       { status, headers },
     );
   if (method !== "GET" && request.headers.get("origin") !== origin)
@@ -60,9 +60,30 @@ export async function closedRelay(request: Request) {
   )
     return error(400);
   const logout = pathname === "/api/v1/beta/end" && method === "POST";
-  const session = new NextRequest(request.url, {
-    headers: request.headers,
-  }).cookies.get("qw_closed")?.value;
+  const cookies = new NextRequest(request.url, { headers: request.headers })
+    .cookies;
+  const session = cookies.get("qw_closed")?.value;
+  const guestCookie = (kind: string) =>
+    (local ? "" : "__Host-") + "qw_guest_" + kind;
+  let guest: "surveyor" | "respondent" | undefined;
+  if (access) {
+    if (search || Number(request.headers.get("content-length")) > 4096)
+      return error(400);
+    const data = await request
+      .clone()
+      .json()
+      .catch(() => null);
+    if (!data || typeof data !== "object" || Array.isArray(data))
+      return error(400);
+    if ("guest" in data) {
+      if (
+        Object.keys(data).length !== 1 ||
+        (data.guest !== "surveyor" && data.guest !== "respondent")
+      )
+        return error(400);
+      guest = data.guest;
+    }
+  }
   const opts = {
     path: "/",
     httpOnly: true,
@@ -72,12 +93,19 @@ export async function closedRelay(request: Request) {
   };
   if (logout) {
     const response = NextResponse.json({ ok: true }, { headers });
-    for (const key of ["qw_closed", "qw_kind"])
+    for (const key of [
+      "qw_closed",
+      "qw_kind",
+      guestCookie("surveyor"),
+      guestCookie("respondent"),
+    ])
       response.cookies.set(key, "", { ...opts, maxAge: 0 });
     return response;
   }
   if (!intake && !access && !session) return error(401);
   const send = new Headers();
+  const resume = guest && cookies.get(guestCookie(guest))?.value;
+  if (resume && /^[a-f0-9]{64}$/.test(resume)) send.set("x-qw-guest", resume);
   if (!intake && !access) send.set("authorization", "Bearer " + session);
   for (const key of ["content-type", "accept", "accept-language"]) {
     const value = request.headers.get(key);
@@ -110,9 +138,20 @@ export async function closedRelay(request: Request) {
       return error(503);
     }
     if (access && upstream.ok) {
-      const { token, id, kind } = await upstream.json();
+      const { token, id, kind, guestKey } = await upstream.json();
       if (!token || !id || !kind) return error(503);
       const response = NextResponse.json({ id, kind }, { headers });
+      if (guest) {
+        if (kind !== guest) return error(503);
+        if (guestKey !== undefined) {
+          if (typeof guestKey !== "string" || !/^[a-f0-9]{64}$/.test(guestKey))
+            return error(503);
+          response.cookies.set(guestCookie(guest), guestKey, {
+            ...opts,
+            maxAge: 14 * 86400,
+          });
+        } else if (!resume) return error(503);
+      }
       response.cookies.set("qw_closed", token, opts);
       response.cookies.set("qw_kind", kind, opts);
       return response;

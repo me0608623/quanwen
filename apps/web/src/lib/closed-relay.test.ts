@@ -216,3 +216,82 @@ it("only forwards same-origin public intake posts and never forwards a session o
     ).toBe(401);
   }
 });
+
+function guestRequest(
+  body: unknown,
+  origin = "https://quanwen.tw",
+  cookie = "",
+) {
+  return new Request("https://quanwen.tw/api/v1/beta/access", {
+    method: "POST",
+    headers: {
+      origin,
+      cookie,
+      "content-type": "application/json",
+      "x-qw-guest": "a".repeat(64),
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+it("only accepts a single public role from the same origin", async () => {
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  for (const data of [
+    { guest: "owner" },
+    { guest: "merchant" },
+    { guest: "surveyor", code: "other" },
+  ]) {
+    expect((await closedRelay(guestRequest(data))).status).toBe(400);
+  }
+  expect(
+    (
+      await closedRelay(
+        guestRequest({ guest: "respondent" }, "https://example.org"),
+      )
+    ).status,
+  ).toBe(403);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("keeps guest credentials in host-only HTTP-only cookies and clears both roles on exit", async () => {
+  const key = "b".repeat(64);
+  const data = { guest: "respondent" };
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ status: "ok" }))
+    .mockResolvedValueOnce(
+      Response.json({
+        kind: data.guest,
+        id: "id",
+        guestKey: key,
+        token: "fixture",
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ kind: data.guest, id: "id", token: "fixture" }),
+    );
+  vi.stubGlobal("fetch", send);
+  const first = await closedRelay(guestRequest(data));
+  expect(await first.json()).toEqual({ kind: data.guest, id: "id" });
+  expect(send.mock.calls[1][1].headers.has("x-qw-guest")).toBe(false);
+  const cookie = "__Host-qw_guest_respondent=" + key;
+  expect(first.headers.get("set-cookie")).toContain(cookie);
+  const credential = first.headers.getSetCookie().find(value => value.startsWith(cookie));
+  expect(credential).toContain("HttpOnly");
+  expect(credential).toContain("Secure");
+  expect(credential).toContain("SameSite=lax");
+  expect(credential).not.toContain("Domain=");
+  const second = await closedRelay(guestRequest(data, undefined, cookie));
+  expect(send.mock.calls[2][1].headers.get("x-qw-guest")).toBe(key);
+  expect(second.status).toBe(200);
+  const exit = await closedRelay(
+    new Request("https://quanwen.tw/api/v1/beta/end", {
+      method: "POST",
+      headers: { origin: "https://quanwen.tw", cookie },
+    }),
+  );
+  for (const kind of ["respondent", "surveyor"]) {
+    expect(exit.headers.getSetCookie().find(value => value.startsWith("__Host-qw_guest_" + kind + "=;"))).toContain("Max-Age=0");
+  }
+});

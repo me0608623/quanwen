@@ -93,7 +93,9 @@ export async function connectClosed(
       await setup({ exec: (q) => c.query(q), query: (q) => c.query(q) });
     }
     const check = await c.query(
-      "SELECT current_schema() AS name, count(*)::int AS n FROM qw_closed_v1.beta_seats",
+      `SELECT current_schema() AS name, count(*)::int AS n FROM qw_closed_v1.beta_seats
+       WHERE NOT (label ~ '^guest-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+         AND kind IN ('surveyor','respondent') AND user_id IS NOT NULL AND activated IS NOT NULL)`,
     );
     if (
       check.rows[0].name !== "qw_closed_v1" ||

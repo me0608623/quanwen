@@ -2,7 +2,8 @@ import { growthOverview } from "../admin/growth-overview";
 import { qualityOverview } from "../admin/quality-overview";
 import { serviceStatus } from "../common/operations";
 import { intake } from "./intake";
-import { createHash } from "node:crypto";
+import { parseGuestRole } from "./guest-role";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { JwtService } from "@nestjs/jwt";
 import { sql } from "drizzle-orm";
 import { json, type RequestHandler } from "express";
@@ -29,9 +30,33 @@ export function permitted(key: string, kind: string) {
   return (kind === "surveyor" || kind === "merchant") && publisher.test(key);
 }
 
-export async function activate(db: AppDb, code: string) {
-  const hash = createHash("sha256").update(code).digest("hex");
+export async function activate(
+  db: AppDb,
+  code: string,
+  guest?: "surveyor" | "respondent",
+) {
+  // A guest key cannot be exchanged as an invitation or used for a different role.
+  const hash = createHash("sha256")
+    .update(guest ? `guest:${guest}:${code}` : code)
+    .digest("hex");
   return db.transaction(async (tx) => {
+    if (guest) {
+      // Serialize admissions across instances, including retries for the same browser.
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext('qw_guest_admission'))`,
+      );
+      const existing = (
+        await tx.execute(sql`SELECT 1 FROM beta_seats WHERE digest=${hash}`)
+      ).rows.length;
+      if (!existing) {
+        const inserted =
+          await tx.execute(sql`INSERT INTO beta_seats(label,kind,digest)
+          SELECT ${"guest-" + randomUUID()}::text, ${guest}::text, ${hash}::text
+          WHERE (SELECT count(*) FROM beta_seats WHERE label LIKE 'guest-%'
+            AND activated > now() - interval '1 hour') < 120 RETURNING label`);
+        if (!inserted.rows.length) throw new GuestLimit();
+      }
+    }
     const seat = (
       await tx.execute<{
         label: string;
@@ -41,7 +66,13 @@ export async function activate(db: AppDb, code: string) {
       SELECT label,kind,user_id FROM beta_seats WHERE digest=${hash} AND revoked IS NULL
       AND expires>now() FOR UPDATE`)
     ).rows[0];
-    if (!seat) return;
+    if (
+      !seat ||
+      (guest
+        ? seat.kind !== guest || !seat.label.startsWith("guest-")
+        : seat.label.startsWith("guest-"))
+    )
+      return;
     const { kind, label } = seat;
     const role =
       kind === "respondent"
@@ -64,7 +95,7 @@ export async function activate(db: AppDb, code: string) {
         await tx.execute<{
           id: string;
         }>(sql`INSERT INTO users(email,role,display_name,email_verified,role_selected_at,email_opt_out)
-        VALUES(${email},${role},${title + " " + label.slice(-2)},true,now(),true) RETURNING id`)
+        VALUES(${email},${role},${title + " " + label.slice(-2)},${!guest},now(),true) RETURNING id`)
       ).rows[0].id;
       if (role === "respondent")
         await tx.execute(
@@ -72,7 +103,7 @@ export async function activate(db: AppDb, code: string) {
         );
       if (role === "surveyor")
         await tx.execute(
-          sql`INSERT INTO surveyor_profiles(user_id,is_onboarding_done,is_verified) VALUES(${sub},true,true)`,
+          sql`INSERT INTO surveyor_profiles(user_id,is_onboarding_done,is_verified) VALUES(${sub},true,${!guest})`,
         );
       // A synthetic issuer exists only in the isolated cohort, never in the production business directory.
       if (kind === "merchant")
@@ -101,8 +132,10 @@ export async function activate(db: AppDb, code: string) {
   });
 }
 
+class GuestLimit extends Error {}
+
 // Mounted before static files, callbacks and Nest controllers. All paths
-// except liveness, public intake and invitation exchange require a live, unrevoked seat.
+// except liveness, public intake and access exchange require a live, unrevoked seat.
 export function closedAccess(db: AppDb): RequestHandler {
   const jwt = new JwtService({ secret: process.env.JWT_SECRET });
   const requests = intake(db);
@@ -135,9 +168,7 @@ export function closedAccess(db: AppDb): RequestHandler {
     const deny = (status = 403) =>
       res.status(status).json({
         message:
-          status === 401
-            ? "邀請碼無效、已停用或已到期"
-            : "封測期間未開放此操作",
+          status === 401 ? "使用資格無效、已停用或已到期" : "目前未開放此操作",
       });
     if (
       !/^\/api\/v1\/[a-zA-Z0-9./_-]+$/.test(path) ||
@@ -160,16 +191,34 @@ export function closedAccess(db: AppDb): RequestHandler {
           windowStart = Date.now();
         }
         if (++tries > 100) return deny(429);
-        const code = req.body?.code;
+        if (req.originalUrl !== path || !req.is("application/json"))
+          return deny(400);
+        const guest = parseGuestRole(req.body);
+        if (
+          !guest &&
+          Object.prototype.hasOwnProperty.call(req.body ?? {}, "guest")
+        )
+          return deny(400);
+        const resume = req.get("x-qw-guest");
+        if (guest && resume !== undefined && !/^[a-f0-9]{64}$/.test(resume))
+          return deny(400);
+        const code = guest
+          ? (resume ?? randomBytes(32).toString("hex"))
+          : req.body?.code;
         if (typeof code !== "string" || !/^[\w-]{16,64}$/.test(code))
           return deny(401);
-        const identity = await activate(db, code);
+        const identity = await activate(db, code, guest ?? undefined);
         if (!identity) return deny(401);
         const token = jwt.sign(identity, {
           audience: "closed-v1",
           expiresIn: "12h",
         });
-        return res.json({ token, id: identity.sub, kind: identity.kind });
+        return res.json({
+          token,
+          id: identity.sub,
+          kind: identity.kind,
+          ...(guest && !resume ? { guestKey: code } : {}),
+        });
       }
       let user: { sub: string; label: string };
       try {
@@ -228,9 +277,10 @@ export function closedAccess(db: AppDb): RequestHandler {
       return next();
     };
     const start = () => {
-      void run().catch(() =>
-        res.status(503).json({ message: "封測服務暫時無法連線，請稍後重試" }),
-      );
+      void run().catch((error) => {
+        if (error instanceof GuestLimit) return deny(429);
+        res.status(503).json({ message: "平台服務暫時無法連線，請稍後重試" });
+      });
     };
     if (path.startsWith("/api/v1/beta/") && req.method === "POST") {
       parse(req, res, (err) => {

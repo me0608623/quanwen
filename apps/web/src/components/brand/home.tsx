@@ -243,8 +243,8 @@ export function BrandHome() {
             逛逛體驗中心 <ArrowRight />
           </Link>
         </div>
-        <a className={s.cta} href="#join">
-          加入券問 <ArrowRight />
+        <a className={s.cta} href="/beta">
+          直接進入平台 <ArrowRight />
         </a>
       </section>
     </BrandFrame>

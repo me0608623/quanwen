@@ -17,20 +17,15 @@ function Demo() {
 }
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const press = (name: string | RegExp) => fireEvent.click(button(name));
-it("explains both benefits without a form on the homepage and keeps invitation entry separate", () => {
+it("explains both benefits without a form on the homepage and links directly to the platform", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);
   const { container } = render(<BrandHome />);
   expect(container.textContent).not.toContain("封測");
-  expect(
-    screen
-      .getAllByRole("link", { name: "加入券問" })
-      .map((link) => link.getAttribute("href")),
-  ).toEqual(["#join", "#join"]);
-  expect(
-    screen.getByRole("link", { name: "進入平台" }).getAttribute("href"),
-  ).toBe("https://beta.quanwen.tw/beta");
+  expect(screen.getAllByRole("link", { name: /進入平台/ })
+    .map((link) => link.getAttribute("href"))).toEqual(["/beta", "/beta"]);
+  expect(container.querySelector('a[href="#join"]')).toBeNull();
   expect(screen.getByRole("heading", { level: 1 }).textContent).toContain(
     "讓好問題，遇見對的人。",
   );

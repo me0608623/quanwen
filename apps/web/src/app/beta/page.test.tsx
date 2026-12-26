@@ -36,6 +36,7 @@ function mount() {
   );
 }
 function enterCode() {
+  fireEvent.click(screen.getByText(/已有專屬權限/));
   fireEvent.change(screen.getByLabelText("專屬邀請碼"), {
     target: { value: "local-test-only-respondent-01" },
   });

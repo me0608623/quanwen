@@ -13,7 +13,7 @@ import {
 } from "@/lib/brand-pages";
 import { Mark } from "./mark";
 import s from "./home.module.css";
-const beta = "https://beta.quanwen.tw/beta";
+
 const links = [
   ["/products/create", "產品功能"],
   ["/experience", "體驗中心"],
@@ -165,11 +165,8 @@ export function BrandFrame({
           ))}
         </nav>
         <div className={s.actions}>
-          <a className={s.enter} href={beta}>
-            進入平台 <ArrowUpRight size={17} />
-          </a>
-          <a className={s.cta} href="#join">
-            加入券問
+          <a className={s.cta} href="/beta">
+            進入平台 <ArrowUpRight aria-hidden size={17} />
           </a>
           <button
             className={s.menu}

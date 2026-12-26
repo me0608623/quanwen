@@ -209,3 +209,58 @@ if (process.argv[2] === "--soak" || process.argv[2] === "--smoke") {
     pid: process.argv[3], smoke: process.argv[2] === "--smoke",
   });
 }
+
+// Guest identities are independent of the fixed invitation cohort.
+const guestAccess = async (guest, key, status = 200) => {
+  const response = await fetch(root + "beta/access", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(key ? { "x-qw-guest": key } : {}) },
+    body: JSON.stringify({ guest }),
+  });
+  assert.equal(response.status, status);
+  return response.json();
+};
+for (const guest of ["merchant", "owner", "admin", null, {}, ""]) {
+  await guestAccess(guest, null, 400);
+}
+await call("beta/access", null, { guest: "respondent", code: "local-test-only-owner-01" }, [400]);
+const guestAuthor = await guestAccess("surveyor");
+const otherAuthor = await guestAccess("surveyor");
+const guestReader = await guestAccess("respondent");
+assert.notEqual(guestAuthor.id, otherAuthor.id);
+assert.notEqual(guestReader.id, guestAuthor.id);
+assert.match(guestAuthor.guestKey, /^[a-f0-9]{64}$/);
+await call("beta/access", null, { code: guestAuthor.guestKey }, [401]);
+for (const who of [guestAuthor, guestReader]) {
+  await call("beta/overview", who.token, null, [403]);
+  await call("promotions/merchant/report", who.token, null, [403]);
+  await call("wallet/withdraw", who.token, {}, [403]);
+  await call("auth/register", who.token, {}, [403]);
+}
+await call("surveys", guestReader.token, null, [403]);
+const example = await call("surveys", guestAuthor.token, {
+  title: "訪客問卷範例", type: "standard", rewardPoints: 10, targetCount: 10,
+  aiReviewEnabled: false, questions: [{ type: "text", title: "如何改進？", isRequired: true }],
+});
+const draftPath = "surveys/" + example.id;
+assert.equal((await call("surveys", otherAuthor.token)).length, 0);
+await call(draftPath, otherAuthor.token, null, [403, 404]);
+const reopened = await guestAccess("surveyor", guestAuthor.guestKey);
+assert.equal(reopened.id, guestAuthor.id);
+assert.equal((await call("surveys", reopened.token))[0].id, example.id);
+assert.equal(await balance(reopened.token), 5000);
+await call(draftPath + "/publish", reopened.token, { editorRevision: example.updatedAt });
+const guestPath = "tasks/" + example.id;
+const guestTask = await call(guestPath, guestReader.token);
+const reply = { startToken: guestTask.startToken, answers: [
+  { questionId: guestTask.questions[0].id, textAnswer: "希望能保留之前的進度，讓填答更方便。" },
+]};
+await call(guestPath + "/submit", guestReader.token, reply);
+await call(guestPath + "/submit", guestReader.token, reply, [400, 403, 409]);
+await call(draftPath + "/stats", guestAuthor.token);
+await call(draftPath + "/stats", otherAuthor.token, null, [403,404]);
+const guestSeat = await call("beta/session", guestReader.token);
+await call("beta/revoke", admin.token, { label: guestSeat.label });
+await call("beta/session", guestReader.token, null, [401]);
+await guestAccess("respondent", guestReader.guestKey, 401);
+console.log("PASS direct guest entry, isolated drafts, survey completion, revocation and restricted privileges");
