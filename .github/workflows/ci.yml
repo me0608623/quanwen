@@ -162,8 +162,10 @@ jobs:
         # initialize a WASM database, so avoid competing with the web suite.
         run: |
           pnpm --parallel --filter './apps/*' --filter '!api' test
-          pnpm --filter api exec vitest run --exclude '**/*.integration.test.ts'
-          pnpm --filter api exec vitest run '.integration.test.ts' --testTimeout=20000 --hookTimeout=30000
+          # The schema guard boots the same WASM database as integration tests.
+          guard=src/test-helpers/pglite-schema.guard.test.ts
+          pnpm --filter api exec vitest run --exclude '**/*.integration.test.ts' --exclude "$guard"
+          pnpm --filter api exec vitest run '.integration.test.ts' "$guard" --testTimeout=20000 --hookTimeout=30000
         env:
           DATABASE_URL: postgresql://quanwen:quanwen@localhost:5432/quanwen_test
           REDIS_URL: redis://localhost:6379
