@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Phase B+: /tasks category filter + category counts 整合測試
  */
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
