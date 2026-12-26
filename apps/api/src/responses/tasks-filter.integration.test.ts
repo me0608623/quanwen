@@ -79,6 +79,68 @@ describe('Tasks category filter (integration)', () => {
     expect(list.length).toBe(3);
   });
 
+  it('getAvailableSurveys() merchant pilot invitation：accepted 且持有效 pass → 可見；pilot ended → 隱藏', async () => {
+    const { vi } = await import('vitest');
+    vi.stubEnv('USE_PG_MEM', 'true');
+    try {
+      const surveyId = await pub('TEST invitation', 'consumer');
+
+      const enterpriseId = (
+        await client.query<{ id: string }>(
+          `INSERT INTO promotion_enterprises
+             (owner_id, name, registration, registration_key, contact, website, status)
+           VALUES ($1, $2, $3, $4, $5, $6, 'approved')
+           RETURNING id`,
+          [
+            SURVEYOR,
+            'Synthetic Enterprise Co.',
+            'SYNTH-REG-0001',
+            'synthetic-registration-key-0001',
+            'synthetic@example.test',
+            'https://synthetic.example.test',
+          ],
+        )
+      ).rows[0].id;
+
+      const pilotId = (
+        await client.query<{ id: string }>(
+          `INSERT INTO merchant_pilots (enterprise_id, survey_id, state)
+           VALUES ($1, $2, 'accepted')
+           RETURNING id`,
+          [enterpriseId, surveyId],
+        )
+      ).rows[0].id;
+
+      expect(await service.getAvailableSurveys(U1)).toEqual([]);
+      expect((await service.getCategoryCounts(U1)).consumer).toBeUndefined();
+
+      await client.query(
+        `INSERT INTO pilot_testers (user_id, alias)
+         VALUES ($1, $2)`,
+        [U1, 'synthetic-tester'],
+      );
+      await client.query(
+        `INSERT INTO pilot_passes (pilot_id, survey_id, tester_id, claimed_at, expires_at)
+         VALUES ($1, $2, $3, now(), now() + interval '1 day')`,
+        [pilotId, surveyId, U1],
+      );
+
+      const list = await service.getAvailableSurveys(U1);
+      expect(list.map((s) => s.id)).toEqual([surveyId]);
+      expect((await service.getCategoryCounts(U1)).consumer).toBe(1);
+
+      await client.query(
+        `UPDATE merchant_pilots SET state = $1 WHERE id = $2`,
+        ['ended', pilotId],
+      );
+
+      expect(await service.getAvailableSurveys(U1)).toEqual([]);
+      expect((await service.getCategoryCounts(U1)).consumer).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('2. getAvailableSurveys(category="academic") → 只回 academic', async () => {
     await pub('TEST consumer', 'consumer');
     await pub('TEST academic-1', 'academic');

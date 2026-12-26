@@ -78,7 +78,7 @@ jobs:
           export PII_ENCRYPTION_KEY="$(openssl rand -hex 32)"
           pnpm --filter api exec vitest run --maxWorkers=1 --hookTimeout=30000 --testTimeout=20000 \
             src/common/resource-window.test.ts src/common/watch-edges.test.ts src/common/pool-watch.test.ts src/common/watch-pool.test.ts \
-            src/common/endurance-check.test.ts src/common/endurance-summary.test.ts src/responses/audit-queue.integration.test.ts \
+            src/common/endurance-check.test.ts src/common/endurance-summary.test.ts src/responses/audit-queue.integration.test.ts src/responses/tasks-filter.integration.test.ts \
             src/responses/caution.test.ts src/responses/flat-rating.test.ts src/admin/screen-golden.test.ts src/admin/screen-fixtures.test.ts \
             src/admin/decision-metrics.test.ts src/admin/quality-bound.test.ts src/admin/calibration-progress.test.ts \
             src/admin/growth-overview.integration.test.ts src/growth/experiment.test.ts src/growth/reach.test.ts \
