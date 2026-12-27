@@ -12,6 +12,9 @@ on:
       - 'apps/api/**'
       - 'scripts/closed-*.mjs'
       - 'scripts/render-watch*.mjs'
+      - 'scripts/audit-policy*.mjs'
+      - 'scripts/security-audit.mjs'
+      - '.github/workflows/dependency-audit.yml'
       - 'packages/**'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
@@ -27,7 +30,10 @@ permissions:
   contents: read
 
 jobs:
+  audit:
+    uses: ./.github/workflows/dependency-audit.yml
   deploy-api:
+    needs: audit
     runs-on: ubuntu-24.04
     steps:
       - name: Download the exact production revision

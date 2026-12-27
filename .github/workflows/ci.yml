@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, 'codex/secure-*']
   pull_request:
     branches: [main, develop]
 
@@ -65,13 +65,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-          cache: 'pnpm'
+          node-version: 22
+      - run: npm install --global pnpm@11.5.2
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -84,13 +81,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-          cache: 'pnpm'
+          node-version: 22
+      - run: npm install --global pnpm@11.5.2
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -100,23 +94,9 @@ jobs:
 
   audit:
     name: Security audit (high+ severity)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Security audit (high+ severity)
-        run: pnpm audit --audit-level high
-        continue-on-error: true  # 暫不阻擋；prod 上線前要改 hard fail
+    permissions:
+      contents: read
+    uses: ./.github/workflows/dependency-audit.yml
 
   test:
     name: Unit + Integration tests
@@ -146,13 +126,10 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-          cache: 'pnpm'
+          node-version: 22
+      - run: npm install --global pnpm@11.5.2
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -187,13 +164,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-          cache: 'pnpm'
+          node-version: 22
+      - run: npm install --global pnpm@11.5.2
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -232,13 +206,10 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-          cache: 'pnpm'
+          node-version: 22
+      - run: npm install --global pnpm@11.5.2
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

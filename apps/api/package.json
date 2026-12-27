@@ -46,7 +46,7 @@
     "jose": "^6.2.3",
     "langfuse": "^3.38.20",
     "ml-matrix": "6.12.1",
-    "nodemailer": "^8.0.10",
+    "nodemailer": "10.6.11",
     "openid-client": "^6.8.4",
     "passport": "^0.7.0",
     "passport-google-oauth20": "^2.0.0",
@@ -57,10 +57,10 @@
     "pptxgenjs": "4.0.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
-    "sharp": "0.34.5",
+    "sharp": "0.35.6",
     "web-push": "3.6.7",
-    "xlsx": "^0.18.5",
-    "zod": "^4.4.3"
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "zod": "4.6.7"
   },
   "optionalDependencies": {
     "ioredis": "^5.11.0"

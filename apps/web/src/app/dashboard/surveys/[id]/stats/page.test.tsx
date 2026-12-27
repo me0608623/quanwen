@@ -24,7 +24,9 @@ function renderStats(
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.mocked(api.get).mockReset().mockImplementation(async (url, config) => {
     if (url === '/ai/analyze-responses/saved') {
-      return config?.params?.model === 'glm-4.5-flash' ? read45() : read();
+      const params = config?.params;
+      return params && typeof params === 'object' && 'model' in params &&
+        params.model === 'glm-4.5-flash' ? read45() : read();
     }
     if (url === '/ai/analyze-responses/history') return { data: {items: [{id:'1',report:saved('歷史合成版本').data.report}], more:false} };
     if (url === '/user/usage') return usage();

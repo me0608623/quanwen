@@ -55,7 +55,18 @@ function visit(deadline: number, signal: AbortSignal): void {
     Date.now() - lastVisit < 60000
   )
     return;
-  lastVisit = Date.now();
+  // Best-effort shared cooldown for reloads and other tabs. This timestamp
+  // cannot mark the API ready or prevent an independent same-origin check.
+  const now = Date.now();
+  try {
+    const key = "qw.health.lastVisit";
+    const elapsed = now - Number(localStorage.getItem(key));
+    if (elapsed >= 0 && elapsed < 60000) return;
+    localStorage.setItem(key, String(now));
+  } catch {
+    // Storage can be disabled. The per-tab guard still applies.
+  }
+  lastVisit = now;
   visiting = true;
   void (async () => {
     const controller = new AbortController();
@@ -105,8 +116,8 @@ async function check() {
   try {
     for (let i = 0; i < 28 && Date.now() < deadline && !signal.aborted; i++) {
       if (!navigator.onLine) break;
-      if (i === 0 || state === "limited") {
-        if (state === "limited") update("waking");
+      if (state === "limited") update("waking");
+      if (i === 0) {
         visit(deadline, signal);
         if (!navigator.onLine || Date.now() >= deadline || signal.aborted)
           break;

@@ -1,9 +1,11 @@
 // Server-only. Coalesce demand on this worker without sharing a user's
 // cancellation, invitation, request headers, cookies or response body.
-type Health = { ready: boolean; retryAt: number; throttled?: boolean };
-const checks = new Map<string, { pending?: Promise<Health>; last?: Health }>();
+import { wakeDelay } from "./wake-window";
 
-async function probe(base: string): Promise<Health> {
+type Health = { ready: boolean; retryAt: number; throttled?: boolean };
+const checks = new Map<string, { pending?: Promise<Health>; last?: Health; strikes: number }>();
+
+async function probe(base: string, strikes: number): Promise<Health> {
   let delay = 4000;
   let throttled = false;
   try {
@@ -22,9 +24,9 @@ async function probe(base: string): Promise<Health> {
     throttled =
       response.status === 429 &&
       response.headers.get("x-render-routing") === "hibernate-rate-limited";
-    if (throttled) delay = 60000;
     const hint = response.headers.get("retry-after");
-    if (hint) {
+    if (throttled) delay = wakeDelay(strikes + 1, hint, Date.now(), 0);
+    else if (hint) {
       const ms = /^\d+$/.test(hint)
         ? Number(hint) * 1000
         : Date.parse(hint) - Date.now();
@@ -34,19 +36,22 @@ async function probe(base: string): Promise<Health> {
   } catch {
     // Render may send an HTML startup screen or close a dormant connection.
   }
-  return { ready: false, throttled, retryAt: Date.now() + delay };
+  return { ready: false, throttled, retryAt: Math.min(Number.MAX_SAFE_INTEGER, Date.now() + delay) };
 }
 
 export function checkClosedHealth(base: string): Promise<Health> {
   let entry = checks.get(base);
   if (!entry) {
-    entry = {};
+    entry = { strikes: 0 };
     checks.set(base, entry);
   }
   if (entry.last && Date.now() < entry.last.retryAt)
     return Promise.resolve(entry.last);
   const slot = entry;
-  slot.pending ??= probe(base).then((result) => {
+  // A new visit long after the last retry window starts a fresh sequence.
+  const strikes = slot.last && Date.now() - slot.last.retryAt < 300000 ? slot.strikes : 0;
+  slot.pending ??= probe(base, strikes).then((result) => {
+    slot.strikes = result.throttled ? Math.min(3, strikes + 1) : 0;
     slot.last = result;
     slot.pending = undefined;
     return result;

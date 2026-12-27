@@ -295,3 +295,28 @@ it("keeps guest credentials in host-only HTTP-only cookies and clears both roles
     expect(exit.headers.getSetCookie().find(value => value.startsWith("__Host-qw_guest_" + kind + "=;"))).toContain("Max-Age=0");
   }
 });
+
+it("backs off consecutive Render limits, respects longer hints and resets after readiness", async () => {
+  vi.useFakeTimers();
+  const limited = (hint = "1") => new Response(null, {
+    status: 429,
+    headers: { "x-render-routing": "hibernate-rate-limited", "retry-after": hint },
+  });
+  const send = vi.fn()
+    .mockResolvedValueOnce(limited())
+    .mockResolvedValueOnce(limited())
+    .mockResolvedValueOnce(limited())
+    .mockResolvedValueOnce(limited("420"))
+    .mockResolvedValueOnce(Response.json({ status: "ok" }))
+    .mockResolvedValueOnce(limited());
+  vi.stubGlobal("fetch", send);
+  for (const seconds of [60, 120, 240, 420]) {
+    const results = await Promise.all([closedRelay(readiness()), closedRelay(readiness())]);
+    for (const result of results) expect(result.headers.get("retry-after")).toBe(String(seconds));
+    await vi.advanceTimersByTimeAsync(seconds * 1000);
+  }
+  expect((await closedRelay(readiness())).status).toBe(204);
+  await vi.advanceTimersByTimeAsync(12000);
+  expect((await closedRelay(readiness())).headers.get("retry-after")).toBe("60");
+  expect(send).toHaveBeenCalledTimes(6);
+});

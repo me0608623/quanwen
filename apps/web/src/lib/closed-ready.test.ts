@@ -223,3 +223,34 @@ it("never retries early when the server cooldown exceeds this visit", async () =
   expect(await ensureClosedReady()).toBe(false);
   expect(get).toHaveBeenCalledTimes(1);
 });
+
+it("shares a browser cooldown across reloads but always verifies the relay", async () => {
+  vi.stubGlobal("location", { origin: "https://quanwen.tw" });
+  const send = vi.fn(async (url: string) => new Response(null, {
+    status: url.startsWith("https:") ? 429 : 204,
+  }));
+  vi.stubGlobal("fetch", send);
+  for (const elapsed of [0, 10000, 50000]) {
+    await vi.advanceTimersByTimeAsync(elapsed);
+    vi.resetModules();
+    expect(await (await import("./closed-ready")).ensureClosedReady()).toBe(true);
+  }
+  expect(send.mock.calls.map(([url]) => url.startsWith("https:"))).toEqual([
+    true, false, false, true, false,
+  ]);
+});
+
+it("does not re-wake directly on repeated throttling even without storage", async () => {
+  vi.stubGlobal("location", { origin: "https://quanwen.tw" });
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("disabled"); });
+  const send = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 429 }))
+    .mockResolvedValueOnce(new Response(null, { status: 429 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", send);
+  const task = (await import("./closed-ready")).ensureClosedReady();
+  await vi.advanceTimersByTimeAsync(127000);
+  expect(await task).toBe(true);
+  expect(send.mock.calls.filter(([url]) => url.startsWith("https:"))).toHaveLength(1);
+});
