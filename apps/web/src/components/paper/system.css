@@ -93,6 +93,8 @@
 }
 .qw-mast a:first-child {
   margin-right: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 24px;
 }
 .qw-mast a:first-child span {
@@ -146,6 +148,16 @@
   .qw-surface
     :where(input:not([type="checkbox"], [type="radio"]), textarea, select) {
     font-size: max(1rem, 16px);
+  }
+}
+@media (max-width: 360px) {
+  .qw-mast {
+    gap: 6px;
+    padding-inline: 10px;
+  }
+  .qw-mast > span {
+    max-width: 6em;
+    text-align: center;
   }
 }
 @media print {
