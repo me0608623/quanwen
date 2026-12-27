@@ -1,5 +1,6 @@
 'use client';
 
+import { paperTone, paperVars } from '@/components/paper/system';
 import { Mark } from '@/components/brand/mark';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
@@ -25,10 +26,10 @@ function ClosedSite({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   if (isBrandPath(pathname)) return children;
   return <AppProviders>
-    <nav className="flex flex-wrap items-center justify-between gap-2 bg-[#224b46] py-3 px-[5%] text-sm text-white">
-      <a href="https://quanwen.tw/" className="inline-flex items-center gap-2 font-serif text-lg"><Mark reverse size={28}/>券問 QuanWen</a>
-      <span className="text-xs">模擬問幣無現金價值</span>
-      <a href="/beta" className="underline underline-offset-4">使用者中心</a>
+    <nav className="qw-mast" aria-label="平台導覽">
+      <a href="/" aria-label="券問 QuanWen 首頁"><Mark size={36} animate />券問<span>QuanWen</span></a>
+      <span>模擬問幣無現金價值</span>
+      <a href="/beta">使用者中心</a>
     </nav>
     {children}
   </AppProviders>;
@@ -90,4 +91,17 @@ function AppProviders({ children }: { children: React.ReactNode }) {
       )}
     </QueryClientProvider>
   );
+}
+
+// Keep a stable boundary so a tone change never resets a form.
+export function PaperSurface({ children }: { children: React.ReactNode }) {
+  const path = usePathname() ?? '/';
+  const workspace = !isBrandPath(path) && !/^\/(auth|login)(\/|$)/.test(path);
+  return <div
+    id="main-content"
+    tabIndex={-1}
+    className={workspace ? 'outline-none qw-surface' : 'outline-none'}
+    data-tone={workspace ? paperTone(path) : undefined}
+    style={workspace ? paperVars(path) as React.CSSProperties : undefined}
+  >{children}</div>;
 }

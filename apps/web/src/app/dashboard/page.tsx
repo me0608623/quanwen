@@ -2,11 +2,11 @@
 
 import { useHydrated } from '@/hooks/use-hydrated';
 import p from '@/components/paper/workspace.module.css';
-import { PaperPage, AssistantHeader, Metric, SurveySearch } from '@/components/paper/workspace';
+import { PaperPage, PaperDivider, AssistantHeader, Metric, SurveySearch } from '@/components/paper/workspace';
 import { DashboardNav } from './_components/dashboard-nav';
 import { InviteLink } from '@/components/growth/common';
 import { wenCoins } from '@/lib/rewards';
-import { CalendarDays, Copy, Download, Link2, Megaphone, Pencil, Plus, Tag, Trash2, Upload, ChartColumn, ClipboardList, Clock3, Gift, Handshake, ListChecks, TriangleAlert, Zap } from 'lucide-react';
+import { CalendarDays, Copy, Download, Link2, Megaphone, Pencil, Plus, Tag, Trash2, Upload, ChartColumn, Clock3, Gift, Handshake, ListChecks, TriangleAlert, Zap } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { useEffect, useState } from 'react';
 import gsap from 'gsap';
@@ -198,10 +198,8 @@ export default function DashboardPage() {
 
       {/* Empty state */}
       {!isLoading && !isError && surveys.length === 0 && (
-        <div className="rounded-xl border-2 border-dashed border-paper-line px-4 py-12 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-paper-accent/10">
-            <InlineIcon icon={ClipboardList} size={28} className="text-paper-accent" />
-          </div>
+        <div className={p.empty}>
+            <PaperDivider />
           <p className="text-paper-muted mb-4">還沒有任何問卷</p>
           <div className="flex flex-wrap items-center justify-center gap-3">
             <Link

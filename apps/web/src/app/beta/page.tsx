@@ -5,6 +5,7 @@ import { ServiceStatus, type ServiceData } from "./service-status";
 import { Inbox } from "./inbox";
 
 import { useEffect, useState, useRef, useSyncExternalStore } from "react";
+import "./entry.css";
 import { GuestChoices } from "./guest-choices";
 import { ArrowRight } from "lucide-react";
 import {
@@ -43,7 +44,7 @@ const button =
 const field =
   "w-full rounded-xl border border-[#c6c8ba] bg-white/80 px-4 py-3 text-base focus:outline-[#224b46]";
 const card =
-  "rounded-3xl border border-[#d8d7c7] bg-[#fffef9] p-6 sm:p-9 shadow-sm";
+  "qw-panel";
 
 const notSent = "連線尚未恢復，這次請求未送出。";
 
@@ -241,13 +242,10 @@ export default function Beta() {
   if (process.env.NEXT_PUBLIC_CLOSED_BETA !== "1")
     return <a href="/">返回首頁</a>;
   return (
-    <main className="min-h-screen bg-[#f8f6ee] px-5 py-9 text-[#233f3b] sm:py-16">
-      <div className="mx-auto max-w-4xl space-y-7">
+    <main className="qw-entry">
+      <div className={seat ? "mx-auto max-w-4xl space-y-7" : "qw-spread"}>
         <header className="text-center">
-          <p className="text-xs tracking-[0.28em] text-[#8d513c]">
-            QUANWEN　/　問卷媒合平台
-          </p>
-          <h1 className="my-5 font-serif text-3xl leading-snug sm:text-5xl">
+          <h1>
             {seat ? "使用者中心" : "一份好奇，一份回應。"}
           </h1>
           <p className="text-sm leading-7">
@@ -265,7 +263,7 @@ export default function Beta() {
         {!seat ? (
           <>
             <GuestChoices busy={busy} enter={enter} />
-            <p className="text-center text-sm leading-6">
+            <p className="qw-note">
               選擇身分即可進入，無須註冊。訪客資料限本瀏覽器存取，最長 14 天。
               <br />
               離開平台或清除 Cookie

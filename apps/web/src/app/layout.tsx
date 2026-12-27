@@ -2,7 +2,8 @@ import { DeferredFonts } from '@/components/deferred-fonts';
 import { PreviewHealth } from "@/components/preview-health";
 import type { Metadata } from "next";
 import "./globals.css";
-import { Providers } from "./providers";
+import "@/components/paper/system.css";
+import { Providers, PaperSurface } from "./providers";
 import { ConditionalNavbar } from "@/components/layout/conditional-navbar";
 import { DeepLinkHandler } from "@/components/deep-link-handler";
 
@@ -75,7 +76,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         跳至主要內容
       </a>
       {process.env.NEXT_PUBLIC_CLOSED_BETA !== '1' && <><PreviewHealth /><ConditionalNavbar /></>}
-      <div id="main-content" tabIndex={-1} className="outline-none">{children}</div>
+      <PaperSurface>{children}</PaperSurface>
     </Providers></body>
   </html>;
 }

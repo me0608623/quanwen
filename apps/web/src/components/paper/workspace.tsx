@@ -88,3 +88,13 @@ export function SurveySearch({ query, onChange }: { query: string; onChange: (va
     </label>
   );
 }
+
+export function PaperDivider() {
+  return <div className={s.divider} aria-hidden="true">
+    <svg viewBox="0 0 76 57" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round">
+      <path d="M3 14 35 24 20 2 52 30 62 18 73 20 65 23 56 37 5 53 29 37Z" fill="currentColor" fillOpacity=".08" />
+      <path d="m3 14 40 21 9-5-17-6m8 11-14 2 27 0M20 2l23 33L5 53" />
+      <path d="m62 18 3 5 8-3Z" fill="currentColor"/>
+    </svg>
+  </div>;
+}

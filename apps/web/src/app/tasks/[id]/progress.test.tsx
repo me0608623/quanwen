@@ -32,6 +32,8 @@ it.each(['ranking', 'matrix', 'multi-matrix'])('keeps header and mobile progress
     expect(screen.getByRole('progressbar', { name: '目前可見題目的填答進度' })
       .getAttribute('aria-valuenow')).toBe(complete ? '1' : '0');
     expect(screen.getByText(complete ? '全數已填，尚未送出' : '還有 1 題必答')).toBeTruthy();
+    expect(header.getByRole('progressbar', { name: '填答進度' })
+      .getAttribute('aria-valuenow')).toBe(complete ? '100' : '0');
     expect(header.getByText(complete ? '100%' : '0%')).toBeTruthy();
   };
   await progress(false);
@@ -94,6 +96,7 @@ it.each([
   expect(screen.queryByText('本次問卷獎勵')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '送出填答' }));
   await screen.findByRole('heading', { name: heading });
+  expect(Boolean(document.querySelector('.qw-seal'))).toBe(showReward);
   expect(Boolean(screen.queryByText('本次問卷獎勵'))).toBe(showReward);
   expect(Boolean(screen.queryByText('通過審核後才會發放，實際入帳以錢包為準。'))).toBe(showReward);
 });

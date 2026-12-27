@@ -191,3 +191,8 @@
     }
   }
 }
+.hero:before { background-image:var(--qw-fibre),url(/paper/strip.webp); background-size:auto,cover; }
+@media(prefers-reduced-motion:no-preference) {
+  .kicker:before { transform-origin:left; animation:pen var(--qw-open) var(--qw-ease); }
+}
+@keyframes pen { from { transform:scaleX(0); } }

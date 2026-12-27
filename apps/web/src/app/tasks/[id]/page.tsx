@@ -1,5 +1,6 @@
 'use client';
 
+import { AnswerProgress, PaperSeal } from '@/components/paper/motion';
 import { ResponsePaper } from '@/components/paper/response';
 
 import { LeadOffer } from '@/components/growth/leads';
@@ -386,7 +387,7 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
             {flagged ? (
               <AlertTriangle className="h-6 w-6" strokeWidth={1.8} />
             ) : justSubmitted ? (
-              <CheckCircle2 className="h-6 w-6" strokeWidth={1.8} />
+              <PaperSeal><CheckCircle2 className="h-6 w-6" strokeWidth={1.8} /></PaperSeal>
             ) : (
               <ClipboardList className="h-6 w-6" strokeWidth={1.8} />
             )}
@@ -476,7 +477,7 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
     <ResponsePaper survey={survey} count={survey.questions.length}
       navigation={<>
         <button type="button" onClick={() => router.back()}><ArrowLeft size={16} aria-hidden/>返回</button>
-        <span className="tabular-nums" aria-label="填答進度">{progressPct}%</span>
+        <AnswerProgress percent={progressPct} />
         <Link href="/tasks?tab=drafts">未完成問卷</Link>
       </>}
       sidebar={<SidebarNav model={surveyModel} />}>

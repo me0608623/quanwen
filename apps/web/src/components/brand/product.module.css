@@ -271,3 +271,7 @@
     background-size: 165% 310%;
   }
 }
+.paper { background:var(--qw-fibre),linear-gradient(108deg,#fff7ea,#f9f2e4); }
+@media (prefers-reduced-motion:no-preference) {
+  .hero img { animation:unfold var(--qw-open) var(--qw-ease); }
+}

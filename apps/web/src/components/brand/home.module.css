@@ -1,13 +1,13 @@
 .site {
-  --paper: #fcf8ef;
+  --paper: var(--qw-paper);
   --ink: #2d231b;
   --green: #193f2c;
   --rust: #a74017;
   --gold: #b18852;
-  --song: "Noto Serif TC", "Noto Serif CJK TC", "Songti TC", "PMingLiU", serif;
+  --song: var(--qw-song);
   --outer: clamp(24px, 6vw, 116px);
   color: var(--ink);
-  background: var(--paper);
+  background: var(--paper) var(--qw-fibre);
   font:
     400 16px/1.75 "Inter",
     "Noto Sans TC",
@@ -70,7 +70,7 @@
   position: sticky;
   top: 0;
   z-index: 8;
-  background: #fffaf1f7;
+  background: #fffaf1f7 var(--qw-fibre);
   padding: 0 4.2%;
   min-height: 76px;
   justify-content: space-between;
@@ -1189,3 +1189,21 @@
     width: 34px;
   }
 }
+
+@media (prefers-reduced-motion:no-preference) {
+  @supports (animation-timeline:scroll()) {
+    .header:after {
+      content:"";
+      position:absolute;
+      inset:auto 0 -1px;
+      height:2px;
+      pointer-events:none;
+      background:linear-gradient(to right,var(--rust),var(--gold),var(--green));
+      transform-origin:left;
+      animation:read linear both;
+      animation-timeline:scroll(root block);
+    }
+  }
+  .site .cta:active { transform:translateY(1px); transition-duration:var(--qw-press); }
+}
+@keyframes read { from { transform:scaleX(0); } to { transform:scaleX(1); } }

@@ -1,5 +1,6 @@
 'use client';
 
+import { PaperSeal } from '@/components/paper/motion';
 import { ResponsePaper } from '@/components/paper/response';
 
 export const dynamic = 'force-static';
@@ -285,8 +286,10 @@ function GuestSession({ id, anonToken, survey, isLoading }: {
         >
           {done?.flagged ? (
             <AlertTriangle className="h-6 w-6" strokeWidth={1.8} />
-          ) : (
+          ) : isDuplicate ? (
             <CheckCircle2 className="h-6 w-6" strokeWidth={1.8} />
+          ) : (
+            <PaperSeal><CheckCircle2 className="h-6 w-6" strokeWidth={1.8} /></PaperSeal>
           )}
         </div>
         <h1 className="text-3xl font-semibold tracking-[-0.03em] text-slate-950">{title}</h1>

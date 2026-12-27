@@ -1,0 +1,4 @@
+interface:
+  display_name: "QuanWen Motion"
+  short_description: "Design and verify accessible paper motion for QuanWen"
+  default_prompt: "Use $quanwen-motion to design and verify a QuanWen interaction."

@@ -53,10 +53,10 @@ export default function EarningsPage() {
 
   return (
     <main className="mx-auto max-w-xl px-4 py-10 space-y-6">
-      <h1 className="text-2xl font-bold">我的收益</h1>
+      <h1 className="qw-label">我的收益</h1>
 
       {/* 問幣收益摘要（E2E / 帳本對帳用） */}
-      <div className="grid grid-cols-3 gap-3">
+      <div className="qw-ledger grid grid-cols-3 gap-3">
         <div className="rounded-lg border border-border bg-card p-3 text-center">
           <p className="text-[11px] text-muted-foreground">累計獲得</p>
           <p className="mt-1 break-words text-base font-bold tabular-nums sm:text-lg text-foreground">{wenCoins(summary.totalEarned)}</p>

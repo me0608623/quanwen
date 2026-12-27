@@ -102,9 +102,10 @@ export function BrandHome() {
               遇見對的人。
             </h1>
             <p>問卷媒合，讓彼此都有收穫</p>
-            <a href="#stories" aria-label="往下看，券問如何媒合">
-              <ChevronDown size={38} strokeWidth={2.15} />
-            </a>
+            <nav className={p.paths} aria-label="選擇要了解的角色">
+              <a href="#stories">我想發問卷<ChevronDown size={18} aria-hidden /></a>
+              <a href="#answers">我想填問卷<ChevronDown size={18} aria-hidden /></a>
+            </nav>
           </div>
         </section>
         <section className={p.author} id="stories" aria-label="發卷者的收穫">
@@ -146,7 +147,13 @@ export function BrandHome() {
             </Link>
           </div>
         </section>
-        <section className={p.answer} aria-label="填答者的收穫">
+        <div className={p.flight} aria-hidden="true">
+          <svg viewBox="0 0 720 88" fill="none" preserveAspectRatio="none">
+            <path d="M-8 84 C90 84 172 7 250 41 S320 90 346 54 C385 -13 295 9 354 54 S469 49 530 35 S650 15 728 18" stroke="currentColor" strokeDasharray="4 6" />
+          </svg>
+          <span><Swallow /></span>
+        </div>
+        <section id="answers" className={p.answer} aria-label="填答者的收穫">
           <Art name="minutes" />
           <div data-reveal="" className={p.copy}>
             <h2>

@@ -352,3 +352,9 @@
   min-height: 360px;
   color: var(--green);
 }
+.studio { background:var(--qw-fibre),linear-gradient(118deg,#ebefdf,#d8e8dc 60%,#f2edd7); }
+.directory nav span { font-variant-numeric:tabular-nums; }
+@media(prefers-reduced-motion:no-preference) {
+  .directory nav a[aria-current] span { animation:selectPage var(--qw-turn) var(--qw-ease); }
+}
+@keyframes selectPage { from { transform:rotate(-12deg) scale(.85); } }

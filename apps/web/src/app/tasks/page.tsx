@@ -20,8 +20,8 @@ import { QualityBreakdownDetail } from './quality-breakdown-detail';
 import { PromotionSlot } from '@/components/promotions/promotion-card';
 
 import p from '@/components/paper/workspace.module.css';
-import { PaperPage, AssistantHeader, Metric, SurveySearch } from '@/components/paper/workspace';
-import { ArrowRight, Clock3, Lightbulb, Link2, SearchX, Store, Target, Ticket, UsersRound, X, Zap } from 'lucide-react';
+import { PaperPage, PaperDivider, AssistantHeader, Metric, SurveySearch } from '@/components/paper/workspace';
+import { ArrowRight, Clock3, Lightbulb, Link2, Store, Target, Ticket, UsersRound, X, Zap } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
 import { reputationRights } from '@/lib/reputation';
 import Link from 'next/link';
@@ -376,10 +376,8 @@ function TasksContent() {
           )}
 
           {!surveysLoading && !surveysError && regular.length === 0 && (
-            <div className="rounded-xl border-2 border-dashed border-paper-line p-12 text-center">
-              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-paper-sage/10">
-                <InlineIcon icon={SearchX} size={24} className="text-paper-sage" />
-              </div>
+            <div className={p.empty}>
+            <PaperDivider />
               {brandSurveys.length > 0 ? (
                 <button type="button" onClick={() => setTab('brand')} className="min-h-11 font-semibold text-paper-sage hover:underline">
                   查看 {brandSurveys.length} 份可填的企業品牌問卷 →

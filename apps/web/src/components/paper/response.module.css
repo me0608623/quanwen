@@ -30,7 +30,7 @@
 .navigation a:hover, .navigation button:hover { text-decoration: underline; }
 .cover {
   text-align: center;
-  background: linear-gradient(90deg,transparent,rgba(252,248,237,.85) 24% 76%,transparent),#f5f1dc url('/agora/paper-atlas.webp') center 33.5% / 100% 416% no-repeat;
+  background:var(--qw-fibre),var(--sheet-wash);
   border-block: 1px solid #e5dfcd;
   padding: clamp(26px,3vw,42px) 12%;
 }
@@ -69,7 +69,7 @@
     scroll-margin-bottom: calc(env(safe-area-inset-bottom) + 18px);
   }
   .sheet :is(textarea, input:not([type="radio"], [type="checkbox"])) { font-size: 16px; }
-  .cover { padding: 23px 20px; background-size: 100% 100%, 165% 416%; }
+  .cover { padding: 23px 20px; }
   .cover h1 { font-size: clamp(1.5rem,6.2vw,2rem); }
   .cover p { font-size: .91rem; margin-top: .45rem; }
   .meta { font-size: .82rem; margin-top: .85rem; }

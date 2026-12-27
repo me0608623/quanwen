@@ -47,6 +47,8 @@ it("offers optional details for quality checks, rewards and statistics", () => {
   render(<BrandHome />);
   for (const [link, id] of [
     ["如何媒合", "#stories"],
+    ["我想發問卷", "#stories"],
+    ["我想填問卷", "#answers"],
     ["看看怎麼發問卷", "/products/create"],
     ["看看問幣怎麼用", "/coins"],
     ["逛逛體驗中心", "/experience"],

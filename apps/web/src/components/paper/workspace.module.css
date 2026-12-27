@@ -2,48 +2,52 @@
    viewport sizes never expose the adjacent artwork. Tickets reuse the rows. */
 :is(.page, .nav, .dialog, .ticket)[data-paper='dashboard'] {
   --row: .6%;
-  --stock: #fbe8db;
-  --ink: #4a251c;
-  --paper-accent: 146 68 40;
-  --paper-deep: 110 49 27;
-  --paper-tint: 249 234 222;
-  --paper-foil: 236 198 175;
+  --art: url(/paper/create.webp);
+  --stock: #dcebf4;
+  --ink: #183956;
+  --paper-accent: 23 70 114;
+  --paper-deep: 18 54 90;
+  --paper-tint: 220 235 244;
+  --paper-foil: 185 209 223;
   --engraving: url('/agora/folio.svg');
 }
 :is(.page, .nav, .dialog, .ticket)[data-paper='tasks'] {
   --row: 33.5%;
-  --stock: #f4f1df;
-  --ink: #293d30;
-  --paper-accent: 58 94 72;
-  --paper-deep: 37 72 52;
-  --paper-tint: 234 242 230;
-  --paper-foil: 199 218 191;
+  --art: url(/paper/answer.webp);
+  --stock: #d9eee6;
+  --ink: #183f39;
+  --paper-accent: 18 88 78;
+  --paper-deep: 19 68 62;
+  --paper-tint: 217 238 230;
+  --paper-foil: 174 208 197;
   --engraving: url('/agora/ginkgo.svg');
 }
 :is(.page, .nav, .dialog, .ticket)[data-paper='mutual'] {
   --row: 66.25%;
-  --stock: #f7e9e9;
-  --ink: #442e47;
-  --paper-accent: 111 72 115;
-  --paper-deep: 82 52 90;
-  --paper-tint: 244 237 246;
-  --paper-foil: 222 200 224;
+  --art: url(/paper/exchange.webp);
+  --stock: #fae2da;
+  --ink: #5a2c24;
+  --paper-accent: 148 62 53;
+  --paper-deep: 113 46 41;
+  --paper-tint: 250 226 218;
+  --paper-foil: 234 197 191;
   --engraving: url('/agora/weave.svg');
 }
 :is(.page, .nav, .dialog, .ticket)[data-paper='shop'] {
   --row: 99.2%;
-  --stock: #ffedcf;
-  --ink: #492c11;
-  --paper-accent: 137 83 17;
-  --paper-deep: 104 57 13;
-  --paper-tint: 255 244 219;
-  --paper-foil: 236 207 148;
+  --art: url(/paper/shop.webp);
+  --stock: #fce4d8;
+  --ink: #632e24;
+  --paper-accent: 171 52 35;
+  --paper-deep: 124 44 31;
+  --paper-tint: 252 228 216;
+  --paper-foil: 232 190 165;
   --engraving: url('/agora/rosette.svg');
 }
 
 .page, .nav, .dialog {
   @apply text-paper-ink bg-paper-canvas;
-  font-family: 'Noto Serif TC', 'Songti TC', 'PMingLiU', 'Noto Serif CJK TC', serif;
+  font-family: var(--qw-sans);
   font-weight: 500;
   letter-spacing: .025em;
   line-height: 1.65;
@@ -58,34 +62,47 @@
 .page {
   min-height: calc(100svh - 72px);
   color: var(--ink);
+  background: var(--qw-paper) var(--qw-fibre);
+  --margin: max(var(--qw-space), calc((100% - var(--qw-measure)) / 2));
 }
 .banner {
+  position: relative;
   display: grid;
   align-content: center;
-  justify-items: center;
-  text-align: center;
-  padding: 24px 10% 28px;
-  gap: .5rem;
-  min-height: clamp(150px,12vw,200px);
-  color: var(--ink);
-  background: var(--stock) url('/agora/paper-atlas.webp') center var(--row) / 100% 416% no-repeat;
+  padding: 26px max(36%,calc((100% - 340px)/2)) 30px var(--margin);
+  gap: .6rem;
+  min-height: clamp(160px,14vw,215px);
+  background: var(--qw-fibre), linear-gradient(105deg,#fffaf294,transparent 77%),var(--stock);
+  border-bottom: 1px solid rgb(var(--paper-foil));
+  overflow:clip;
+  isolation:isolate;
+}
+.banner:after {
+  content:"";
+  position:absolute;
+  inset:0 var(--margin) 0 auto;
+  width:min(31%,425px);
+  background:var(--art) center / contain no-repeat;
+  mix-blend-mode:multiply;
+  pointer-events:none;
+}
+.page[data-paper=shop] .banner:after {
+  background-size:cover;
+  background-position:10% center;
+  mask-image:linear-gradient(to right,transparent,#000 22% 70%,transparent);
 }
 .banner h1 {
-  font-size: clamp(2.35rem,3.85vw,4rem);
-  font-weight: 700;
-  letter-spacing: .12em;
-  text-indent: .12em;
-  line-height: 1.35;
+  font:700 clamp(2.15rem,3.5vw,3.6rem)/1.25 var(--qw-song);
+  letter-spacing:.09em;
+  border-left:3px solid var(--qw-copper);
+  padding-left:.38em;
 }
-.banner p {
-  font-size: clamp(1rem,1.53vw,1.55rem);
-  letter-spacing: .08em;
-  text-wrap: balance;
-}
+.banner p { font-size:clamp(1rem,1.22vw,1.3rem); letter-spacing:.05em; text-wrap:pretty; }
 .content {
-  width: min(89%,1360px);
-  margin-inline: auto;
-  padding-block: clamp(20px,2vw,32px) 70px;
+  max-width:var(--qw-measure);
+  width:calc(100% - var(--qw-space) * 2);
+  margin-inline:auto;
+  padding-block:clamp(20px,2.4vw,36px) 70px;
 }
 .nav {
   --latin: "Cormorant Garamond", Georgia, serif;
@@ -176,8 +193,8 @@
 .primary { @apply text-white bg-paper-deep border-paper-deep; }
 .primary:not(:disabled):hover { @apply bg-paper-accent; }
 /* Brighter ink is reserved for the action, leaving the paper and navigation quiet. */
-.primary.create { @apply bg-paper-create border-paper-create; }
-.primary.create:hover { @apply bg-paper-create-hover border-paper-create-hover; }
+.primary.create { @apply bg-paper-accent border-paper-accent; }
+.primary.create:hover { @apply bg-paper-deep border-paper-deep; }
 .primary.match { @apply bg-paper-match border-paper-match; }
 .primary.match:not(:disabled):hover { @apply bg-paper-match-hover border-paper-match-hover; }
 .primary:disabled { @apply bg-paper-sand border-paper-line text-paper-muted; }
@@ -330,7 +347,7 @@ a:is(:hover, :focus-visible) .taskAction { text-decoration: underline; text-unde
 @media (max-width: 1150px) {
   .navBar { width: 96%; }
   .tabs { gap: 1.1rem; }
-  .content { width: 92%; }
+
   .actions { gap: .5rem; }
   .buttons { max-width: 45%; justify-content: flex-end; }
 }
@@ -347,17 +364,10 @@ a:is(:hover, :focus-visible) .taskAction { text-decoration: underline; text-unde
 @media (max-width: 740px) {
   .content { width: auto; padding: 16px 16px 50px; }
   .navBar { width: auto; padding: 0 8px 0 16px; }
-  .banner {
-    min-height: 133px;
-    padding: 18px 8% 23px;
-    gap: 5px;
-    background-image:
-      linear-gradient(90deg, transparent 4%, var(--stock) 25% 75%, transparent 96%),
-      url('/agora/paper-atlas.webp');
-    background-size: 100% 100%, 100% 416%;
-  }
-  .banner h1 { font-size: clamp(1.75rem,8vw,2.3rem); }
-  .banner p { max-width: min(23em, 68vw); font-size: .9rem; line-height: 1.65; letter-spacing: .025em; }
+  .banner { padding:20px 34% 20px 16px; gap:8px; min-height:132px; }
+  .banner:after { width:33%; right:1%; }
+  .banner h1 { font-size:clamp(1.5rem,6.5vw,2.3rem); }
+  .banner p { font-size:.9rem; letter-spacing:.02em; }
   .metrics { font-size: .85rem; padding: .72rem 0; }
   .metrics strong { font-size: clamp(1.4rem,6vw,2rem); }
   .metrics span { font-size: .66rem; }
@@ -437,3 +447,18 @@ a:is(:hover, :focus-visible) .taskAction { text-decoration: underline; text-unde
   .codeBox::before { height: 40%; opacity: .17; }
   .payment[aria-pressed='true']::before { opacity: .14; }
 }
+
+.empty { padding:clamp(24px,5vw,72px) 16px; text-align:center; border-block:1px solid var(--qw-rule); }
+.empty > p:first-of-type { font:600 1.25rem/1.6 var(--qw-song); color:var(--ink); }
+.divider { display:flex; align-items:center; justify-content:center; gap:20px; margin:0 auto 16px; color:rgb(var(--paper-accent)); }
+.divider:before,.divider:after { content:""; width:min(17vw,115px); height:1px; background:var(--qw-rule); }
+.divider svg { width:66px; height:50px; }
+.rowTitle,.primary,.taskTabs button { font-family:var(--qw-song); }
+.search input,.filters select { background-color:#fffdf8; border-radius:var(--qw-corner); }
+@media(prefers-reduced-motion:no-preference) {
+  .banner:after,.divider svg { animation:paperArrival var(--qw-open) var(--qw-ease); }
+  .row,.ticket { transition:background-color var(--qw-hover),box-shadow var(--qw-hover); }
+  .row:focus-within,.row:hover { box-shadow:0 6px 20px -14px #59411b50; }
+  .primary:enabled:active,.button:enabled:active { transform:translateY(1px); }
+}
+@keyframes paperArrival { from { opacity:.3; transform:translate(9px,6px) rotate(2deg); } }

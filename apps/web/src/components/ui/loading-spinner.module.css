@@ -6,14 +6,15 @@
   gap: 0.875rem;
   padding: 1.5rem 1rem;
   text-align: center;
-  color: var(--q-body);
+  color:var(--sheet-ink);
+  --q-primary:var(--sheet-ink);
 }
 
 .screen {
   min-height: 100vh;
   min-height: 100svh;
   gap: 1.25rem;
-  background: radial-gradient(ellipse 22rem 16rem at 50% 45%, var(--q-surface-card), transparent), var(--q-canvas);
+  background:var(--qw-fibre),radial-gradient(ellipse 22rem 16rem at 50% 45%,var(--sheet-wash),transparent),var(--qw-paper);
 }
 
 .section {

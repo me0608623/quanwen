@@ -187,10 +187,10 @@ function WalletContent() {
   return (
     <main className="mx-auto max-w-2xl space-y-5 px-4 py-7 sm:py-10">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-950">我的錢包</h1>
+        <h1 className="qw-label">我的錢包</h1>
         <Link href="/shop/my-redemptions" className="flex min-h-11 items-center gap-1 text-sm font-semibold text-teal-800">我的兌換 <ArrowRight size={16} /></Link>
       </div>
-      <div role="tablist" aria-label="錢包頁籤" className="flex gap-1 rounded-xl bg-slate-100 p-1">
+      <div role="tablist" aria-label="錢包頁籤" className="qw-tabs flex gap-1 p-1">
         {WALLET_TABS.map(key => {
           const Icon = key === 'coins' ? Wallet : key === 'points' ? Coins : Ticket;
           return (
@@ -209,9 +209,9 @@ function WalletContent() {
       <div key={activeTab} role="tabpanel" id={`wallet-panel-${activeTab}`} aria-labelledby={`wallet-tab-${activeTab}`} className="space-y-5">
         {activeTab === 'coins' && (
           <>
-            <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 to-teal-900 p-6 text-white shadow-sm">
+            <section className="qw-report relative overflow-hidden p-6 text-white">
               <div className="absolute right-6 top-6 grid h-14 w-14 -rotate-12 place-items-center rounded-full border-2 border-amber-200 bg-amber-300 font-serif text-2xl font-bold text-amber-950 shadow-[0_4px_0_#b7791f] ring-1 ring-amber-900/40 ring-inset" aria-hidden="true">問</div>
-              <p className="text-sm text-teal-100">可用問幣</p>
+              <p className="text-sm text-amber-50">可用問幣</p>
               <p className="mt-2 pr-14 text-3xl font-bold tabular-nums sm:text-4xl">
                 {(wallet?.cashBalance ?? 0).toLocaleString('zh-TW')} <span className="text-base font-medium">問幣</span>
               </p>

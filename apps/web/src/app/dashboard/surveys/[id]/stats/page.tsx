@@ -499,7 +499,7 @@ export default function SurveyStatsPage() {
     <main className="mx-auto max-w-6xl space-y-6 pb-12">
       {toastNode}
       {/* Header */}
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0F2A5C] via-[#126b8a] to-[#8B5CF6] p-6 text-white shadow-lg md:p-8">
+      <section className="qw-report relative overflow-hidden p-6 text-white md:p-8">
         <div className="pointer-events-none absolute -right-20 -top-28 h-72 w-72 rounded-full bg-white/10 blur-3xl" />
         <div className="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
           <div>
@@ -1452,7 +1452,7 @@ function SentimentPanel({ surveyId, questionId }: { surveyId: string; questionId
   }
 
   return (
-    <div className="mt-3 rounded-lg border border-[#126b8a]/30 bg-gradient-to-br from-[#126b8a]/[0.04] to-[#8B5CF6]/[0.03] p-4">
+    <div className="mt-3 qw-analysis-note p-4">
       {(isLoading || isFetching) && (
         <div className="space-y-2">
           <p className="text-xs font-semibold uppercase tracking-wide text-[#126b8a]">
@@ -1857,7 +1857,7 @@ function AiInsightsPanel({
               <button
                 type="button"
                 onClick={() => setPresentationOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-md bg-gradient-to-r from-[#0F2A5C] to-[#8B5CF6] px-3 py-1.5 text-xs font-medium text-white transition hover:opacity-90"
+                className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-white transition hover:opacity-90"
               >
                 <Presentation className="h-3.5 w-3.5" />
                 摘要簡報
@@ -1939,7 +1939,7 @@ function AiPresentation({
         role="dialog"
         aria-modal="true"
         aria-label="摘要簡報"
-        className="relative flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-gradient-to-br from-[#0F2A5C] via-[#126b8a] to-[#8B5CF6] p-4 text-white shadow-2xl sm:p-6 md:p-10"
+        className="relative flex max-h-full w-full max-w-4xl flex-col overflow-hidden qw-report p-4 text-white shadow-2xl sm:p-6 md:p-10"
       >
         <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-white/10 blur-3xl" />
         <div className="relative mb-2 flex shrink-0 items-center justify-between gap-2">
@@ -2035,7 +2035,7 @@ function QualityDistributionPanel({ data }: { data: QualityDistribution }) {
   const unauditedPct = data.total > 0 ? (data.unaudited / data.total) * 100 : 0;
 
   return (
-    <section className="rounded-xl border border-[#126b8a]/30 bg-gradient-to-br from-[#0F2A5C]/[0.03] via-[#126b8a]/[0.05] to-[#8B5CF6]/[0.04] p-5">
+    <section className="qw-analysis-note p-5">
       <div className="flex items-start justify-between gap-3 mb-3">
         <div>
           <h2 className="text-sm font-bold text-slate-900">樣本品質分布</h2>
