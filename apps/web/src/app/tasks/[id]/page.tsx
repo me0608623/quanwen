@@ -42,15 +42,6 @@ import { Nearby } from '@/components/forms/geo';
 import { extractApiError, extractSubmitError } from '@/lib/extract-error';
 import { SidebarNav } from '@/components/survey-glass/sidebar-nav';
 
-// ─── Light Glass design primitives ──────────────────────────────────────────
-
-const GLASS_CARD: CSSProperties = {
-  background: '#ffffff',
-  backdropFilter: 'blur(20px) saturate(180%)',
-  boxShadow:
-    '0 1px 3px rgba(15,23,42,0.08), 0 8px 24px rgba(15,23,42,0.06), inset 0 1px 0 rgba(255,255,255,0.8)',
-};
-
 function GlassShell({
   children,
   bgColor,
@@ -63,28 +54,13 @@ function GlassShell({
   accentDark?: string;
 }) {
   const mainStyle: CSSProperties = {
-    background: bgColor ?? '#f1f5f9',
+    backgroundColor: !bgColor || bgColor === DEFAULT_BACKGROUND ? 'var(--qw-paper)' : bgColor,
+    backgroundImage: 'var(--qw-fibre)',
     ...(accentColor ? { '--qw-accent': accentColor } as CSSProperties : {}),
     ...(accentDark ? { '--qw-accent-dark': accentDark } as CSSProperties : {}),
   };
   return (
     <main className="relative min-h-[100dvh] overflow-clip text-[#0f172a]" style={mainStyle}>
-      {/* Decorative orb 1 — top-left */}
-      <div
-        className="pointer-events-none absolute -top-48 -left-48 h-[600px] w-[600px] rounded-full"
-        style={{
-          background: 'radial-gradient(circle, rgba(37,99,235,0.06) 0%, transparent 70%)',
-          filter: 'blur(80px)',
-        }}
-      />
-      {/* Decorative orb 2 — bottom-right */}
-      <div
-        className="pointer-events-none absolute -bottom-24 -right-24 h-[400px] w-[400px] rounded-full"
-        style={{
-          background: 'radial-gradient(circle, rgba(96,165,250,0.05) 0%, transparent 70%)',
-          filter: 'blur(80px)',
-        }}
-      />
       <div className="relative mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
         {children}
       </div>
@@ -103,8 +79,7 @@ function GlassCard({
 }) {
   return (
     <div
-      className={`rounded-[20px] border p-6 sm:p-8 ${className}`}
-      style={{ ...GLASS_CARD, borderColor: 'rgba(15,23,42,0.1)' }}
+      className={`qw-receipt p-6 sm:p-8 ${className}`}
     >
       {children}
     </div>
@@ -122,7 +97,7 @@ function GlassButton({
   variant?: 'primary' | 'ghost' | 'warm';
   className?: string;
 }) {
-  const base = 'inline-flex items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-sm font-semibold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2';
+  const base = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-sm font-semibold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2';
   const variants: Record<string, string> = {
     primary: 'text-white',
     ghost: 'border border-[rgba(0,0,0,0.12)] bg-white text-[#0f172a] hover:bg-[#f1f5f9]',
@@ -400,7 +375,7 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
               : '您已填過此問卷'}
           </h1>
           {flagged && (
-            <p className="mb-4 text-sm leading-6 text-amber-600">
+            <p className="mb-4 text-sm leading-6 text-amber-800">
               {reviewMessage}
             </p>
           )}

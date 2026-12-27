@@ -52,7 +52,8 @@ function PublicSurveyShell({
   bgColor?: string;
 }) {
   const shellStyle: CSSProperties = {
-    background: bgColor ?? '#f7f8f8',
+    backgroundColor: !bgColor || bgColor === DEFAULT_BACKGROUND ? 'var(--qw-paper)' : bgColor,
+    backgroundImage: 'var(--qw-fibre)',
     ...(accentColor ? { '--qw-accent': accentColor } as CSSProperties : {}),
     ...(accentDark ? { '--qw-accent-dark': accentDark } as CSSProperties : {}),
     ...style,
@@ -62,8 +63,6 @@ function PublicSurveyShell({
       className={`relative min-h-[100dvh] overflow-hidden px-4 py-6 text-slate-950 sm:px-6 sm:py-10 ${className}`}
       style={shellStyle}
     >
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(circle_at_20%_20%,rgba(18,107,138,0.12),transparent_34%),linear-gradient(180deg,rgba(255,255,255,0.94),rgba(255,255,255,0))]" />
-      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(rgba(15,23,42,0.035)_1px,transparent_1px),linear-gradient(90deg,rgba(15,23,42,0.035)_1px,transparent_1px)] bg-[size:40px_40px] [mask-image:linear-gradient(to_bottom,black,transparent_72%)]" />
       <div className={`relative mx-auto w-full ${wide ? 'max-w-6xl' : 'max-w-3xl'}`}>{children}</div>
       {/* Bottom padding for mobile bottom bar */}
       {wide && <div className="h-16 md:hidden" />}
@@ -276,7 +275,7 @@ function GuestSession({ id, anonToken, survey, isLoading }: {
           : '感謝您的參與。';
     return (
       <PublicSurveyShell {...themeProps}>
-        <div className="mx-auto mt-12 rounded-[32px] border border-slate-200 bg-white/88 p-6 text-center shadow-[0_24px_80px_rgba(15,23,42,0.08)] backdrop-blur sm:p-8">
+        <div className="qw-receipt mx-auto mt-12 p-6 text-center sm:p-8">
         <div
           className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl"
           style={done?.flagged

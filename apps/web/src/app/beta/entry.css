@@ -93,7 +93,8 @@
   );
 }
 .qw-art {
-  width: 100%;
+  width: 96%;
+  justify-self: center;
   aspect-ratio: 1.45;
   background: var(--art) center / contain no-repeat;
   mix-blend-mode: multiply;
@@ -109,6 +110,7 @@
   letter-spacing: 0.05em;
 }
 .qw-copy > span {
+  text-wrap: balance;
   color: #453d31;
   font-size: clamp(14px, 1.18vw, 18px);
   line-height: 1.85;

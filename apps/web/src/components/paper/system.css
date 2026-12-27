@@ -290,3 +290,21 @@
   border-left: 3px solid var(--sheet-ink);
   border-radius: var(--qw-corner);
 }
+.qw-receipt {
+  color: var(--sheet-ink);
+  background: #fffdf7 var(--qw-fibre);
+  border: 1px solid var(--qw-rule);
+  border-radius: var(--qw-corner);
+  box-shadow: var(--qw-lift);
+}
+.qw-receipt h1 {
+  font-family: var(--qw-song);
+  letter-spacing: 0.055em;
+}
+.qw-receipt h1::after {
+  content: "";
+  display: block;
+  width: 4rem;
+  margin: 16px auto;
+  border-bottom: 1px solid var(--qw-copper);
+}
