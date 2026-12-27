@@ -7,32 +7,55 @@ const production = 'srv-d8hsdilckfvc73b4r8a0';
 const valid = id => /^dep-[a-z0-9]+$/.test(id);
 const origin = 'https://quanwen-api.onrender.com';
 
-async function probes() {
+export async function probes(request = fetch) {
   const check = async (path, expected) => {
     try {
-      const r = await fetch(origin + path, { redirect:'error', signal:AbortSignal.timeout(15000) });
+      const r = await request(origin + path, { redirect:'error', signal:AbortSignal.timeout(15000) });
       if (r.status !== expected) {
         await r.body?.cancel();
         // Do not roll back on ambiguous network failures or edge throttling.
-        return r.status === 429 || r.status === 503 ? 'unknown' : 'bad';
+        if (r.status === 429) return { limited: true, hint: r.headers.get('retry-after') };
+        return r.status === 503 ? 'unknown' : 'bad';
       }
       if (path === '/health') return (await r.json()).status === 'ok' ? 'ok' : 'bad';
       await r.body?.cancel();
       return 'ok';
     } catch { return 'unknown'; }
   };
-  const values = await Promise.all([check('/health',200), check('/api/v1/tasks',401)]);
-  return values.includes('bad') ? 'bad' : values.includes('unknown') ? 'unknown' : 'ok';
+  // Never send a second wake request while health is throttled or ambiguous.
+  const health = await check('/health', 200);
+  return health === 'ok' ? check('/api/v1/tasks', 401) : health;
 }
 
 export async function release({api, probe, wait, log}) {
   const recent = async () => (await api('/deploys?limit=5')).map(row => row.deploy);
   const previous = (await recent())[0];
   if (!valid(previous?.id) || previous.status !== 'live') throw Error('Confirm current live revision before promotion');
+  // Share a bounded cooldown budget across preflight and verification.
+  // Stop rather than violating a long Retry-After or retrying a deploy POST.
+  let remaining = 420000;
+  let strikes = 0;
+  async function pause(state, fallback) {
+    if (!state?.limited) {
+      strikes = 0;
+      return wait(fallback);
+    }
+    const value = state.hint?.trim() || '';
+    const seconds = /^\d+$/.test(value) ? Number(value) : 0;
+    const date = Date.parse(value);
+    const hint = seconds ? seconds * 1000 :
+      Number.isFinite(date) && new Date(date).toUTCString() === value ? date - Date.now() : 0;
+    const delay = Math.max(hint, 60000 * 2 ** Math.min(strikes++, 2));
+    if (delay > remaining) throw Error('Render cooldown exceeds verification budget');
+    remaining -= delay;
+    log('Render throttled, waiting ' + Math.ceil(delay / 1000) + 's');
+    await wait(delay);
+  }
   let ready = false;
   for (let i=0; i<5; i++) {
-    if (await probe() === 'ok') { ready=true; break; }
-    await wait(12000);
+    const state = await probe();
+    if (state === 'ok') { ready=true; strikes=0; break; }
+    if (i < 4) await pause(state, 12000);
   }
   if (!ready) throw Error('Current service could not be verified');
   const before = (await recent())[0];
@@ -56,7 +79,7 @@ export async function release({api, probe, wait, log}) {
           await api('/rollback',{deployId:previous.id});
           throw Error('Rollback requested to '+previous.id+' after repeated failed checks. Verify recovery.');
         }
-        await wait(15000);
+        if (k < 5) await pause(state, 15000);
       }
       throw Error('Post-deploy checks inconclusive, inspect service');
     }
@@ -78,5 +101,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (!response.ok) throw Error('Render HTTP '+response.status);
     return path==='/rollback' ? undefined : response.json();
   };
-  await release({api, probe:probes, wait:sleep, log:console.log});
+  await release({api, probe:() => probes(), wait:sleep, log:console.log});
 }

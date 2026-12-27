@@ -14,13 +14,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - name: Download exact revision without persisting credentials or loading submodules
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" | tar -xz --strip-components=1
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm install --global pnpm@11.5.2
-      - run: node --test scripts/audit-policy.test.mjs
+      - run: node --test scripts/audit-policy.test.mjs scripts/render-watch.test.mjs
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: node scripts/security-audit.mjs

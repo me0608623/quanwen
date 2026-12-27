@@ -150,7 +150,7 @@ jobs:
       # Never run drizzle-kit push against the existing production tables.
       # Render service autoDeploy=no → 必須用 API 觸發；deploy 會重新 pull latest image
       - name: Promote and verify the API, reverting confirmed regressions
-        timeout-minutes: 20
+        timeout-minutes: 35
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
