@@ -14,10 +14,11 @@ async function probe(base: string, strikes: number): Promise<Health> {
   let delay = 4000;
   let throttled = false;
   try {
+    // Hold open across a typical cold start.
     const response = await fetch(base + "/health", {
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(65000),
     });
     if (
       response.status === 200 &&

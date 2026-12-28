@@ -130,9 +130,10 @@ async function check() {
       const controller = new AbortController();
       const onLifecycleAbort = () => controller.abort();
       signal.addEventListener("abort", onLifecycleAbort, { once: true });
+      // Anonymous relay can be held by the server for ~65s, so allow 72s, still capped by the deadline.
       const timeout = window.setTimeout(
         () => controller.abort(),
-        Math.max(0, Math.min(16000, deadline - Date.now())),
+        Math.max(0, Math.min(72000, deadline - Date.now())),
       );
       try {
         const res = await fetch("/api/v1/beta/connection", {
