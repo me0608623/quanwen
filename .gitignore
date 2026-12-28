@@ -62,3 +62,7 @@ artifacts/mobile/
 *.apk
 *.aab
 /apps/web/public/proof-ocr/
+
+# Local worktrees and separate notes repository (not submodules)
+/.worktrees/
+/docs/quanwen_obi/
