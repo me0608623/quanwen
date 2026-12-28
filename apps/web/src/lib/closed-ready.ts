@@ -233,6 +233,10 @@ async function check() {
         signal.removeEventListener("abort", onLifecycleAbort);
       }
       if (!navigator.onLine || signal.aborted) break;
+      if (limited && i >= 2) {
+        nextCheck = cooldown = Date.now() + Math.ceil(pause);
+        break;
+      }
       if (Date.now() + pause >= deadline) break;
       if (limited) {
         nextCheck = Date.now() + pause;
