@@ -25,6 +25,7 @@ export async function waitForHealth(
       if (!health || signal.aborted || now >= deadline) return unavailable;
       const gap = gaps[attempt];
       if (health.ready || gap === undefined) return health;
+      if (health.throttled) return health;
       const delay = Math.max(gap, health.retryAt - now);
       if (now + delay >= deadline) return health;
       const elapsed = new Promise<true>((resolve) => {

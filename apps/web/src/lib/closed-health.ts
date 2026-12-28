@@ -87,8 +87,9 @@ export function checkClosedHealth(base: string): Promise<Health> {
 }
 
 export function noteClosedThrottle(base: string, retryAt: number): void {
+  const now = Date.now();
   // Only a confirmed future window in safe integer absolute milliseconds counts.
-  if (!Number.isSafeInteger(retryAt) || retryAt <= Date.now()) return;
+  if (!Number.isSafeInteger(retryAt) || retryAt <= now) return;
   let entry = checks.get(base);
   if (!entry) {
     entry = { strikes: 0 };
@@ -96,11 +97,13 @@ export function noteClosedThrottle(base: string, retryAt: number): void {
   }
   // Never shorten an active unavailable window; concurrent notices do not stack.
   const active =
-    entry.last && !entry.last.ready && Date.now() < entry.last.retryAt
+    entry.last && !entry.last.ready && now < entry.last.retryAt
       ? entry.last.retryAt
       : 0;
+  // A confirmed notice long after the previous window expired restarts strikes.
+  const stale = !entry.last || now - entry.last.retryAt >= 300000;
   entry.last = { ready: false, throttled: true, retryAt: Math.max(retryAt, active) };
-  entry.strikes = Math.max(entry.strikes, 1);
+  entry.strikes = stale ? 1 : Math.max(entry.strikes, 1);
   entry.pending = undefined;
 }
 

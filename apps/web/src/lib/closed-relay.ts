@@ -42,6 +42,7 @@ export async function closedRelay(request: Request) {
   // The sole public probe returns a status only. It cannot forward a path,
   // query, authorization header or user-provided payload to Render.
   if (method === "GET" && pathname === "/api/v1/beta/connection") {
+    if (request.signal.aborted) return new Response(null, { status: 503, headers });
     const { ready, retryAt, throttled } = await checkClosedHealth(base);
     if (!ready) retryHeaders(headers, retryAt, throttled);
     return new Response(null, { status: ready ? 204 : 202, headers });

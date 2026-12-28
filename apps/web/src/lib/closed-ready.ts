@@ -169,7 +169,30 @@ async function check() {
           // A routing cooldown can outlast a normal startup. Space requests out
           // even when multiple serverless workers see the same cold service.
           deadline = start + 720000;
-          pause = 60000 + Math.random() * 3000;
+          // Only a same-origin relay answering 202 with a canonical 1..59s
+          // Retry-After may shorten the wait for a late visitor; every other
+          // limited answer keeps the full cooldown.
+          const retryAfter = res.headers.get("retry-after");
+          const seconds =
+            retryAfter !== null && /^[1-9]\d*$/.test(retryAfter)
+              ? Number(retryAfter)
+              : 0;
+          let sameOrigin = false;
+          if (typeof location !== "undefined" && res.url) {
+            try {
+              sameOrigin = new URL(res.url).origin === location.origin;
+            } catch {
+              sameOrigin = false;
+            }
+          }
+          pause =
+            res.status === 202 &&
+            res.headers.get("x-qw-wake") === "limited" &&
+            sameOrigin &&
+            seconds >= 1 &&
+            seconds <= 59
+              ? Math.max(4000, seconds * 1000) + Math.random() * 3000
+              : 60000 + Math.random() * 3000;
         }
         const hint = res.headers.get("retry-after");
         const paced = connectionPause(
