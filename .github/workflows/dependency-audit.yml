@@ -24,6 +24,7 @@ jobs:
         with:
           node-version: 22
       - run: npm install --global pnpm@11.5.2
-      - run: node --test scripts/audit-policy.test.mjs scripts/render-watch.test.mjs
+      - run: node --test scripts/audit-runtime.test.mjs scripts/audit-context.test.mjs scripts/audit-gates.test.mjs scripts/audit-policy.test.mjs scripts/audit-findings.test.mjs scripts/audit-lock.test.mjs scripts/render-watch.test.mjs scripts/render-watch-status.test.mjs
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node --test scripts/audit-workflows.test.mjs
       - run: node scripts/security-audit.mjs

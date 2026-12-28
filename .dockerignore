@@ -5,24 +5,23 @@ node_modules
 **/node_modules
 .next
 **/.next
-# Exception: allow pre-built standalone + static for Dockerfile.prebuilt
-!apps/web/.next/standalone
-!apps/web/.next/standalone/**
-!apps/web/.next/static
-!apps/web/.next/static/**
 dist
 **/dist
 .turbo
 
-# git / 編輯器 / 日誌
-.git
+# 本機設定與私密檔案，含子目錄
 .gitignore
-*.log
-
-# 機密與本機設定（絕不進 image）
-.env
-.env.*
-!.env.example
+**/.turbo
+**/.vercel
+**/.git
+**/.env
+**/.env.*
+**/.npmrc
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/*.log
 
 # 測試產物
 coverage

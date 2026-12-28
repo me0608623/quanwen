@@ -1,6 +1,6 @@
 # Phase F.5: Web (Next.js) Dockerfile
 FROM node:22-alpine AS base
-RUN corepack enable && corepack prepare pnpm@11.4.0 --activate
+RUN corepack enable && corepack prepare pnpm@11.5.2 --activate
 WORKDIR /app
 
 # ─── deps ──

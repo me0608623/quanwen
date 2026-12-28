@@ -9,13 +9,23 @@ on:
     paths:
       - "pnpm-lock.yaml"
       - "package.json"
+      - "pnpm-workspace.yaml"
+      - "apps/*/package.json"
+      - "packages/*/package.json"
+      - ".github/workflows/security.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   bumblebee-scan:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v5
         with:
@@ -29,6 +39,7 @@ jobs:
 
       - name: Scan lockfiles (inventory)
         run: |
+          set -euo pipefail
           bumblebee scan \
             --profile deep \
             --root "$GITHUB_WORKSPACE" \

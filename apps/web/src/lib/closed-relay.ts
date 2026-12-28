@@ -1,22 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { checkClosedHealth, forgetClosedHealth } from "./closed-health";
+import { checkClosedHealth, currentClosedThrottle, forgetClosedHealth, noteClosedThrottle } from "./closed-health";
+import { matchesTestOrigin } from "./relay-test-origin";
+import { upstreamWake } from "./upstream-wake";
+import { waitForHealth } from "./wait-for-health";
 
-// Compatibility for already-open clients without the short readiness requests.
-// This only waits before forwarding a request, never replays it.
-async function waitForApi(base: string, client: AbortSignal) {
-  const deadline = Date.now() + 70000;
-  for (const delay of [0, 4000, 8000, 12000, 16000, 20000]) {
-    if (client.aborted || Date.now() + delay >= deadline) break;
-    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-    if (client.aborted || Date.now() >= deadline) break;
-    if ((await checkClosedHealth(base)).ready) return true;
+function retryHeaders(headers: Headers, retryAt?: number, throttled?: boolean) {
+  if (throttled) headers.set("X-QW-Wake", "limited");
+  if (retryAt !== undefined && Number.isSafeInteger(retryAt)) {
+    headers.set("Retry-After", String(Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))));
   }
-  return false;
 }
 
 export async function closedRelay(request: Request) {
-  const { pathname, search, origin, hostname } = new URL(request.url);
+  const url = new URL(request.url);
+  const { pathname, search, origin, hostname } = url;
   const local =
     !process.env.VERCEL &&
     process.env.QW_LOCAL_TEST === "1" &&
@@ -31,18 +29,20 @@ export async function closedRelay(request: Request) {
       { message: status === 401 ? "請重新進入平台" : "平台服務目前無法連線" },
       { status, headers },
     );
-  if (method !== "GET" && request.headers.get("origin") !== origin)
-    return error(403);
+  if (method !== "GET") {
+    const from = request.headers.get("origin");
+    // Next normalizes loopback IPs to localhost. Use the exact Host only
+    // for the isolated local test server, never for a deployed origin.
+    const sameOrigin = local
+      ? matchesTestOrigin(url, request.headers.get("host"), from)
+      : from === origin;
+    if (!sameOrigin) return error(403);
+  }
   // The sole public probe returns a status only. It cannot forward a path,
   // query, authorization header or user-provided payload to Render.
   if (method === "GET" && pathname === "/api/v1/beta/connection") {
     const { ready, retryAt, throttled } = await checkClosedHealth(base);
-    if (throttled) headers.set("X-QW-Wake", "limited");
-    if (!ready)
-      headers.set(
-        "Retry-After",
-        String(Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))),
-      );
+    if (!ready) retryHeaders(headers, retryAt, throttled);
     return new Response(null, { status: ready ? 204 : 202, headers });
   }
   const access = pathname === "/api/v1/beta/access" && method === "POST";
@@ -103,6 +103,16 @@ export async function closedRelay(request: Request) {
     return response;
   }
   if (!intake && !access && !session) return error(401);
+  // Only the provider's explicit hibernation signal is worker-wide.
+  // Keep ordinary account limits isolated; logout and 401 stay local.
+  const blocked = () => {
+    const active = currentClosedThrottle(base);
+    if (!active) return;
+    retryHeaders(headers, active.retryAt, true);
+    return error(503);
+  };
+  const cooldown = blocked();
+  if (cooldown) return cooldown;
   const send = new Headers();
   const resume = guest && cookies.get(guestCookie(guest))?.value;
   if (resume && /^[a-f0-9]{64}$/.test(resume)) send.set("x-qw-guest", resume);
@@ -116,25 +126,37 @@ export async function closedRelay(request: Request) {
       intake ||
       access ||
       (method === "GET" && pathname === "/api/v1/beta/session");
-    if (entry && !(await waitForApi(base, request.signal))) return error(503);
+    // Compatibility for open clients. Only the anonymous health check
+    // can be retried. A user request is forwarded at most once.
+    if (entry) {
+      const health = await waitForHealth(() => checkClosedHealth(base), request.signal);
+      if (!health.ready) {
+        retryHeaders(headers, health.retryAt, health.throttled);
+        return error(503);
+      }
+    }
     if (request.signal.aborted) return error(503);
+    const body = method === "GET" ? undefined : await request.arrayBuffer();
+    if (request.signal.aborted) return error(503);
+    // A concurrent request can discover a limit while the body is read.
+    const duringRead = blocked();
+    if (duringRead) return duringRead;
     const upstream = await fetch(base + pathname + search, {
       method,
       headers: send,
-      body: method === "GET" ? undefined : await request.arrayBuffer(),
+      body,
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(entry ? 25000 : 90000),
     });
     // A 200 HTML wake-up page is not a receipt or a successful write.
-    if (
-      upstream.status >= 500 ||
-      upstream.headers.get("content-type")?.includes("text/html") ||
-      (upstream.status === 429 && upstream.headers.has("x-render-routing"))
-    ) {
-      await upstream.body?.cancel().catch(() => undefined);
-      forgetClosedHealth(base);
-      headers.set("Retry-After", upstream.headers.get("retry-after") || "5");
+    const wake = upstreamWake(upstream.status, upstream.headers, Date.now());
+    if (wake) {
+      if (wake.limited) noteClosedThrottle(base, wake.retryAt);
+      else forgetClosedHealth(base);
+      try { await upstream.body?.cancel(); } catch { /* already closed */ }
+      const shared = currentClosedThrottle(base);
+      retryHeaders(headers, Math.max(wake.retryAt, shared?.retryAt ?? 0), !!shared || wake.limited);
       return error(503);
     }
     if (access && upstream.ok) {

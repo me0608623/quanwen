@@ -1,6 +1,7 @@
 // The only mutable action is a single rollback of this workflow's newly live
 // API. Require the previous deployment to have been live and healthy first.
 import { setTimeout as sleep } from 'node:timers/promises';
+import { classifyStatus } from './render-watch-status.mjs';
 import { pathToFileURL } from 'node:url';
 
 const production = 'srv-d8hsdilckfvc73b4r8a0';
@@ -11,13 +12,20 @@ export async function probes(request = fetch) {
   const check = async (path, expected) => {
     try {
       const r = await request(origin + path, { redirect:'error', signal:AbortSignal.timeout(15000) });
-      if (r.status !== expected) {
-        await r.body?.cancel();
-        // Do not roll back on ambiguous network failures or edge throttling.
-        if (r.status === 429) return { limited: true, hint: r.headers.get('retry-after') };
-        return r.status === 503 ? 'unknown' : 'bad';
+      const state = classifyStatus(r.status, expected, r.headers.get('retry-after'));
+      if (state !== 'inspect') {
+        // Keep known status information if discarding the body fails.
+        try { await r.body?.cancel(); } catch { /* response already closed */ }
+        return state;
       }
-      if (path === '/health') return (await r.json()).status === 'ok' ? 'ok' : 'bad';
+      if (path === '/health') {
+        const mime = r.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+        if (mime !== 'application/json') {
+          await r.body?.cancel();
+          return 'unknown';
+        }
+        return (await r.json())?.status === 'ok' ? 'ok' : 'bad';
+      }
       await r.body?.cancel();
       return 'ok';
     } catch { return 'unknown'; }

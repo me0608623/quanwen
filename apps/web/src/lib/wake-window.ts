@@ -24,7 +24,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const HTTP_DATE =
   /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
 
-function retryAfterMs(hint: string | null, now: number): number | null {
+export function retryAfterMs(hint: string | null, now: number): number | null {
   if (typeof hint !== "string") return null;
   const t = hint.trim();
   if (/^\d+$/.test(t)) {
@@ -43,6 +43,7 @@ function retryAfterMs(hint: string | null, now: number): number | null {
   const at = Date.UTC(year, mon, day, hour, minute, second);
   const check = new Date(at);
   if (check.getUTCFullYear() !== year || check.getUTCMonth() !== mon || check.getUTCDate() !== day) return null;
+  if (check.toUTCString() !== t) return null;
   const delta = at - now;
   return delta > 0 ? delta : null;
 }

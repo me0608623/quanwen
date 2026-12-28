@@ -4,6 +4,44 @@ const isCount = (v) => Number.isSafeInteger(v) && v >= 0;
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
+const isNonblankString = (v) => typeof v === 'string' && v.trim() !== '';
+
+const isDense = (list) => {
+  for (let i = 0; i < list.length; i += 1) {
+    if (!Object.hasOwn(list, i)) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const findingCount = (findings) => {
+  if (findings === undefined) {
+    return 1;
+  }
+  if (!Array.isArray(findings) || findings.length === 0 || !isDense(findings)) {
+    throw new Error('Malformed advisory findings');
+  }
+  for (let i = 0; i < findings.length; i += 1) {
+    const finding = findings[i];
+    if (!isObject(finding)) {
+      throw new Error('Malformed advisory finding');
+    }
+    if (!isNonblankString(finding.version)) {
+      throw new Error('Malformed advisory finding version');
+    }
+    if (!Array.isArray(finding.paths) || !isDense(finding.paths)) {
+      throw new Error('Malformed advisory finding paths');
+    }
+    for (let j = 0; j < finding.paths.length; j += 1) {
+      if (!isNonblankString(finding.paths[j])) {
+        throw new Error('Malformed advisory finding paths');
+      }
+    }
+  }
+  return findings.length;
+};
+
 export function auditSummary(report) {
   if (!isObject(report)) {
     throw new Error('Malformed audit report');
@@ -37,11 +75,7 @@ export function auditSummary(report) {
       throw new Error('Advisory has an unknown severity');
     }
     // One advisory can cover several installed versions (one finding each).
-    if (advisory.findings !== undefined &&
-        (!Array.isArray(advisory.findings) || !advisory.findings.length)) {
-      throw new Error('Malformed advisory findings');
-    }
-    tally[advisory.severity] += advisory.findings?.length ?? 1;
+    tally[advisory.severity] += findingCount(advisory.findings);
   }
   for (const s of SEVERITIES) {
     if (tally[s] !== counts[s]) {

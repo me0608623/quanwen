@@ -6,9 +6,14 @@ on:
   pull_request:
     branches: [main, develop]
 
+permissions:
+  contents: read
+
 jobs:
   ai-prompt-change-guard:
     name: AI prompt change guard
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
     # 只在 PR 跑（push to main 不需要）；Phase II.7：對 prompts.ts diff 加 prominent warning
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -16,14 +21,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Detect prompt registry changes
         id: detect
         run: |
-          BASE="origin/${{ github.base_ref }}"
-          git fetch origin ${{ github.base_ref }} --depth=1
-          CHANGED=$(git diff --name-only "$BASE...HEAD" -- 'apps/api/src/ai-audit/prompts.ts' 'apps/api/src/ai-audit/schemas.ts' || true)
-          echo "files=$CHANGED" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          CHANGED=$(git diff --no-ext-diff --no-renames --name-only "$BASE_SHA" "$GITHUB_SHA" -- 'apps/api/src/ai-audit/prompts.ts' 'apps/api/src/ai-audit/schemas.ts')
           if [ -n "$CHANGED" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
@@ -33,7 +37,8 @@ jobs:
       - name: Show prompt diff in job summary
         if: steps.detect.outputs.changed == 'true'
         run: |
-          BASE="origin/${{ github.base_ref }}"
+          set -euo pipefail
+          files=('apps/api/src/ai-audit/prompts.ts' 'apps/api/src/ai-audit/schemas.ts')
           {
             echo '## ⚠️ AI Prompt Registry / Schema 變更偵測'
             echo ''
@@ -46,14 +51,12 @@ jobs:
             echo '- [ ] prompts.test.ts / schemas.test.ts 是否有對應更新？'
             echo ''
             echo '### Changed files'
-            echo '```'
-            echo '${{ steps.detect.outputs.files }}'
-            echo '```'
+            echo ''
+            git diff --no-ext-diff --no-renames --name-only "$BASE_SHA" "$GITHUB_SHA" -- "${files[@]}" | sed 's/^/    /'
             echo ''
             echo '### Diff'
-            echo '```diff'
-            git diff "$BASE...HEAD" -- 'apps/api/src/ai-audit/prompts.ts' 'apps/api/src/ai-audit/schemas.ts'
-            echo '```'
+            echo ''
+            git diff --no-ext-diff --no-renames "$BASE_SHA" "$GITHUB_SHA" -- "${files[@]}" | sed 's/\r/ /g;s/^/    /'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Fail-soft note (always pass)
@@ -61,10 +64,13 @@ jobs:
         run: echo "No AI prompt/schema changes in this PR."
 
   typecheck:
+    needs: audit
     name: Type-check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -77,10 +83,13 @@ jobs:
         run: pnpm type-check
 
   lint:
+    needs: audit
     name: Lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -94,11 +103,10 @@ jobs:
 
   audit:
     name: Security audit (high+ severity)
-    permissions:
-      contents: read
     uses: ./.github/workflows/dependency-audit.yml
 
   test:
+    needs: audit
     name: Unit + Integration tests
     runs-on: ubuntu-latest
     services:
@@ -126,6 +134,8 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -160,10 +170,13 @@ jobs:
           fail_ci_if_error: false
 
   build:
+    needs: audit
     name: Build (api + web)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -178,6 +191,7 @@ jobs:
           NEXT_PUBLIC_API_URL: http://localhost:3001/api/v1
 
   e2e:
+    needs: audit
     name: Playwright E2E
     # Playwright 1.60.0 無法在 Ubuntu 26.04 安裝 Chromium 相依套件。
     runs-on: ubuntu-24.04
@@ -206,6 +220,8 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -256,6 +272,7 @@ jobs:
           retention-days: 14
 
   docker-web:
+    needs: audit
     name: Docker build + smoke (web image)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -264,6 +281,8 @@ jobs:
     # 抓 Google Fonts；這兩個阻斷在 GitHub runner 都不存在，故 image build/run 在此補驗。
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: docker/setup-buildx-action@v3
 
       - name: Build web image
@@ -286,9 +305,9 @@ jobs:
       - name: Smoke test (standalone server responds)
         run: |
           for i in $(seq 1 30); do
-            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/ || true)
+            code=$(curl --max-time 5 -s -o /dev/null -w "%{http_code}" http://localhost:3000/) || code=000
             echo "attempt $i -> HTTP $code"
-            if [ -n "$code" ] && [ "$code" -ge 200 ] && [ "$code" -lt 500 ]; then
+            if [ "$code" = 200 ]; then
               echo "OK: web standalone container is serving (HTTP $code)"
               exit 0
             fi

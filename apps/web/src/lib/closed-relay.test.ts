@@ -320,3 +320,70 @@ it("backs off consecutive Render limits, respects longer hints and resets after 
   expect((await closedRelay(readiness())).headers.get("retry-after")).toBe("60");
   expect(send).toHaveBeenCalledTimes(6);
 });
+
+it("returns long cooldowns to older clients without queuing request bodies", async () => {
+  vi.useFakeTimers();
+  const fetcher = vi.fn().mockResolvedValue(new Response(null, {
+    status: 429,
+    headers: { "x-render-routing": "hibernate-rate-limited", "retry-after": "130" },
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const pending = closedRelay(access());
+  await vi.advanceTimersByTimeAsync(1);
+  const result = await pending;
+  expect(result.status).toBe(503);
+  expect(result.headers.get("retry-after")).toBe("130");
+  expect(result.headers.get("x-qw-wake")).toBe("limited");
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fetcher.mock.calls[0][0]).toMatch(/\/health$/);
+  expect(fetcher.mock.calls[0][1].body).toBeUndefined();
+});
+
+it("does not cancel a shared probe when an individual request is abandoned", async () => {
+  vi.useFakeTimers();
+  let finish!: (response: Response) => void;
+  const shared = new Promise<Response>((resolve) => { finish = resolve; });
+  const fetcher = vi.fn().mockReturnValueOnce(shared);
+  vi.stubGlobal("fetch", fetcher);
+  const client = new AbortController();
+  const abandoned = closedRelay(new Request(access(), { signal: client.signal }));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fetcher).toHaveBeenCalledOnce();
+  const other = closedRelay(readiness());
+  client.abort();
+  expect((await abandoned).status).toBe(503);
+  finish(Response.json({ status: "ok" }));
+  expect((await other).status).toBe(204);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])("shares only provider hibernation from a forwarded operation (routing=%s)", async (routing) => {
+  vi.useFakeTimers();
+  const headers = new Headers({ "retry-after": "130" });
+  if (routing) headers.set("x-render-routing", "hibernate-rate-limited");
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({}, { status: 429, headers }))
+    .mockImplementation(async () => Response.json({ status: "ok" }));
+  vi.stubGlobal("fetch", fetcher);
+  const feedback = () => new Request("https://sample.invalid/api/v1/beta/feedback", {
+    method: "POST",
+    headers: { origin: "https://sample.invalid", cookie: "qw_closed=fixture" },
+    body: "{}",
+  });
+  expect((await closedRelay(feedback())).status).toBe(routing ? 503 : 429);
+  const health = await closedRelay(readiness());
+  expect(health.status).toBe(routing ? 202 : 204);
+  if (routing) {
+    expect(health.headers.get("x-qw-wake")).toBe("limited");
+    expect(health.headers.get("retry-after")).toBe("130");
+    await vi.advanceTimersByTimeAsync(129999);
+    const blocked = await closedRelay(feedback());
+    expect(blocked.status).toBe(503);
+    expect(blocked.headers.get("retry-after")).toBe("1");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await closedRelay(readiness())).status).toBe(204);
+  }
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls[1][0]).toMatch(/\/health$/);
+});

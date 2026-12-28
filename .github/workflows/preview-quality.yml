@@ -8,7 +8,10 @@ concurrency:
   group: quanwen-preview-tests
   cancel-in-progress: true
 jobs:
+  audit:
+    uses: ./.github/workflows/dependency-audit.yml
   isolated:
+    needs: audit
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -43,6 +46,7 @@ jobs:
           bash scripts/isolated-postgres.sh stress 1000 replicas drill | tee "$RUNNER_TEMP/metrics"
           node -e 'const result=require("node:fs").readFileSync(process.argv[1],"utf8").split("\n").find(s=>s.startsWith("{\"name\":\"submit\"")); if (!result || JSON.parse(result).p95>=3000) throw Error("Submit p95 target missed");' "$RUNNER_TEMP/metrics"
   regression:
+    needs: audit
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

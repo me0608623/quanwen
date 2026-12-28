@@ -95,8 +95,11 @@ function visit(deadline: number, signal: AbortSignal): void {
   })();
 }
 
+let cooldown = 0;
+
 async function check() {
   const start = Date.now();
+  if (nextCheck <= start) nextCheck = 0;
   let deadline = start + 300000;
   const lifecycle = new AbortController();
   const signal = lifecycle.signal;
@@ -142,10 +145,12 @@ async function check() {
         // Only a fresh 204 marks readiness; never trust a stale probe.
         if (
           res.status === 204 &&
+          activeLifecycle === lifecycle &&
           Date.now() < deadline &&
           navigator.onLine &&
           !signal.aborted
         ) {
+          nextCheck = 0;
           update("ready", 240000);
           return true;
         }
@@ -157,19 +162,44 @@ async function check() {
           break;
         limited =
           res.status === 429 ||
-          (res.status === 202 && res.headers.get("x-qw-wake") === "limited");
+          ([202, 503].includes(res.status) &&
+            res.headers.get("x-qw-wake") === "limited");
         if (limited) {
           // A routing cooldown can outlast a normal startup. Space requests out
           // even when multiple serverless workers see the same cold service.
           deadline = start + 720000;
           pause = 60000 + Math.random() * 3000;
         }
+        const hint = res.headers.get("retry-after");
         const paced = connectionPause(
-          res.headers.get("retry-after"),
+          hint,
           pause,
           Date.now(),
           deadline,
         );
+        if (
+          paced === null &&
+          [202, 429, 503].includes(res.status) &&
+          activeLifecycle === lifecycle &&
+          !signal.aborted &&
+          navigator.onLine
+        ) {
+          const now = Date.now();
+          const retry = connectionPause(
+            hint,
+            1,
+            now,
+            Number.MAX_SAFE_INTEGER,
+          );
+          const cooldownFor =
+            retry === null && hint !== null && /^\d+$/.test(hint)
+              ? 720000
+              : retry;
+          if (cooldownFor !== null && cooldownFor > 1) {
+            cooldown = now + cooldownFor;
+            nextCheck = cooldown;
+          }
+        }
         if (paced === null) break;
         pause = paced;
       } catch {
@@ -218,6 +248,11 @@ export function ensureClosedReady(force = false): Promise<boolean> {
   if (pending && !stale) return pending;
   if (!navigator.onLine) {
     update("offline");
+    return Promise.resolve(false);
+  }
+  if (Date.now() < cooldown) {
+    nextCheck = cooldown;
+    update("unavailable");
     return Promise.resolve(false);
   }
   if (!stale && !force && Date.now() < until) return Promise.resolve(state === "ready");

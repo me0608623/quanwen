@@ -17,12 +17,12 @@ allowBuiltDependencies:
   - '@scarf/scarf'
 overrides:
   'multer': '2.5.0'
-  'minimatch': '>=9.0.7'
+  'minimatch': '11.0.27'
   'lodash': '>=4.17.24'
-  'glob': '>=10.5.0'
+  'glob': '14.0.9'
   'picomatch': '>=4.0.4'
   'tmp': '>=0.2.6'
-  'esbuild': '>=0.25.0'
+  'esbuild': '0.28.2'
   'vite': '8.1.7'
   'postcss': '8.5.35'
   'uuid': '>=11.1.1'
@@ -51,6 +51,11 @@ overrides:
   'exceljs>unzipper': '0.12.5'
   'parse5@8': '8.1.1'
   'es-toolkit@1': '1.54.0'
+  'postcss-selector-parser@6': '6.1.6'
+  'qs@6': '6.17.2'
+  'semver@6': '6.3.2'
+  'semver@7': '7.8.6'
+  'terser@5': '5.51.4'
 
 # Expo / browserslist packages publish often; shared root lockfile is verified
 # even for `pnpm install --filter web` in Docker, so exempt them from the

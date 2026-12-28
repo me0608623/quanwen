@@ -67,3 +67,63 @@ test('readiness still requires a protected route returning 401', async () => {
     assert.equal(state,status===401?'ok':status===503?'unknown':'bad');
   }
 });
+
+test('503 honors a nonempty server hint on either probe without replaying deployment', async () => {
+  for (const stage of [1,2]) {
+    let count = 0;
+    const state = await probes(async () => {
+      if (++count < stage) return Response.json({status:'ok'});
+      return new Response(null,{status:503,headers:{'retry-after':'135'}});
+    });
+    assert.equal(count,stage);
+    assert.deepEqual(state,{limited:true,hint:'135'});
+    const waits=[];
+    const {posts,result}=run(['ok',state,'ok'],false,waits);
+    await result;
+    assert.deepEqual(waits,[10000,135000]);
+    assert.deepEqual(posts,[['/deploys',{clearCache:'do_not_clear'}]]);
+  }
+});
+
+test('discarding the body cannot hide a throttled response or fabricate a hint', async () => {
+  for (const [status,hint,expected] of [
+    [503,'  ','unknown'],
+    [503,'Fri, 19 Jan 2029 12:00:00 GMT',{limited:true,hint:'Fri, 19 Jan 2029 12:00:00 GMT'}],
+    [429,null,{limited:true,hint:null}],
+  ]) {
+    const state=await probes(async()=>({
+      status,headers:new Headers(hint ? {'retry-after':hint} : {}),
+      body:{cancel:async()=>{throw Error('closed');}},
+    }));
+    assert.deepEqual(state,expected);
+  }
+});
+
+test('transient gateway failures cannot cause rollback or satisfy readiness', async () => {
+  for (const stage of [1, 2]) {
+    for (const status of [408, 502, 504, 520, 524, 500]) {
+      let calls = 0;
+      const state = await probes(async () => {
+        if (++calls < stage) return Response.json({status: 'ok'});
+        return new Response(null, {status});
+      });
+      assert.equal(calls, stage);
+      assert.equal(state, status === 500 ? 'bad' : 'unknown');
+      const { posts, result } = run(['ok', state, state, state]);
+      await assert.rejects(result, status === 500 ? /Rollback requested/ : /inconclusive/);
+      assert.equal(posts.length, status === 500 ? 2 : 1);
+    }
+  }
+});
+
+test('a successful-looking wake page never opens the access probe', async () => {
+  for (const type of ['text/html', 'application/jsonp']) {
+    let calls = 0;
+    const state = await probes(async () => {
+      calls++;
+      return new Response('{"status":"ok"}', {headers: {'content-type': type}});
+    });
+    assert.equal(state, 'unknown');
+    assert.equal(calls, 1);
+  }
+});

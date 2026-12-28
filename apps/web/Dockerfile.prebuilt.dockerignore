@@ -1,0 +1,17 @@
+# Dockerfile.prebuilt 的獨立建置範圍，保留 standalone 所需的依賴。
+**
+!apps/web/.next/standalone/**
+!apps/web/.next/static/**
+!apps/web/public/**
+
+# 例外之後再次排除，避免輸出目錄混入本機機密。
+**/.vercel
+**/.git
+**/.env
+**/.env.*
+**/.npmrc
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/*.log

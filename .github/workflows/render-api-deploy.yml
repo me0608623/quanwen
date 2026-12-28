@@ -12,7 +12,7 @@ on:
       - 'apps/api/**'
       - 'scripts/closed-*.mjs'
       - 'scripts/render-watch*.mjs'
-      - 'scripts/audit-policy*.mjs'
+      - 'scripts/audit-*.mjs'
       - 'scripts/security-audit.mjs'
       - '.github/workflows/dependency-audit.yml'
       - 'packages/**'

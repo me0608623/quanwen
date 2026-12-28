@@ -34,7 +34,7 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "cookie-parser": "^1.4.7",
-    "csv-parse": "^6.2.1",
+    "csv-parse": "7.0.3",
     "docx": "9.5.1",
     "dotenv": "^17.4.2",
     "drizzle-orm": "^0.45.2",
@@ -82,12 +82,12 @@
     "@types/web-push": "3.6.4",
     "@typescript-eslint/eslint-plugin": "^8.60.0",
     "@typescript-eslint/parser": "^8.60.0",
-    "@vitest/coverage-v8": "^4.1.7",
+    "@vitest/coverage-v8": "4.1.12",
     "drizzle-kit": "^0.31.10",
     "eslint": "^9.0.0",
     "supertest": "^7.2.2",
     "tsx": "^4.22.3",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.7"
+    "vitest": "4.1.12"
   }
 }
