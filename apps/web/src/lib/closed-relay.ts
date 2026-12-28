@@ -1,3 +1,4 @@
+import { closedOrigin } from "./closed-origin";
 import { NextRequest, NextResponse } from "next/server";
 
 import { checkClosedHealth, currentClosedThrottle, forgetClosedHealth, noteClosedThrottle } from "./closed-health";
@@ -22,7 +23,7 @@ export async function closedRelay(request: Request) {
     ["127.0.0.1", "localhost"].includes(hostname);
   const base = local
     ? "http://127.0.0.63:3461"
-    : "https://quanwen-api.onrender.com";
+    : closedOrigin();
   const method = request.method;
   const headers = new Headers({ "Cache-Control": "private, no-store" });
   const error = (status: number) =>

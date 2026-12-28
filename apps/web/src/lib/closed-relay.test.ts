@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { closedOrigin } from "./closed-origin";
 let closedRelay: typeof import("./closed-relay").closedRelay;
 beforeEach(async () => {
   vi.resetModules();
@@ -104,7 +105,7 @@ it("coalesces 65 callers, forwards no credentials, honors backoff and refreshes"
   ).toBe(true);
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(fetcher.mock.calls[0][0]).toBe(
-    "https://quanwen-api.onrender.com/health",
+    closedOrigin() + "/health",
   );
   expect(fetcher.mock.calls[0][1].headers).toBeUndefined();
   await vi.advanceTimersByTimeAsync(19000);

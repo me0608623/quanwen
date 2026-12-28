@@ -1,4 +1,5 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
+vi.mock("./closed-origin", () => ({ NORTHFLANK_PIN: "" }));
 beforeEach(() => {
   vi.resetModules();
   vi.useFakeTimers();

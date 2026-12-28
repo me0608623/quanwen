@@ -81,7 +81,7 @@ export function ClosedConnection() {
     limited:
       "服務暫時限制啟動次數，預計 " +
       new Date(retryAt).toLocaleTimeString("zh-TW", { hour12: false }) +
-      " 再檢查。請保留此頁，最多等待 12 分鐘。",
+      " 再檢查。請保留此頁，若多次受限將停止自動重試。",
     offline: "目前離線。請保留此頁，恢復網路後會自動檢查連線。",
     unavailable: cooling
       ? "服務暫時限流，" + new Date(retryAt).toLocaleString("zh-TW", {
@@ -103,7 +103,7 @@ export function ClosedConnection() {
         />
       )}
       <span>{message}</span>
-      {(state === 'slow' || state === 'limited') && (
+      {(state === 'slow' || state === 'limited' || state === 'unavailable') && (
         <a
           href='/experience'
           target='_blank'

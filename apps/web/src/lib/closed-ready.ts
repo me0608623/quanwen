@@ -1,6 +1,7 @@
 // Browser only. There is no timer keeping the service awake while idle.
 // A single foreground visit or action can wait across multiple short checks.
 import { connectionPause } from "./connection-pause";
+import { NORTHFLANK_PIN } from "./closed-origin";
 type State =
   | "idle"
   | "checking"
@@ -46,7 +47,7 @@ let visiting = false;
 function visit(deadline: number, signal: AbortSignal): void {
   // Never block: the browser health visit is fire-and-forget and never
   // gates the same-origin relay probe.
-  if (visiting) return;
+  if (NORTHFLANK_PIN || visiting) return;
   if (
     !["https://quanwen.tw", "https://beta.quanwen.tw"].includes(
       location.origin,
