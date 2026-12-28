@@ -1,6 +1,6 @@
 /**
  * Contract: deterministic retry delay (ms) for an anonymous rate-limited probe.
- * - consecutive strikes 1 / 2 / 3+ => 60000 / 120000 / 240000
+ * - consecutive strikes 1 / 2 / 3+ => 60000 / 75000 / 90000
  * - invalid strikes default to 1; finite strikes are floored then clamped to 1..3
  * - adds floor(3000 * clamp(jitter, 0, 1)); nonfinite jitter adds 0
  * - never shorter than a valid Retry-After hint (trimmed integer seconds, or a
@@ -12,7 +12,7 @@ export function wakeDelay(strikes: number, hint: string | null, now: number, jit
   const MAX = Number.MAX_SAFE_INTEGER;
   let s = Number.isFinite(strikes) ? Math.floor(strikes) : 1;
   s = Math.min(3, Math.max(1, s));
-  const base = s === 1 ? 60000 : s === 2 ? 120000 : 240000;
+  const base = s === 1 ? 60000 : s === 2 ? 75000 : 90000;
   const j = Number.isFinite(jitter) ? Math.min(1, Math.max(0, jitter)) : 0;
   let delay = base + Math.floor(3000 * j);
   const min = retryAfterMs(hint, now);

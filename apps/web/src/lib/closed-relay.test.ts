@@ -310,7 +310,7 @@ it("backs off consecutive Render limits, respects longer hints and resets after 
     .mockResolvedValueOnce(Response.json({ status: "ok" }))
     .mockResolvedValueOnce(limited());
   vi.stubGlobal("fetch", send);
-  for (const seconds of [60, 120, 240, 420]) {
+  for (const seconds of [60, 75, 90, 420]) {
     const results = await Promise.all([closedRelay(readiness()), closedRelay(readiness())]);
     for (const result of results) expect(result.headers.get("retry-after")).toBe(String(seconds));
     await vi.advanceTimersByTimeAsync(seconds * 1000);
@@ -441,4 +441,39 @@ it.each([
   });
   expect((await closedRelay(request)).status).toBe(400);
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("replays the measured three silent limits with a single 37.728s wake and no user payload", async () => {
+  vi.useFakeTimers();
+  const started = Date.now();
+  const send = vi.fn(async (_url: string, _init: RequestInit): Promise<Response> => {
+    if (send.mock.calls.length <= 3) {
+      return new Response(null, {
+        status: 429,
+        headers: { "x-render-routing": "hibernate-rate-limited" },
+      });
+    }
+    await new Promise<void>(resolve => setTimeout(resolve, 37728));
+    return Response.json({ status: "ok" });
+  });
+  vi.stubGlobal("fetch", send);
+  for (const [i, seconds] of [60, 75, 90].entries()) {
+    const res = await closedRelay(readiness());
+    expect(res.status).toBe(202);
+    expect(res.headers.get("retry-after")).toBe(String(seconds));
+    await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
+    expect((await closedRelay(readiness())).status).toBe(202);
+    expect(send).toHaveBeenCalledTimes(i + 1);
+    await vi.advanceTimersByTimeAsync(1);
+  }
+  const joined = Promise.all([closedRelay(readiness()), closedRelay(readiness())]);
+  await vi.advanceTimersByTimeAsync(37728);
+  expect((await joined).map(r => r.status)).toEqual([204, 204]);
+  expect(Date.now() - started).toBe(262728);
+  expect(send).toHaveBeenCalledTimes(4);
+  for (const [url, init] of send.mock.calls) {
+    expect(new URL(url).pathname).toBe("/health");
+    expect(init.body).toBeUndefined();
+    expect(init.headers).toBeUndefined();
+  }
 });
