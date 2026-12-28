@@ -1,7 +1,8 @@
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, LoaderCircle } from 'lucide-react'
 
 export interface GuestChoicesProps {
   busy: boolean
+  pending?: 'surveyor' | 'respondent' | 'invite'
   enter: (role: 'surveyor' | 'respondent') => void
 }
 
@@ -10,24 +11,27 @@ interface GuestChoice {
   readonly label: string
   readonly description: string
   readonly action: string
+  readonly pendingAction: string
 }
 
 const choices: readonly GuestChoice[] = [
   {
     role: 'surveyor',
     label: '我想發問卷',
-    description: '輕鬆建立問卷，即時查看回覆與統計結果。',
+    description: '找到合適的填答者，回覆自動整理成圖表。',
     action: '開始建立',
+    pendingAction: '前往問卷管理…',
   },
   {
     role: 'respondent',
     label: '我想填問卷',
-    description: '快速填寫問卷，隨時追蹤審核進度。',
+    description: '每天花幾分鐘填答，隨時查看問幣明細。',
     action: '開始填寫',
+    pendingAction: '前往填答清單…',
   },
 ]
 
-export function GuestChoices({ busy, enter }: GuestChoicesProps) {
+export function GuestChoices({ busy, pending, enter }: GuestChoicesProps) {
   return (
     <div className="qw-choices" aria-busy={busy}>
       {choices.map((choice) => (
@@ -36,6 +40,7 @@ export function GuestChoices({ busy, enter }: GuestChoicesProps) {
           type="button"
           className="qw-sheet"
           data-role={choice.role}
+          data-pending={busy && pending === choice.role ? 'true' : undefined}
           aria-label={choice.label}
           disabled={busy}
           onClick={() => enter(choice.role)}
@@ -45,8 +50,12 @@ export function GuestChoices({ busy, enter }: GuestChoicesProps) {
             <strong>{choice.label}</strong>
             <span>{choice.description}</span>
             <em>
-              {choice.action}
-              <ArrowRight aria-hidden="true" />
+              {busy && pending === choice.role ? choice.pendingAction : choice.action}
+              {busy && pending === choice.role ? (
+                <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />
+              ) : (
+                <ArrowRight aria-hidden="true" />
+              )}
             </em>
           </span>
         </button>

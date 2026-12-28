@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { GrowthStatus, type GrowthData } from "./growth-status";
 import { QualityStatus, type QualityData } from "./quality-status";
 import { ServiceStatus, type ServiceData } from "./service-status";
@@ -6,11 +7,14 @@ import { Inbox } from "./inbox";
 
 import { useEffect, useState, useRef, useSyncExternalStore } from "react";
 import "./entry.css";
+import { useCoolingDown } from "@/lib/use-cooling-down";
+import { CouponCode } from "./coupon-code";
 import { GuestChoices } from "./guest-choices";
 import { ArrowRight } from "lucide-react";
 import {
   closedDisconnected,
   closedState,
+  closedRetryAt,
   ensureClosedReady,
   subscribeClosed,
 } from "@/lib/closed-ready";
@@ -121,15 +125,7 @@ function Coupons() {
           <div className="break-words">
             {c.brandName} · {c.title}
           </div>
-          {c.status === "active" &&
-          (!c.expiresAt || Date.parse(c.expiresAt) > Date.now()) ? (
-            <details>
-              <summary className="cursor-pointer py-2">顯示示範券碼</summary>
-              <code className="break-all">{c.code}</code>
-            </details>
-          ) : (
-            <p>{c.status === "used" ? "已核銷" : "已到期"}</p>
-          )}
+          <CouponCode status={c.status} expiresAt={c.expiresAt} code={c.code} />
         </div>
       ))}
     </section>
@@ -146,7 +142,7 @@ export default function Beta() {
     "surveyor" | "respondent" | "invite"
   >();
   function enter(guest?: "surveyor" | "respondent") {
-    if (busy || entry.current || (!guest && !code.trim())) return;
+    if (busy || cooling || entry.current || (!guest && !code.trim())) return;
     const controller = new AbortController();
     entry.current = controller;
     setEntering(guest ?? "invite");
@@ -169,6 +165,8 @@ export default function Beta() {
     closedState,
     () => "idle",
   );
+  const retryAt = useSyncExternalStore(subscribeClosed, closedRetryAt, () => 0);
+  const cooling = useCoolingDown(connection === "unavailable" ? retryAt : 0);
   const [connecting, setConnecting] = useState(false);
   useEffect(() => {
     if (!busy || seat) return;
@@ -240,7 +238,7 @@ export default function Beta() {
     };
   }, []);
   if (process.env.NEXT_PUBLIC_CLOSED_BETA !== "1")
-    return <a href="/">返回首頁</a>;
+    return <Link href="/">返回首頁</Link>;
   return (
     <main className="qw-entry">
       <div className={seat ? "mx-auto max-w-4xl space-y-7" : "qw-spread"}>
@@ -257,14 +255,37 @@ export default function Beta() {
                 new Date(seat.expires).toLocaleDateString("zh-TW", {
                   timeZone: "Asia/Taipei",
                 })
-              : "券問串起發問的人與願意分享觀點的人。"}
+              : "今天，想問個問題，還是分享你的答案？"}
           </p>
         </header>
         {!seat ? (
           <>
-            <GuestChoices busy={busy} enter={enter} />
+            <GuestChoices busy={busy || cooling} pending={entering} enter={enter} />
+            {connecting && entering && (
+              <p role="status" className="qw-entry-action">
+                {["checking", "waking", "slow", "limited"].includes(
+                  connection,
+                ) && entering ? (
+                  <>
+                    連線後會自動繼續。
+                    <button
+                      type="button"
+                      className="ml-2 min-h-11 underline"
+                      onClick={() => {
+                        if (closedState() !== "ready") entry.current?.abort();
+                      }}
+                    >
+                      取消等待
+                    </button>
+                  </>
+                ) : (
+                  "正在進入平台，無須重複操作。"
+                )}
+              </p>
+            )}
+            {notice && <p role="status" className="qw-entry-notice">{notice}</p>}
             <p className="qw-note">
-              選擇身分即可進入，無須註冊。訪客資料限本瀏覽器存取，最長 14 天。
+              免註冊即可進入。訪客資料只在這個瀏覽器可用，最長保留 14 天。
               <br />
               離開平台或清除 Cookie
               後無法找回。請只使用模擬資料，問幣無法購買或提領。
@@ -286,6 +307,7 @@ export default function Beta() {
                 <div className="mt-3 flex flex-col gap-3 sm:flex-row">
                   <input
                     id="code"
+                    aria-label="專屬邀請碼"
                     readOnly={busy}
                     required
                     maxLength={64}
@@ -297,7 +319,7 @@ export default function Beta() {
                     placeholder="請貼上你的邀請碼"
                   />
                   <button
-                    disabled={busy || !code.trim()}
+                    disabled={busy || cooling || !code.trim()}
                     className={button + " shrink-0"}
                   >
                     {entering === "invite" ? "確認中…" : "進入平台"}
@@ -306,28 +328,6 @@ export default function Beta() {
                 </div>
               </form>
             </details>
-            {connecting && entering && (
-              <p role="status" className="mt-3 text-sm leading-6">
-                {["checking", "waking", "slow", "limited"].includes(
-                  connection,
-                ) && entering ? (
-                  <>
-                    正在連線，連線後會自動繼續。
-                    <button
-                      type="button"
-                      className="ml-2 min-h-11 underline"
-                      onClick={() => {
-                        if (closedState() !== "ready") entry.current?.abort();
-                      }}
-                    >
-                      取消等待
-                    </button>
-                  </>
-                ) : (
-                  "正在進入平台，無須重複操作。"
-                )}
-              </p>
-            )}
           </>
         ) : (
           <>
@@ -487,6 +487,7 @@ export default function Beta() {
                 </p>
                 <textarea
                   id="feedback"
+                  aria-label="分享使用心得"
                   rows={4}
                   className={field}
                   value={body}
@@ -504,7 +505,7 @@ export default function Beta() {
             )}
           </>
         )}
-        {notice && (
+        {notice && seat && (
           <p role="status" className="text-center font-medium text-[#81452e]">
             {notice}
           </p>

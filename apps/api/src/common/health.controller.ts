@@ -56,12 +56,19 @@ export class HealthController {
   }
 
   private readonly active = new Map<'db' | 'redis', Promise<DepCheck>>();
+  private readonly outstanding = new Map<'db' | 'redis', number>();
 
   private probe(kind: 'db' | 'redis'): Promise<DepCheck> {
     // Share the deadline as well as the request. A stalled query must not block later probes.
     const active = this.active.get(kind);
     if (active) return active;
-    const check = kind === 'db' ? this.checkDb() : this.checkRedis();
+    if ((this.outstanding.get(kind) ?? 0) >= 2) return Promise.resolve<DepCheck>({ status: 'down', error: 'timeout' });
+    this.outstanding.set(kind, (this.outstanding.get(kind) ?? 0) + 1);
+    const check = (kind === 'db' ? this.checkDb() : this.checkRedis()).finally(() => {
+      const left = (this.outstanding.get(kind) ?? 1) - 1;
+      if (left > 0) this.outstanding.set(kind, left);
+      else this.outstanding.delete(kind);
+    });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<DepCheck>((resolve) => {
       timer = setTimeout(() => resolve({ status: 'down', error: 'timeout' }), 3000);

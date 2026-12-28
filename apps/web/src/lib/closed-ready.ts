@@ -1,6 +1,7 @@
 // Browser only. There is no timer keeping the service awake while idle.
 // A single foreground visit or action can wait across multiple short checks.
 import { connectionPause } from "./connection-pause";
+import { rememberRetry, sharedRetry } from "./shared-retry";
 import { NORTHFLANK_PIN } from "./closed-origin";
 type State =
   | "idle"
@@ -98,7 +99,7 @@ function visit(deadline: number, signal: AbortSignal): void {
 
 let cooldown = 0;
 
-async function check() {
+async function check(single: boolean) {
   const start = Date.now();
   if (nextCheck <= start) nextCheck = 0;
   let deadline = start + 300000;
@@ -120,8 +121,16 @@ async function check() {
   try {
     for (let i = 0; i < 28 && Date.now() < deadline && !signal.aborted; i++) {
       if (!navigator.onLine) break;
+      // Another tab may have learned of a longer window while we waited.
+      if (i > 0) {
+        const shared = sharedRetry(Date.now());
+        if (shared) {
+          nextCheck = cooldown = Math.max(cooldown, shared);
+          break;
+        }
+      }
       if (state === "limited") update("waking");
-      if (i === 0) {
+      if (i === 0 && !single) {
         visit(deadline, signal);
         if (!navigator.onLine || Date.now() >= deadline || signal.aborted)
           break;
@@ -152,7 +161,7 @@ async function check() {
           navigator.onLine &&
           !signal.aborted
         ) {
-          nextCheck = 0;
+          cooldown = nextCheck = 0;
           update("ready", 240000);
           return true;
         }
@@ -196,12 +205,25 @@ async function check() {
               : 60000 + Math.random() * 3000;
         }
         const hint = res.headers.get("retry-after");
-        const paced = connectionPause(
-          hint,
-          pause,
-          Date.now(),
-          deadline,
-        );
+        // Same-origin, anonymous relay instructions only. Never share session
+        // data, a "ready" decision or a user-specific rate limit across tabs.
+        if (
+          limited &&
+          res.status === 202 &&
+          hint &&
+          /^[1-9]\d*$/.test(hint) &&
+          res.url === location.origin + "/api/v1/beta/connection" &&
+          activeLifecycle === lifecycle &&
+          !signal.aborted
+        ) {
+          const now = Date.now();
+          const end = now + Number(hint) * 1000;
+          if (Number.isSafeInteger(end)) {
+            cooldown = Math.max(cooldown, end);
+            rememberRetry(now, end);
+          }
+        }
+        const paced = connectionPause(hint, pause, Date.now(), deadline);
         if (
           paced === null &&
           [202, 429, 503].includes(res.status) &&
@@ -210,12 +232,7 @@ async function check() {
           navigator.onLine
         ) {
           const now = Date.now();
-          const retry = connectionPause(
-            hint,
-            1,
-            now,
-            Number.MAX_SAFE_INTEGER,
-          );
+          const retry = connectionPause(hint, 1, now, Number.MAX_SAFE_INTEGER);
           const cooldownFor =
             retry === null && hint !== null && /^\d+$/.test(hint)
               ? 720000
@@ -234,7 +251,7 @@ async function check() {
         signal.removeEventListener("abort", onLifecycleAbort);
       }
       if (!navigator.onLine || signal.aborted) break;
-      if (limited && i >= 2) {
+      if (single || (limited && i >= 2)) {
         nextCheck = cooldown = Date.now() + Math.ceil(pause);
         break;
       }
@@ -269,6 +286,15 @@ async function check() {
 }
 
 export function ensureClosedReady(force = false): Promise<boolean> {
+  return requestCheck(force, false);
+}
+
+// A visitor can opt into a single status check. It never submits their action.
+export function recheckClosedOnce(): Promise<boolean> {
+  return requestCheck(true, true);
+}
+
+function requestCheck(force: boolean, single: boolean): Promise<boolean> {
   if (
     typeof window === "undefined" ||
     process.env.NEXT_PUBLIC_CLOSED_BETA !== "1"
@@ -279,13 +305,21 @@ export function ensureClosedReady(force = false): Promise<boolean> {
     update("offline");
     return Promise.resolve(false);
   }
-  if (Date.now() < cooldown) {
+  const now = Date.now();
+  const shared = sharedRetry(now);
+  if (shared > cooldown) cooldown = shared;
+  if (now < cooldown) {
     nextCheck = cooldown;
     update("unavailable");
     return Promise.resolve(false);
   }
-  if (!stale && !force && Date.now() < until) return Promise.resolve(state === "ready");
-  const current = check().finally(() => {
+  if (cooldown) {
+    cooldown = 0;
+    if (state === "unavailable") until = 0;
+  }
+  if (!stale && !force && Date.now() < until)
+    return Promise.resolve(state === "ready");
+  const current = check(single).finally(() => {
     if (pending === current) {
       pending = undefined;
       stale = false;

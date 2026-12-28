@@ -1,0 +1,110 @@
+.qw-strip {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  color: #22483f;
+  background: #f2f5eb;
+  border-block: 1px solid #23564926;
+  box-shadow: 0 4px 16px #533c1d08;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.qw-strip:is([data-state="unavailable"], [data-state="offline"]) {
+  background: #fff2e3;
+  color: #763c20;
+  border-color: #90481f26;
+}
+.qw-strip-inner,
+.qw-strip-message,
+.qw-strip-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.qw-strip-inner {
+  padding: 6px max(4%, 12px);
+  min-height: 54px;
+  justify-content: center;
+  flex-wrap: wrap;
+  column-gap: 24px;
+}
+.qw-strip-message {
+  min-width: 0;
+}
+.qw-strip-message svg {
+  flex: none;
+  width: 20px;
+}
+.qw-connection-clock {
+  font: 600 16px/1.35 ui-monospace, monospace;
+  border-inline-start: 1px solid currentColor;
+  padding-inline-start: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.qw-strip-actions {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 12px;
+}
+.qw-strip-actions:empty {
+  display: none;
+}
+.qw-strip-actions :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  font-weight: 600;
+  text-underline-offset: 4px;
+}
+.qw-strip-actions a {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+}
+.qw-strip-actions button:enabled {
+  padding-inline: 16px;
+  border-radius: 999px;
+  background: #224b46;
+  color: white;
+}
+.qw-strip-actions button[aria-pressed="true"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px currentColor;
+  color: inherit;
+}
+.qw-strip-actions button:disabled {
+  cursor: not-allowed;
+  opacity: .68;
+}
+.qw-strip-actions :is(button, a):focus-visible,
+.qw-entry .qw-sheet:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+.qw-strip-actions button:enabled:focus-visible {
+  outline-color: #224b46;
+}
+@media (max-width: 650px) {
+  .qw-strip-inner {
+    padding-block: 9px 6px;
+    gap: 3px;
+  }
+  .qw-strip-message {
+    gap: 7px;
+    font-size: 13px;
+  }
+  .qw-strip-actions {
+    font-size: 13px;
+    gap: 0 10px;
+  }
+  .qw-strip-actions button:enabled {
+    padding-inline: 12px;
+  }
+  .qw-strip-message svg {
+    width: 17px;
+  }
+}
+@media (max-height: 490px) {
+  .qw-strip { position: static; }
+}

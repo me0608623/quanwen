@@ -1,5 +1,6 @@
 // Server-only. Coalesce demand on this worker without sharing a user's
 // cancellation, invitation, request headers, cookies or response body.
+import { healthyBody } from "./health-body";
 import { retryAfterMs, wakeDelay } from "./wake-window";
 
 type Health = { ready: boolean; retryAt: number; throttled?: boolean };
@@ -23,7 +24,7 @@ async function probe(base: string, strikes: number): Promise<Health> {
     if (
       response.status === 200 &&
       isJsonMediaType(response.headers.get("content-type")) &&
-      (await response.json())?.status === "ok"
+      await healthyBody(response)
     ) {
       return { ready: true, retryAt: Date.now() + 12000 };
     }
@@ -36,7 +37,7 @@ async function probe(base: string, strikes: number): Promise<Health> {
       const ms = retryAfterMs(hint, Date.now());
       if (ms !== null) delay = Math.max(delay, ms);
     }
-    await response.body?.cancel().catch(() => undefined);
+    void response.body?.cancel().catch(() => undefined);
   } catch {
     // Render may send an HTML startup screen or close a dormant connection.
   }
