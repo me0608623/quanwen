@@ -503,13 +503,13 @@ export default function SurveyStatsPage() {
         <div className="pointer-events-none absolute -right-20 -top-28 h-72 w-72 rounded-full bg-white/10 blur-3xl" />
         <div className="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <button onClick={() => router.push('/dashboard')} className="inline-flex items-center gap-1.5 text-xs font-medium text-white/75 hover:text-white">
+            <button onClick={() => router.push('/dashboard')} className="inline-flex items-center gap-1.5 text-xs font-medium text-white hover:underline">
               <ArrowLeft className="h-3.5 w-3.5" />
               返回我的問卷
             </button>
             <p className="mt-6 text-xs font-bold uppercase tracking-[0.2em] text-cyan-100">Survey Analytics Workspace</p>
             <h1 className="mt-2 max-w-3xl text-3xl font-bold tracking-tight md:text-4xl">{stats.title}</h1>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-white/75">
+            <p className="mt-3 max-w-2xl text-sm leading-6 text-white">
               集中查看回收進度、樣本品質、量化圖表與分析摘要，將填答資料整理成可採取行動的結論。
             </p>
             {statusPending && !showPauseConfirm && !showCloseConfirm && (
@@ -596,9 +596,9 @@ export default function SurveyStatsPage() {
           </div>
         </div>
         {received > 0 && (
-          <p className="mt-3 border-t border-slate-300/60 pt-3 text-sm leading-relaxed text-slate-700">
+          <p className="relative mt-4 border-t border-white/30 pt-3 text-sm leading-relaxed text-white">
             {stats.pendingReview != null && stats.excluded != null && (
-              <span className="mr-2 font-semibold">待複核 {stats.pendingReview} 份 · 未通過 {stats.excluded} 份</span>
+              <span className="mb-1 block font-semibold">待複核 {stats.pendingReview} 份 · 未通過 {stats.excluded} 份</span>
             )}
             逐題統計與答卷匯出只計有效樣本。平均品質涵蓋所有已有評分的答卷。
           </p>
@@ -615,7 +615,7 @@ export default function SurveyStatsPage() {
         <div className="flex flex-wrap gap-x-6 gap-y-4">
           {/* 原始資料 */}
           <div className="flex flex-col gap-1.5">
-            <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">原始資料</p>
+            <p className="text-xs font-semibold uppercase tracking-widest text-slate-600">原始資料</p>
             <div className="flex flex-wrap gap-2">
               <button
                 onClick={() => handleExportCsv(false)}
@@ -623,7 +623,7 @@ export default function SurveyStatsPage() {
                 aria-label="下載 CSV：有效樣本，程式用"
               >
                 <span className="inline-flex items-center gap-1.5"><Download className="h-3.5 w-3.5" /> CSV</span>
-                <span className="mt-0.5 text-[10px] font-normal text-slate-400">有效樣本 · 程式用</span>
+                <span className="mt-0.5 text-xs font-normal text-slate-600">有效樣本 · 程式用</span>
               </button>
               <button
                 onClick={() => handleExportCsv(true)}
@@ -631,7 +631,7 @@ export default function SurveyStatsPage() {
                 aria-label="下載乾淨 CSV：僅品質分數 70 分以上"
               >
                 <span className="inline-flex items-center gap-1.5"><Funnel aria-hidden="true" className="h-3.5 w-3.5" /> 乾淨 CSV</span>
-                <span className="mt-0.5 text-[10px] font-normal text-[#126b8a]/70">僅品質 ≥ 70</span>
+                <span className="mt-0.5 text-xs font-normal text-[#0f5d78]">僅品質 ≥ 70</span>
               </button>
               <button
                 onClick={handleExportJson}
@@ -639,14 +639,14 @@ export default function SurveyStatsPage() {
                 aria-label="下載 JSON：結構化格式，程式 / 資料分析用"
               >
                 <span>{'{ } JSON'}</span>
-                <span className="mt-0.5 text-[10px] font-normal text-slate-400">有效樣本 · 程式用</span>
+                <span className="mt-0.5 text-xs font-normal text-slate-600">有效樣本 · 程式用</span>
               </button>
             </div>
           </div>
 
           {/* 給人看（原始文字 Excel） */}
           <div className="flex flex-col gap-1.5">
-            <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">給人看（原始文字）</p>
+            <p className="text-xs font-semibold uppercase tracking-widest text-slate-600">給人看（原始文字）</p>
             <div className="flex flex-wrap gap-2">
               <button
                 onClick={() => handleExportXlsx(false)}
@@ -654,7 +654,7 @@ export default function SurveyStatsPage() {
                 aria-label="下載 Excel：有效樣本，含填答資料與摘要兩個工作表"
               >
                 <span className="inline-flex items-center gap-1.5"><FileSpreadsheet className="h-3.5 w-3.5" /> Excel</span>
-                <span className="mt-0.5 text-[10px] font-normal text-emerald-600/80">有效樣本 · 含摘要</span>
+                <span className="mt-0.5 text-xs font-normal text-emerald-800">有效樣本 · 含摘要</span>
               </button>
               <button
                 onClick={() => handleExportXlsx(true)}
@@ -662,14 +662,14 @@ export default function SurveyStatsPage() {
                 aria-label="下載乾淨 Excel：僅品質分數 70 分以上的高品質樣本"
               >
                 <span className="inline-flex items-center gap-1.5"><Funnel aria-hidden="true" className="h-3.5 w-3.5" /> 乾淨 Excel</span>
-                <span className="mt-0.5 text-[10px] font-normal text-white/70">僅品質 ≥ 70</span>
+                <span className="mt-0.5 text-xs font-normal text-white">僅品質 ≥ 70</span>
               </button>
             </div>
           </div>
 
           {/* 統計軟體（數值編碼） */}
           <div className="flex flex-col gap-1.5">
-            <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">統計軟體（數值編碼）</p>
+            <p className="text-xs font-semibold uppercase tracking-widest text-slate-600">統計軟體（數值編碼）</p>
             <div className="flex flex-wrap gap-2">
               <button
                 onClick={() => handleExportStatsXlsx(false)}
@@ -677,7 +677,7 @@ export default function SurveyStatsPage() {
                 aria-label="下載 JASP/SPSS 格式 Excel：數值編碼、Value Labels、多選題 0/1 拆欄，有效樣本"
               >
                 <span className="inline-flex items-center gap-1.5"><FileSpreadsheet className="h-3.5 w-3.5" /> JASP / SPSS</span>
-                <span className="mt-0.5 text-[10px] font-normal text-indigo-600/80">有效樣本 · 0/1 拆欄</span>
+                <span className="mt-0.5 text-xs font-normal text-indigo-800">有效樣本 · 0/1 拆欄</span>
               </button>
               <button
                 onClick={() => handleExportStatsXlsx(true)}
@@ -685,14 +685,14 @@ export default function SurveyStatsPage() {
                 aria-label="下載乾淨 JASP/SPSS 格式 Excel：僅品質分數 70 分以上，數值編碼、Value Labels、0/1 拆欄"
               >
                 <span className="inline-flex items-center gap-1.5"><Funnel aria-hidden="true" className="h-3.5 w-3.5" /> 乾淨 JASP/SPSS</span>
-                <span className="mt-0.5 text-[10px] font-normal text-white/70">僅品質 ≥ 70</span>
+                <span className="mt-0.5 text-xs font-normal text-white">僅品質 ≥ 70</span>
               </button>
             </div>
           </div>
 
           {/* 報表 */}
           <div className="flex flex-col gap-1.5">
-            <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">報表</p>
+            <p className="text-xs font-semibold uppercase tracking-widest text-slate-600">報表</p>
             <button
               onClick={handleExportPdf}
               className="flex flex-col items-start rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-left text-xs font-medium text-rose-800 hover:bg-rose-100"
@@ -1436,10 +1436,10 @@ function HeroMetric({
   return (
     <div className="rounded-2xl border border-white/15 bg-white/10 p-3 backdrop-blur-sm">
       <Icon className="h-4 w-4 text-cyan-100" />
-      <p className="mt-3 text-[10px] font-bold uppercase tracking-[0.14em] text-white/55">{label}</p>
+      <p className="mt-3 text-xs font-semibold tracking-wide text-white">{label}</p>
       <p className="mt-1 text-2xl font-bold">
         {value}
-        {suffix && <span className="ml-1 text-xs font-medium text-white/60">{suffix}</span>}
+        {suffix && <span className="ml-1 text-xs font-medium text-white">{suffix}</span>}
       </p>
     </div>
   );
