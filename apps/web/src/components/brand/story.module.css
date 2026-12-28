@@ -71,16 +71,17 @@
   max-width:clamp(122px,15vw,220px);
   gap:.4em;
   min-height:44px;
-  padding:0 .9em;
+  padding:0 .45em;
   border:1px solid rgba(0,0,0,.14);
   border-radius:4px;
   box-shadow:0 2px 0 -1px rgba(0,0,0,.18);
   font:700 clamp(15px,1.48vw,32px)/1.4 var(--song);
   letter-spacing:.06em;
+  white-space:nowrap;
 }
 .paths a:first-child { color:var(--amber); background:#fdf1e3; border-color:#e6cdae; }
 .paths a:last-child { background:#eef2e7; border-color:#c3cfb6; }
-.paths svg { width:1em; height:1em; }
+.paths svg { width:1em; height:1em; flex-shrink:0; }
 @media (prefers-reduced-motion: no-preference) {
   .paths svg { transition: transform .2s ease; }
   .paths a:is(:hover,:focus-visible) svg { transform: translateY(3px); }
