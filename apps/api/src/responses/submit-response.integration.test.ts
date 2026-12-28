@@ -1211,6 +1211,8 @@ describe('ResponsesService.submitResponse pending_review gate', () => {
       expect(row.qualityScore).not.toBeNull();
     });
     const stats = await service.getSurveyStats(surveyId, SURVEYOR_ID);
+    expect(stats).toMatchObject({ totalResponses: 0, pendingReview: 1, excluded: 0 });
+    expect(stats.questionStats[0].totalAnswers).toBe(0);
     expect(stats.qualityDistribution).toMatchObject({ total: 1, suspicious: 1, rejected: 0 });
     const list = await service.getRespondents(surveyId, SURVEYOR_ID);
     expect(list).toMatchObject({ total: 1, respondents: [{ status: 'pending_review', qualityScore: 60 }] });

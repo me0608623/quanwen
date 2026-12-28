@@ -26,6 +26,8 @@ import {
 } from '../surveys/export/response-pivoter';
 import { questionCoverage } from './question-coverage';
 import { questionSummary } from './question-summary';
+import { groupByQuestion } from './answer-index';
+import { idBatches } from './response-scope';
 import { meetsQualityMinimum, qualityDistributionFor } from './quality-distribution';
 import { redactPii } from '../surveys/analysis/anonymizer';
 import { isBlankTextAnswer, privateField, redactExportAnswer } from './redact-export-answer';
@@ -43,11 +45,15 @@ const dynamicImport = new Function(
 
 // The answer's survey ID is stored independently. Match both IDs just as the dashboard does.
 export async function loadExportAnswers(db: AppDb, surveyId: string, responseIds: string[]) {
-  if (!responseIds.length) return [];
-  return db.select().from(responseAnswers).where(and(
-    eq(responseAnswers.surveyId, surveyId),
-    inArray(responseAnswers.responseId, responseIds),
-  ));
+  const answers: Array<typeof responseAnswers.$inferSelect> = [];
+  for (const ids of idBatches(responseIds)) {
+    const batch = await db.select().from(responseAnswers).where(and(
+      eq(responseAnswers.surveyId, surveyId),
+      inArray(responseAnswers.responseId, ids),
+    ));
+    for (const answer of batch) answers.push(answer);
+  }
+  return answers;
 }
 
 function summaryNotes(s: ReturnType<typeof questionSummary>): string[] {
@@ -700,20 +706,21 @@ export class ExportService {
   private async computeStats(surveyId: string) {
     const questions = await this.db.select().from(surveyQuestions).where(eq(surveyQuestions.surveyId, surveyId)).orderBy(surveyQuestions.sortOrder);
     const qIds = questions.map((q) => q.id);
-    const opts = qIds.length > 0 ? await this.db.select().from(questionOptions).where(inArray(questionOptions.questionId, qIds)) : [];
+    const opts = qIds.length > 0 ? await this.db.select().from(questionOptions).where(inArray(questionOptions.questionId, qIds)).orderBy(questionOptions.sortOrder) : [];
     const responses = await this.db
-      .select()
+      .select({
+        id: surveyResponses.id,
+        status: surveyResponses.status,
+        qualityScore: surveyResponses.qualityScore,
+      })
       .from(surveyResponses)
       .where(and(eq(surveyResponses.surveyId, surveyId), inArray(surveyResponses.status, ['submitted', 'rewarded'])));
     const respIds = responses.map((r) => r.id);
     const answers = await loadExportAnswers(this.db, surveyId, respIds);
     const rules = await this.db.select().from(surveyLogicRules).where(eq(surveyLogicRules.surveyId, surveyId));
     const coverage = questionCoverage(questions, opts, rules, respIds, answers);
-    const answersByQuestion = this.groupAnswersByQuestion(answers);
-    const optionsByQuestion = this.groupOptionsByQuestion(opts);
-
-    const audited = responses.filter((r) => r.qualityScore != null);
-    const avgQuality = audited.length > 0 ? Math.round(audited.reduce((s, r) => s + (r.qualityScore ?? 0), 0) / audited.length) : null;
+    const answersByQuestion = groupByQuestion(answers);
+    const optionsByQuestion = groupByQuestion(opts);
 
     const questionStats = questions.map((q,index) => {
       const qAnswers = answersByQuestion.get(q.id) ?? [];
@@ -745,15 +752,8 @@ export class ExportService {
       };
     });
 
-    return {
-      total: responses.length,
-      passed: responses.filter((r) => (r.qualityScore ?? 0) >= 80).length,
-      suspicious: responses.filter((r) => { const s = r.qualityScore ?? 0; return s >= 50 && s < 80; }).length,
-      rejected: responses.filter((r) => (r.qualityScore ?? 0) < 50 && r.qualityScore != null).length,
-      unaudited: responses.filter((r) => r.qualityScore == null).length,
-      avgQuality,
-      questionStats,
-    };
+    const { avgScore, ...quality } = qualityDistributionFor(responses);
+    return { ...quality, avgQuality: avgScore, questionStats };
   }
 
   private answerKey(responseId: string, questionId: string): string {
@@ -794,7 +794,7 @@ export class ExportService {
     const optionRows = qIds.length > 0
       ? await this.db.select().from(questionOptions).where(inArray(questionOptions.questionId, qIds)).orderBy(questionOptions.sortOrder)
       : [];
-    const optionsByQuestion = this.groupOptionsByQuestion(optionRows);
+    const optionsByQuestion = groupByQuestion(optionRows);
     const statQuestions = questions.map((question): StatExportQuestion => ({
       ...question,
       statOptions: this.statOptionsForQuestion(question, optionsByQuestion.get(question.id) ?? []),
@@ -974,30 +974,6 @@ export class ExportService {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
       ? value as Record<string, unknown>
       : {};
-  }
-
-  private groupAnswersByQuestion(
-    answers: Array<typeof responseAnswers.$inferSelect>,
-  ): Map<string, Array<typeof responseAnswers.$inferSelect>> {
-    const grouped = new Map<string, Array<typeof responseAnswers.$inferSelect>>();
-    for (const answer of answers) {
-      const bucket = grouped.get(answer.questionId);
-      if (bucket) bucket.push(answer);
-      else grouped.set(answer.questionId, [answer]);
-    }
-    return grouped;
-  }
-
-  private groupOptionsByQuestion(
-    options: Array<typeof questionOptions.$inferSelect>,
-  ): Map<string, Array<typeof questionOptions.$inferSelect>> {
-    const grouped = new Map<string, Array<typeof questionOptions.$inferSelect>>();
-    for (const option of options) {
-      const bucket = grouped.get(option.questionId);
-      if (bucket) bucket.push(option);
-      else grouped.set(option.questionId, [option]);
-    }
-    return grouped;
   }
 
   /**

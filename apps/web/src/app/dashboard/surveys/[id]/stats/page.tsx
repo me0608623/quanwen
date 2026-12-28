@@ -138,6 +138,8 @@ interface SurveyStats {
   lotteryDrawnAt?: string | null;
   questionStats: QuestionStat[];
   qualityDistribution?: QualityDistribution;
+  pendingReview?: number;
+  excluded?: number;
 }
 
 function useSurveyStats(id: string) {
@@ -492,9 +494,7 @@ export default function SurveyStatsPage() {
   }
 
   const qualityScore = stats.qualityDistribution?.avgScore;
-  const auditedResponses = stats.qualityDistribution
-    ? stats.qualityDistribution.total - stats.qualityDistribution.unaudited
-    : 0;
+  const received = stats.qualityDistribution?.total ?? stats.totalResponses;
   return (
     <main className="mx-auto max-w-6xl space-y-6 pb-12">
       {toastNode}
@@ -592,9 +592,17 @@ export default function SurveyStatsPage() {
             <HeroMetric icon={Users} label="有效樣本" value={`${stats.totalResponses}`} suffix="份" />
             <HeroMetric icon={BarChart3} label="題目數" value={`${stats.questionStats.length}`} suffix="題" />
             <HeroMetric icon={ShieldCheck} label="平均品質" value={qualityScore == null ? '—' : `${qualityScore}`} suffix={qualityScore == null ? '' : '分'} />
-            <HeroMetric icon={CheckCircle2} label="已審核" value={`${auditedResponses}`} suffix="份" />
+            <HeroMetric icon={CheckCircle2} label="收到答卷" value={`${received}`} suffix="份" />
           </div>
         </div>
+        {received > 0 && (
+          <p className="mt-3 border-t border-slate-300/60 pt-3 text-sm leading-relaxed text-slate-700">
+            {stats.pendingReview != null && stats.excluded != null && (
+              <span className="mr-2 font-semibold">待複核 {stats.pendingReview} 份 · 未通過 {stats.excluded} 份</span>
+            )}
+            逐題統計與答卷匯出只計有效樣本。平均品質涵蓋所有已有評分的答卷。
+          </p>
+        )}
       </section>
 
       {status && <Lifecycle id={id} status={status} />}
@@ -602,7 +610,7 @@ export default function SurveyStatsPage() {
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="mb-3">
           <p className="text-sm font-bold text-slate-900">分析工具列</p>
-          <p className="mt-0.5 text-xs text-slate-500">匯出原始資料、乾淨樣本，或往下查看分析摘要。</p>
+          <p className="mt-0.5 text-xs text-slate-500">可匯出全部有效樣本，或只下載品質達 70 分的有效樣本。</p>
         </div>
         <div className="flex flex-wrap gap-x-6 gap-y-4">
           {/* 原始資料 */}
@@ -612,10 +620,10 @@ export default function SurveyStatsPage() {
               <button
                 onClick={() => handleExportCsv(false)}
                 className="flex flex-col items-start rounded-lg border border-border px-3 py-2 text-left text-xs font-medium hover:bg-muted"
-                aria-label="下載 CSV：全部填答，程式用"
+                aria-label="下載 CSV：有效樣本，程式用"
               >
                 <span className="inline-flex items-center gap-1.5"><Download className="h-3.5 w-3.5" /> CSV</span>
-                <span className="mt-0.5 text-[10px] font-normal text-slate-400">全部填答 · 程式用</span>
+                <span className="mt-0.5 text-[10px] font-normal text-slate-400">有效樣本 · 程式用</span>
               </button>
               <button
                 onClick={() => handleExportCsv(true)}
@@ -631,7 +639,7 @@ export default function SurveyStatsPage() {
                 aria-label="下載 JSON：結構化格式，程式 / 資料分析用"
               >
                 <span>{'{ } JSON'}</span>
-                <span className="mt-0.5 text-[10px] font-normal text-slate-400">全部填答 · 程式用</span>
+                <span className="mt-0.5 text-[10px] font-normal text-slate-400">有效樣本 · 程式用</span>
               </button>
             </div>
           </div>
@@ -643,10 +651,10 @@ export default function SurveyStatsPage() {
               <button
                 onClick={() => handleExportXlsx(false)}
                 className="flex flex-col items-start rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-left text-xs font-medium text-emerald-800 hover:bg-emerald-100"
-                aria-label="下載 Excel：全部填答，含填答資料與摘要兩個工作表"
+                aria-label="下載 Excel：有效樣本，含填答資料與摘要兩個工作表"
               >
                 <span className="inline-flex items-center gap-1.5"><FileSpreadsheet className="h-3.5 w-3.5" /> Excel</span>
-                <span className="mt-0.5 text-[10px] font-normal text-emerald-600/80">全部填答</span>
+                <span className="mt-0.5 text-[10px] font-normal text-emerald-600/80">有效樣本</span>
               </button>
               <button
                 onClick={() => handleExportXlsx(true)}
@@ -666,10 +674,10 @@ export default function SurveyStatsPage() {
               <button
                 onClick={() => handleExportStatsXlsx(false)}
                 className="flex flex-col items-start rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-left text-xs font-medium text-indigo-800 hover:bg-indigo-100"
-                aria-label="下載 JASP/SPSS 格式 Excel：數值編碼、Value Labels、多選題 0/1 拆欄，全部填答"
+                aria-label="下載 JASP/SPSS 格式 Excel：數值編碼、Value Labels、多選題 0/1 拆欄，有效樣本"
               >
                 <span className="inline-flex items-center gap-1.5"><FileSpreadsheet className="h-3.5 w-3.5" /> JASP / SPSS</span>
-                <span className="mt-0.5 text-[10px] font-normal text-indigo-600/80">全部填答 · 0/1 拆欄</span>
+                <span className="mt-0.5 text-[10px] font-normal text-indigo-600/80">有效樣本 · 0/1 拆欄</span>
               </button>
               <button
                 onClick={() => handleExportStatsXlsx(true)}
@@ -1051,6 +1059,7 @@ function LotteryPanel({ surveyId, stats }: { surveyId: string; stats: SurveyStat
                 官方送達通道是平台站內通知。電子券可在逐筆說明填入各自兌換碼；實體獎品請填寫領取、寄送或客服聯絡流程，平台會保存這段履約證據。
               </p>
               <textarea
+                aria-label="所有待履約中獎者的兌獎通知"
                 value={fulfillmentNote}
                 onChange={(event) => setFulfillmentNote(event.target.value)}
                 placeholder="可選：套用給所有待履約中獎者。例如：請於七日內依通知內容回覆領取資訊，客服將協助安排餐券寄送。"
@@ -1127,6 +1136,7 @@ function LotteryPanel({ surveyId, stats }: { surveyId: string; stats: SurveyStat
                   <div className="mt-3 space-y-2 rounded-md bg-amber-50 p-2">
                     <p className="font-semibold text-amber-900">逐筆兌獎通知</p>
                     <textarea
+                      aria-label={`第 ${index + 1} 位中獎者的兌獎通知`}
                       value={winnerNotes[winner.id] ?? ''}
                       onChange={(event) => setWinnerNotes((notes) => ({ ...notes, [winner.id]: event.target.value }))}
                       placeholder="例如：電子餐券序號 ABCD-1234，請於 2026/07/31 前至饗食天堂門市兌換。"
@@ -1281,6 +1291,7 @@ function ScaleReliabilityPanel({ surveyId }: { surveyId: string }) {
                     <label className="mt-1.5 flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-500">
                       <input
                         type="checkbox"
+                        aria-label={`反向題 ${item.title}`}
                         checked={isReversed(id)}
                         onChange={(e) => toggleReverse(id, e.target.checked)}
                       />
@@ -1297,15 +1308,15 @@ function ScaleReliabilityPanel({ surveyId }: { surveyId: string }) {
             <p className="mb-1.5 text-[11px] font-medium text-slate-500">顯示指標</p>
             <div className="space-y-1.5 text-xs text-slate-700">
               <label className="flex cursor-pointer items-center gap-2">
-                <input type="checkbox" checked={showAlpha} onChange={(e) => setShowAlpha(e.target.checked)} />
+                <input type="checkbox" aria-label="Cronbach's α" checked={showAlpha} onChange={(e) => setShowAlpha(e.target.checked)} />
                 Cronbach&apos;s α
               </label>
               <label className="flex cursor-pointer items-center gap-2">
-                <input type="checkbox" checked={showOmega} onChange={(e) => setShowOmega(e.target.checked)} />
+                <input type="checkbox" aria-label="McDonald's ω" checked={showOmega} onChange={(e) => setShowOmega(e.target.checked)} />
                 McDonald&apos;s ω
               </label>
               <label className="flex cursor-pointer items-center gap-2">
-                <input type="checkbox" checked={showAlphaIfDeleted} onChange={(e) => setShowAlphaIfDeleted(e.target.checked)} />
+                <input type="checkbox" aria-label="刪題後信度" checked={showAlphaIfDeleted} onChange={(e) => setShowAlphaIfDeleted(e.target.checked)} />
                 刪題後信度
               </label>
             </div>

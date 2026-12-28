@@ -23,6 +23,8 @@ import { respondentRules } from './editor-skip';
 import { respondentConfig } from '../surveys/respondent-config';
 import { qualityQuestionIds, validateSubmission } from './validate-submission';
 import { elapsedSeconds, startTimer, TIME_REVIEW, timingFlag } from './completion-time';
+import { groupByQuestion, indexAnswers } from './answer-index';
+import { responseScope } from './response-scope';
 import { meetsQualityMinimum, qualityDistributionFor } from './quality-distribution';
 import {
   Injectable,
@@ -343,6 +345,7 @@ export class ResponsesService {
             .orderBy(questionOptions.sortOrder)
         : [];
 
+    const optionsByQuestion = groupByQuestion(options);
     const logicRules = await this.db.select().from(surveyLogicRules)
       .where(eq(surveyLogicRules.surveyId, surveyId)).orderBy(surveyLogicRules.sortOrder);
     // QUA-204: Generate a preview seed so the frontend can shuffle consistently
@@ -391,7 +394,7 @@ export class ResponsesService {
       logicRules: respondentRules(logicRules),
       questions: questions.map((q) => {
         const shuffleMode = ((q.config as Record<string, unknown> | null)?.shuffleOption as ShuffleOption) ?? 'none';
-        const rawOptions = options.filter((o) => o.questionId === q.id);
+        const rawOptions = optionsByQuestion.get(q.id) ?? [];
         const shuffledOpts = shuffleOptions(rawOptions, shuffleMode, previewSeed);
         return {
           id: q.id,
@@ -1670,25 +1673,23 @@ export class ResponsesService {
     if (!survey) throw new NotFoundException('問卷不存在');
     if (survey.surveyorId !== surveyorId) throw new ForbiddenException('無權存取此問卷統計');
 
-    // 取所有已提交的 answers
-    const answers = await this.db
+    // Use the same eligibility snapshot for counts, question statistics and routing coverage.
+    const qualityRows = await this.db
       .select({
-        responseId: responseAnswers.responseId,
-        questionId: responseAnswers.questionId,
-        textAnswer: responseAnswers.textAnswer,
-        selectedOptionIds: responseAnswers.selectedOptionIds,
-        ratingValue: responseAnswers.ratingValue,
+        id: surveyResponses.id,
+        qualityScore: surveyResponses.qualityScore,
+        status: surveyResponses.status,
       })
-      .from(responseAnswers)
-      .innerJoin(surveyResponses, eq(responseAnswers.responseId, surveyResponses.id))
+      .from(surveyResponses)
       .where(
         and(
           eq(surveyResponses.surveyId, surveyId),
-          eq(responseAnswers.surveyId, surveyId),
-          // 已 submit + 已 reward 都應該算進統計（rewarded 是 submitted 的後續狀態）
-          inArray(surveyResponses.status, ['submitted', 'rewarded']),
+          inArray(surveyResponses.status, ['submitted', 'rewarded', 'pending_review', 'rejected']),
         ),
       );
+    const qualityDistribution = qualityDistributionFor(qualityRows);
+    const { ids, pendingReview, excluded } = responseScope(qualityRows);
+    const answers = await loadExportAnswers(this.db, surveyId, ids);
 
     const questions = await this.db
       .select()
@@ -1707,38 +1708,19 @@ export class ResponsesService {
                 ? eq(questionOptions.questionId, qIds[0])
                 : inArray(questionOptions.questionId, qIds),
             )
+            .orderBy(questionOptions.sortOrder)
         : [];
 
-    const grouped = new Map<string, typeof answers>();
-    for (const answer of answers) {
-      const group = grouped.get(answer.questionId);
-      if (group) group.push(answer);
-      else grouped.set(answer.questionId, [answer]);
-    }
+    const grouped = groupByQuestion(answers);
+    const optionsByQuestion = groupByQuestion(options);
     const questionStats = questions.map(q => ({
       questionId: q.id, type: q.type, title: redactPii(q.title),
       typeLabel: reportQuestionLabel(q.type, (q.config ?? {}) as Record<string, unknown>),
       sentimentEligible: isProse(q),
       excludeFromInsights: !!privateField(q) || (q.config as { isAttentionCheck?: boolean } | null)?.isAttentionCheck === true,
-      ...questionSummary(q, grouped.get(q.id) ?? [], options.filter(o => o.questionId === q.id)),
+      ...questionSummary(q, grouped.get(q.id) ?? [], optionsByQuestion.get(q.id) ?? []),
     }));
 
-    // Phase 3: 品質分布（從 quality_score 統計 passed/suspicious/rejected）
-    const qualityRows = await this.db
-      .select({
-        id: surveyResponses.id,
-        qualityScore: surveyResponses.qualityScore,
-        status: surveyResponses.status,
-      })
-      .from(surveyResponses)
-      .where(
-        and(
-          eq(surveyResponses.surveyId, surveyId),
-          inArray(surveyResponses.status, ['submitted', 'rewarded', 'pending_review', 'rejected']),
-        ),
-      );
-    const qualityDistribution = qualityDistributionFor(qualityRows);
-    const ids = qualityRows.filter(row => row.status === 'submitted' || row.status === 'rewarded').map(row => row.id);
     const rules = await this.db.select().from(surveyLogicRules).where(eq(surveyLogicRules.surveyId, surveyId));
     const coverage = questionCoverage(questions, options, rules, ids, answers);
 
@@ -1746,6 +1728,8 @@ export class ResponsesService {
       surveyId,
       title: redactPii(survey.title),
       totalResponses: ids.length,
+      pendingReview,
+      excluded,
       targetCount: survey.targetCount,
       rewardMode: survey.rewardMode,
       lotteryCoinAmount: survey.lotteryCoinAmount,
@@ -2007,24 +1991,24 @@ export class ResponsesService {
     }
 
     const responseIds = responses.map((r) => r.responseId);
-    const allAnswers = await loadExportAnswers(this.db, surveyId, responseIds);
+    const lookup = indexAnswers(await loadExportAnswers(this.db, surveyId, responseIds));
     const qIds = questions.map((q) => q.id);
     const options = qIds.length
       ? await this.db.select().from(questionOptions).where(inArray(questionOptions.questionId, qIds))
       : [];
 
     const labelsById = exportOptionLabels(options);
+    const titles = questions.map(q => redactPii(q.title));
     return {
       survey: { id: surveyId, title: redactPii(surveyRows[0].title) },
       exportedAt: new Date().toISOString(),
       totalResponses: responses.length,
       // Imported sort keys can have gaps. Use the same displayed order as CSV, XLSX and PDF.
       questions: questions.map((q, index) => ({
-        id: q.id, title: redactPii(q.title), type: q.type, order: index + 1,
+        id: q.id, title: titles[index], type: q.type, order: index + 1,
         typeLabel: reportQuestionLabel(q.type, (q.config ?? {}) as Record<string, unknown>),
       })),
       responses: responses.map((r) => {
-        const answers = allAnswers.filter((a) => a.responseId === r.responseId);
         return {
           responseId: r.responseId,
           submittedAt: r.submittedAt,
@@ -2033,8 +2017,8 @@ export class ResponsesService {
           answers: questions.map((q, index) => ({
             questionId: q.id,
             order: index + 1,
-            title: redactPii(q.title),
-            ...creatorAnswer(answers.find((a) => a.questionId === q.id), labelsById, q),
+            title: titles[index],
+            ...creatorAnswer(lookup(r.responseId, q.id), labelsById, q),
           })),
         };
       }),
@@ -2068,7 +2052,6 @@ export class ResponsesService {
     let responses = await this.db
       .select({
         responseId: surveyResponses.id,
-        respondentId: surveyResponses.respondentId,
         submittedAt: surveyResponses.submittedAt,
         fillDurationSeconds: surveyResponses.fillDurationSeconds,
         antiCheatScore: surveyResponses.antiCheatScore,
@@ -2090,7 +2073,7 @@ export class ResponsesService {
     if (responses.length === 0) return header;
 
     const responseIds = responses.map((r) => r.responseId);
-    const allAnswers = await loadExportAnswers(this.db, surveyId, responseIds);
+    const lookup = indexAnswers(await loadExportAnswers(this.db, surveyId, responseIds));
 
     const qIds = questions.map((q) => q.id);
     const options =
@@ -2100,9 +2083,8 @@ export class ResponsesService {
 
     const labelsById = exportOptionLabels(options);
     const rows = responses.map((r) => {
-      const answers = allAnswers.filter((a) => a.responseId === r.responseId);
       const qCells = questions.map((q) => {
-        const a = answers.find((ans) => ans.questionId === q.id);
+        const a = lookup(r.responseId, q.id);
         const { value, otherText } = creatorAnswer(a, labelsById, q);
         if (!Array.isArray(value)) return value ?? '';
         const selected = value.join('|');
