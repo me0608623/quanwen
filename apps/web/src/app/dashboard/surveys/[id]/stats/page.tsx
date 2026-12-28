@@ -654,7 +654,7 @@ export default function SurveyStatsPage() {
                 aria-label="下載 Excel：有效樣本，含填答資料與摘要兩個工作表"
               >
                 <span className="inline-flex items-center gap-1.5"><FileSpreadsheet className="h-3.5 w-3.5" /> Excel</span>
-                <span className="mt-0.5 text-[10px] font-normal text-emerald-600/80">有效樣本</span>
+                <span className="mt-0.5 text-[10px] font-normal text-emerald-600/80">有效樣本 · 含摘要</span>
               </button>
               <button
                 onClick={() => handleExportXlsx(true)}

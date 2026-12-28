@@ -385,6 +385,8 @@ test.describe('QUA-250 問卷完整流程 E2E 測試', () => {
 
       // 應該看到回應數量
       await expect(page.getByText('有效樣本', { exact: true }).locator('..')).toHaveText(/有效樣本\s*2\s*份/);
+      await expect(page.getByText('收到答卷', { exact: true }).locator('..')).toHaveText(/收到答卷\s*2\s*份/);
+      await expect(page.getByText('待複核 0 份 · 未通過 0 份', { exact: true })).toBeVisible();
 
       // 應該看到圖表或表格
       const chartOrTable = page.locator('svg, table, .bar-chart, .donut-chart').first();
