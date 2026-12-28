@@ -103,6 +103,16 @@ export function ClosedConnection() {
         />
       )}
       <span>{message}</span>
+      {(state === 'slow' || state === 'limited') && (
+        <a
+          href='/experience'
+          target='_blank'
+          rel='noopener noreferrer'
+          className='inline-flex min-h-11 items-center font-semibold underline underline-offset-4'
+        >
+          先試用問卷（另開分頁）
+        </a>
+      )}
       {!waiting && (
         <button
           type="button"

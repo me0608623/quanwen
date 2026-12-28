@@ -128,6 +128,10 @@ it("waits for a seven minute cooldown before submitting only once", async () => 
   await pass(59000);
   expect(screen.getByText(/限制啟動次數/)).toBeTruthy();
   expect(send).toHaveBeenCalledOnce();
+  const demoLink = screen.getByRole('link', { name: '先試用問卷（另開分頁）' });
+  expect(demoLink.getAttribute('href')).toBe('/experience');
+  expect(demoLink.getAttribute('target')).toBe('_blank');
+  expect(demoLink.getAttribute('rel')).toBe('noopener noreferrer');
   await pass(340000);
   expect(send.mock.calls.every(([path]) => path.endsWith("/connection"))).toBe(
     true,
