@@ -97,6 +97,9 @@ const enterprise = {
   message: "測量回訪率",
   code: "f".repeat(32),
 };
+await submit({ ...enterprise, company: "測試\u202e樣本" }, [400]);
+await submit({ ...enterprise, message: "\u200b\u200d" }, [400]);
+await submit({ ...enterprise, company: "測試\n樣本" }, [400]);
 await submit(enterprise, [201]);
 await call("beta/inbox", null, {}, [401]);
 await call("beta/inbox", r.token, {}, [403]);

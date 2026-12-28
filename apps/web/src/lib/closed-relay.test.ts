@@ -387,3 +387,58 @@ it.each([true, false])("shares only provider hibernation from a forwarded operat
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(fetcher.mock.calls[1][0]).toMatch(/\/health$/);
 });
+
+it.each(["access", "inquiries", "progress"])(
+  "rejects oversized UTF-8 JSON on %s before waking the service without a length header",
+  async (path) => {
+    const fetcher = vi.fn(async () => Response.json({ status: "ok" }));
+    vi.stubGlobal("fetch", fetcher);
+    const request = new Request("https://quanwen.tw/api/v1/beta/" + path, {
+      method: "POST",
+      headers: { origin: "https://quanwen.tw", "content-type": "application/json" },
+      body: JSON.stringify({ message: "問".repeat(1400) }),
+    });
+    expect(request.headers.has("content-length")).toBe(false);
+    expect((await closedRelay(request)).status).toBe(400);
+    expect(fetcher).not.toHaveBeenCalled();
+  },
+);
+
+it("forwards the exact bytes of a public JSON object once, after the probe", async () => {
+  const body = '  {"message":"測試"}\n';
+  const fetcher = vi.fn(async (...args: [string, RequestInit]) =>
+    Response.json({ status: "ok", method: args[1].method }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const response = await closedRelay(new Request("https://quanwen.tw/api/v1/beta/inquiries", {
+    method: "POST",
+    headers: { origin: "https://quanwen.tw", "content-type": "application/json" },
+    body,
+  }));
+  expect(response.status).toBe(200);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls[0][1].body).toBeUndefined();
+  expect(await new Response(fetcher.mock.calls[1][1].body).text()).toBe(body);
+});
+
+it.each([
+  { payload: "[]", length: "2" },
+  { payload: "{}", length: "1" },
+  { payload: "{}", length: "2e0" },
+  { payload: "{}", length: "-2" },
+  { payload: "null", length: "4" },
+])("rejects ambiguous public input without contacting Render", async ({ payload, length }) => {
+  const fetcher = vi.fn(async () => Response.json({ status: "ok" }));
+  vi.stubGlobal("fetch", fetcher);
+  const request = new Request("https://quanwen.tw/api/v1/beta/progress", {
+    method: "POST",
+    headers: {
+      origin: "https://quanwen.tw",
+      "content-type": "application/json",
+      "content-length": length,
+    },
+    body: payload,
+  });
+  expect((await closedRelay(request)).status).toBe(400);
+  expect(fetcher).not.toHaveBeenCalled();
+});

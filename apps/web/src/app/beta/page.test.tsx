@@ -156,3 +156,30 @@ it("lets a visitor cancel without releasing their invitation after recovery", as
     "/api/v1/beta/connection",
   ]);
 });
+
+it("keeps manual retry disabled through a long server cooldown without replaying the action", async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(new Response(null, {
+      status: 202, headers: { "retry-after": "900", "x-qw-wake": "limited" },
+    }))
+    .mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<QueryClientProvider client={new QueryClient()}>
+    <ClosedConnection />
+  </QueryClientProvider>);
+  await pass(1);
+  const retry = screen.getByRole("button", { name: "重新連線" });
+  expect(screen.getByText(/可重新連線/)).toBeTruthy();
+  expect(retry.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(retry);
+  await pass(899998);
+  expect(retry.hasAttribute("disabled")).toBe(true);
+  await pass(2);
+  expect(retry.hasAttribute("disabled")).toBe(false);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fireEvent.click(retry);
+  fireEvent.click(retry);
+  await pass(2);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("button", { name: "重新連線" })).toBeNull();
+});

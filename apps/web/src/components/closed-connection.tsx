@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   closedDisconnected,
@@ -10,6 +10,22 @@ import {
   subscribeClosed,
 } from "@/lib/closed-ready";
 
+// One timer per deadline. Expiry enables a manual retry without making a request.
+function useCoolingDown(deadline: number) {
+  const subscribe = useCallback((changed: () => void) => {
+    if (!deadline) return () => {};
+    let timer: number;
+    const schedule = () => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return changed();
+      timer = window.setTimeout(schedule, Math.min(remaining, 2_147_483_647));
+    };
+    schedule();
+    return () => window.clearTimeout(timer);
+  }, [deadline]);
+  return useSyncExternalStore(subscribe, () => deadline > Date.now(), () => false);
+}
+
 export function ClosedConnection() {
   const state = useSyncExternalStore(
     subscribeClosed,
@@ -17,11 +33,16 @@ export function ClosedConnection() {
     () => "idle" as const,
   );
   const retryAt = useSyncExternalStore(subscribeClosed, closedRetryAt, () => 0);
+  const cooling = useCoolingDown(state === "unavailable" ? retryAt : 0);
+  const reconnecting = useRef(false);
   const client = useQueryClient();
   // Refetch only on an explicit recovery or a return from offline. Listening
   // to every successful probe can loop when health is up but a query fails.
   const reconnect = useCallback(async () => {
-    if (await ensureClosedReady(true)) {
+    if (reconnecting.current) return;
+    reconnecting.current = true;
+    try {
+      if (!(await ensureClosedReady(true))) return;
       await client.refetchQueries(
         {
           type: "active",
@@ -29,6 +50,8 @@ export function ClosedConnection() {
         },
         { cancelRefetch: false },
       );
+    } finally {
+      reconnecting.current = false;
     }
   }, [client]);
   useEffect(() => {
@@ -60,7 +83,12 @@ export function ClosedConnection() {
       new Date(retryAt).toLocaleTimeString("zh-TW", { hour12: false }) +
       " 再檢查。請保留此頁，最多等待 12 分鐘。",
     offline: "目前離線。請保留此頁，恢復網路後會自動檢查連線。",
-    unavailable: "平台服務暫時無法連線。請保留此頁，稍後再試。",
+    unavailable: cooling
+      ? "服務暫時限流，" + new Date(retryAt).toLocaleString("zh-TW", {
+          month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+          second: "2-digit", hour12: false,
+        }) + " 後可重新連線。請保留此頁。"
+      : "平台服務暫時無法連線。請保留此頁，稍後再試。",
   }[state];
   return (
     <div
@@ -78,7 +106,8 @@ export function ClosedConnection() {
       {!waiting && (
         <button
           type="button"
-          className="min-h-11 font-bold underline underline-offset-4"
+          disabled={cooling}
+          className="min-h-11 font-bold underline underline-offset-4 disabled:cursor-not-allowed disabled:no-underline disabled:opacity-70"
           onClick={() => void reconnect()}
         >
           重新連線

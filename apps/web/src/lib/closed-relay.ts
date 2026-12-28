@@ -4,6 +4,7 @@ import { checkClosedHealth, currentClosedThrottle, forgetClosedHealth, noteClose
 import { matchesTestOrigin } from "./relay-test-origin";
 import { upstreamWake } from "./upstream-wake";
 import { waitForHealth } from "./wait-for-health";
+import { readPublicJson } from "./public-json-body";
 
 function retryHeaders(headers: Headers, retryAt?: number, throttled?: boolean) {
   if (throttled) headers.set("X-QW-Wake", "limited");
@@ -53,12 +54,16 @@ export async function closedRelay(request: Request) {
       pathname === "/api/v1/beta/progress");
   if (
     intake &&
-    (!/^application\/json(?:$|;)/i.test(
+    !/^application\/json(?:$|;)/i.test(
       request.headers.get("content-type") ?? "",
-    ) ||
-      Number(request.headers.get("content-length")) > 4096)
+    )
   )
     return error(400);
+  if (access && search) return error(400);
+  // Reject invalid input before any wake request. Reuse the checked bytes
+  // for the one upstream write, including when Content-Length was omitted.
+  const payload = access || intake ? await readPublicJson(request) : null;
+  if ((access || intake) && !payload) return error(400);
   const logout = pathname === "/api/v1/beta/end" && method === "POST";
   const cookies = new NextRequest(request.url, { headers: request.headers })
     .cookies;
@@ -66,15 +71,8 @@ export async function closedRelay(request: Request) {
   const guestCookie = (kind: string) =>
     (local ? "" : "__Host-") + "qw_guest_" + kind;
   let guest: "surveyor" | "respondent" | undefined;
-  if (access) {
-    if (search || Number(request.headers.get("content-length")) > 4096)
-      return error(400);
-    const data = await request
-      .clone()
-      .json()
-      .catch(() => null);
-    if (!data || typeof data !== "object" || Array.isArray(data))
-      return error(400);
+  if (access && payload) {
+    const { data } = payload;
     if ("guest" in data) {
       if (
         Object.keys(data).length !== 1 ||
@@ -136,7 +134,7 @@ export async function closedRelay(request: Request) {
       }
     }
     if (request.signal.aborted) return error(503);
-    const body = method === "GET" ? undefined : await request.arrayBuffer();
+    const body = method === "GET" ? undefined : (payload?.bytes ?? await request.arrayBuffer());
     if (request.signal.aborted) return error(503);
     // A concurrent request can discover a limit while the body is read.
     const duringRead = blocked();

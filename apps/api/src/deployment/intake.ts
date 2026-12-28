@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Response } from "express";
 import type { AppDb } from "../db";
 import { CryptoService } from "../common/crypto.service";
+import { validIntakeText } from "./intake-text";
 
 // Executed only inside the checked, isolated search_path. No changes to existing rows.
 export const INTAKE_DDL = `
@@ -37,7 +38,7 @@ const fields = {
     .string()
     .trim()
     .max(350)
-    .refine((v) => !v.includes("\0")),
+    .refine((v) => validIntakeText(v, true)),
 };
 const inquiry = z
   .discriminatedUnion("kind", [
@@ -61,7 +62,7 @@ const inquiry = z
         .trim()
         .min(1)
         .max(60)
-        .refine((v) => !v.includes("\0")),
+        .refine((v) => validIntakeText(v)),
     }),
   ])
   .refine((v) => v.kind === "join" || !!v.message);
