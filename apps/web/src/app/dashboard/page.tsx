@@ -1,6 +1,8 @@
 'use client';
 
 import { useHydrated } from '@/hooks/use-hydrated';
+import { titleFilter } from '@/lib/title-match';
+import { goalPercent, surveyOverview } from '@/lib/survey-overview';
 import p from '@/components/paper/workspace.module.css';
 import { PaperPage, PaperDivider, AssistantHeader, Metric, SurveySearch } from '@/components/paper/workspace';
 import { DashboardNav } from './_components/dashboard-nav';
@@ -44,7 +46,7 @@ export default function DashboardPage() {
   const deleteSurvey = useDeleteSurvey();
   const duplicateSurvey = useDuplicateSurvey();
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'draft' | 'pending_review' | 'published' | 'closed'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'draft' | 'pending_review' | 'published' | 'paused' | 'closed' | 'rejected'>('all');
   const [sortBy, setSortBy] = useState<'newest' | 'reward' | 'responses'>('newest');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [surveyLimit, setSurveyLimit] = useState(PAGE_SIZE);
@@ -63,7 +65,7 @@ export default function DashboardPage() {
       if (raw) {
         const prefs = JSON.parse(raw);
         if (['newest', 'reward', 'responses'].includes(prefs.sortBy)) setSortBy(prefs.sortBy);
-        if (['all', 'draft', 'pending_review', 'published', 'closed'].includes(prefs.statusFilter)) setStatusFilter(prefs.statusFilter);
+        if (['all', 'draft', 'pending_review', 'published', 'paused', 'closed', 'rejected'].includes(prefs.statusFilter)) setStatusFilter(prefs.statusFilter);
       }
     } catch {
       /* ignore */
@@ -82,25 +84,20 @@ export default function DashboardPage() {
 
   // KPI 計算（從 surveys list 直接算）
   const totalSurveys = surveys.length;
-  const publishedCount = surveys.filter((s) => s.status === 'published').length;
-  // 2026-06-06 改版後發布即上架，pending_review 僅剩舊資料；KPI 改顯示草稿數
-  const draftCount = surveys.filter((s) => s.status === 'draft').length;
-  const totalResponses = surveys.reduce((sum, s) => sum + (s.completedCount ?? 0), 0);
-  const totalTarget = surveys.reduce((sum, s) => sum + (s.targetCount ?? 0), 0);
-  const avgCompletion = totalTarget > 0 ? Math.round((totalResponses / totalTarget) * 100) : 0;
-  const q = query.trim().toLowerCase();
+  const { published: publishedCount, drafts: draftCount, total: totalResponses, progress } = surveyOverview(surveys);
+  const matches = titleFilter(query);
   const filteredSurveys = surveys
     .filter((s) => statusFilter === 'all' || s.status === statusFilter)
-    .filter((s) => !q || s.title.toLowerCase().includes(q))
+    .filter((s) => matches(s.title))
     .slice()
     .sort((a, b) => {
       if (sortBy === 'reward') return (b.rewardPoints ?? 0) - (a.rewardPoints ?? 0);
       if (sortBy === 'responses') return (b.completedCount ?? 0) - (a.completedCount ?? 0);
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
-  // 上架中問卷的鎖定預算（每份獎勵 × 目標份數；抽獎型 rewardPoints 為 0 不計）
-  const lockedBudget = surveys
-    .filter((s) => s.status === 'published')
+  // 依上架中固定獎勵問卷估算，不等同實際鎖定餘額。
+  const estimatedReward = surveys
+    .filter((s) => s.status === 'published' && s.type !== 'mutual' && s.rewardMode !== 'lottery')
     .reduce((sum, s) => sum + (s.rewardPoints ?? 0) * (s.targetCount ?? 0), 0);
 
   const exportCsv = () => {
@@ -131,7 +128,7 @@ export default function DashboardPage() {
         <DashboardNav />
         <div className={p.actions}>
           {surveys.length > 0 && (
-            <button onClick={exportCsv} className={p.button} title="匯出目前清單為 CSV">
+            <button disabled={!filteredSurveys.length} onClick={exportCsv} className={p.button} title="匯出目前清單為 CSV">
               <Download size={18} aria-hidden />匯出 CSV
             </button>
           )}
@@ -163,10 +160,10 @@ export default function DashboardPage() {
             tone="complete"
             value={publishedCount}
             suffix="份"
-            extra={lockedBudget > 0 ? `鎖定預算 ${wenCoins(lockedBudget)}` : undefined}
+            extra={estimatedReward > 0 ? `預估總獎勵 ${wenCoins(estimatedReward)}` : undefined}
           />
           <Kpi label="草稿" value={draftCount} suffix="份" />
-          <Kpi label="累計回收" tone="review" value={totalResponses} extra={`完成率 ${avgCompletion}%`} />
+          <Kpi label="累計回收" tone="review" value={totalResponses} extra={progress === null ? undefined : `非互惠問卷目標達成率 ${progress}%`} />
         </div>
       )}
 
@@ -229,7 +226,10 @@ export default function DashboardPage() {
           >
             <option value="all">全部狀態</option>
             <option value="draft">草稿</option>
+            <option value="pending_review">審核中</option>
             <option value="published">已發布</option>
+            <option value="paused">已暫停</option>
+            <option value="rejected">已退回</option>
             <option value="closed">已關閉</option>
           </select>
           <select
@@ -242,25 +242,27 @@ export default function DashboardPage() {
             <option value="responses">回收多 → 少</option>
           </select>
           {(query || statusFilter !== 'all') && (
-            <span className="text-xs text-paper-muted">顯示 {filteredSurveys.length} / {surveys.length} 份</span>
+            <span role="status" className="text-sm text-paper-muted">顯示 {filteredSurveys.length} / {surveys.length} 份</span>
           )}
         </div>
       )}
 
       {/* No match */}
-      {!isLoading && surveys.length > 0 && filteredSurveys.length === 0 && (
-        <p className="rounded-lg border border-dashed border-paper-line p-6 text-center text-sm text-paper-muted">
-          找不到符合「{query}」的問卷。
-        </p>
+      {!isLoading && !isError && surveys.length > 0 && filteredSurveys.length === 0 && (
+        <div className={p.empty}>
+          <p>找不到符合條件的問卷</p>
+          <button type="button" className={p.button} onClick={() => {
+            setQuery('');
+            setStatusFilter('all');
+          }}>清除篩選</button>
+        </div>
       )}
 
       {/* Survey list */}
       <div className={filteredSurveys.length ? p.list : undefined}>
         {filteredSurveys.slice(0, surveyLimit).map((survey) => {
           const isEditableDraft = survey.status === 'draft' || survey.status === 'rejected';
-          const completion = survey.targetCount > 0
-            ? Math.round(((survey.completedCount ?? 0) / survey.targetCount) * 100)
-            : 0;
+          const completion = goalPercent(survey.completedCount, survey.targetCount);
           return (
             <div
               key={survey.id}
@@ -308,10 +310,10 @@ export default function DashboardPage() {
                     {survey.type !== 'mutual' && (
                       <span><ChartColumn size={16} aria-hidden />回收進度 {survey.completedCount ?? 0} / {survey.targetCount} 份</span>
                     )}
-                    {survey.status === 'published' && survey.targetCount > 0 && (
+                    {survey.status === 'published' && survey.type !== 'mutual' && completion !== null && (
                       <div className={p.track} role="progressbar" aria-label={survey.title + ' 回收進度'}
-                        aria-valuenow={Math.min(completion, 100)} aria-valuetext={completion + '%'}>
-                        <div style={{ width: Math.min(completion, 100) + '%' }} />
+                        aria-valuenow={completion} aria-valuetext={completion + '%'}>
+                        <div style={{ width: completion + '%' }} />
                       </div>
                     )}
                   </div>

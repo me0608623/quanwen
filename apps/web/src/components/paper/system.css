@@ -113,13 +113,41 @@
   background: var(--qw-copper);
   margin-right: 8px;
 }
-.qw-mast a:last-child:hover {
-  text-decoration: underline;
-  text-underline-offset: 5px;
+.qw-mast a:last-child { position: relative; text-decoration: none; }
+.qw-mast a:last-child::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 1px;
+  background: #b87333;
+  transform: scaleX(0);
+  transform-origin: left;
+}
+.qw-mast a:last-child:hover::after,
+.qw-mast a:last-child:focus::after { transform: scaleX(1); }
+.qw-mast a:focus-visible { outline: 2px solid #b87333; outline-offset: 3px; }
+@media (prefers-reduced-motion: no-preference) {
+  .qw-mast a:last-child::after { transition: transform .25s ease; }
 }
 .qw-mast > span {
   color: var(--qw-muted);
   font: 500 13px/1.4 var(--qw-sans);
+}
+.qw-surface .qw-tabs button { min-height: 44px; }
+.qw-surface .qw-report {
+  font: 500 14px/1.6 var(--qw-sans);
+  font-variant-numeric: tabular-nums;
+}
+.qw-surface .qw-analysis-note { overflow-wrap: anywhere; }
+.qw-surface [data-survey-workspace] > header,
+.qw-surface [data-survey-workspace] > header + div > main {
+  background: var(--qw-fibre) #faf6ee;
+  color: var(--sheet-ink);
+}
+.qw-surface [data-survey-workspace] > header button { min-height: 44px; }
+.qw-surface [data-survey-workspace] > header + div > aside > nav button[aria-pressed="true"] {
+  background: var(--sheet-wash);
+  color: var(--sheet-ink);
 }
 @media (max-width: 640px) {
   .qw-mast {

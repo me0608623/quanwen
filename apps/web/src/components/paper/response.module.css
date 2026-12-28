@@ -72,6 +72,15 @@
   .cover { padding: 23px 20px; }
   .cover h1 { font-size: clamp(1.5rem,6.2vw,2rem); }
   .cover p { font-size: .91rem; margin-top: .45rem; }
-  .meta { font-size: .82rem; margin-top: .85rem; }
-  .meta span { padding-inline: .6rem; }
+  .meta { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; font-size: .82rem; margin-top: .85rem; }
+  .meta span, .meta span + span {
+    background: rgba(255, 255, 240, .6);
+    border: 1px solid #ded5c2;
+    border-radius: 6px;
+    padding: .3rem .6rem;
+    max-width: 100%;
+  }
+}
+@media (min-width: 768px) {
+  .sheet :global(.sd-question) { scroll-margin-top: 84px; }
 }

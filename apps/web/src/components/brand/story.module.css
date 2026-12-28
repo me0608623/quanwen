@@ -66,14 +66,25 @@
 .paths a {
   display:inline-flex;
   align-items:center;
+  justify-content:center;
+  flex:1 1 0;
+  max-width:clamp(122px,15vw,220px);
   gap:.4em;
   min-height:44px;
-  border-bottom:1px solid currentColor;
+  padding:0 .9em;
+  border:1px solid rgba(0,0,0,.14);
+  border-radius:4px;
+  box-shadow:0 2px 0 -1px rgba(0,0,0,.18);
   font:700 clamp(15px,1.48vw,32px)/1.4 var(--song);
   letter-spacing:.06em;
 }
-.paths a:first-child { color:var(--amber); }
+.paths a:first-child { color:var(--amber); background:#fdf1e3; border-color:#e6cdae; }
+.paths a:last-child { background:#eef2e7; border-color:#c3cfb6; }
 .paths svg { width:1em; height:1em; }
+@media (prefers-reduced-motion: no-preference) {
+  .paths svg { transition: transform .2s ease; }
+  .paths a:is(:hover,:focus-visible) svg { transform: translateY(3px); }
+}
 .flight {
   position:relative;
   z-index:1;
@@ -504,7 +515,6 @@
     animation: unfold 0.65s 0.24s ease-out both;
   }
   .paths { animation:unfold var(--qw-open) .32s var(--qw-ease) backwards; }
-  .paths a:is(:hover,:focus-visible) svg { animation:down .64s ease-in-out; }
   @supports (animation-timeline:view()) {
     .flight span {
       animation:cross linear both;
@@ -537,11 +547,6 @@
   from {
     transform: translateY(14px);
     opacity: 0;
-  }
-}
-@keyframes down {
-  50% {
-    transform: translateY(5px);
   }
 }
 @keyframes drift {

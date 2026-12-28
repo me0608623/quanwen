@@ -19,6 +19,7 @@ import { extractApiError } from '@/lib/extract-error';
 import { QualityBreakdownDetail } from './quality-breakdown-detail';
 import { PromotionSlot } from '@/components/promotions/promotion-card';
 
+import { titleFilter } from '@/lib/title-match';
 import p from '@/components/paper/workspace.module.css';
 import { PaperPage, PaperDivider, AssistantHeader, Metric, SurveySearch } from '@/components/paper/workspace';
 import { ArrowRight, Clock3, Lightbulb, Link2, Store, Target, Ticket, UsersRound, X, Zap } from 'lucide-react';
@@ -106,7 +107,7 @@ function TasksContent() {
     window.history.replaceState(null, '', url);
   }
   const { handleKeyDown: handleTabKeyDown, registerRef: registerTabRef } = useTabsKeyboard(TAB_KEYS, tab, setTab);
-  const [category, setCategory] = useState<SurveyCategory | ''>('');
+  const [category, setCategory] = useState<SurveyCategory | 'uncategorized' | ''>('');
   const [preferences] = useState(readTaskPreferences);
   const [sortBy, setSortBy] = useState(preferences.sortBy);
   const [urgentOnly, setUrgentOnly] = useState(preferences.urgentOnly);
@@ -150,13 +151,13 @@ function TasksContent() {
   const completedCount = history.filter((r) => r.status === 'rewarded' || r.status === 'submitted').length;
 
   // 篩選 + 排序（不可變副本；recommended = 後端原序）
-  const kw = query.trim().toLowerCase();
+  const matches = titleFilter(query);
   // 總數包含一般與企業問卷，兩個分頁各自計數。
   const { regular, brandSurveys, catCounts } = groupTasks(surveys);
   const filteredSurveys = regular
-    .filter((s) => !category || s.category === category)
+    .filter((s) => !category || (s.category || 'uncategorized') === category)
     .filter((s) => !urgentOnly || (s.deadlineTier && s.deadlineTier !== 'standard'))
-    .filter((s) => !kw || s.title.toLowerCase().includes(kw));
+    .filter((s) => matches(s.title));
   const displayedSurveys = sortBy === 'recommended' ? filteredSurveys : [...filteredSurveys].sort((a, b) => {
     if (sortBy === 'reward') return (b.rewardPoints ?? 0) - (a.rewardPoints ?? 0);
     if (sortBy === 'newest') return new Date(b.publishedAt ?? 0).getTime() - new Date(a.publishedAt ?? 0).getTime();
@@ -290,7 +291,7 @@ function TasksContent() {
           <SurveySearch query={query} onChange={setQuery} />
           <select
             value={category}
-            onChange={(e) => setCategory(e.target.value as SurveyCategory | '')}
+            onChange={(e) => setCategory(e.target.value as typeof category)}
             aria-label="篩選問卷分類"
           >
             <option value="">全部分類 ({regular.length})</option>
@@ -303,17 +304,9 @@ function TasksContent() {
               );
             })}
             {(catCounts.uncategorized ?? 0) > 0 && (
-              <option value="" disabled>未分類 ({catCounts.uncategorized})</option>
+              <option value="uncategorized">未分類 ({catCounts.uncategorized})</option>
             )}
           </select>
-          {category && (
-            <button
-              onClick={() => setCategory('')}
-              className="text-xs text-paper-muted hover:text-paper-ink"
-            >
-              清除
-            </button>
-          )}
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
@@ -331,6 +324,9 @@ function TasksContent() {
           >
             <InlineIcon icon={Zap} /> 只看加急
           </button>
+          {!surveysLoading && !surveysError && (category || urgentOnly || query) && (
+            <span role="status" className="text-sm text-paper-muted">顯示 {displayedSurveys.length} / {regular.length} 份</span>
+          )}
           {(category || urgentOnly || query || sortBy !== 'recommended') && (
             <button
               type="button"
@@ -393,9 +389,14 @@ function TasksContent() {
           )}
 
           {!surveysLoading && !surveysError && regular.length > 0 && displayedSurveys.length === 0 && (
-            <p className="rounded-xl border border-dashed border-paper-line p-6 text-center text-sm text-paper-muted">
-              沒有符合目前篩選 / 搜尋的問卷。
-            </p>
+            <div className={p.empty}>
+              <p>目前沒有符合條件的問卷</p>
+              <button type="button" className={p.button} onClick={() => {
+                setCategory('');
+                setUrgentOnly(false);
+                setQuery('');
+              }}>查看全部問卷</button>
+            </div>
           )}
 
           {displayedSurveys.slice(0, availableLimit).map((s, index) => (

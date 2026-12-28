@@ -115,21 +115,23 @@ export function ShopCatalog({ initialPayment = 'coins', compact = false, showHea
       {coins && !compact && hydrated && wallet.data && !wallet.isError && !items.isError && (
         <CoinGoal wallet={wallet.data} items={products} />
       )}
+
       <div role="search" aria-label="搜尋商城" className="space-y-3">
+        <p className="text-sm text-paper-muted">輸入「小七 100」找品牌與面額，或用「100 問幣」搜尋兌換成本。</p>
         <div className="relative flex items-center">
           <Search className="pointer-events-none absolute left-3.5 text-paper-muted" size={19} aria-hidden="true" />
           <input ref={input} type="search" value={query} maxLength={100} aria-label="搜尋禮券"
             placeholder="搜尋品牌、品名或面額" autoComplete="off" enterKeyHint="search"
             onChange={e => setQuery(e.target.value)}
             onKeyDown={e => {
-              if (e.nativeEvent.isComposing) return;
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === 'Enter') e.currentTarget.blur();
               if (e.key === 'Escape' && query) {
                 e.preventDefault();
                 clearQuery();
               }
             }}
-            className="h-12 min-w-0 flex-1 rounded-lg border border-paper-edge bg-white pl-11 pr-12 text-base placeholder:text-paper-muted focus:border-paper-deep focus:outline-none focus:ring-2 focus:ring-paper-deep/20 [&::-webkit-search-cancel-button]:hidden" />
+            className="h-12 min-w-0 flex-1 rounded-lg border border-paper-edge bg-[#fffdf8] pl-11 pr-12 text-base placeholder:text-paper-muted focus:border-paper-deep focus:outline-none focus:ring-2 focus:ring-paper-deep/20 [&::-webkit-search-cancel-button]:hidden" />
           {query && <button type="button" aria-label="清除搜尋" className="absolute right-0 grid h-12 w-12 place-items-center text-paper-muted hover:text-paper-ink" onClick={clearQuery}><X size={18} /></button>}
         </div>
         {(options.length > 1 || brand !== 'all') && (
