@@ -47,7 +47,16 @@ test('a throttled health check never wakes the protected route', async () => {
   const waits=[];
   const {result,posts}=run([limited,limited,'ok',limited,'ok'],false,waits);
   await result;
-  assert.deepEqual(waits,[90000,120000,10000,90000]);
+  assert.deepEqual(waits,[90000,90000,10000,90000]);
+  assert.equal(posts.length,1);
+});
+test('cold preflight probes continue only while throttled', async () => {
+  const waits=[];
+  const modes=[];
+  const {result,posts}=run([{limited:true,hint:null},{limited:true,hint:null},{limited:true,hint:null},'ok','ok'],false,waits,modes);
+  await result;
+  assert.deepEqual(waits,[60000,75000,90000,10000]);
+  assert.deepEqual(modes,[true,true,true,true,false]);
   assert.equal(posts.length,1);
 });
 

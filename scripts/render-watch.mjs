@@ -55,15 +55,17 @@ export async function release({api, probe, wait, log}) {
     const date = Date.parse(value);
     const hint = seconds ? seconds * 1000 :
       Number.isFinite(date) && new Date(date).toUTCString() === value ? date - Date.now() : 0;
-    const delay = Math.max(hint, 60000 * 2 ** Math.min(strikes++, 2));
+    const delay = Math.max(hint, [60000, 75000, 90000, 90000][Math.min(strikes++, 3)]);
     if (delay > remaining) throw Error('Render cooldown exceeds verification budget');
     remaining -= delay;
     log('Render throttled, waiting ' + Math.ceil(delay / 1000) + 's');
     await wait(delay);
   }
   let ready = false;
+  let cold = true;
   for (let i=0; i<5; i++) {
-    const state = await probe(i === 0);
+    const state = await probe(cold);
+    cold = Boolean(state?.limited);
     log('Preflight ' + (i + 1) + ': ' + (state?.limited ? 'throttled' : state));
     if (state === 'ok') { ready=true; strikes=0; break; }
     if (i < 4) await pause(state, 12000);
