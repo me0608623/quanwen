@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {release, probes} from './render-watch.mjs';
 
-function run(states, concurrent=false, waits=[]) {
+function run(states, concurrent=false, waits=[], modes=[]) {
   const posts=[];
   let live=false;
   const prior={id:'dep-old',status:'live'};
@@ -15,7 +15,7 @@ function run(states, concurrent=false, waits=[]) {
     if(url==='/deploys/dep-new') live=true;
     return next;
   };
-  const result=release({api,probe:async()=>states.shift()??'unknown',wait:async ms=>{ waits.push(ms); },log:()=>{}});
+  const result=release({api,probe:async cold=>{ modes.push(cold);return states.shift()??"unknown"; },wait:async ms=>{ waits.push(ms); },log:()=>{}});
   return {posts,result};
 }
 test('health recovery does not cause a rollback',async()=>{
@@ -126,4 +126,25 @@ test('a successful-looking wake page never opens the access probe', async () => 
     assert.equal(state, 'unknown');
     assert.equal(calls, 1);
   }
+});
+
+test('cold preflight allows a long health request but keeps access and later probes short', async (t) => {
+  const timeouts = [];
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    timeouts.push(ms);
+    return new AbortController().signal;
+  });
+  const request = async url => url.endsWith('/health')
+    ? Response.json({status:'ok'}) : new Response(null, {status:401});
+  assert.equal(await probes(request, true), 'ok');
+  assert.equal(await probes(request, false), 'ok');
+  assert.deepEqual(timeouts, [120000, 15000, 15000, 15000]);
+});
+
+test('only the first baseline check gets the cold-start window, including after an ambiguous result', async () => {
+  const modes = [];
+  const { posts, result } = run(['unknown','ok','ok'],false,[],modes);
+  await result;
+  assert.deepEqual(modes,[true,false,false]);
+  assert.deepEqual(posts,[['/deploys',{clearCache:'do_not_clear'}]]);
 });

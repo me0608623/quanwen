@@ -8,10 +8,12 @@ const production = 'srv-d8hsdilckfvc73b4r8a0';
 const valid = id => /^dep-[a-z0-9]+$/.test(id);
 const origin = 'https://quanwen-api.onrender.com';
 
-export async function probes(request = fetch) {
+export async function probes(request = fetch, cold = false) {
   const check = async (path, expected) => {
     try {
-      const r = await request(origin + path, { redirect:'error', signal:AbortSignal.timeout(15000) });
+      // On a sleeping instance keep one anonymous connection open through boot.
+      const timeout = cold && path === '/health' ? 120000 : 15000;
+      const r = await request(origin + path, { redirect:'error', signal:AbortSignal.timeout(timeout) });
       const state = classifyStatus(r.status, expected, r.headers.get('retry-after'));
       if (state !== 'inspect') {
         // Keep known status information if discarding the body fails.
@@ -61,7 +63,8 @@ export async function release({api, probe, wait, log}) {
   }
   let ready = false;
   for (let i=0; i<5; i++) {
-    const state = await probe();
+    const state = await probe(i === 0);
+    log('Preflight ' + (i + 1) + ': ' + (state?.limited ? 'throttled' : state));
     if (state === 'ok') { ready=true; strikes=0; break; }
     if (i < 4) await pause(state, 12000);
   }
@@ -77,7 +80,7 @@ export async function release({api, probe, wait, log}) {
     if (current.status === 'live') {
       let consecutive=0;
       for (let k=0;k<6;k++) {
-        const state=await probe();
+        const state=await probe(false);
         if (state==='ok') { log('API and access gate verified'); return; }
         consecutive=state==='bad'?consecutive+1:0;
         if (consecutive===3) {
@@ -109,5 +112,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (!response.ok) throw Error('Render HTTP '+response.status);
     return path==='/rollback' ? undefined : response.json();
   };
-  await release({api, probe:() => probes(), wait:sleep, log:console.log});
+  await release({api, probe:cold => probes(fetch, cold), wait:sleep, log:console.log});
 }
