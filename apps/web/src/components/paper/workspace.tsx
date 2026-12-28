@@ -1,4 +1,6 @@
-import type { ReactNode } from 'react';
+'use client';
+
+import { type ReactNode, useRef } from 'react';
 import { ListChecks, Search } from 'lucide-react';
 import s from './workspace.module.css';
 
@@ -67,7 +69,7 @@ export function AssistantHeader({
         {title}
       </h2>
       <p>{description}</p>
-      <button type="button" disabled={busy} onClick={onRequest} className={s.button}>
+      <button type="button" disabled={busy} aria-busy={busy} onClick={onRequest} className={s.button}>
         {busy ? '分析中…' : action}
       </button>
     </div>
@@ -75,17 +77,39 @@ export function AssistantHeader({
 }
 
 export function SurveySearch({ query, onChange }: { query: string; onChange: (value: string) => void }) {
+  const inputRef = useRef<HTMLInputElement>(null);
   return (
-    <label className={s.search}>
+    <div className={s.search}>
       <Search size={19} aria-hidden />
       <input
+        ref={inputRef}
         type="search"
         aria-label="搜尋問卷標題"
         placeholder="搜尋問卷標題…"
+        enterKeyHint="search"
         value={query}
         onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || !query) return;
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          event.preventDefault();
+          onChange('');
+        }}
       />
-    </label>
+      {query && (
+        <button
+          type="button"
+          className={s.clearSearch}
+          aria-label="清除搜尋"
+          onClick={() => {
+            onChange('');
+            inputRef.current?.focus();
+          }}
+        >
+          ×
+        </button>
+      )}
+    </div>
   );
 }
 
