@@ -176,6 +176,30 @@ async function bootstrap() {
   if (closed) {
     const { DB } = await import('./db');
     const { closedAccess } = await import('./deployment/closed-access');
+    const { memberMode } = await import('./deployment/member-mode');
+    const { startMail, mailReady } = await import('./deployment/member-mail');
+    if (memberMode()) {
+      if (!mailReady()) console.warn("Member mail unavailable");
+      startMail(app.get(DB));
+    }
+    // Include the closed access layer and short-circuited account requests in the SLO.
+    let nextReport=0;
+    expressApp.use((req: RequestWithContext, res: Response, next: NextFunction)=>{
+      if(req.path.startsWith('/api/') && req.method!=='OPTIONS'){
+        const started=performance.now();
+        res.setHeader('Cache-Control','private, no-store');
+        res.once('finish',()=>{
+          runtime.response(Math.ceil(performance.now()-started),res.statusCode);
+          if(Date.now()<nextReport)return;
+          nextReport=Date.now()+60000;
+          const {requests,p95,errors,dbP95,submitP95}=runtime.snapshot();
+          const report={metric:'api_15m',requests,p95,errors,dbP95,submitP95};
+          if(errors>0 || (requests>=20 && (p95??0)>800))console.warn(JSON.stringify(report));
+          else console.info(JSON.stringify(report));
+        });
+      }
+      next();
+    });
     expressApp.use(closedAccess(app.get(DB)));
   }
   if (process.env.QUANWEN_PREVIEW === "1") {
@@ -225,7 +249,7 @@ async function bootstrap() {
     if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'private, no-store');
     const startedAt = Date.now();
     res.on('finish', () => {
-      if (req.path.startsWith('/api/') && req.method !== 'OPTIONS') runtime.response(Date.now() - startedAt, res.statusCode);
+      if (!closed && req.path.startsWith('/api/') && req.method !== 'OPTIONS') runtime.response(Date.now() - startedAt, res.statusCode);
       console.log(JSON.stringify(requestAudit(req, res.statusCode, Date.now() - startedAt, requestId)));
     });
 

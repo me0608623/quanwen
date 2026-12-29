@@ -67,17 +67,18 @@ it("never forwards cookies on recovery, limits writes to same-origin JSON and ke
   const cookie="__Host-qw_member=previous";
   for(const [req,status] of [
     [post("members/reset?code=bad"),400],[post("members/resend"),401],
+    [post("members/security"),401],[post("members/logout"),401],[post("members/appeal",cookie,"https://example.org"),403],
     [post("members/verify","",origin," ".repeat(4100)),400],
     [post("members/forgot",cookie,"https://example.org"),403],
     [new Request(url("members/account")),401],[post("members/account","qw_closed=legacy"),401],
   ] as const) expect((await closedRelay(req)).status).toBe(status);
   expect(upstream).not.toHaveBeenCalled();
-  for(const action of ["forgot","reset","verify","resend","account"]){
+  for(const action of ["forgot","reset","verify","appeal","resend","account","security","logout"]){
     const response=await closedRelay(post("members/"+action,cookie));
     expect(response.status).toBe(200);
     expect(response.headers.get("set-cookie")).toBeNull();
     const headers=new Headers(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.headers);
     expect(headers.get("cookie")).toBeNull();
-    expect(headers.get("authorization")).toBe(["account","resend"].includes(action)?"Bearer previous":null);
+    expect(headers.get("authorization")).toBe(["account","resend","security","logout"].includes(action)?"Bearer previous":null);
   }
 });

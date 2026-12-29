@@ -19,3 +19,18 @@
 .paper :focus-visible {outline:3px solid #b56636;outline-offset:3px}
 @media(max-width:760px){.spread {grid-template-columns:1fr}.paper h1{margin:22px 0 16px}.spread section,.spread form{padding:22px}.spread strong{margin-top:12px}.spread p{margin-bottom:12px}}
 @media(max-width:440px){.spread fieldset{grid-template-columns:1fr;gap:12px}}
+.security {margin:32px 0;scroll-margin-top:24px}
+.security h2 {margin:28px 0 12px}
+.security p,.security time,.security li span {color:#635b50;font-size:15px}
+.security ul {margin:14px 0;max-height:340px;overflow:auto}
+.security li {display:flex;gap:10px;align-items:center;justify-content:space-between;border-top:1px solid #d7cdbb;padding:12px 0}
+.security li strong,.security li button,.security li span {flex:none;font-size:15px}
+.security time {display:block}
+.security em {font:500 14px var(--qw-sans);color:#8b3627;margin-left:8px}
+.security>button {margin-right:22px}
+.security details {padding:12px 18px;margin:8px 0;border-radius:10px;background:#fffcf4;border:1px solid #ded4c2}
+.security summary {cursor:pointer;padding:8px 0;font-weight:600}
+.security form {display:grid;gap:12px;padding:12px 0;max-width:480px}
+.security input {display:block;background:white;border:1px solid #afaa9e;padding:10px;width:100%;border-radius:6px}
+.security form button {background:#245043;color:#fff;text-decoration:none;border-radius:8px}
+.security [role=status]:not(:empty) {position:sticky;bottom:8px;background:#26473d;color:white;padding:12px 16px;border-radius:8px}

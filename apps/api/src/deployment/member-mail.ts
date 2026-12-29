@@ -1,6 +1,9 @@
 import { sql } from 'drizzle-orm';
 import type { AppDb } from '../db';
-import { issueChallenge, type Purpose } from './member-challenge';
+import { CryptoService } from '../common/crypto.service';
+import { mailBudget, retryDelay } from './mail-policy';
+import { activeMember } from './member-security';
+import { challengeDigest, issueChallenge, type Purpose } from './member-challenge';
 
 const endpoint = 'https://api.resend.com/emails';
 const site = 'https://quanwen.tw';
@@ -10,32 +13,59 @@ export function mailReady() {
 
 // The caller cannot supply a sender, a redirect, or a custom message. The
 // browser reads the fragment, so neither proxy nor web server receives it on GET.
-export async function deliverMemberMail(to: string, purpose: Purpose, challenge: ReturnType<typeof issueChallenge>) {
-  if (!mailReady()) return false;
+async function dispatch(to: string, purpose: Purpose, challenge: ReturnType<typeof issueChallenge>) {
+  if (!mailReady()) return { status: 503 };
   const verify = purpose === 'verify';
   const action = verify ? '驗證電子郵件' : '重設密碼';
   const url = site + '/auth/' + (verify ? 'verify-email' : 'reset-password') + '#' + challenge.code;
   const text = [
-    '券問 QuanWen', '',
+    '券問 QuanWen',
+    '',
     verify ? '請確認這是你本人註冊的券問會員帳號。' : '我們收到你的密碼重設申請。',
-    '請在 ' + challenge.ttlMinutes + ' 分鐘內開啟以下連結，於 quanwen.tw 完成' + action + '。', '',
-    url, '', '這個連結只能使用一次，請勿轉傳。若你並未提出申請，請忽略這封信。',
+    '請在 ' + challenge.ttlMinutes + ' 分鐘內開啟以下連結，於 quanwen.tw 完成' + action + '。',
+    '',
+    url,
+    '',
+    '這個連結只能使用一次，請勿轉傳。若你並未提出申請，請忽略這封信。',
   ].join('\n');
   try {
     const res = await fetch(endpoint, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
       headers: {
         'Content-Type': 'application/json',
         Authorization: 'Bearer ' + process.env.QW_MEMBER_MAIL_KEY!.trim(),
         'Idempotency-Key': 'member-' + challenge.digest,
       },
-      body: JSON.stringify({ from: '券問 QuanWen <account@mail.quanwen.tw>', to: [to], subject: '券問｜' + action, text }),
+      body: JSON.stringify({
+        from: '券問 QuanWen <account@mail.quanwen.tw>',
+        to: [to],
+        subject: '券問｜' + action,
+        text,
+      }),
     });
-    if (!res.ok) { await res.body?.cancel(); return false; }
-    const result = await res.json() as { id?: unknown };
-    return typeof result.id === 'string' && result.id.length > 0;
-  } catch { return false; }
+    if (!res.ok) {
+      const hint = res.headers.get('retry-after') ?? undefined;
+      await res.body?.cancel().catch(() => {});
+      return { status: res.status, hint };
+    }
+    const result = (await res.json()) as { id?: unknown };
+    return { status: typeof result.id === 'string' && result.id.length > 0 ? 200 : 502 };
+  } catch {
+    return { status: 0 };
+  }
 }
+
+export async function deliverMemberMail(...args: Parameters<typeof dispatch>) {
+  return (await dispatch(...args)).status === 200;
+}
+
+let cipher: CryptoService | undefined;
+function vault() {
+  return (cipher ??= new CryptoService());
+}
+const workers = new WeakMap<AppDb, () => void>();
 
 export async function issueMail(db: AppDb, purpose: Purpose, email: string) {
   if (!mailReady()) return 'unavailable';
@@ -43,17 +73,117 @@ export async function issueMail(db: AppDb, purpose: Purpose, email: string) {
   const verify = purpose === 'verify';
   const digest = verify ? sql`email_verification_token` : sql`password_reset_token`;
   const expires = verify ? sql`email_verification_expires_at` : sql`password_reset_expires_at`;
-  // Atomic per-account cooldown, including requests handled by different workers.
-  const {rows} = await db.execute<{id:string}>(sql`
+  const queued = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('qw_member_mail'))`);
+    const { used, monthly } = (
+      await tx.execute<{ used: number; monthly: number }>(sql`
+      SELECT count(*) FILTER(WHERE created>=now()-interval '24 hours')::int AS used,
+        count(*)::int AS monthly FROM member_mail WHERE created>=now()-interval '31 days'`)
+    ).rows[0];
+    const budget = mailBudget(used, monthly, purpose);
+    if (!budget.allowed) return 'unavailable';
+    const { rows } = await tx.execute<{ id: string }>(sql`
     UPDATE users SET ${digest}=${challenge.digest}, ${expires}=now()+${challenge.ttlMinutes}::int*interval '1 minute'
     WHERE email=${email} AND status='active' AND deleted_at IS NULL AND password_hash IS NOT NULL
     AND role IN ('surveyor','respondent') AND NOT EXISTS (SELECT 1 FROM beta_seats s WHERE s.user_id=users.id)
-    AND (${expires} IS NULL OR ${expires}<=now()+${challenge.ttlMinutes-1}::int*interval '1 minute')
+    AND (${expires} IS NULL OR ${expires}<=now()+${challenge.ttlMinutes - 1}::int*interval '1 minute')
     AND ${verify ? sql`NOT email_verified` : sql`true`} RETURNING id`);
-  if (!rows.length) return 'unchanged';
-  if (await deliverMemberMail(email,purpose,challenge)) return 'sent';
-  // Never remove a newer request after a delayed delivery failure.
-  await db.execute(sql`UPDATE users SET ${digest}=NULL,${expires}=NULL
-    WHERE id=${rows[0].id} AND ${digest}=${challenge.digest}`);
-  return 'unavailable';
+    if (!rows.length) return 'unchanged';
+    const sealed = vault().encrypt(challenge.code);
+    await tx.execute(sql`INSERT INTO member_mail(digest,user_id,purpose,sealed,expires)
+      VALUES(${challenge.digest},${rows[0].id},${purpose},${sealed},now()+${challenge.ttlMinutes}::int*interval '1 minute')`);
+    const next = mailBudget(used + 1, monthly + 1, purpose);
+    if (next.level > budget.level) console.warn('Member mail quota', next.level);
+    return 'queued';
+  });
+  if (queued === 'queued') workers.get(db)?.();
+  return queued;
+}
+type Letter = {
+  digest: string;
+  purpose: Purpose;
+  sealed: string;
+  attempts: number;
+  lease: string;
+  email: string | null;
+};
+export async function drainOne(db: AppDb) {
+  if (!mailReady()) return false;
+  // A crashed sender loses its lease. A reclaimed message always uses the same provider key.
+  const row = (
+    await db.execute<Letter>(sql`
+    WITH claimed AS (
+      UPDATE member_mail SET state='sending',lease=gen_random_uuid(),attempts=attempts+1,
+        due=now()+interval '45 seconds' WHERE digest=(
+          SELECT digest FROM member_mail WHERE state IN ('sending','queued') AND due<=now()
+          ORDER BY due LIMIT 1 FOR UPDATE SKIP LOCKED)
+        RETURNING *)
+    SELECT c.digest,c.purpose,c.sealed,c.attempts,c.lease,
+      (SELECT email FROM users WHERE id=c.user_id AND ${activeMember} AND c.expires>now() AND (
+        (c.purpose='verify' AND NOT email_verified AND email_verification_token=c.digest AND email_verification_expires_at>now())
+        OR (c.purpose='reset' AND password_reset_token=c.digest AND password_reset_expires_at>now()))) AS email
+    FROM claimed c`)
+  ).rows[0];
+  if (!row) return false;
+  const { digest, purpose, email, attempts, lease } = row;
+  let status = 0,
+    delay: number | null = null;
+  if (email && attempts <= 4) {
+    try {
+      const code = vault().decrypt(row.sealed);
+      if (challengeDigest(purpose, code) !== digest) throw Error();
+      const result = await dispatch(email, purpose, { code, digest, ttlMinutes: purpose === 'verify' ? 30 : 15 });
+      status = result.status;
+      delay = retryDelay(attempts, status, result.hint);
+    } catch {
+      status = 422;
+    }
+  }
+  const state = !email ? 'obsolete' : status === 200 ? 'sent' : delay === null ? 'failed' : 'queued';
+  await db.execute(sql`UPDATE member_mail SET state=${state},status=${status},lease=NULL,
+    sealed=CASE WHEN ${state === 'queued'} THEN sealed ELSE NULL END,
+    due=LEAST(expires,now()+${delay ?? 0}::int*interval '1 second') WHERE digest=${digest} AND lease=${lease}`);
+  if (state === 'failed' || state === 'queued') console.warn('Member mail delivery', state, status, attempts);
+  return true;
+}
+
+// Run at startup and after a committed reservation. Idle queues do not keep Neon awake.
+export function startMail(db: AppDb) {
+  if (workers.has(db) || !mailReady()) return;
+  let busy = false,
+    again = false,
+    timer: NodeJS.Timeout | undefined;
+  function wake() {
+    if (busy) {
+      again = true;
+      return;
+    }
+    if (timer) clearTimeout(timer);
+    busy = true;
+    void pump();
+  }
+  async function pump() {
+    let wait: number | null = 30000;
+    try {
+      if (await drainOne(db)) wait = 1000;
+      else
+        wait = (
+          await db.execute<{
+            ms: number | null;
+          }>(sql`SELECT ceil(extract(epoch FROM min(due)-now())*1000)::int AS ms
+        FROM member_mail WHERE state IN ('queued','sending')`)
+        ).rows[0].ms;
+    } catch {
+      console.warn('Member mail queue unavailable');
+    } finally {
+      busy = false;
+      if (again) {
+        again = false;
+        wait = 1000;
+      }
+      if (wait !== null) timer = setTimeout(wake, Math.max(250, wait)).unref();
+    }
+  }
+  workers.set(db, wake);
+  wake();
 }

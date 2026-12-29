@@ -573,6 +573,10 @@ export class SurveysService {
 
     // Recheck under the row lock in case another tab saved after the initial read.
     const lockDraft = async (tx: DbExecutor) => {
+      // Serialize publication with member deactivation, including requests already in flight.
+      if (memberMode() && !(await tx.execute(sql`SELECT id FROM users WHERE id=${surveyorId}
+          AND status='active' AND email_verified AND deleted_at IS NULL FOR UPDATE`)).rows.length)
+        throw new ForbiddenException('請確認帳號與信箱驗證狀態');
       const [current] = await tx.select().from(surveys).where(and(
         eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId), eq(surveys.status, survey.status),
       )).for('update');

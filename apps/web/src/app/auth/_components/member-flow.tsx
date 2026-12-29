@@ -55,6 +55,10 @@ export function MemberFlow({ mode }: { mode: Mode }) {
     const st = await accountRequest(mode, forgot ? { email:email.trim() } : { code: code ?? '', password: pw }).catch(() => 0);
     lock.current=false;
     const ok = st === (forgot ? 202 : 200), dead = st === 400 && !forgot;
+    if (ok && mode==='verify') {
+      // Other tabs must fetch their own account. No identity, code or verification state is shared.
+      try { localStorage.setItem('qw_refresh_account', String(Date.now())); } catch { /* focus fallback */ }
+    }
     if (ok || dead) { setCode(null); setPw(''); setPw2(''); }
     setError(ok ? '' : failMsg(st, mode));
     setPhase(ok ? 'ok' : dead ? 'dead' : 'idle');

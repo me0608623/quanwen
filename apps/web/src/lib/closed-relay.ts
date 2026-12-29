@@ -58,9 +58,9 @@ export async function closedRelay(request: Request) {
   const issue = access || switching;
   const resumeMember = members && method === "GET" && pathname === "/api/v1/members/session";
   const recovery = members && method === "POST" &&
-    ["/api/v1/members/forgot","/api/v1/members/verify","/api/v1/members/reset"].includes(pathname);
+    ["/api/v1/members/forgot","/api/v1/members/verify","/api/v1/members/reset","/api/v1/members/appeal"].includes(pathname);
   const account = members && (pathname === "/api/v1/members/account" && ["GET","POST"].includes(method)
-    || pathname === "/api/v1/members/resend" && method === "POST");
+    || ["/api/v1/members/resend","/api/v1/members/security","/api/v1/members/logout"].includes(pathname) && method === "POST");
   const memberOp = account || recovery;
   if (pathname.startsWith("/api/v1/members/") && !issue && !resumeMember && !memberOp) return error(403);
   const checkedBody = issue || (memberOp && method === "POST");
@@ -131,6 +131,7 @@ export async function closedRelay(request: Request) {
   const cooldown = blocked();
   if (cooldown) return cooldown;
   const send = new Headers();
+  if(members && issue) send.set("user-agent",(request.headers.get("user-agent")||"unknown").slice(0,512));
   const resume = guest && cookies.get(guestCookie(guest))?.value;
   if (resume && /^[a-f0-9]{64}$/.test(resume)) send.set("x-qw-guest", resume);
   if (!intake && !recovery && !access) send.set("authorization", "Bearer " + session);
@@ -177,7 +178,7 @@ export async function closedRelay(request: Request) {
       return error(503);
     }
     if (members && (issue || memberOp) && !upstream.ok) {
-      if ([400, 401, 403, 409, 429].includes(upstream.status)) return error(upstream.status);
+      if ([400, 401, 403, 409, 423, 429].includes(upstream.status)) return error(upstream.status);
       return error(503);
     }
     if (issue && upstream.ok) {

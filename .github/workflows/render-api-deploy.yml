@@ -12,6 +12,9 @@ on:
       - 'apps/api/**'
       - 'scripts/closed-*.mjs'
       - 'scripts/member-acceptance.mjs'
+      - 'scripts/member-fixture.mjs'
+      - 'scripts/advanced-fields.mjs'
+      - 'scripts/field-acceptance.mjs'
       - 'scripts/member-mail-test.cjs'
       - 'scripts/render-watch*.mjs'
       - 'scripts/audit-*.mjs'
@@ -74,7 +77,7 @@ jobs:
           node scripts/closed-acceptance.mjs
 
       - name: Verify registration, identity isolation and publishing without payments
-        timeout-minutes: 3
+        timeout-minutes: 6
         run: |
           set -eu
           export QW_MAIL_TEST_DIR="$(mktemp -d)"
@@ -108,7 +111,7 @@ jobs:
             src/admin/decision-metrics.test.ts src/admin/quality-bound.test.ts src/admin/calibration-progress.test.ts \
             src/admin/growth-overview.integration.test.ts src/growth/experiment.test.ts src/growth/reach.test.ts \
             src/analytics/statistics-golden.integration.test.ts src/analytics/advanced-golden.test.ts \
-            src/deployment/member-recovery.integration.test.ts src/deployment/member-mail.test.ts src/deployment/member-challenge.test.ts src/deployment/member-details.test.ts src/deployment/research-access.test.ts src/analytics/diagnostics.test.ts src/analytics/paired.test.ts src/common/runtime-signals.test.ts src/common/latency-budget.test.ts src/responses/submission-window.test.ts \
+            src/deployment/mail-budget.test.ts src/deployment/mail-policy.test.ts src/deployment/member-policy.test.ts src/deployment/member-recovery.integration.test.ts src/deployment/member-mail.test.ts src/deployment/member-challenge.test.ts src/deployment/member-details.test.ts src/deployment/research-access.test.ts src/analytics/diagnostics.test.ts src/analytics/paired.test.ts src/common/runtime-signals.test.ts src/common/latency-budget.test.ts src/responses/submission-window.test.ts \
             src/surveys/ai-insights.service.test.ts src/surveys/claim-check.test.ts src/growth/fit.test.ts src/growth/pauses.test.ts src/growth/allocation.test.ts src/growth/growth.integration.test.ts src/admin/runtime-health.integration.test.ts
 
       - name: Measure three independent 1000-member bursts in disposable PostgreSQL

@@ -1,10 +1,11 @@
 import { ensureClosedReady } from "@/lib/closed-ready";
 
 export type Details = {displayName:string; region:string|null; ageRange:string|null; gender:string|null; occupation:string|null};
-export type Account = Details & {id:string; email:string; verified:boolean; mailReady:boolean; role:"surveyor"|"respondent"};
+export type Session = {id:string;device:string;created:string;current:boolean;active:boolean;warning:boolean};
+export type Account = Details & {sessions:Session[];id:string; email:string; verified:boolean; mailReady:boolean; role:"surveyor"|"respondent"};
 
 async function request(action:string, data?:object) {
-  if (!["forgot","verify","reset","resend","account"].includes(action) || !await ensureClosedReady()) throw new Error();
+  if (!["forgot","verify","reset","resend","account","appeal","security","logout"].includes(action) || !await ensureClosedReady()) throw new Error();
   return fetch("/api/v1/members/"+action,{
     method:data ? "POST":"GET",headers:{"Content-Type":"application/json"},
     body:data && JSON.stringify(data), credentials:"same-origin", redirect:"error",

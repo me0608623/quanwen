@@ -6,6 +6,7 @@ import {Mark} from "@/components/brand/mark";
 import {memberHome} from "@/lib/member-links";
 import {REGION_OPTIONS,AGE_RANGE_OPTIONS,GENDER_OPTIONS,EMPLOYMENT_OPTIONS} from "@/lib/profile-options";
 import {getAccount,accountRequest,type Account,type Details} from "../auth/_components/account-request";
+import {Security} from "./security";
 import s from "./account.module.css";
 
 const options=[
@@ -20,17 +21,29 @@ export default function AccountPage() {
   useEffect(()=>{
     if(process.env.NEXT_PUBLIC_CLOSED_BETA!=="1"){ location.replace("/profile");return; }
     let stale=false;
-    void getAccount().then(user=>{if(!stale) {if(user) set(user);else expired();}}).catch(()=>{if(!stale)fail(true);});
+    let version=0;
+    const load=()=>{
+      const request=++version;
+      void getAccount().then(user=>{
+        if(stale||request!==version)return;
+        if(!user)return expired();
+        set(current=>current && current.id===user.id ? {...current,verified:user.verified,
+          sessions:user.sessions,role:user.role,mailReady:user.mailReady} : user);
+        fail(false);
+      }).catch(()=>{if(!stale && request===version)fail(true);});
+    };
+    load();
+    window.addEventListener("focus",load);
     const refresh=(event:PageTransitionEvent)=>{ if(event.persisted) location.reload(); };
-    const changed=(event:StorageEvent)=>{if(event.key==="qw_token" || !event.key) location.reload();};
+    const changed=(event:StorageEvent)=>{if(event.key==="qw_refresh_account")load();else if(event.key==="qw_token" || !event.key) location.reload();};
     window.addEventListener("pageshow",refresh);
     window.addEventListener("storage",changed);
-    return ()=>{stale=true;window.removeEventListener("pageshow",refresh);window.removeEventListener("storage",changed);};
+    return ()=>{stale=true;window.removeEventListener("focus",load);window.removeEventListener("pageshow",refresh);window.removeEventListener("storage",changed);};
   },[]);
   return <main className={s.paper}>
     <header><a href={account ? memberHome(account.role) : "/auth/login"}><ArrowLeft size={18}/>回工作區</a>
       <span><Mark size={32}/>券問</span></header>
-    {account ? <Editor user={account}/> : <p role="status">{failed ? <>連線中斷，<button onClick={()=>location.reload()}>重新載入</button></> : "讀取個人資料中…"}</p>}
+    {account ? <Editor key={account.id} user={account}/> : <p role="status">{failed ? <>連線中斷，<button onClick={()=>location.reload()}>重新載入</button></> : "讀取個人資料中…"}</p>}
   </main>;
 }
 
@@ -62,7 +75,7 @@ function Editor({user}:{user:Account}){
       else report(status===400 ? "請確認暱稱與選項，或重新載入以確認帳號。" : "未能確認儲存結果，請稍後重試。");
     }else{
       if(status===202 || status===429)tick(60);
-      notify(status===202 ? "驗證信已寄出，請在 30 分鐘內開啟最新連結。" : status===429 ? "剛寄出過驗證信或已驗證，請稍後重新整理。" : "寄送失敗，請稍後再試。");
+      notify(status===202 ? "驗證信已排入寄送，請在 30 分鐘內開啟最新連結。" : status===429 ? "剛寄出過驗證信或已驗證，請稍後重新整理。" : "寄送失敗，請稍後再試。");
     }
   }
   return <>
@@ -94,5 +107,6 @@ function Editor({user}:{user:Account}){
         <div role="status">{info}</div>
       </form>
     </div>
+    <Security user={user} key={JSON.stringify(user.sessions)}/>
   </>;
 }

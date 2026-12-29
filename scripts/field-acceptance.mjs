@@ -2,8 +2,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const apiRequire = createRequire(new URL('../apps/api/package.json', import.meta.url));
-const sharp = apiRequire('sharp'),
-  xlsx = apiRequire('xlsx');
+const xlsx = apiRequire('xlsx');
 const root = 'http://127.0.0.63:3461/api/v1/';
 async function request(path, token, data, statuses = [200, 201]) {
   const res = await fetch(root + path, {
@@ -22,48 +21,7 @@ const enter = async (role) => (await request('beta/access', null, { code: 'local
 const publisher = await enter('surveyor-05');
 const respondent = await enter('respondent-05');
 const another = await enter('surveyor-06');
-const opts = (labels) => labels.map((label, sortOrder) => ({ label, sortOrder }));
-const items = ['外觀', '價格'];
-const fields = [
-  ['single_choice', '地區', { variant: 'cascade' }, ['臺北市 > 大安區', '新北市 > 板橋區']],
-  [
-    'multiple_choice',
-    '設計',
-    { variant: 'image_multi', imageUrls: ['https://example.com/1.png', 'https://example.com/2.png'] },
-    items,
-  ],
-  ['multiple_choice', '再選', { variant: 'carry', sourceIndex: 1 }, items],
-  [
-    'rating',
-    '風格',
-    { variant: 'semantic', scaleStart: 1, maxRating: 7, minLabel: '傳統', maxLabel: '創新' },
-  ],
-  [
-    'text',
-    '分配',
-    {
-      variant: 'allocation',
-      items,
-      total: 100,
-      skipLogic: [{ metric: 1, ratingOperator: 'eq', threshold: 0, skipToQuestionIndex: 6 }],
-    },
-  ],
-  ['text', '價格門檻', { variant: 'price' }],
-  [
-    'text',
-    '設計圖片',
-    { variant: 'attachment', omitFromDraft: true, skipLogic: [{ hasFile: true, skipToEnd: true }] },
-  ],
-  ['text', '沒有附件才填', {}],
-];
-const questions = fields.map(([type, title, config, labels], sortOrder) => ({
-  type,
-  title,
-  sortOrder,
-  isRequired: true,
-  config,
-  options: labels ? opts(labels) : undefined,
-}));
+import { fieldsWithFollowup as questions, image } from './advanced-fields.mjs';
 const survey = await request('surveys', publisher, {
   title: '題型整合測試・市集調查',
   type: 'standard',
@@ -75,13 +33,6 @@ const survey = await request('surveys', publisher, {
 const path = 'surveys/' + survey.id,
   task = 'tasks/' + survey.id;
 await request(path + '/publish', publisher, { editorRevision: survey.updatedAt });
-const image =
-  'data:image/jpeg;base64,' +
-  (
-    await sharp({ create: { width: 64, height: 64, channels: 3, background: '#595' } })
-      .jpeg()
-      .toBuffer()
-  ).toString('base64');
 async function submit(token, skip) {
   const { questions: q, startToken } = await request(task, token);
   const answers = q

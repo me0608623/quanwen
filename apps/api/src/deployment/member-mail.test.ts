@@ -30,12 +30,10 @@ it.each(['verify','reset'] as const)('binds %s to a fixed recipient, host and fr
   expect(message.text).not.toContain(challenge.digest);
   expect(message.subject).not.toContain(challenge.code);
 });
-it('cleans up unsuccessful deliveries and never retries a send automatically',async()=>{
+it('does not retry inline on a provider limit',async()=>{
   vi.stubEnv('QW_MEMBER_MAIL_KEY','synthetic');
   const request=vi.fn(async ()=>new Response(null,{status:429}));
   vi.stubGlobal('fetch',request);
-  const execute=vi.fn(async ()=>({rows:[{id:'user'}]}));
-  expect(await issueMail({execute} as unknown as AppDb,'verify','test@example.com')).toBe('unavailable');
+  expect(await deliverMemberMail('test@example.com','verify',issueChallenge('verify'))).toBe(false);
   expect(request).toHaveBeenCalledOnce();
-  expect(execute).toHaveBeenCalledTimes(2);
 });

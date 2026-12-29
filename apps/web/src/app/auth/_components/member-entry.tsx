@@ -8,6 +8,7 @@ import { Mark } from "@/components/brand/mark";
 import { memberHome, memberLink, surveyRef } from "@/lib/member-links";
 import { ensureClosedReady } from "@/lib/closed-ready";
 import { getToken, setToken, removeToken } from "@/lib/token";
+import {getAccount,accountRequest} from "./account-request";
 import s from "./member.module.css";
 
 type Role = "surveyor" | "respondent";
@@ -31,6 +32,7 @@ async function enter(action: Mode | "switch" | "session", survey?:string | null,
     return;
   }
   if (res.status === 401) return "電子郵件或密碼不正確，請再試一次。";
+  if (res.status === 423) return "帳號已停用。你可以申請人工複核。";
   if (res.status === 409) return "無法建立帳號。若已經註冊，請直接登入。";
   if (res.status === 429) return "嘗試次數過多，請稍候一分鐘再試。";
   if (res.status === 400) return "請檢查電子郵件格式和密碼長度。";
@@ -73,6 +75,11 @@ export function MemberEntry({ mode }: {mode:Mode}) {
     pending(true);
     report("");
     try {
+      if ((event.nativeEvent as SubmitEvent).submitter?.getAttribute("name")==="appeal") {
+        const status=await accountRequest("appeal",{email:values.get("email"),password,role});
+        report(status===202 ? "已受理帳號複核申請，無需重複送出。" : "未能送出，請稍後重新登入。");
+        return;
+      }
       const result = await enter(mode,survey,{email:values.get("email"),password,role,
         ...(signup ? {consent:values.has("consent")} : {})});
       if (result) report(result);
@@ -117,6 +124,7 @@ export function MemberEntry({ mode }: {mode:Mode}) {
           <button type="submit" className={s.submit} disabled={busy}>
             {busy ? "連線中…" : signup ? "註冊並進入平台" : "登入"} <ArrowRight size={19} aria-hidden />
           </button>
+          {!signup && message.startsWith("帳號已停用") && <button name="appeal" type="submit" disabled={busy}>申請人工複核</button>}
         </form>
         <div className={s.change}>{signup ? "已有帳號？" : "還沒有帳號？"} <a href={memberLink(signup ? "login" : "register",survey)}>{signup ? "登入" : "免費註冊"}</a></div>
       </div>
@@ -126,7 +134,20 @@ export function MemberEntry({ mode }: {mode:Mode}) {
 
 export function MemberBar() {
   const [welcome,show] = useState(false);
-  useEffect(()=>{ if(new URLSearchParams(location.search).has("welcome")) queueMicrotask(()=>show(true)); },[]);
+  const [warning,warn]=useState(false);
+  useEffect(()=>{
+    let stale=false;
+    const refresh=()=>{void getAccount().then(user=>{
+      if(stale||!user)return;
+      show(!user.verified);
+      warn(!!user.sessions?.some(session=>session.warning && session.active));
+    }).catch(()=>{});};
+    refresh();
+    const changed=(event:StorageEvent)=>{if(event.key==="qw_refresh_account")refresh();};
+    window.addEventListener("storage",changed);
+    window.addEventListener("focus",refresh);
+    return ()=>{stale=true;window.removeEventListener("storage",changed);window.removeEventListener("focus",refresh);};
+  },[]);
   const creator = usePathname().startsWith("/dashboard");
   const [busy, pending] = useState(false);
   const [message, report] = useState("");
@@ -135,6 +156,9 @@ export function MemberBar() {
     pending(true); report("");
     try {
       if (logout) {
+        const before=getToken();
+        await accountRequest("logout",{});
+        if(before!==getToken())return;
         const res = await fetch("/api/v1/beta/end", {method:"POST",redirect:"error"});
         if (!res.ok) throw new Error();
         removeToken();
@@ -156,7 +180,8 @@ export function MemberBar() {
       </button>
       <button type="button" className={s.exit} disabled={busy} onClick={()=>change(true)}>登出</button>
     </nav>
-    {welcome && <div className={s.note} role="status">歡迎加入券問。請到信箱查看驗證信，或從<a href="/account">個人資料</a>確認驗證狀態。<button onClick={()=>show(false)} aria-label="關閉提示">×</button></div>}
+    {warning && <div className={s.note} role="alert">有新的瀏覽器登入，請<a href="/account#devices">確認登入紀錄</a>。</div>}
+    {welcome && <div className={s.note} role="status">發布、交卷或領獎前請先驗證信箱。可從<a href="/account">個人資料</a>確認驗證狀態。<button onClick={()=>show(false)} aria-label="關閉提示">×</button></div>}
     {message && <p role="alert" className={s.error}>{message}</p>}
   </>;
 }
