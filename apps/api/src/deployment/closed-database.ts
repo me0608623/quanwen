@@ -1,3 +1,4 @@
+import { LAUNCH_DDL } from "./launch-tables";
 import { MEMBER_DDL } from "./member-tables";
 import { INTAKE_DDL } from "./intake";
 import { createHash } from "node:crypto";
@@ -23,6 +24,7 @@ export async function closedTables(db: PreviewExecutor) {
   `);
   await db.exec(INTAKE_DDL);
   await db.exec(MEMBER_DDL);
+  await db.exec(LAUNCH_DDL);
   const cohort =
     process.env.NODE_ENV === "test"
       ? seats.map(([label, kind]) => [
@@ -106,6 +108,7 @@ export async function connectClosed(
       throw Error("Unexpected closed schema");
     await c.query(INTAKE_DDL);
     await c.query(MEMBER_DDL);
+    await c.query(LAUNCH_DDL);
     await c.query("COMMIT");
     return pool;
   } catch (error) {

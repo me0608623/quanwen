@@ -1,0 +1,156 @@
+// Only called from member-acceptance against the isolated localhost runner.
+import { createHmac } from 'node:crypto';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+export async function launchChecks(call, register, verify, data) {
+  const { email, password, seed } = JSON.parse(
+    await readFile(process.env.QW_MAIL_TEST_DIR + '/isolated-staff.json', 'utf8'),
+  );
+  const staff = await call('members/login', null, { email, password, role: 'surveyor' });
+  const office = (action, body = {}, status) =>
+    call('members/office', staff.token, { action, ...body }, status);
+  const hub = (token, body, status) => call('members/hub', token, body, status);
+  const member = async (role) => {
+    const email = crypto.randomUUID() + '@example.com';
+    const user = await call('members/register', null, { ...register, email, role });
+    await hub(user.token, null, [403]);
+    await verify(email, register.password);
+    return user;
+  };
+  const author = await member('surveyor'),
+    reader = await member('respondent');
+  await call('members/office', author.token, { action: 'unlock', otp: '000000', scope: 'owner' }, [403]);
+  await office('overview', {}, [403]);
+  await office('unlock', { otp: 'invalid' }, [403]);
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const mac = createHmac('sha1', Buffer.from(seed, 'hex')).update(counter).digest();
+  const otp = ((mac.readUInt32BE(mac.at(-1) & 15) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
+  await office('unlock', { otp });
+  await office('unlock', { otp }, [403]);
+  const overview = () => office('overview');
+  assert.equal((await overview()).role, 'owner');
+  await office('suspend', { id: staff.id, note: '自我停權' }, [400]);
+  await office('feature', { id: 'deposit', enabled: true, note: '禁止儲值' }, [400]);
+  await call('wallet/deposit', author.token, { amount: 1 }, [403]);
+  await hub(reader.token, { action: 'ticket', kind: 'grant', note: '申請' }, [403]);
+  const request = { action: 'ticket', kind: 'grant', note: '校園飲食研究' };
+  await hub(author.token, request);
+  await hub(author.token, request, [409]);
+  const grant = {
+    id: (await overview()).tickets.find((t) => t.kind === 'grant').id,
+    note: '核准研究',
+    amount: 100,
+  };
+  await office('grantCoins', { ...grant, amount: 101 }, [409]);
+  const issue = () => office('grantCoins', grant, [200, 409]);
+  const both = await Promise.all([issue(), issue()]);
+  assert.equal(both.filter((r) => r.ok).length, 1);
+  assert.equal((await hub(author.token)).balance, 100);
+  assert.equal(Number((await overview()).funds.anomalies), 0);
+  await hub(author.token, request);
+  const ticket = (await overview()).tickets.find((t) => t.kind === 'grant');
+  await office('grantCoins', { ...grant, id: ticket.id, amount: 1 }, [409]);
+  await office('reply', { id: ticket.id, note: '本週已達上限' });
+  assert.equal((await hub(author.token)).balance, 100);
+  console.log('PASS staff isolation, MFA and replay, grant race, cap and journal');
+  const create = (token, extra, status) => call('surveys', token, { ...data, ...extra }, status);
+  const publish = (token, draft, status) =>
+    call('surveys/' + draft.id + '/publish', token, { editorRevision: draft.updatedAt }, status);
+  await publish(author.token, await create(author.token, { rewardPoints: 100 }), [400]);
+  assert.equal((await hub(author.token)).locked, 0);
+  const enterprise = await call('promotions/enterprise', author.token, {
+    name: '合成食品',
+    registration: '12345678',
+    website: 'https://example.com',
+    contact: register.email,
+  });
+  await office('enterprise', { id: enterprise.id, status: 'approved', note: '合成驗證' });
+  const draft = await create(author.token, {
+    rewardPoints: 5,
+    targetCount: 4,
+    isBrandSurvey: true,
+    couponTitle: '合成優惠券',
+    couponExpiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
+  });
+  const toggle = (enabled) => office('feature', { id: 'rewards', enabled, note: '驗證發布保護' });
+  await toggle(false);
+  await publish(author.token, draft, [403]);
+  await toggle(true);
+  await publish(author.token, draft);
+  const unit = (await hub(author.token, { action: 'quote', amount: 5 })).unit;
+  assert.equal((await hub(author.token)).locked, 4 * unit);
+  const id = draft.id;
+  await hub(reader.token, { action: 'mark', id, mark: 'saved' });
+  assert.equal((await hub(reader.token, { action: 'marks' }))[id], 'saved');
+  assert.deepEqual(await hub(author.token, { action: 'marks' }), {});
+  await hub(reader.token, { action: 'ticket', kind: 'report', id, note: '驗證檢舉流程' });
+  const task = 'tasks/' + id;
+  const form = await call(task, reader.token);
+  const submit = {
+    answers: [
+      { questionId: form.questions[0].id, textAnswer: '合成測試，最容易理解的是分頁與下一步的設計。' },
+    ],
+    startToken: form.startToken,
+    fingerprintId: crypto.randomUUID(),
+  };
+  await call(task + '/submit', reader.token, submit);
+  await call(task + '/submit', reader.token, submit, [400, 403, 409]);
+  for (let i = 0; i < 35; i++) {
+    const review = (await overview()).reviews.find((r) => r.title === draft.title && r.score !== null);
+    if (review) await office('approveResponse', { id: review.id, note: '人工確認測試資料' });
+    if ((await hub(reader.token)).balance === 5) break;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  const result = await hub(reader.token);
+  assert.equal(result.balance, 5);
+  assert.equal(result.coupons.length, 1);
+  const { code } = result.coupons[0];
+  const redeem = (token, status) =>
+    call('promotions/merchant/redeem', token, { code, store: '合成店', visit: 'new' }, status);
+  await redeem(staff.token, [404]);
+  await redeem(author.token);
+  await redeem(author.token, [409]);
+  assert.equal((await hub(reader.token)).coupons[0].code, null);
+  const info = await hub(author.token, { action: 'insight', id });
+  assert.equal(info.sample, 1);
+  assert.equal(info.groups, null);
+  await office('pauseSurvey', { id, note: '受理檢舉' });
+  await call('surveys/' + id + '/publish', author.token, {}, [409]);
+  await office('pauseSurvey', { id, note: '解除暫停', release: true });
+  await call('surveys/' + id + '/publish', author.token, {});
+  await call('surveys/' + id + '/close', author.token, {});
+  const settled = await hub(author.token);
+  assert.equal(settled.locked, 0);
+  assert.equal(settled.balance, 100 - unit);
+  console.log(
+    'PASS insufficient budget rollback, feature gate, marks, one payout, single-use merchant coupon, moderation',
+  );
+  const peer = await member('surveyor');
+  for (const who of [author, peer]) await publish(who.token, await create(who.token, { type: 'mutual' }));
+  const pairs = await call('mutual', peer.token);
+  assert.ok(pairs.length);
+  await call('mutual', reader.token, null, [403]);
+  const pair = 'mutual/' + pairs[0].id;
+  assert.equal(pairs[0].other.userId, 'peer');
+  for (const who of [author, peer]) {
+    const view = await call(pair, who.token);
+    assert.ok(!view.unlocked);
+    const answers = [
+      {
+        questionId: view.survey.questions[0].id,
+        textAnswer: '互惠交換的畫面能清楚指引填答者找到需要完成的問卷，進度也容易理解。',
+      },
+    ];
+    await call(pair + '/submit', who.token, { answers });
+    await call(pair + '/submit', who.token, { answers }, [400, 403, 409]);
+    const check = (await overview()).reviews.find((r) => r.title === data.title);
+    if (check) await office('approveResponse', { id: check.id, note: '互惠複核通過' });
+  }
+  assert.equal((await call(pair, author.token)).pair.status, 'both_done');
+  assert.equal((await hub(author.token)).balance, 100 - unit);
+  await call('members/switch', staff.token, { role: 'respondent' });
+  await office('overview', {}, [401]);
+  console.log('PASS mutual enrollment, respondent isolation and elevated session revocation');
+}

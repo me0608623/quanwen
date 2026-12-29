@@ -1,3 +1,4 @@
+import {memberMode} from '../deployment/member-mode';
 import { flatRating } from './flat-rating';
 import { uncertainty } from './caution';
 import {admittedGuessing,explainedItems,frequencyConflict,reviewRisk,reviewPolicy} from './review-risk';
@@ -260,7 +261,7 @@ export class QualityAuditService {
     let llmUnavailable = false;
     let modelConfidence: number | undefined;
     let secondReview: QualityBreakdown['secondReview'];
-    if (behaviorScore >= 40 && behaviorScore < 75 && (survey.aiReviewEnabled !== false || survey.type === 'mutual' || options.force)) {
+    if (!memberMode() && behaviorScore >= 40 && behaviorScore < 75 && (survey.aiReviewEnabled !== false || survey.type === 'mutual' || options.force)) {
       try {
         const judgeInput = {
           model: options.force ? this.zai.auditModel : reviewModel(survey, this.zai.auditModel),

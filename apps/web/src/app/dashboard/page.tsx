@@ -1,4 +1,5 @@
 'use client';
+import {Pace} from '@/components/member-launch';
 
 import { useHydrated } from '@/hooks/use-hydrated';
 import { titleFilter } from '@/lib/title-match';
@@ -303,6 +304,8 @@ export default function DashboardPage() {
                   </div>
                   <h2 className={p.rowTitle}>{survey.title}</h2>
                   <div className={p.progress}>
+                    {process.env.NEXT_PUBLIC_CLOSED_BETA==='1' && survey.status==='published' && survey.type==='standard' &&
+                     <Pace completed={survey.completedCount??0} target={survey.targetCount} opened={survey.publishedAt}/>}
                     <span><CalendarDays size={16} aria-hidden />建立於 {new Date(survey.createdAt).toLocaleDateString('zh-TW')}</span>
                     {survey.updatedAt && new Date(survey.updatedAt).getTime() - new Date(survey.createdAt).getTime() > 60000 && (
                       <span>更新於 {relativeTime(survey.updatedAt)}</span>

@@ -77,7 +77,8 @@ export function middleware(request: NextRequest) {
     const key = local ? 'qw_member' : '__Host-qw_member';
     const signedIn = request.cookies.has(key);
     const role = request.cookies.get(key + '_role')?.value;
-    if (signedIn && pathname === '/account' && (role === 'surveyor' || role === 'respondent')) return NextResponse.next();
+    if (signedIn && ['/account','/center','/operations'].includes(pathname) && (role === 'surveyor' || role === 'respondent')) return NextResponse.next();
+    if (signedIn && role === 'surveyor' && /^\/mutual(\/[a-f0-9-]{36})?$/.test(pathname)) return NextResponse.next();
     if (signedIn && role === 'respondent' && fill && pathname.startsWith('/s/'))
       return NextResponse.redirect(new URL('/tasks/' + fill,request.url));
     if (signedIn && (role === 'respondent' ? pathname === '/tasks' || !!fill

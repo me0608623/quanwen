@@ -59,8 +59,8 @@ export async function closedRelay(request: Request) {
   const resumeMember = members && method === "GET" && pathname === "/api/v1/members/session";
   const recovery = members && method === "POST" &&
     ["/api/v1/members/forgot","/api/v1/members/verify","/api/v1/members/reset","/api/v1/members/appeal"].includes(pathname);
-  const account = members && (pathname === "/api/v1/members/account" && ["GET","POST"].includes(method)
-    || ["/api/v1/members/resend","/api/v1/members/security","/api/v1/members/logout"].includes(pathname) && method === "POST");
+  const account = members && (["/api/v1/members/account","/api/v1/members/hub"].includes(pathname) && ["GET","POST"].includes(method)
+    || ["/api/v1/members/office","/api/v1/members/resend","/api/v1/members/security","/api/v1/members/logout"].includes(pathname) && method === "POST");
   const memberOp = account || recovery;
   if (pathname.startsWith("/api/v1/members/") && !issue && !resumeMember && !memberOp) return error(403);
   const checkedBody = issue || (memberOp && method === "POST");

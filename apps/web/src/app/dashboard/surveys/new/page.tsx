@@ -1,4 +1,5 @@
 'use client';
+import {LaunchTools,Quote} from '@/components/member-launch';
 
 import { useHydrated } from '@/hooks/use-hydrated';
 import { RewardsPanel } from '@/components/survey-editor/rewards-panel';
@@ -331,7 +332,8 @@ export default function NewSurveyPage() {
         </button>
       </div>
 
-      {closedBeta && <p className="rounded-xl bg-[#f4e9dc] p-4 text-sm leading-6">建立站內問卷，發布後即可分享給其他會員填寫。請勿收集身分證字號、電話等個人資料。</p>}
+      {closedBeta && <LaunchTools title={title} type={type} change={v=>{setType(v);setRewardMode('fixed');setIsExternal(false);setExternalUrl('');setDeadlineTier('standard');}}
+        apply={rows=>{if(!canReplace())return;setCurrent(0);setView('edit');setQuestions(rows.map((title,sortOrder)=>({type:'text',config:{inputType:'short'},title,sortOrder,isRequired:false})));}}/>}
       {!closedBeta && <>
       {/* Type selector */}
       <section className="space-y-3 rounded-lg border border-border p-4">
@@ -603,7 +605,8 @@ export default function NewSurveyPage() {
               onTargetChange={setTargetCount} onTierChange={setDeadlineTier} onRewardChange={setRewardPoints}/>
           )}
           {type === 'standard' && !isExternal && rewardMode === 'fixed' && <BrandReward value={brand} onChange={setBrand} />}
-          {rewardMode === 'fixed' && (
+          {closedBeta && <Quote amount={rewardPoints} target={targetCount}/>}
+          {!closedBeta && rewardMode === 'fixed' && (
           <PricingAdviceCard
             advice={pricingAdvice.data}
             loading={pricingAdvice.isPending}
@@ -613,7 +616,7 @@ export default function NewSurveyPage() {
           )}
 
           {/* QUA-34: Rush delivery tier selector */}
-          {rewardMode === 'fixed' && <div>
+          {!closedBeta && rewardMode === 'fixed' && <div>
             <label className="mb-1 block text-sm font-medium">交付速度</label>
             <p className="mb-3 text-xs leading-5 text-slate-600">
               付費問卷自發布起算，先鎖定全額問幣。只計通過審核的填答，結案退未用預算。
@@ -653,7 +656,7 @@ export default function NewSurveyPage() {
           </>
         )}
 
-        {type === 'mutual' && (
+        {!closedBeta && type === 'mutual' && (
           <>
             <div className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
               互惠問卷沒有問幣獎勵與配額限制。系統會幫你配對同樣使用站內問卷或外部連結的填答者。

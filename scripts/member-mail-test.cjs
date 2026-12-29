@@ -19,3 +19,23 @@ globalThis.fetch=async function(input,init){
   fs.appendFileSync(path.join(env.QW_MAIL_TEST_DIR,to[0]+"."+link[1]),link[2]+"\n",{mode:0o600});
   return Response.json({id:"captured"});
 };
+
+// Provision a synthetic operator entirely inside the disposable PGlite database.
+// The server build and production startup never import this test preload.
+if (env.DATABASE_URL !== 'postgres://127.0.0.1:1/disabled') throw Error('Expected disabled external database');
+const { randomBytes,randomUUID }=require('node:crypto');
+const {createRequire}=require('node:module');
+const local=createRequire(path.resolve('apps/api/dist/main.js'));
+const setup=local('./deployment/closed-database');
+const install=setup.closedTables;
+setup.closedTables=async client=>{
+ if(typeof client.exec!=='function'||typeof client.dumpDataDir!=='function')throw Error('PGlite required');
+ await install(client);
+ const email=randomUUID()+'@example.com',password=randomUUID(),seed=randomBytes(20);
+ await client.query(`WITH staff AS (
+ INSERT INTO users(email,password_hash,role,display_name,email_verified,role_selected_at,email_opt_out)
+ VALUES($1,$2,'surveyor','隔離驗收',true,now(),true) RETURNING id)
+ INSERT INTO member_staff(user_id,scope,secret) SELECT id,'owner',$3 FROM staff`,
+ [email,await local('bcryptjs').hash(password,12),seed]);
+ fs.writeFileSync(path.join(env.QW_MAIL_TEST_DIR,'isolated-staff.json'),JSON.stringify({email,password,seed:seed.toString('hex')}),{mode:0o600});
+};

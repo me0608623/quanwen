@@ -603,7 +603,7 @@ export class AdminService {
     }));
   }
 
-  async rejectResponse(responseId: string, reason?: string) {
+  async rejectResponse(responseId: string, reason?: string, pendingOnly = false) {
     let notifyId: string | undefined;
     const note = reason?.trim() && '人工複核：' + maskIdentifiers(reason.trim());
     const closed = await this.db.transaction(async tx => {
@@ -613,6 +613,7 @@ export class AdminService {
         approved: sql<boolean>`${surveyResponses.qualityBreakdown} @> '{"manuallyApproved":true}'::jsonb`,
       }).from(surveyResponses).where(eq(surveyResponses.id, responseId)).for('update');
       if (!response) throw new NotFoundException('填答不存在');
+      if (pendingOnly && response.status !== 'pending_review') throw new ConflictException('已完成複核');
       if (response.status === 'rejected') throw new ConflictException('此填答已由其他管理員退件');
       if (['submitted', 'rewarded'].includes(response.status)) {
         const [paid] = await tx.select({ id: transactions.id }).from(transactions)

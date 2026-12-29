@@ -1,3 +1,4 @@
+import { memberMode } from '../deployment/member-mode';
 import { sanitizeProof } from './proof-image';
 import { maskIdentifiers } from '../common/pii';
 import { isBlankTextAnswer, redactExportAnswer } from '../responses/redact-export-answer';
@@ -220,8 +221,8 @@ export class MutualService {
       surveyDescription: row.surveyDescription,
       category: row.category,
       owner: {
-        userId: row.ownerUserId,
-        displayName: row.ownerName ?? '對方',
+        userId: memberMode()?'peer':row.ownerUserId,
+        displayName: memberMode()?'互惠會員':row.ownerName ?? '對方',
         reputationScore: row.reputationScore ?? null,
       },
       createdAt: row.createdAt,
@@ -390,7 +391,7 @@ export class MutualService {
       createdAt: r.createdAt,
       iAm,
       self: r.status === 'both_done' ? selfSide : { ...selfSide, responseId: null },
-      other: otherSide,
+      other: memberMode()&&otherSide?{...otherSide,userId:'peer',displayName:'互惠會員'}:otherSide,
       nextAction,
     };
   }
@@ -486,7 +487,7 @@ export class MutualService {
         };
         unlocked = {
           mySurveyTitle: mySurvey.title,
-          otherDisplayName: otherUserRow[0]?.displayName ?? '對方',
+          otherDisplayName: memberMode()?'互惠會員':otherUserRow[0]?.displayName ?? '對方',
           questions: mySurvey.questions.map((q) => ({
             id: q.id,
             title: q.title,
@@ -505,6 +506,10 @@ export class MutualService {
     const rated = pair.aRating != null && pair.bRating != null;
     const visiblePair = {
       ...pair,
+      ...(memberMode()?{
+        aUserId:isA?userId:'peer',
+        bUserId:isB?userId:pair.bUserId?'peer':null,
+      }:{}),
       aResponseId: isA || done ? pair.aResponseId : null,
       bResponseId: isB || done ? pair.bResponseId : null,
       aProofUrl: isA || done ? pair.aProofUrl : null,
@@ -759,7 +764,7 @@ export class MutualService {
     await this.notifyFilled(pair, userId);
 
     // 僅在通過審核後發放一次轉盤機會。
-    this.spin
+    if(!memberMode())this.spin
       ?.grantChance(userId, 1, '完成互惠填答')
       .catch((err: unknown) => this.logger.error(`轉盤次數發放失敗 user=${userId}`, err));
   }

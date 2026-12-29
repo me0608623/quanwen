@@ -200,7 +200,14 @@ async function bootstrap() {
       }
       next();
     });
-    expressApp.use(closedAccess(app.get(DB)));
+    expressApp.use(closedAccess(app.get(DB),memberMode()?{
+      mutual:app.get((await import('./mutual/mutual.service')).MutualService),
+      responses:app.get((await import('./responses/responses.service')).ResponsesService),
+      appeals:app.get((await import('./responses/appeals.service')).AppealsService),
+      companies:app.get((await import('./responses/enterprises')).EnterpriseService),
+      admin:app.get((await import('./admin/admin.service')).AdminService),
+      wallet:app.get((await import('./wallet/wallet.service')).WalletService),
+    }:undefined));
   }
   if (process.env.QUANWEN_PREVIEW === "1") {
     const { previewAccess } = await import("./deployment/preview-access");

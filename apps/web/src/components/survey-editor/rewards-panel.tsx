@@ -40,7 +40,7 @@ interface RewardsPanelProps {
   disabled?: boolean;
 }
 
-const RUSH_TIERS = DEADLINE_TIER_OPTIONS.filter((o) => o.value !== 'standard');
+const RUSH_TIERS = DEADLINE_TIER_OPTIONS.filter((o) => o.value !== 'standard' && (process.env.NEXT_PUBLIC_CLOSED_BETA!=='1'||o.value!=='critical'));
 const LOTTERY_PRIZE_EXAMPLES = [
   '饗食天堂平日晚餐券 2 張',
   '星巴克飲料券 10 份',

@@ -1,3 +1,4 @@
+import { allowOffer } from '../deployment/member-offers';
 import { memberMode } from '../deployment/member-mode';
 import { z } from 'zod';
 import { applyEditorSkips, needsOptionLabels } from '../responses/editor-skip';
@@ -81,9 +82,11 @@ export class SurveysService {
   // ─── CRUD ─────────────────────────────────────────────────────────────────
 
   async create(surveyorId: string, dto: CreateSurveyDto) {
-    if (process.env.QW_CLOSED_BETA === '1') {
-      if (memberMode() && (dto.rewardPoints || dto.isBrandSurvey || dto.lotteryCoinAmount))
-        throw new ForbiddenException('目前僅開放無獎勵的站內問卷');
+    if (memberMode()) {
+      if(dto.scheduledPublishAt||dto.couponCode)throw new ForbiddenException('請使用手動發布與專屬券碼');
+      await allowOffer(this.db,surveyorId,{...dto,rewardMode:dto.rewardMode??'fixed'});
+      dto={...dto,aiReviewEnabled:false,aiReviewModel:undefined};
+    } else if (process.env.QW_CLOSED_BETA === '1') {
       if (dto.type === 'mutual' || dto.rewardMode === 'lottery' || dto.externalUrl)
         throw new ForbiddenException('目前僅開放站內一般問卷');
       if (dto.aiReviewEnabled !== undefined) dto = { ...dto, aiReviewEnabled: false };
@@ -357,9 +360,11 @@ export class SurveysService {
   }
 
   async update(surveyId: string, surveyorId: string, dto: UpdateSurveyDto) {
-    if (process.env.QW_CLOSED_BETA === '1') {
-      if (memberMode() && (dto.rewardPoints || dto.isBrandSurvey || dto.lotteryCoinAmount))
-        throw new ForbiddenException('目前僅開放無獎勵的站內問卷');
+    if (memberMode()) {
+      if(dto.scheduledPublishAt||dto.couponCode)throw new ForbiddenException('請使用手動發布與專屬券碼');
+      await allowOffer(this.db,surveyorId,{type:'standard',rewardMode:'fixed',rewardPoints:0,...dto});
+      dto={...dto,aiReviewEnabled:false,aiReviewModel:undefined};
+    } else if (process.env.QW_CLOSED_BETA === '1') {
       if (dto.type === 'mutual' || dto.rewardMode === 'lottery' || dto.externalUrl)
         throw new ForbiddenException('目前僅開放站內一般問卷');
       if (dto.aiReviewEnabled !== undefined) dto = { ...dto, aiReviewEnabled: false };
@@ -380,6 +385,7 @@ export class SurveysService {
 
     const survey = await this.assertOwnerAndDraft(surveyId, surveyorId);
 
+    if(memberMode())await allowOffer(this.db,surveyorId,{...survey,...dto});
     const { questions, logicRules, ...surveyFields } = dto;
     const updateData: Record<string, unknown> = {
       updatedAt: sql`greatest(clock_timestamp(), updated_at + interval '1 millisecond')`,
@@ -548,10 +554,17 @@ export class SurveysService {
     if (existing.status === 'paused') {
       // An editor confirmation is never permission to re-list a paused survey.
       if (editorRevision !== undefined) throw new ConflictException('問卷已暫停，請重新整理');
+      if(memberMode()){
+        const [offer]=await this.db.select().from(surveys).where(eq(surveys.id,surveyId));
+        if(!offer)throw new NotFoundException();
+        await allowOffer(this.db,surveyorId,offer);
+      }
       const [resumed] = await this.db
         .update(surveys)
         .set({ status: 'published', updatedAt: new Date() })
         .where(and(eq(surveys.id, surveyId), eq(surveys.surveyorId, surveyorId), eq(surveys.status, 'paused'),
+          memberMode()?sql`NOT EXISTS (SELECT 1 FROM member_holds WHERE survey_id=${surveyId}) AND EXISTS
+           (SELECT 1 FROM users WHERE id=${surveyorId} AND status='active' AND email_verified AND deleted_at IS NULL)`:undefined,
           sql`(expires_at IS NULL OR expires_at > clock_timestamp())
               AND (auto_close_at IS NULL OR auto_close_at > clock_timestamp())
               AND (auto_close_after_n IS NULL OR completed_count < auto_close_after_n)
@@ -583,6 +596,7 @@ export class SurveysService {
       if (!current || current.updatedAt.getTime() !== survey.updatedAt.getTime()) {
         throw new ConflictException('草稿狀態已改變，請重新整理後再發布');
       }
+      if(memberMode())await allowOffer(tx,surveyorId,current,true);
       if ((current.autoCloseAt && current.autoCloseAt <= new Date()) ||
           ((current.externalUrl || current.type === 'mutual') && current.expiresAt && current.expiresAt <= new Date()))
         throw new BadRequestException('問卷截止時間已過，請重新設定');
@@ -631,6 +645,7 @@ export class SurveysService {
       const current = await lockDraft(tx);
       await this.publishFunded(tx, current);
     });
+    if(memberMode())return {message:'問卷已上架',surveyId};
     if (!survey.aiReviewEnabled) return { message: '問卷已直接上架（未開啟 AI 審核）', surveyId };
 
     // Fire-and-forget 發布後 AI 品質掃描（不阻塞回應、不影響上架狀態）

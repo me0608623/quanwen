@@ -1,3 +1,4 @@
+import type { OfficeServices } from './member-office';
 import { growthOverview } from "../admin/growth-overview";
 import { qualityOverview } from "../admin/quality-overview";
 import { serviceStatus } from "../common/operations";
@@ -138,10 +139,10 @@ class GuestLimit extends Error {}
 
 // Mounted before static files, callbacks and Nest controllers. All paths
 // except liveness, public intake and sign-in require an active account.
-export function closedAccess(db: AppDb): RequestHandler {
+export function closedAccess(db: AppDb, services?:OfficeServices): RequestHandler {
   const jwt = new JwtService({ secret: process.env.JWT_SECRET });
   const requests = intake(db);
-  const members = memberAccess(db, jwt, permitted);
+  const members = memberAccess(db, jwt, permitted,services);
   const parse = json({ limit: "4kb" });
   let windowStart = 0,
     tries = 0;

@@ -18,7 +18,7 @@ export function BrandReward({ value, onChange, disabled }: {
       加發企業優惠券
     </label>
     {value.enabled && <>
-      <p className="text-xs leading-5 text-muted-foreground">{process.env.NEXT_PUBLIC_CLOSED_BETA==='1' ? '僅限店家席次發布測試券，僅供模擬核銷。' : <>發布前需完成<a className="underline" href="/dashboard/promotions" target="_blank" rel="noopener">企業認證</a>。每位會員通過審核後可領一張，限本企業核銷一次。</>}</p>
+      <p className="text-xs leading-5 text-muted-foreground">{process.env.NEXT_PUBLIC_CLOSED_BETA==='1' ? '請先在會員服務完成企業認證。每位通過審核的填答者取得一張專屬券，限本企業核銷一次。' : <>發布前需完成<a className="underline" href="/dashboard/promotions" target="_blank" rel="noopener">企業認證</a>。每位會員通過審核後可領一張，限本企業核銷一次。</>}</p>
       <label className="block">優惠內容與使用條件<input aria-label="優惠內容與使用條件" className={input} maxLength={200} value={value.title} placeholder="例如 飲品滿兩杯折 30 元，每人限用一次"
         onChange={e => onChange({ ...value, title: e.target.value })}/></label>
       <label className="block">用券期限（須晚於問卷截止）<input aria-label="用券期限" type="datetime-local" className={input} value={value.until}

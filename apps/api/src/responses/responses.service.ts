@@ -1,3 +1,4 @@
+import {memberMode} from '../deployment/member-mode';
 import { retryDelay } from '../common/latency-budget';
 import { runtime, timedRead } from '../common/runtime-signals';
 import { auditHistory } from './audit-history';
@@ -946,7 +947,7 @@ export class ResponsesService {
       // 明明認真填完卻拿不到轉盤，與指南「每完成一份問卷 +1 次轉盤」不符。
       // previous.qualityScore === null 守衛確保只在「首次審核」發放（re-audit 不重複給）。
       if (
-        !previous.guest && previous.qualityScore === null
+        !memberMode() && !previous.guest && previous.qualityScore === null
         && newStatus !== 'rejected'
         && breakdown.status !== 'rejected'
       ) {

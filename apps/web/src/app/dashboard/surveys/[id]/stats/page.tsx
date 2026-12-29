@@ -1,4 +1,5 @@
 'use client';
+import {LocalInsight} from '@/components/member-launch';
 
 export const dynamic = 'force-static';
 export const dynamicParams = false;
@@ -605,6 +606,7 @@ export default function SurveyStatsPage() {
         )}
       </section>
 
+      {isolated && <LocalInsight id={id}/>}
       {status && <Lifecycle id={id} status={status} />}
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">

@@ -768,6 +768,7 @@ export default function SurveyDetailPage() {
   const rewardsSidebar = (
     <div>
     <RewardsPanel
+      hideMode={process.env.NEXT_PUBLIC_CLOSED_BETA==='1'}
       isMutual={survey.type === 'mutual'}
       rewardPoints={rewardPoints}
       rewardMode={rewardMode}
@@ -876,7 +877,7 @@ export default function SurveyDetailPage() {
         <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
           排程與自動關閉
         </h3>
-        <label className="mb-1 block text-xs font-medium">排程發布時間</label>
+        {process.env.NEXT_PUBLIC_CLOSED_BETA!=='1'&&<><label className="mb-1 block text-xs font-medium">排程發布時間</label>
         <input
           type="datetime-local"
           value={scheduledPublishAt}
@@ -887,7 +888,7 @@ export default function SurveyDetailPage() {
           disabled={!canEdit}
           className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-xs disabled:opacity-60"
         />
-        <p className="mt-1 text-[11px] text-muted-foreground">留空則需手動發布。</p>
+        <p className="mt-1 text-[11px] text-muted-foreground">留空則需手動發布。</p></>}
 
         <label className="mb-1 mt-3 block text-xs font-medium">自動關閉時間</label>
         <input

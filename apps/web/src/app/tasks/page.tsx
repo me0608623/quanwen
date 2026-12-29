@@ -1,4 +1,6 @@
 'use client';
+import {memberApi} from '@/lib/hub';
+import {filterMarked,type Mark} from '@/lib/retention';
 
 import { TaskPicks, ResumeTask, useTaskVisit, useWarmForm } from './task-picks';
 import { FirstGuide } from './first-guide';
@@ -42,14 +44,14 @@ import { toCsv } from '@/lib/to-csv';
 import { lotteryWinnerActions } from '@/lib/lottery-result-actions';
 
 const closedBeta = process.env.NEXT_PUBLIC_CLOSED_BETA === '1';
-const TAB = { available: '一般問卷', drafts: '未完成問卷', history: '填答紀錄', lottery: '抽獎回饋', brand: '企業品牌問卷' } as const;
+const TAB = { available: closedBeta?'可填問卷':'一般問卷', drafts: '未完成問卷', history: '填答紀錄', lottery: '抽獎回饋', brand: '企業品牌問卷' } as const;
 type TabKey = keyof typeof TAB;
 const TAB_KEYS = (['available', 'drafts', 'history', 'lottery', 'brand'] as const satisfies readonly TabKey[]).filter(key=>!closedBeta || (key!=='lottery' && key!=='brand'));
 
 const PAGE_SIZE = 20;
 
 function rewardLabel(survey: { rewardMode?: 'fixed' | 'lottery'; rewardPoints: number; lotteryPrize?: string | null; isBrandSurvey?: boolean; couponTitle?: string | null }) {
-  if (closedBeta) return '無獎勵';
+  if (closedBeta && !survey.rewardPoints && !survey.isBrandSurvey) return '自願填答';
   if (survey.isBrandSurvey && survey.couponTitle && survey.rewardMode !== 'lottery') {
     return survey.rewardPoints > 0 ? `${wenCoins(survey.rewardPoints)} ＋ 優惠券` : '品牌優惠券';
   }
@@ -107,7 +109,20 @@ function TasksContent() {
   const [query, setQuery] = useState('');
   const [nudgeDismissed, setNudgeDismissed] = useState(false);
   const [page, setPage] = useState({ filter: '', limit: PAGE_SIZE });
-  const filter = JSON.stringify([category, sortBy, urgentOnly, query]);
+  const [marks,save]=useState<Record<string,Mark>>({});
+  const [view,choose]=useState<Mark|'all'>('all');
+  const [saving,wait]=useState(false),[problem,say]=useState('');
+  useEffect(()=>{let current=true;if(closedBeta&&viewer?.id)void memberApi<Record<string,Mark>>('members/hub',{action:'marks'}).then(data=>{if(current)save(data);}).catch(()=>{if(current)say('請確認信箱已驗證，再使用收藏。');});return()=>{current=false;};},[viewer?.id]);
+  const markTask=async(id:string,value:Mark)=>{
+    if(saving)return;
+    wait(true);say('');
+    const mark=marks[id]===value?null:value;
+    try{
+      await memberApi('members/hub',{action:'mark',id,mark});
+      save(prev=>{const next={...prev};if(mark)next[id]=mark;else delete next[id];return next;});
+    }catch(e){say((e as Error).message);}finally{wait(false);}
+  };
+  const filter = JSON.stringify([view,category, sortBy, urgentOnly, query]);
   const availableLimit = page.filter === filter ? page.limit : PAGE_SIZE;
   const [historyLimit, setHistoryLimit] = useState(PAGE_SIZE);
   const { data: myProfile } = useMyProfile();
@@ -146,7 +161,8 @@ function TasksContent() {
   // 篩選 + 排序（不可變副本；recommended = 後端原序）
   const matches = titleFilter(query);
   // 總數包含一般與企業問卷，兩個分頁各自計數。
-  const { regular, brandSurveys, catCounts } = groupTasks(surveys);
+  const { regular: ordinary, brandSurveys, catCounts } = groupTasks(surveys);
+  const regular=closedBeta?filterMarked(surveys,marks,view):ordinary;
   const filteredSurveys = regular
     .filter((s) => !category || (s.category || 'uncategorized') === category)
     .filter((s) => !urgentOnly || (s.deadlineTier && s.deadlineTier !== 'standard'))
@@ -218,7 +234,12 @@ function TasksContent() {
         !historyError && !history.length && !resume && (
           <div className="mb-4"><FirstGuide member={viewer.id} /></div>
         )}
-      {tab === 'available' && viewer?.id && !surveysLoading && !surveysError && (
+      {closedBeta&&tab==='available'&&<div className="mb-4 flex flex-wrap gap-2">
+        {(['all','saved','later','hidden'] as const).map((k,i)=><button type="button" key={k} aria-pressed={view===k} onClick={()=>choose(k)}
+         className="min-h-11 rounded-full border bg-white px-4 text-sm aria-pressed:bg-[#305848] aria-pressed:text-white">{['全部','已收藏','稍後填','已隱藏'][i]}</button>)}
+        {problem&&<p role="status">{problem}</p>}
+      </div>}
+      {view==='all' && tab === 'available' && viewer?.id && !surveysLoading && !surveysError && (
         <TaskPicks key={viewer.id} member={viewer.id} tasks={filteredSurveys} drafts={drafts.items} now={drafts.now} />
       )}
 
@@ -303,7 +324,7 @@ function TasksContent() {
             aria-label="排序方式"
           >
             <option value="recommended">推薦</option>
-            {!closedBeta && <option value="reward">獎勵高 → 低</option>}
+            {<option value="reward">獎勵高 → 低</option>}
             <option value="newest">最新</option>
           </select>
           <button
@@ -410,7 +431,7 @@ function TasksContent() {
                     </div>
                   </div>
                   <div className="absolute top-3 right-3">
-                    {!closedBeta && <span className="text-sm font-extrabold text-white drop-shadow-lg">{rewardLabel(s)}</span>}
+                    {<span className="text-sm font-extrabold text-white drop-shadow-lg">{rewardLabel(s)}</span>}
                   </div>
                 </div>
               ) : null}
@@ -430,8 +451,8 @@ function TasksContent() {
                       </div>
                     </div>
                     <div className="max-w-[42%] shrink-0 break-words text-right">
-                      {!closedBeta && <span className="text-base font-extrabold text-paper-reward">{rewardLabel(s)}</span>}
-                      <p className="text-[10px] uppercase tracking-wide text-paper-muted mt-0.5">獎勵</p>
+                      {<span className="text-base font-extrabold text-paper-reward">{rewardLabel(s)}</span>}
+                      <p className="text-[10px] uppercase tracking-wide text-paper-muted mt-0.5">{closedBeta&&!s.rewardPoints&&!s.isBrandSurvey?'參與方式':'獎勵'}</p>
                     </div>
                   </div>
                 )}
@@ -479,11 +500,15 @@ function TasksContent() {
                   </div>
                 )}
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                  {!closedBeta && s.coverImageUrl && <span className="text-base font-extrabold text-paper-reward">{rewardLabel(s)}</span>}
+                  {s.coverImageUrl && <span className="text-base font-extrabold text-paper-reward">{rewardLabel(s)}</span>}
                   <span className={p.taskAction}>查看問卷 <ArrowRight size={16} aria-hidden /></span>
                 </div>
               </div>
             </Link>
+            {closedBeta&&<div className="mb-4 flex flex-wrap items-center justify-end gap-2 text-sm">
+             {(['saved','later','hidden'] as const).map((k,i)=><button key={k} aria-label={((marks[s.id]===k?"取消":"")+["收藏","稍後填","隱藏"][i]+"「"+s.title+"」")} className="min-h-11 rounded-lg px-2 text-paper-forest aria-pressed:bg-[#e3eae1]" disabled={saving} aria-pressed={marks[s.id]===k} onClick={()=>void markTask(s.id,k)}>
+             {marks[s.id]===k?'取消':''}{['收藏','稍後填','隱藏'][i]}</button>)}
+             <a className="py-3 text-paper-muted" href={'/center?report='+s.id+'#help'}>檢舉</a></div>}
             {index === Math.min(3, displayedSurveys.length) - 1 && !closedBeta && <PromotionSlot placement="list" />}
             </Fragment>
           ))}
@@ -706,10 +731,10 @@ function TasksContent() {
                   r.status === 'rejected' ? 'bg-red-100 text-red-700' :
                   'bg-paper-sand text-paper-muted',
                 ].join(' ')}>
-                  {closedBeta ? (STATUS_LABELS[r.status] ?? r.status) : r.rewardStatus === 'paid' ? '問幣已入帳' : r.rewardStatus === 'pending' ? '問幣待入帳'
+                  {r.rewardStatus === 'paid' ? '問幣已入帳' : r.rewardStatus === 'pending' ? '問幣待入帳'
                     : r.rewardStatus === 'held' ? '歷史獎勵核對中' : r.rewardStatus === 'review' ? '審核中' : STATUS_LABELS[r.status] ?? r.status}
                 </span>
-                {!closedBeta && <p className="text-sm font-bold mt-1.5 text-paper-sage">{rewardLabel(r)}</p>}
+                {<p className="text-sm font-bold mt-1.5 text-paper-sage">{rewardLabel(r)}</p>}
               </div>
             </div>
           ))}

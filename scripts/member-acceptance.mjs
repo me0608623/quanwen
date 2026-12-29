@@ -350,3 +350,6 @@ async function fullSurvey(owner, respondent) {
     'PASS member 24 types, known statistics, private text and images, required/conditional flow, exports',
   );
 }
+
+const {launchChecks}=await import('./member-launch.mjs');
+await launchChecks(call,register,confirmEmail,{...data,title:'隔離營運驗收'});

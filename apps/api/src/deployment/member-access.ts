@@ -1,3 +1,7 @@
+import { memberHub } from './member-hub';
+import { memberOffice, type OfficeServices } from './member-office';
+import { memberRoute, featureFor } from './launch-policy';
+import { featureFlags } from './member-offers';
 import type { JwtService } from '@nestjs/jwt';
 import type { Request, Response, NextFunction } from 'express';
 import { randomBytes } from 'node:crypto';
@@ -53,7 +57,7 @@ async function registerMember(db: AppDb, email: string, role: Role, password: st
   });
 }
 
-export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, role: string) => boolean) {
+export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, role: string) => boolean,services?:OfficeServices) {
   const recover = memberRecovery(db, active);
   let running = 0;
   let dummy: Promise<string> | undefined;
@@ -200,9 +204,28 @@ export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, 
       const changed = await selectRole(member, req.body.role, req.headers['user-agent'], claims.sid);
       return changed ? grant(changed) : fail(401);
     }
-    if (!allowed(key, member.role)) return fail(403);
+    const hub=key==='GET members/hub'||key==='POST members/hub';
+    const office=key==='POST members/office';
+    const enterprise=member.role==='surveyor'&&['GET promotions/enterprise','POST promotions/enterprise'].includes(key);
+    if (!hub&&!office&&!enterprise&&!allowed(key,member.role)&&!memberRoute(key,member.role)) return fail(403);
     if (!member.verified && requiresVerified(key))
       return res.status(403).json({ code: 'VERIFY_EMAIL', message: '請先到個人資料完成信箱驗證。' });
+    if(hub||office){
+      if(!services)return fail(503);
+      const body=req.method==='GET'?{action:'home'}:req.body;
+      if(!body||typeof body.action!=='string')return fail(400);
+      try{
+        return office?await memberOffice(db,member,claims.sid,services,body,res):
+          await memberHub(db,member,services,body,res);
+      }catch(err){
+        const status=(err as {getStatus?:()=>number})?.getStatus?.();
+        return fail(status&&status>=400&&status<500?status:503);
+      }
+    }
+    // Keep earned coupons, ledger history and existing redemptions accessible.
+    const flag=enterprise&&req.method==='POST'?'merchant':featureFor(key);
+    if(flag && (key.startsWith('POST mutual/')&&!key.endsWith('/submit')&&!key.endsWith('/rate')||enterprise) &&
+       !(await featureFlags(db))[flag])return fail(403);
     return next();
   };
 }

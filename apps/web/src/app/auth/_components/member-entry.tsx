@@ -135,10 +135,12 @@ export function MemberEntry({ mode }: {mode:Mode}) {
 export function MemberBar() {
   const [welcome,show] = useState(false);
   const [warning,warn]=useState(false);
+  const [memberRole,setMemberRole]=useState<Role>();
   useEffect(()=>{
     let stale=false;
     const refresh=()=>{void getAccount().then(user=>{
       if(stale||!user)return;
+      setMemberRole(user.role);
       show(!user.verified);
       warn(!!user.sessions?.some(session=>session.warning && session.active));
     }).catch(()=>{});};
@@ -148,7 +150,10 @@ export function MemberBar() {
     window.addEventListener("focus",refresh);
     return ()=>{stale=true;window.removeEventListener("storage",changed);window.removeEventListener("focus",refresh);};
   },[]);
-  const creator = usePathname().startsWith("/dashboard");
+  const path=usePathname();
+  const neutral=path==="/center"||path==="/operations";
+  const waiting=neutral&&!memberRole;
+  const creator=neutral?memberRole==="surveyor":path.startsWith("/dashboard")||path.startsWith("/mutual");
   const [busy, pending] = useState(false);
   const [message, report] = useState("");
   async function change(logout:boolean) {
@@ -173,12 +178,17 @@ export function MemberBar() {
   return <>
     <nav className="qw-mast" aria-label="平台導覽">
       <Link href="/" aria-label="券問 QuanWen 首頁"><Mark size={36} animate />券問<span>QuanWen</span></Link>
-      <a href={creator ? "/dashboard":"/tasks"}>{creator ? "問卷管理":"可填問卷"}</a>
+      {waiting?<span>會員服務</span>:<a href={creator ? "/dashboard":"/tasks"}>{creator ? "問卷管理":"可填問卷"}</a>}
       <a className={s.profile} href="/account" aria-label="個人資料"><UserRound size={19} aria-hidden /><span>個人資料</span></a>
-      <button type="button" className={s.switch} disabled={busy} onClick={()=>change(false)}>
-        <ArrowLeftRight size={15} aria-hidden />{creator ? "填問卷":"發問卷"}
+      <button type="button" className={s.switch} disabled={busy||waiting} onClick={()=>change(false)}>
+        <ArrowLeftRight size={15} aria-hidden />{waiting?"切換":creator ? "填問卷":"發問卷"}
       </button>
       <button type="button" className={s.exit} disabled={busy} onClick={()=>change(true)}>登出</button>
+    </nav>
+    <nav aria-label="會員服務" className="flex flex-wrap justify-center gap-x-6 border-b border-stone-200 bg-[#faf6ee] text-sm font-semibold text-[#35594f]">
+      <a href="/center" className="py-3">問幣與優惠券</a>
+      {creator&&<a href="/mutual" className="py-3">互惠交換</a>}
+      <a href="/center#help" className="py-3">服務紀錄</a>
     </nav>
     {warning && <div className={s.note} role="alert">有新的瀏覽器登入，請<a href="/account#devices">確認登入紀錄</a>。</div>}
     {welcome && <div className={s.note} role="status">發布、交卷或領獎前請先驗證信箱。可從<a href="/account">個人資料</a>確認驗證狀態。<button onClick={()=>show(false)} aria-label="關閉提示">×</button></div>}
