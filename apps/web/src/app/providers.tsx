@@ -26,7 +26,7 @@ function ClosedSite({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   if (isBrandPath(pathname)) return children;
   return <AppProviders>
-    {!pathname.startsWith('/auth/') && <MemberBar />}
+    {!pathname.startsWith('/auth/') && pathname !== '/account' && <MemberBar />}
     {children}
   </AppProviders>;
 }

@@ -52,14 +52,20 @@ export function middleware(request: NextRequest) {
     const { pathname, hostname } = request.nextUrl;
     const fill = surveyRef(pathname.match(/^\/(?:s|tasks)\/([^/]+)$/)?.[1]);
     const survey = fill ?? surveyRef(request.nextUrl.searchParams.get('survey'));
-    const auth = pathname === '/auth/login' || pathname === '/auth/register';
+    const auth = ['/auth/login','/auth/register','/auth/verify-email','/auth/forgot-password','/auth/reset-password'].includes(pathname);
     const login = memberLink(pathname === '/auth/register' ? 'register' : 'login', survey);
     if (hostname === 'www.quanwen.tw' || hostname === 'beta.quanwen.tw') {
-      const route = (isBrandPath(pathname) && hostname !== 'beta.quanwen.tw') || fill
+      const route = (isBrandPath(pathname) && hostname !== 'beta.quanwen.tw') || fill || auth
         ? pathname : login;
       return NextResponse.redirect(new URL(route, 'https://quanwen.tw'), 308);
     }
-    if (auth || pathname.startsWith('/api/v1/') || /^\/(icon\.svg|fonts\/|images\/|paper\/)/.test(pathname))
+    if (auth) {
+      const response=NextResponse.next();
+      response.headers.set('Referrer-Policy','no-referrer');
+      response.headers.set('Cache-Control','private, no-store');
+      return response;
+    }
+    if (pathname.startsWith('/api/v1/') || /^\/(icon\.svg|fonts\/|images\/|paper\/)/.test(pathname))
       return NextResponse.next();
     if (pathname === '/products') return NextResponse.redirect(new URL('/products/create', request.url));
     if (isBrandPath(pathname)) return NextResponse.next();
@@ -71,6 +77,7 @@ export function middleware(request: NextRequest) {
     const key = local ? 'qw_member' : '__Host-qw_member';
     const signedIn = request.cookies.has(key);
     const role = request.cookies.get(key + '_role')?.value;
+    if (signedIn && pathname === '/account' && (role === 'surveyor' || role === 'respondent')) return NextResponse.next();
     if (signedIn && role === 'respondent' && fill && pathname.startsWith('/s/'))
       return NextResponse.redirect(new URL('/tasks/' + fill,request.url));
     if (signedIn && (role === 'respondent' ? pathname === '/tasks' || !!fill

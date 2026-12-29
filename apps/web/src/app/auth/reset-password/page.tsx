@@ -1,4 +1,5 @@
 "use client";
+import { MemberFlow } from "../_components/member-flow";
 
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
@@ -173,10 +174,15 @@ function ResetPasswordForm() {
   );
 }
 
-export default function ResetPasswordPage() {
+function LegacyResetPasswordPage() {
   return (
     <Suspense fallback={<LoadingSpinner variant="screen" label="正在載入密碼重設頁面" />}>
       <ResetPasswordForm />
     </Suspense>
   );
+}
+
+export default function ResetPasswordPage() {
+  return process.env.NEXT_PUBLIC_CLOSED_BETA === "1"
+    ? <MemberFlow mode="reset" /> : <LegacyResetPasswordPage />;
 }

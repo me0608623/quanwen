@@ -1,4 +1,5 @@
 ﻿"use client";
+import { MemberFlow } from "../_components/member-flow";
 
 import { Suspense, useEffect, useRef } from "react";
 import { useSearchParams } from "next/navigation";
@@ -96,10 +97,15 @@ function VerifyEmailContent() {
   );
 }
 
-export default function VerifyEmailPage() {
+function LegacyVerifyEmailPage() {
   return (
     <Suspense fallback={<LoadingSpinner variant="screen" label="正在載入驗證頁面" />}>
       <VerifyEmailContent />
     </Suspense>
   );
+}
+
+export default function VerifyEmailPage() {
+  return process.env.NEXT_PUBLIC_CLOSED_BETA === "1"
+    ? <MemberFlow mode="verify" /> : <LegacyVerifyEmailPage />;
 }

@@ -57,24 +57,30 @@ export async function closedRelay(request: Request) {
   const switching = members && method === "POST" && pathname === "/api/v1/members/switch";
   const issue = access || switching;
   const resumeMember = members && method === "GET" && pathname === "/api/v1/members/session";
-  if (pathname.startsWith("/api/v1/members/") && !issue && !resumeMember) return error(403);
+  const recovery = members && method === "POST" &&
+    ["/api/v1/members/forgot","/api/v1/members/verify","/api/v1/members/reset"].includes(pathname);
+  const account = members && (pathname === "/api/v1/members/account" && ["GET","POST"].includes(method)
+    || pathname === "/api/v1/members/resend" && method === "POST");
+  const memberOp = account || recovery;
+  if (pathname.startsWith("/api/v1/members/") && !issue && !resumeMember && !memberOp) return error(403);
+  const checkedBody = issue || (memberOp && method === "POST");
   const intake =
     method === "POST" &&
     !search &&
     (pathname === "/api/v1/beta/inquiries" ||
       pathname === "/api/v1/beta/progress");
   if (
-    (intake || (members && issue)) &&
+    (intake || (members && checkedBody)) &&
     !/^application\/json(?:$|;)/i.test(
       request.headers.get("content-type") ?? "",
     )
   )
     return error(400);
-  if ((issue || resumeMember) && search) return error(400);
+  if ((issue || resumeMember || memberOp) && search) return error(400);
   // Reject invalid input before any wake request. Reuse the checked bytes
   // for the one upstream write, including when Content-Length was omitted.
-  const payload = issue || intake ? await readPublicJson(request) : null;
-  if ((issue || intake) && !payload) return error(400);
+  const payload = checkedBody || intake ? await readPublicJson(request) : null;
+  if ((checkedBody || intake) && !payload) return error(400);
   const logout = pathname === "/api/v1/beta/end" && method === "POST";
   const cookies = new NextRequest(request.url, { headers: request.headers })
     .cookies;
@@ -113,7 +119,7 @@ export async function closedRelay(request: Request) {
       response.cookies.set(key, "", { ...opts, maxAge: 0 });
     return response;
   }
-  if (!intake && !access && !session) return error(401);
+  if (!intake && !recovery && !access && !session) return error(401);
   // Only the provider's explicit hibernation signal is worker-wide.
   // Keep ordinary account limits isolated; logout and 401 stay local.
   const blocked = () => {
@@ -127,7 +133,7 @@ export async function closedRelay(request: Request) {
   const send = new Headers();
   const resume = guest && cookies.get(guestCookie(guest))?.value;
   if (resume && /^[a-f0-9]{64}$/.test(resume)) send.set("x-qw-guest", resume);
-  if (!intake && !access) send.set("authorization", "Bearer " + session);
+  if (!intake && !recovery && !access) send.set("authorization", "Bearer " + session);
   for (const key of ["content-type", "accept", "accept-language"]) {
     const value = request.headers.get(key);
     if (value) send.set(key, value);
@@ -135,7 +141,7 @@ export async function closedRelay(request: Request) {
   try {
     const entry =
       intake ||
-      issue || resumeMember ||
+      issue || resumeMember || memberOp ||
       (method === "GET" && pathname === "/api/v1/beta/session");
     // Compatibility for open clients. Only the anonymous health check
     // can be retried. A user request is forwarded at most once.
@@ -170,7 +176,7 @@ export async function closedRelay(request: Request) {
       retryHeaders(headers, Math.max(wake.retryAt, shared?.retryAt ?? 0), !!shared || wake.limited);
       return error(503);
     }
-    if (members && issue && !upstream.ok) {
+    if (members && (issue || memberOp) && !upstream.ok) {
       if ([400, 401, 403, 409, 429].includes(upstream.status)) return error(upstream.status);
       return error(503);
     }

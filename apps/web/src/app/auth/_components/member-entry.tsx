@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowRight, Eye, EyeOff, ArrowLeftRight } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, ArrowLeftRight, UserRound } from "lucide-react";
 import { Mark } from "@/components/brand/mark";
 import { memberHome, memberLink, surveyRef } from "@/lib/member-links";
 import { ensureClosedReady } from "@/lib/closed-ready";
@@ -41,7 +41,7 @@ async function enter(action: Mode | "switch" | "session", survey?:string | null,
   // Only a non-secret owner marker is available to client code.
   setToken(id,id);
   if (survey && kind === "surveyor") return "請選擇「填問卷」並登入，即可開啟分享的問卷。";
-  location.replace(memberHome(kind,survey));
+  location.replace(memberHome(kind,survey)+(action==="register" && !survey ? "?welcome=1" : ""));
 }
 
 export function MemberEntry({ mode }: {mode:Mode}) {
@@ -54,7 +54,7 @@ export function MemberEntry({ mode }: {mode:Mode}) {
   const lock = useRef(false);
   const [message, report] = useState(params.has("expired") ? "登入已逾時，請重新登入。" : "");
   useEffect(() => {
-    if (mode !== "login" || params.has("expired") || !getToken()) return;
+    if (mode !== "login" || params.has("expired") || params.has("reset") || !getToken()) return;
     lock.current = true;
     void Promise.resolve().then(() => {pending(true); return enter("session", survey);}).then(msg => report(msg ?? "")).catch(() => {
       report("暫時無法確認登入狀態，請稍後再試。");
@@ -98,7 +98,9 @@ export function MemberEntry({ mode }: {mode:Mode}) {
             <input id="member-email" aria-label="電子郵件" type="email" name="email" autoComplete="username" maxLength={254} placeholder="name@example.com" required />
           </label>
           <div className={s.field}>
-            <label htmlFor="member-password">密碼</label>
+            <div className={s.line}><label htmlFor="member-password">密碼</label>
+              {!signup && <a href="/auth/forgot-password">忘記密碼？</a>}
+            </div>
             <div className={s.password}>
               <input id="member-password" aria-label="密碼" name="password" type={visible ? "text":"password"} required
                 placeholder={signup ? "至少 15 個字元" : "請輸入密碼"}
@@ -123,6 +125,8 @@ export function MemberEntry({ mode }: {mode:Mode}) {
 }
 
 export function MemberBar() {
+  const [welcome,show] = useState(false);
+  useEffect(()=>{ if(new URLSearchParams(location.search).has("welcome")) queueMicrotask(()=>show(true)); },[]);
   const creator = usePathname().startsWith("/dashboard");
   const [busy, pending] = useState(false);
   const [message, report] = useState("");
@@ -146,11 +150,13 @@ export function MemberBar() {
     <nav className="qw-mast" aria-label="平台導覽">
       <Link href="/" aria-label="券問 QuanWen 首頁"><Mark size={36} animate />券問<span>QuanWen</span></Link>
       <a href={creator ? "/dashboard":"/tasks"}>{creator ? "問卷管理":"可填問卷"}</a>
+      <a className={s.profile} href="/account" aria-label="個人資料"><UserRound size={19} aria-hidden /><span>個人資料</span></a>
       <button type="button" className={s.switch} disabled={busy} onClick={()=>change(false)}>
         <ArrowLeftRight size={15} aria-hidden />{creator ? "填問卷":"發問卷"}
       </button>
       <button type="button" className={s.exit} disabled={busy} onClick={()=>change(true)}>登出</button>
     </nav>
+    {welcome && <div className={s.note} role="status">歡迎加入券問。請到信箱查看驗證信，或從<a href="/account">個人資料</a>確認驗證狀態。<button onClick={()=>show(false)} aria-label="關閉提示">×</button></div>}
     {message && <p role="alert" className={s.error}>{message}</p>}
   </>;
 }

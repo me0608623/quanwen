@@ -294,7 +294,7 @@ async function bootstrap() {
   }
 
   const port = process.env.PORT ?? 3001;
-  if (process.env.QW_TRUST_FIXTURES === '1' && process.env.USE_PG_MEM === 'true') {
+  if ((process.env.QW_TRUST_FIXTURES === '1' || (closed && process.env.NODE_ENV === 'test')) && process.env.USE_PG_MEM === 'true') {
     await app.listen(port, '127.0.0.63');
   } else {
     await app.listen(port);

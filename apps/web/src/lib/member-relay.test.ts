@@ -48,3 +48,36 @@ it("keeps the signed token server-side, rotates and clears both cookies",async()
   const out=await closedRelay(post("beta/end","__Host-qw_member=previous"));
   expect(out.headers.get("set-cookie")).toMatch(/__Host-qw_member=;[^,]*Max-Age=0|__Host-qw_member=;.*Max-Age=0/);
 });
+
+it("allows direct entry to recovery pages only and protects the account editor",()=>{
+  for(const path of ["verify-email","forgot-password","reset-password"]){
+    const r=middleware(new NextRequest(origin+"/auth/"+path));
+    expect(r.headers.get("location")).toBeNull();
+    expect(r.headers.get("referrer-policy")).toBe("no-referrer");
+  }
+  expect(middleware(new NextRequest(origin+"/account")).headers.get("location")).toBe(origin+"/auth/login");
+  for(const role of ["surveyor","respondent"]){
+    const r=middleware(new NextRequest(origin+"/account",{headers:{cookie:"__Host-qw_member=existing; __Host-qw_member_role="+role}}));
+    expect(r.headers.get("location")).toBeNull();
+  }
+});
+it("never forwards cookies on recovery, limits writes to same-origin JSON and keeps accounts private",async()=>{
+  const upstream=vi.fn(async (target:string)=>target.endsWith("/health") ? Response.json({status:"ok"}) : Response.json({ok:true}));
+  vi.stubGlobal("fetch",upstream);
+  const cookie="__Host-qw_member=previous";
+  for(const [req,status] of [
+    [post("members/reset?code=bad"),400],[post("members/resend"),401],
+    [post("members/verify","",origin," ".repeat(4100)),400],
+    [post("members/forgot",cookie,"https://example.org"),403],
+    [new Request(url("members/account")),401],[post("members/account","qw_closed=legacy"),401],
+  ] as const) expect((await closedRelay(req)).status).toBe(status);
+  expect(upstream).not.toHaveBeenCalled();
+  for(const action of ["forgot","reset","verify","resend","account"]){
+    const response=await closedRelay(post("members/"+action,cookie));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("set-cookie")).toBeNull();
+    const headers=new Headers(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.headers);
+    expect(headers.get("cookie")).toBeNull();
+    expect(headers.get("authorization")).toBe(["account","resend"].includes(action)?"Bearer previous":null);
+  }
+});

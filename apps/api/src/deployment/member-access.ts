@@ -6,6 +6,11 @@ import { sql } from 'drizzle-orm';
 import type { AppDb } from '../db';
 import { memberEmail } from '../common/member-email';
 
+import { validPassphrase } from './member-challenge';
+import { issueMail, mailReady } from './member-mail';
+import { memberRecovery } from './member-recovery';
+import { parseDetails } from './member-details';
+
 type Role = 'respondent' | 'surveyor';
 type Identity = { id: string; email: string; role: Role; version: string };
 const roleOK = (role: unknown): role is Role => role === 'respondent' || role === 'surveyor';
@@ -18,9 +23,7 @@ function readEntry(body: Record<string,unknown>, register: boolean) {
   if (!body || Object.keys(body).length !== (register ? 4 : 3) || (register && body.consent !== true)) return;
   const { password, role } = body;
   const email = memberEmail(body.email);
-  if (!email || !roleOK(role) || typeof password !== 'string' || !password.trim() ||
-    password.includes('\0') || [...password].length < 15 || Buffer.byteLength(password) > 72 ||
-    Buffer.from(password).toString() !== password) return;
+  if (!email || !roleOK(role) || !validPassphrase(password)) return;
   return { email, role, password };
 }
 
@@ -40,6 +43,7 @@ async function registerMember(db: AppDb, email: string, role: Role, password: st
 }
 
 export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key:string,role:string)=>boolean) {
+  const recover=memberRecovery(db,active);
   // Bound both bcrypt work and bucket count. Proxied IP headers are not identities.
   const attempts = new Map<string, number>();
   let reset = 0, total = 0, running = 0;
@@ -58,6 +62,8 @@ export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key:string,ro
     };
     if (key.includes(' members/') && (req.originalUrl !== req.path ||
       (req.method === 'POST' && !req.is('application/json')))) return fail(400);
+    if (['POST members/forgot','POST members/verify','POST members/reset'].includes(key))
+      return recover(key,req,res);
     if (key === 'POST members/login' || key === 'POST members/register') {
       const register = key === 'POST members/register';
       const entry = readEntry(req.body, register);
@@ -73,7 +79,10 @@ export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key:string,ro
       try {
         if (register) {
           const created = await registerMember(db, email, role, password);
-          return created ? grant(created) : fail(409);
+          if (!created) return fail(409);
+          if (mailReady()) void issueMail(db,'verify',created.email)
+            .catch(()=>console.warn('Member verification delivery unavailable'));
+          return grant(created);
         }
         const user = (await db.execute<Identity & { digest:string }>(sql`
           SELECT ${columns},password_hash AS digest FROM users WHERE email=${email} AND ${active}`)).rows[0];
@@ -93,6 +102,44 @@ export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key:string,ro
       SELECT ${columns} FROM users WHERE id=${claims.sub} AND email=${claims.email} AND role=${claims.role}
         AND role_selected_at=${claims.version}::timestamptz AND ${active}`)).rows[0];
     if (!member) return fail(401);
+    if (key === 'POST members/resend') {
+      if (req.body?.id!==member.id || Object.keys(req.body).length!==1) return fail(400);
+      if (Date.now() >= reset) { reset = Date.now()+60000; total = 0; attempts.clear(); }
+      const sent=attempts.get(member.id) ?? 0;
+      if (sent>=3 || total>=80) return fail(429);
+      total++; attempts.set(member.id,sent+1);
+      const result=await issueMail(db,'verify',member.email);
+      if (result==='unavailable') return fail(503);
+      if (result!=='sent') return fail(429);
+      return res.status(202).json({ok:true});
+    }
+    if (key === 'GET members/account') {
+      const row=(await db.execute(sql`
+        SELECT u.id,u.email,u.email_verified AS "verified",u.display_name AS "displayName",u.role,
+          p.region,p.age_range AS "ageRange",p.gender,p.occupation
+        FROM users u JOIN respondent_profiles p ON p.user_id=u.id
+        WHERE u.id=${member.id} AND u.role_selected_at=${member.version}::timestamptz`)).rows[0];
+      if (!row) return fail(401);
+      return res.json({...row, mailReady:mailReady()});
+    }
+    if (key === 'POST members/account') {
+      if (req.body?.id!==member.id || Object.keys(req.body).length!==2) return fail(400);
+      const profile=parseDetails(req.body.details);
+      if (!profile) return fail(400);
+      const saved=await db.transaction(async tx=>{
+        const changed=await tx.execute(sql`UPDATE users SET display_name=${profile.displayName},updated_at=now()
+          WHERE id=${member.id} AND role_selected_at=${member.version}::timestamptz AND ${active}
+          RETURNING id`);
+        if (!changed.rows.length) return false;
+        const result=await tx.execute(sql`UPDATE respondent_profiles SET age_range=${profile.ageRange},
+          gender=${profile.gender},occupation=${profile.occupation},
+          district=CASE WHEN region IS DISTINCT FROM ${profile.region} THEN NULL ELSE district END,
+          region=${profile.region},updated_at=now() WHERE user_id=${member.id} RETURNING user_id`);
+        if (!result.rows.length) throw new Error('Missing member profile');
+        return true;
+      });
+      return saved ? res.json({ok:true}) : fail(401);
+    }
     if (key === 'GET members/session') return res.json({ id:member.id, kind:member.role });
     if (key === 'POST members/switch') {
       if (!roleOK(req.body?.role) || Object.keys(req.body).length !== 1) return fail(400);

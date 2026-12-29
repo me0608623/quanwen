@@ -63,3 +63,15 @@
   .switch svg {display:none}
   .switch {padding:0 6px}
 }
+.line {display:flex;align-items:center;justify-content:space-between}
+.note {padding:10px 5%;color:#214c3f;background:#e4ede3;text-align:center;font-size:15px}
+.note a {text-decoration:underline;text-underline-offset:4px}
+.note button {padding:0 8px;font-size:19px}
+@media (max-width:670px) {
+  .profile span {display:none}
+  .profile {justify-content:center;min-width:32px}
+}
+@media (max-width:410px) {
+  nav:has(> .profile) {gap:5px;padding-inline:3%}
+  nav:has(> .profile) a:first-child {font-size:0;gap:0}
+}

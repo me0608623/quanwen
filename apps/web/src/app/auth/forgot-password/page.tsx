@@ -1,4 +1,5 @@
 "use client";
+import { MemberFlow } from "../_components/member-flow";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -17,7 +18,7 @@ import { AuthShell } from "../_components/auth-shell";
 const Schema = z.object({ email: z.string().email("請輸入有效的電子郵件") });
 type ForgotInput = z.infer<typeof Schema>;
 
-export default function ForgotPasswordPage() {
+function LegacyForgotPasswordPage() {
   const forgot = useForgotPassword();
   const [sentEmail, setSentEmail] = useState("");
 
@@ -120,4 +121,9 @@ export default function ForgotPasswordPage() {
       </p>
     </AuthShell>
   );
+}
+
+export default function ForgotPasswordPage() {
+  return process.env.NEXT_PUBLIC_CLOSED_BETA === "1"
+    ? <MemberFlow mode="forgot" /> : <LegacyForgotPasswordPage />;
 }

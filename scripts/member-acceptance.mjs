@@ -68,3 +68,67 @@ await call('members/session',owner.token,null,[401]);
 await call(path+'/stats',back.token);
 await call(path+'/close',back.token,{});
 console.log('PASS publish, role rotation, self-fill blocked, independent submission, duplicate rejected, statistics');
+
+if (process.env.QW_MAIL_TEST_DIR) {
+  const fs=await import('node:fs/promises');
+  const inbox=process.env.QW_MAIL_TEST_DIR+'/';
+  const email='account-'+stamp+'@example.com';
+  const credentials={...account,email};
+  const {id,token}=await create({...credentials,consent:true});
+  async function read(kind) {
+    for(let i=0;i<50;i++){
+      const codes=await fs.readFile(inbox+email+'.'+kind,'utf8').catch(()=>'');
+      if(codes){
+        assert.ok(/^[a-f0-9]{64}\n$/.test(codes),'expected exactly one message');
+        return codes.trim();
+      }
+      await new Promise(done=>setTimeout(done,100));
+    }
+    throw Error('No captured '+kind);
+  }
+  const self=()=>call('members/account',token);
+  const first=await self();
+  assert.equal(first.verified,false);
+  assert.equal(first.email,email);
+  assert.equal(first.mailReady,true);
+  assert.deepEqual(Object.keys(first).sort(),['ageRange','displayName','email','gender','id','mailReady','occupation','region','role','verified']);
+  const code=await read('verify-email');
+  await call('members/resend',token,{id},[429]);
+  await call('members/verify',null,{code,password:crypto.randomUUID()},[401]);
+  await call('members/reset',null,{code,password:crypto.randomUUID()},[400]);
+  const verify=()=>call('members/verify',null,{code,password:account.password});
+  assert.deepEqual(await verify(),{ok:true});
+  await call('members/verify',null,{code,password:account.password},[400]);
+  assert.equal((await self()).verified,true);
+  const details={displayName:'手作紙',ageRange:'25_34',occupation:'retired',region:'台北市',gender:null};
+  await call('members/account',null,{id,details},[401]);
+  await call('members/account',token,{id:publisher.id,details},[400]);
+  await call('members/account',token,{id,details:{...details,role:'admin'}},[400]);
+  assert.deepEqual(await call('members/account',token,{id,details}),{ok:true});
+  assert.deepEqual(await self(),{...first,verified:true,...details});
+  details.region=null;
+  await call('members/account',token,{id,details});
+  assert.equal((await self()).region,null);
+  const forgot=addr=>call('members/forgot',null,{email:addr},[202]);
+  const unknown='missing-'+email;
+  assert.deepEqual(await forgot(unknown),await forgot(email));
+  const reset=await read('reset-password');
+  await forgot(email);
+  await call('members/reset',null,{code:reset,password:account.password},[409]);
+  const password=crypto.randomUUID();
+  const resetOnce=async()=> {
+    const result=await fetch(root+'members/reset',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({code:reset,password})});
+    return result.status;
+  };
+  assert.deepEqual((await Promise.all([resetOnce(),resetOnce()])).sort(),[200,400]);
+  await call('members/session',token,null,[401]);
+  await call('members/account',token,{id,details},[401]);
+  await call('members/login',null,credentials,[401]);
+  const fresh=await call('members/login',null,{...credentials,password});
+  assert.equal(fresh.id,id);
+  assert.equal((await call('members/account',fresh.token)).displayName,details.displayName);
+  await read('reset-password');
+  assert.equal((await fs.readdir(inbox)).some(name=>name.startsWith(unknown)),false);
+  console.log('PASS verification, account ownership, profile, mail cooldown, one-time reset race, session revocation');
+}
