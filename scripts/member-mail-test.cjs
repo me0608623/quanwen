@@ -34,7 +34,9 @@ setup.closedTables=async client=>{
  const email=randomUUID()+'@example.com',password=randomUUID(),seed=randomBytes(20);
  await client.query(`WITH staff AS (
  INSERT INTO users(email,password_hash,role,display_name,email_verified,role_selected_at,email_opt_out)
- VALUES($1,$2,'surveyor','隔離驗收',true,now(),true) RETURNING id)
+ VALUES($1,$2,'surveyor','隔離驗收',true,now(),true) RETURNING id),
+ account AS (INSERT INTO wallets(user_id,cash_balance) SELECT id,0 FROM staff),
+ profile AS (INSERT INTO respondent_profiles(user_id,is_onboarding_done) SELECT id,true FROM staff)
  INSERT INTO member_staff(user_id,scope,secret) SELECT id,'owner',$3 FROM staff`,
  [email,await local('bcryptjs').hash(password,12),seed]);
  fs.writeFileSync(path.join(env.QW_MAIL_TEST_DIR,'isolated-staff.json'),JSON.stringify({email,password,seed:seed.toString('hex')}),{mode:0o600});

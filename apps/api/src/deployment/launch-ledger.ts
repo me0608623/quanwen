@@ -1,3 +1,4 @@
+import { blocked } from './coin-monitor';
 import { sql } from 'drizzle-orm';
 import type { AppDb } from '../db';
 import { activeMember, liveSession } from './member-security';
@@ -33,6 +34,7 @@ export async function grantCoins(
     ).rows[0];
     if (!row) return false;
     const user = row.user_id;
+    if(await blocked(tx,user)) return false;
     const caps = (
       await tx.execute(sql`SELECT
  coalesce(sum(amount) FILTER(WHERE created_at>now()-interval '24 hours'),0)+${amount}<=1000 AND

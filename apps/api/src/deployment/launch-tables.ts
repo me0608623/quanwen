@@ -34,5 +34,15 @@ CREATE TABLE IF NOT EXISTS member_audit (
  created timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS recent_actions ON member_audit(created DESC);
-REVOKE ALL ON member_features,member_staff,member_tickets,member_marks,member_holds,member_audit FROM PUBLIC;
+CREATE TABLE IF NOT EXISTS member_checks (
+ day date PRIMARY KEY, checked timestamptz NOT NULL DEFAULT now(), signals int NOT NULL
+);
+CREATE TABLE IF NOT EXISTS member_alerts (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL REFERENCES users(id),
+ kind text NOT NULL CHECK(kind IN ('shared','reciprocal','velocity','journal','balance')),
+ magnitude int NOT NULL, created timestamptz NOT NULL DEFAULT now(), seen timestamptz NOT NULL DEFAULT now(),
+ resolved timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS open_coin_alert ON member_alerts(user_id,kind) WHERE resolved IS NULL;
+REVOKE ALL ON member_checks,member_alerts,member_features,member_staff,member_tickets,member_marks,member_holds,member_audit FROM PUBLIC;
 `;

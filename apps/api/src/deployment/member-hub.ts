@@ -1,3 +1,5 @@
+import { progress, reach } from './member-progress';
+import { blocked } from './coin-monitor';
 import { sql } from 'drizzle-orm';
 import type { Response } from 'express';
 import type { AppDb } from '../db';
@@ -29,6 +31,10 @@ export async function memberHub(
     ).rows[0];
     if (!account) return fail(409);
     const flags = await featureFlags(db);
+    if (await blocked(db, uid)) {
+      flags.rewards = false;
+      flags.held = true;
+    }
     if (action === 'budget') return res.json({ ...account, flags });
     const enterprise =
       user.role === 'surveyor'
@@ -52,7 +58,21 @@ export async function memberHub(
  CASE WHEN status='active' AND expires_at<=now() THEN 'expired' ELSE status::text END AS status
  FROM user_coupons WHERE user_id=${uid} ORDER BY (status='active' AND expires_at>now()) DESC,expires_at DESC LIMIT 50`)
     ).rows;
-    return res.json({ ...account, enterprise, flags, role: user.role, tickets, ledger, coupons });
+    return res.json({
+      ...account,
+      enterprise,
+      flags,
+      role: user.role,
+      tickets,
+      ledger,
+      coupons,
+      progress: await progress(db, uid, user.role === 'surveyor'),
+    });
+  }
+  if (action === 'reach' && user.role === 'surveyor') {
+    if (!(await permitAttempt(db, 'reach', uid, 6))) return fail(429);
+    const range = await reach(db, uid, body.criteria, body.amount);
+    return range ? res.json({ range }) : fail();
   }
   if (action === 'marks') {
     const rows = (
@@ -87,7 +107,11 @@ export async function memberHub(
   if (action === 'ticket' && (kind === 'grant' || kind === 'report' || kind === 'support')) {
     const note = noticeText(body.note);
     if (!note || (kind === 'report' && !canonicalId(id))) return fail();
-    if (kind === 'grant' && (!(await featureFlags(db)).rewards || user.role !== 'surveyor')) return fail(403);
+    if (
+      kind === 'grant' &&
+      ((await blocked(db, uid)) || !(await featureFlags(db)).rewards || user.role !== 'surveyor')
+    )
+      return fail(403);
     if (!(await permitAttempt(db, 'ticket', uid, 4))) return fail(429);
     const result = await db.execute(sql`INSERT INTO member_tickets(user_id,kind,survey_id,body)
  SELECT ${uid},${kind},${kind === 'report' ? id : null},${note} WHERE ${kind !== 'report'} OR EXISTS

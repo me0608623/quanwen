@@ -1,6 +1,7 @@
 'use client';
 import { useState, useEffect } from 'react';
 import { memberApi, dateLabel, type Hub } from '@/lib/hub';
+import { NextStep } from './next-step';
 import p from './paper.module.css';
 const types: Record<string, string> = {
   grant: '問幣申請',
@@ -12,6 +13,11 @@ const types: Record<string, string> = {
   admin_adjustment: '核准發放',
 };
 export default function Center() {
+  const [now, tick] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => tick(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
   const [data, set] = useState<Hub>(),
     [notice, say] = useState(''),
     [busy, wait] = useState(false);
@@ -31,8 +37,8 @@ export default function Center() {
       .then((h) => {
         if (!active) return;
         set(h);
-        if (location.hash === '#help')
-          requestAnimationFrame(() => document.getElementById('help')?.scrollIntoView());
+        if (['#help', '#saved', '#records'].includes(location.hash))
+          requestAnimationFrame(() => document.getElementById(location.hash.slice(1))?.scrollIntoView());
       })
       .catch((e) => {
         if (active) say(e.message);
@@ -83,6 +89,13 @@ export default function Center() {
               <a href="/center">更新紀錄</a>
             </div>
           </section>
+          {data.flags.held && (
+            <p className={p.message}>
+              問幣帳務核對中，已暫停新增獎勵預算與核發。
+              <a href="#help">聯繫營運人員</a>
+            </p>
+          )}
+          {data.progress && <NextStep now={now} info={data.progress} />}
           <div className={p.grid}>
             <section className={p.card}>
               <h2>近期收支</h2>
@@ -100,8 +113,13 @@ export default function Center() {
               {data.coupons.map((c) => (
                 <div key={c.id} className={p.item}>
                   {c.title}
-                  <small>{dateLabel(c.expires)} 到期</small>
-                  {c.code ? (
+                  <small>
+                    {dateLabel(c.expires)} 到期{' '}
+                    {c.code && Date.parse(c.expires) > now && Date.parse(c.expires) - now < 3 * 86400000 && (
+                      <span className={p.warn}> · 三天內到期</span>
+                    )}
+                  </small>
+                  {c.code && Date.parse(c.expires) > now ? (
                     <details>
                       <summary>到店出示券碼</summary>
                       <code>{c.code}</code>

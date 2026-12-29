@@ -75,7 +75,10 @@ export function Quote({ amount, target }: { amount: number; target: number }) {
 
     const timer = setTimeout(() => {
       if (amount > 0 && Number.isInteger(amount) && amount <= 1000)
-        void memberApi<{ unit: number }>('members/hub', { action: 'quote', amount })
+        void memberApi<{ unit: number }>('members/hub', {
+          action: 'quote',
+          amount,
+        })
           .then((q) => {
             if (live) price({ amount, unit: q.unit });
           })
@@ -190,5 +193,44 @@ export function LocalInsight({ id }: { id: string }) {
         </>
       )}
     </section>
+  );
+}
+
+export function Reach({ criteria, amount }: { criteria: object; amount: number }) {
+  const [label, update] = useState(''),
+    [busy, set] = useState(false);
+  async function estimate() {
+    set(true);
+    try {
+      update(
+        (
+          await memberApi<{ range: string }>('members/hub', {
+            action: 'reach',
+            criteria,
+            amount,
+          })
+        ).range,
+      );
+    } catch (e) {
+      update((e as Error).message);
+    } finally {
+      set(false);
+    }
+  }
+  return (
+    <div className="rounded-xl bg-[#f9f2e7] p-4 text-sm text-[#344e45]">
+      <button
+        className="min-h-11 font-bold underline"
+        type="button"
+        disabled={busy}
+        onClick={() => void estimate()}
+      >
+        估算符合條件的會員
+      </button>
+      <span className="ml-3" role="status">
+        {busy ? '估算中…' : label}
+      </span>
+      <p>依已驗證會員的資料、填答資格及獎勵門檻估算。實際回收取決於參與意願。</p>
+    </div>
   );
 }

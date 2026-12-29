@@ -106,3 +106,76 @@
   border-left: 3px solid #b47c56;
   margin: 10px auto;
 }
+
+.path {
+  margin: 20px 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid #dacfbf;
+  background: #fffaf1;
+  border-radius: 5px 24px;
+  box-shadow: 0 5px 12px #80653508;
+}
+.path > div {
+  padding: clamp(18px, 3vw, 30px);
+}
+.path > div + div {
+  background: linear-gradient(100deg, #f3ebdb, #fffdf8 15%);
+  border-radius: 0 24px 0 0;
+}
+.page .go,
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 14px;
+  border-radius: 30px;
+}
+.page .go {
+  margin-top: 12px;
+  min-height: 44px;
+  text-decoration: none;
+  color: white;
+  background: #285647;
+}
+.badge {
+  color: #694822;
+  background: #f7e7cb;
+  font-size: 14px;
+}
+.page progress {
+  display: block;
+  height: 10px;
+  width: 100%;
+  margin: 10px 0;
+  accent-color: #376556;
+}
+.page :is(a, button, input, summary):focus-visible {
+  outline: 3px solid #97531b;
+  outline-offset: 3px;
+}
+.page .row {
+  scroll-margin-top: 110px;
+}
+.page .row a,
+.page summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.warn {
+  color: #893d20;
+  font-weight: 700;
+}
+@media (max-width: 650px) {
+  .path {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .path > div + div {
+    border-radius: 0 0 0 24px;
+    background: linear-gradient(#f3ebdb, #fffdf8 15%);
+  }
+  .page input,
+  .page select {
+    font-size: 16px;
+  }
+}

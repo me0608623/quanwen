@@ -76,7 +76,7 @@ export class EnterpriseService {
     return rows.map(row => ({ ...this.present(row), self: row.ownerId === user.id }));
   }
 
-  async review(user: Publisher, id: string, input: z.infer<typeof decision>) {
+  async review(user: Publisher, id: string, input: z.infer<typeof decision>, checkedRegistration?: string) {
     adminOnly(user);
     if (input.status !== 'approved' && !input.reason.trim()) throw new BadRequestException('請填寫原因');
     try {
@@ -84,6 +84,8 @@ export class EnterpriseService {
         const [row] = await tx.select().from(enterprises).where(eq(enterprises.id, id)).for('update');
         if (!row) throw new NotFoundException('找不到認證申請');
         if (row.ownerId === user.id) throw new ForbiddenException('不可審核自己的申請');
+        if (checkedRegistration !== undefined && this.crypto.decrypt(row.registration) !== checkedRegistration)
+          throw new ConflictException('登記資料不符，請核對後重試');
         if (row.status !== (input.status === 'revoked' ? 'approved' : 'pending')) {
           throw new ConflictException('認證狀態已變更，請重新整理');
         }

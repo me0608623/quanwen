@@ -1,5 +1,5 @@
 'use client';
-import {LaunchTools,Quote} from '@/components/member-launch';
+import { Reach,LaunchTools,Quote} from '@/components/member-launch';
 
 import { useHydrated } from '@/hooks/use-hydrated';
 import { RewardsPanel } from '@/components/survey-editor/rewards-panel';
@@ -425,7 +425,7 @@ export default function NewSurveyPage() {
       </div>
       </>}
 
-      <IndustryTemplates onApply={draft => {
+      <div id="templates" className="scroll-mt-28" /><IndustryTemplates onApply={draft => {
         if (applyAiDraft(draft) === false) return false;
         if (!category) setCategory('consumer');
         showToast('已套用企業範本，可繼續編輯題目。', 'success');
@@ -686,6 +686,7 @@ export default function NewSurveyPage() {
               <input
                 type="checkbox"
                 checked={aiReviewEnabled}
+                aria-label="導入 AI 品質審核"
                 onChange={(e) => setAiReviewEnabled(e.target.checked)}
                 className="mt-0.5 h-4 w-4"
               />
@@ -713,7 +714,8 @@ export default function NewSurveyPage() {
 
       {/* Audience targeting (standard only — mutual 走配對機制) */}
       {type === 'standard' && (
-        <AudienceTargeting value={audience} onChange={setAudience} />
+        <><AudienceTargeting value={audience} onChange={setAudience} />
+        {closedBeta && <Reach key={JSON.stringify([audience,rewardPoints])} criteria={audience} amount={rewardPoints}/>}</>
       )}
 
       </div>

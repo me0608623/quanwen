@@ -181,6 +181,8 @@ async function bootstrap() {
     if (memberMode()) {
       if (!mailReady()) console.warn("Member mail unavailable");
       startMail(app.get(DB));
+      const { startChecks } = await import('./deployment/coin-monitor');
+      startChecks(app.get(DB));
     }
     // Include the closed access layer and short-circuited account requests in the SLO.
     let nextReport=0;

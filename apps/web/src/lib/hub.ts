@@ -4,7 +4,12 @@ export async function memberApi<T>(path: string, body?: object): Promise<T> {
     cache: 'no-store',
     credentials: 'same-origin',
     redirect: 'error',
-    ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    ...(body
+      ? {
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }
+      : {}),
   });
   if (!response.ok)
     throw new Error(
@@ -20,8 +25,14 @@ export async function memberApi<T>(path: string, body?: object): Promise<T> {
     );
   return response.json();
 }
-export type Groups = { low: number; high: number; lowCount: number; size: number } | null;
+export type Groups = {
+  low: number;
+  high: number;
+  lowCount: number;
+  size: number;
+} | null;
 export type Hub = {
+  progress?: MemberProgress;
   enterprise: { name: string; status: string; reason: string | null } | null;
   role: 'respondent' | 'surveyor';
   staff: boolean;
@@ -30,8 +41,20 @@ export type Hub = {
   locked: number;
   flags: Record<string, boolean>;
   ledger: { id: string; amount: number; type: string; created: string }[];
-  coupons: { id: string; title: string; expires: string; code: string | null; status: string }[];
-  tickets: { id: string; body: string; kind: string; created: string; reply: string | null }[];
+  coupons: {
+    id: string;
+    title: string;
+    expires: string;
+    code: string | null;
+    status: string;
+  }[];
+  tickets: {
+    id: string;
+    body: string;
+    kind: string;
+    created: string;
+    reply: string | null;
+  }[];
 };
 export const dateLabel = (value: string) =>
   new Date(value).toLocaleString('zh-TW', {
@@ -41,3 +64,27 @@ export const dateLabel = (value: string) =>
     hour: '2-digit',
     minute: '2-digit',
   });
+export type MemberProgress = {
+  creator: boolean;
+  drafts: number;
+  published: number;
+  submitted: number;
+  pending: number;
+  approved: number;
+  saved: number;
+  score: number;
+  thresholds: { amount: number; score: number }[];
+  projects: {
+    id: string;
+    title: string;
+    status: 'draft' | 'published' | 'paused' | 'closed';
+    completed: number;
+    target: number;
+    deadline: string | null;
+    coupon: string | null;
+    expires: string | null;
+    issued: number;
+    used: number;
+    expired: number;
+  }[];
+};

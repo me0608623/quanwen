@@ -110,7 +110,7 @@ function TasksContent() {
   const [nudgeDismissed, setNudgeDismissed] = useState(false);
   const [page, setPage] = useState({ filter: '', limit: PAGE_SIZE });
   const [marks,save]=useState<Record<string,Mark>>({});
-  const [view,choose]=useState<Mark|'all'>('all');
+  const [view,choose]=useState<Mark|'all'>(params.get('view')==='saved'?'saved':params.get('view')==='later'?'later':'all');
   const [saving,wait]=useState(false),[problem,say]=useState('');
   useEffect(()=>{let current=true;if(closedBeta&&viewer?.id)void memberApi<Record<string,Mark>>('members/hub',{action:'marks'}).then(data=>{if(current)save(data);}).catch(()=>{if(current)say('請確認信箱已驗證，再使用收藏。');});return()=>{current=false;};},[viewer?.id]);
   const markTask=async(id:string,value:Mark)=>{

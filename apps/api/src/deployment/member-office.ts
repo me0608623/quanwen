@@ -9,11 +9,13 @@ import type { EnterpriseService } from '../responses/enterprises';
 import type { AppealsService } from '../responses/appeals.service';
 import type { WalletService } from '../wallet/wallet.service';
 import { serviceStatus } from '../common/operations';
-import { activeMember, permitAttempt, type Identity } from './member-security';
+import { eligible, activeMember, permitAttempt, type Identity } from './member-security';
 import { grantCoins } from './launch-ledger';
 import { canonicalId } from './member-hub';
 import { featureFlags } from './member-offers';
 import { mayOperate, noticeText } from './ops-policy';
+import { reconcile } from './coin-monitor';
+import { confirmation, queueSummary } from './desk-policy';
 import { cluster } from './local-outliers';
 
 export type OfficeServices = {
@@ -46,7 +48,9 @@ async function overview(db: AppDb, role: string, actor: string) {
   const counts = (
     await db.execute(sql`SELECT
  (SELECT count(*)::int FROM users WHERE ${activeMember}) AS members,
- (SELECT count(DISTINCT user_id)::int FROM member_sessions WHERE created>now()-interval '7 days') AS weekly,
+ (SELECT count(DISTINCT user_id)::int FROM member_sessions WHERE user_id IN (SELECT id FROM users WHERE ${activeMember}) AND created>now()-interval '7 days') AS weekly,
+ (SELECT count(*)::int FROM users WHERE ${activeMember} AND email_verified) AS verified,
+ (SELECT count(*)::int FROM survey_responses WHERE submitted_at>now()-interval '24 hours' AND status<>'in_progress') AS received,
  (SELECT count(*)::int FROM surveys WHERE status='published') AS published,
  (SELECT count(*)::int FROM survey_responses WHERE status='pending_review') AS pending,
  (SELECT count(*)::int FROM member_mail WHERE state IN ('queued','sending')) AS queued,
@@ -56,13 +60,25 @@ async function overview(db: AppDb, role: string, actor: string) {
     ? (
         await db.execute(sql`SELECT
  (SELECT coalesce(sum(amount),0) FROM transactions WHERE external_provider='member_grant' AND created_at>now()-interval '24 hours') AS issued,
- (SELECT coalesce(sum(locked_cash),0) FROM wallets) AS locked,
+ (SELECT coalesce(sum(amount),0) FROM transactions WHERE external_provider='member_grant' AND status='success') AS total,
+ (SELECT coalesce(sum(cash_balance),0) FROM wallets WHERE user_id IN (SELECT id FROM users WHERE ${eligible})) AS available,
+ (SELECT coalesce(sum(locked_cash),0) FROM wallets WHERE user_id IN (SELECT id FROM users WHERE ${eligible})) AS locked,
+ (SELECT coalesce(sum(amount),0) FROM transactions WHERE type='reward_in' AND status='success' AND user_id IN(SELECT id FROM users WHERE ${eligible})) AS paid,
+ (SELECT coalesce(sum(amount),0) FROM transactions WHERE type='refund' AND status='success' AND user_id IN(SELECT id FROM users WHERE ${eligible})) AS returned,
+ (SELECT count(*) FROM member_alerts WHERE resolved IS NULL AND kind IN ('balance','journal')) AS held,
+ (SELECT max(checked) FROM member_checks) AS checked,
  (SELECT count(*) FROM (SELECT t.id FROM transactions t LEFT JOIN journal_entries j ON j.transaction_id=t.id
  WHERE t.external_provider='member_grant' GROUP BY t.id,t.amount HAVING count(j.id)<>2 OR sum(j.credit_amount)<>t.amount OR sum(j.debit_amount)<>t.amount) a) AS anomalies`)
       ).rows[0]
     : null;
+  const alerts = owner
+    ? (
+        await db.execute(sql`SELECT id,user_id AS uid,kind,magnitude,created,seen FROM member_alerts
+  WHERE resolved IS NULL AND user_id<>${actor} ORDER BY (kind IN ('journal','balance')) DESC,created LIMIT 50`)
+      ).rows
+    : [];
   const tickets = (
-    await db.execute(sql`SELECT id,kind,body,created,survey_id FROM member_tickets
+    await db.execute(sql`SELECT t.id,kind,body,created,survey_id,(SELECT title FROM surveys WHERE id=t.survey_id) AS title FROM member_tickets t
  WHERE resolved IS NULL AND user_id<>${actor} AND (kind<>'grant' OR ${owner}) ORDER BY created LIMIT 50`)
   ).rows;
   const holds = review
@@ -80,13 +96,13 @@ async function overview(db: AppDb, role: string, actor: string) {
     : [];
   const companies = owner
     ? (
-        await db.execute(sql`SELECT id,name,website,status FROM promotion_enterprises
+        await db.execute(sql`SELECT id,name,website,status,created_at AS created FROM promotion_enterprises
  WHERE status IN ('pending','approved') AND owner_id<>${actor} ORDER BY (status='pending') DESC,created_at LIMIT 50`)
       ).rows
     : [];
   const reviews = review
     ? (
-        await db.execute(sql`SELECT r.id,r.quality_score AS score,r.fill_duration_seconds AS seconds,
+        await db.execute(sql`SELECT r.id,coalesce(a.created_at,r.submitted_at) AS created,r.quality_score AS score,r.fill_duration_seconds AS seconds,
  s.title,a.id AS appeal,left(a.reason,300) AS reason FROM survey_responses r JOIN surveys s ON r.survey_id=s.id
  LEFT JOIN response_appeals a ON a.response_id=r.id AND a.status='pending'
  WHERE (r.status='pending_review' OR a.id IS NOT NULL) AND r.respondent_id<>${actor} AND s.surveyor_id<>${actor}
@@ -106,13 +122,45 @@ async function overview(db: AppDb, role: string, actor: string) {
   const audit = owner
     ? (
         await db.execute(
-          sql`SELECT action,subject,state,reason,created FROM member_audit ORDER BY created DESC LIMIT 30`,
+          sql`SELECT left(actor::text,8) AS operator,action,subject,state,reason,created FROM member_audit ORDER BY created DESC LIMIT 30`,
         )
       ).rows
     : [];
+  const now = Date.now();
+  const summarize = (items: Record<string, unknown>[], kind: string) =>
+    items.map((row) => ({
+      kind: String(row.kind ?? (row.appeal ? 'appeal' : kind)),
+      created: row.created as Date,
+    }));
+  const pending = [
+    ...summarize(tickets, 'support'),
+    ...summarize(cases, 'appeal'),
+    ...summarize(
+      companies.filter((c) => c.status === 'pending'),
+      'enterprise',
+    ),
+    ...summarize(reviews, 'review'),
+  ];
+  const actions = [
+    'feature',
+    'enterprise',
+    'suspend',
+    'grantCoins',
+    'restore',
+    'decline',
+    'pauseSurvey',
+    'denyResponse',
+    'approveResponse',
+    'resolveAlert',
+    'closeTicket',
+  ].filter((a) => mayOperate(role, a));
   return {
+    queue: queueSummary(pending, now),
+    updated: new Date(now),
+    confirmations: Object.fromEntries(actions.map((a) => [a, confirmation(a)])),
     role,
     counts,
+    alerts,
     funds,
     tickets,
     holds,
@@ -170,24 +218,40 @@ export async function memberOffice(
   if (!staff.live || typeof action !== 'string' || !mayOperate(role, action)) return fail();
   if (!(await permitAttempt(db, 'office-action', actor, 40))) return fail(429);
   if (action === 'overview') return res.json(await overview(db, role, actor));
+  const challenge = confirmation(action);
+  if (challenge && b.confirm !== challenge) return fail(400);
   const note = noticeText(b.note);
   if (!note || typeof id !== 'string' || id === actor) return fail(400);
-  if (action === 'feature') {
+  if (action === 'runCheck') {
+    if (id !== 'daily' || !(await permitAttempt(db, 'coin-recheck', actor, 2, 6))) return fail(429);
+  } else if (action === 'feature') {
     if (!['analysis', 'mutual', 'merchant', 'rewards'].includes(id) || typeof b.enabled !== 'boolean')
       return fail(400);
   } else if (!canonicalId(id)) return fail(400);
   if (action === 'grantCoins') {
     if (typeof b.amount !== 'number') return fail(400);
-    return (await grantCoins(db, actor, sid, id, b.amount, note)) ? res.json({ ok: true }) : fail(409);
+    if (await grantCoins(db, actor, sid, id, b.amount, note)) return res.json({ ok: true });
+    await db.execute(
+      sql`INSERT INTO member_audit(actor,action,subject,reason,state) VALUES(${actor},'grantCoins',${id},'核發未完成，請檢查資格、額度與案件狀態','failed')`,
+    );
+    return fail(409);
   }
   // Services own their transactions. Persist intent first so interrupted decisions remain visible.
   const log = (
-    await db.execute<{ id: string }>(sql`INSERT INTO member_audit(actor,action,subject,reason)
+    await db.execute<{
+      id: string;
+    }>(sql`INSERT INTO member_audit(actor,action,subject,reason)
  VALUES(${actor},${action},${id},${(action === 'pauseSurvey' && b.release === true ? '解除暫停 · ' : action === 'feature' ? (b.enabled ? '啟用 · ' : '停用 · ') : action === 'enterprise' ? String(b.status).slice(0, 10) + ' · ' : '') + note}) RETURNING id`)
   ).rows[0]!;
   let ok = false;
   try {
     switch (action) {
+      case 'runCheck':
+        ok = await reconcile(db, true);
+        break;
+      case 'resolveAlert':
+        ok = await reconcile(db, { id, actor });
+        break;
       case 'feature':
         ok = !!(
           await db.execute(
@@ -238,7 +302,15 @@ export async function memberOffice(
           (b.status === 'approved' || b.status === 'rejected' || b.status === 'revoked') &&
           note.length <= 240
         ) {
-          await svc.companies.review({ role: 'admin', id: actor }, id, { status: b.status, reason: note });
+          const registration = b.status === 'approved' ? b.registration : undefined;
+          if (b.status === 'approved' && (typeof registration !== 'string' || !/^\d{8}$/.test(registration)))
+            break;
+          await svc.companies.review(
+            { role: 'admin', id: actor },
+            id,
+            { status: b.status, reason: note },
+            typeof registration === 'string' ? registration : undefined,
+          );
           ok = true;
         }
         break;

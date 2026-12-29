@@ -18,6 +18,8 @@ const POLICY = new Map<string, ReadonlySet<string>>([
   ['feature', OWNER],
   ['grantCoins', OWNER],
   ['enterprise', OWNER],
+  ['resolveAlert', OWNER],
+  ['runCheck', OWNER],
 ]);
 
 /** Exact, case-sensitive role and action strings only; anything else is false. */

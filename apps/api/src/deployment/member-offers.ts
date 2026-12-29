@@ -1,4 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
+import { blocked } from './coin-monitor';
 import { sql } from 'drizzle-orm';
 import type { DbExecutor } from '../db';
 import { checkOffer, type Feature } from './launch-policy';
@@ -17,6 +18,8 @@ export async function allowOffer(
   data: Parameters<typeof checkOffer>[0],
   lock = false,
 ) {
+  if (lock && data.rewardPoints && (await blocked(db, user, true)))
+    throw new ForbiddenException('帳務待核對，暫停新增獎勵預算，請至會員服務聯繫營運人員');
   const flags = await featureFlags(db, lock);
   if (!checkOffer(data, (key) => flags[key] === true))
     throw new ForbiddenException('請確認站內問卷類型、獎勵與開放狀態');

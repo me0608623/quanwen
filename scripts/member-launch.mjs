@@ -7,13 +7,22 @@ export async function launchChecks(call, register, verify, data) {
   const { email, password, seed } = JSON.parse(
     await readFile(process.env.QW_MAIL_TEST_DIR + '/isolated-staff.json', 'utf8'),
   );
-  const staff = await call('members/login', null, { email, password, role: 'surveyor' });
+  const staff = await call('members/login', null, {
+    email,
+    password,
+    role: 'surveyor',
+  });
+  let confirmations = {};
   const office = (action, body = {}, status) =>
-    call('members/office', staff.token, { action, ...body }, status);
+    call('members/office', staff.token, { action, confirm: confirmations[action], ...body }, status);
   const hub = (token, body, status) => call('members/hub', token, body, status);
   const member = async (role) => {
     const email = crypto.randomUUID() + '@example.com';
-    const user = await call('members/register', null, { ...register, email, role });
+    const user = await call('members/register', null, {
+      ...register,
+      email,
+      role,
+    });
     await hub(user.token, null, [403]);
     await verify(email, register.password);
     return user;
@@ -31,6 +40,11 @@ export async function launchChecks(call, register, verify, data) {
   await office('unlock', { otp }, [403]);
   const overview = () => office('overview');
   assert.equal((await overview()).role, 'owner');
+  const desk = await overview();
+  confirmations = desk.confirmations;
+  assert.ok(desk.counts.weekly <= desk.counts.members);
+  assert.ok(desk.queue.overdue <= desk.queue.open);
+  await office('feature', { id: 'rewards', enabled: false, note: '確認防護', confirm: '無效' }, [400]);
   await office('suspend', { id: staff.id, note: '自我停權' }, [400]);
   await office('feature', { id: 'deposit', enabled: true, note: '禁止儲值' }, [400]);
   await call('wallet/deposit', author.token, { amount: 1 }, [403]);
@@ -66,7 +80,29 @@ export async function launchChecks(call, register, verify, data) {
     website: 'https://example.com',
     contact: register.email,
   });
-  await office('enterprise', { id: enterprise.id, status: 'approved', note: '合成驗證' });
+  const audience = {
+    action: 'reach',
+    criteria: { region: ['臺北市'], gender: ['other'] },
+    amount: 0,
+  };
+  assert.equal((await hub(author.token, audience)).range, '樣本不足，暫不顯示');
+  await hub(reader.token, audience, [400]);
+  await office(
+    'enterprise',
+    {
+      id: enterprise.id,
+      status: 'approved',
+      registration: '11112222',
+      note: '合成驗證',
+    },
+    [409],
+  );
+  await office('enterprise', {
+    id: enterprise.id,
+    status: 'approved',
+    registration: '12345678',
+    note: '合成驗證',
+  });
   const draft = await create(author.token, {
     rewardPoints: 5,
     targetCount: 4,
@@ -85,12 +121,20 @@ export async function launchChecks(call, register, verify, data) {
   await hub(reader.token, { action: 'mark', id, mark: 'saved' });
   assert.equal((await hub(reader.token, { action: 'marks' }))[id], 'saved');
   assert.deepEqual(await hub(author.token, { action: 'marks' }), {});
-  await hub(reader.token, { action: 'ticket', kind: 'report', id, note: '驗證檢舉流程' });
+  await hub(reader.token, {
+    action: 'ticket',
+    kind: 'report',
+    id,
+    note: '驗證檢舉流程',
+  });
   const task = 'tasks/' + id;
   const form = await call(task, reader.token);
   const submit = {
     answers: [
-      { questionId: form.questions[0].id, textAnswer: '合成測試，最容易理解的是分頁與下一步的設計。' },
+      {
+        questionId: form.questions[0].id,
+        textAnswer: '合成測試，最容易理解的是分頁與下一步的設計。',
+      },
     ],
     startToken: form.startToken,
     fingerprintId: crypto.randomUUID(),
@@ -99,11 +143,18 @@ export async function launchChecks(call, register, verify, data) {
   await call(task + '/submit', reader.token, submit, [400, 403, 409]);
   for (let i = 0; i < 35; i++) {
     const review = (await overview()).reviews.find((r) => r.title === draft.title && r.score !== null);
-    if (review) await office('approveResponse', { id: review.id, note: '人工確認測試資料' });
+    if (review)
+      await office('approveResponse', {
+        id: review.id,
+        note: '人工確認測試資料',
+      });
     if ((await hub(reader.token)).balance === 5) break;
     await new Promise((r) => setTimeout(r, 400));
   }
   const result = await hub(reader.token);
+  assert.equal(result.progress.approved, 1);
+  assert.equal(result.progress.saved, 0);
+  assert.deepEqual(result.progress.projects, []);
   assert.equal(result.balance, 5);
   assert.equal(result.coupons.length, 1);
   const { code } = result.coupons[0];
@@ -122,6 +173,19 @@ export async function launchChecks(call, register, verify, data) {
   await call('surveys/' + id + '/publish', author.token, {});
   await call('surveys/' + id + '/close', author.token, {});
   const settled = await hub(author.token);
+  const project = settled.progress.projects.find((p) => p.id === id);
+  assert.equal(project.issued, 1);
+  assert.equal(project.used, 1);
+  const previousCheck = Date.parse(desk.funds.checked ?? '1970-01-01');
+  await office('runCheck', { id: 'daily', note: '核對問幣' });
+  const reconciled = await overview();
+  assert.ok(
+    Date.parse(reconciled.funds.checked) > previousCheck,
+    'Manual check must refresh even after scheduled run',
+  );
+  assert.equal(Number(reconciled.funds.held), 0);
+  assert.equal(Number(reconciled.funds.total), 100);
+  assert.equal(Number(reconciled.funds.paid), 5);
   assert.equal(settled.locked, 0);
   assert.equal(settled.balance, 100 - unit);
   console.log(

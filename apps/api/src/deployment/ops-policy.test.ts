@@ -14,6 +14,8 @@ const ACTIONS = [
   'feature',
   'grantCoins',
   'enterprise',
+  'resolveAlert',
+  'runCheck',
 ];
 const MATRIX: [role: string, allowed: string[]][] = [
   ['support', ['overview', 'closeTicket', 'reply']],
