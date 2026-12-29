@@ -64,7 +64,7 @@ api.interceptors.response.use(
       const currentToken = getToken();
       if (currentToken && err.config?.headers?.get?.('Authorization') === `Bearer ${currentToken}`) {
         removeToken();
-        window.location.href = process.env.NEXT_PUBLIC_CLOSED_BETA === '1' ? '/beta' : '/auth/login?expired=1';
+        window.location.href = '/auth/login?expired=1';
       }
     }
     return Promise.reject(err as Error);

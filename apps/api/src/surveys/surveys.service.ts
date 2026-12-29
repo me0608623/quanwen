@@ -1,3 +1,4 @@
+import { memberMode } from '../deployment/member-mode';
 import { z } from 'zod';
 import { applyEditorSkips, needsOptionLabels } from '../responses/editor-skip';
 import { randomInt, randomUUID } from 'node:crypto';
@@ -81,8 +82,10 @@ export class SurveysService {
 
   async create(surveyorId: string, dto: CreateSurveyDto) {
     if (process.env.QW_CLOSED_BETA === '1') {
+      if (memberMode() && (dto.rewardPoints || dto.isBrandSurvey || dto.lotteryCoinAmount))
+        throw new ForbiddenException('目前僅開放無獎勵的站內問卷');
       if (dto.type === 'mutual' || dto.rewardMode === 'lottery' || dto.externalUrl)
-        throw new ForbiddenException('封測僅開放站內固定問幣問卷');
+        throw new ForbiddenException('目前僅開放站內一般問卷');
       if (dto.aiReviewEnabled !== undefined) dto = { ...dto, aiReviewEnabled: false };
     }
     const tier = (dto.deadlineTier ?? 'standard') as DeadlineTier;
@@ -355,8 +358,10 @@ export class SurveysService {
 
   async update(surveyId: string, surveyorId: string, dto: UpdateSurveyDto) {
     if (process.env.QW_CLOSED_BETA === '1') {
+      if (memberMode() && (dto.rewardPoints || dto.isBrandSurvey || dto.lotteryCoinAmount))
+        throw new ForbiddenException('目前僅開放無獎勵的站內問卷');
       if (dto.type === 'mutual' || dto.rewardMode === 'lottery' || dto.externalUrl)
-        throw new ForbiddenException('封測僅開放站內固定問幣問卷');
+        throw new ForbiddenException('目前僅開放站內一般問卷');
       if (dto.aiReviewEnabled !== undefined) dto = { ...dto, aiReviewEnabled: false };
     }
     // 已發布問卷 → 走有限度編輯（資訊類欄位白名單）

@@ -11,6 +11,7 @@ on:
     paths:
       - 'apps/api/**'
       - 'scripts/closed-*.mjs'
+      - 'scripts/member-acceptance.mjs'
       - 'scripts/render-watch*.mjs'
       - 'scripts/audit-*.mjs'
       - 'scripts/security-audit.mjs'
@@ -70,6 +71,22 @@ jobs:
             sleep 1
           done
           node scripts/closed-acceptance.mjs
+
+      - name: Verify registration, identity isolation and publishing without payments
+        timeout-minutes: 3
+        run: |
+          set -eu
+          NODE_ENV=test QW_CLOSED_BETA=1 USE_PG_MEM=true QW_TRUST_FIXTURES=0 PORT=3461 \
+            DATABASE_URL=postgres://127.0.0.1:1/disabled JWT_SECRET="$(openssl rand -hex 32)" \
+            node apps/api/dist/main.js > "$RUNNER_TEMP/member-check" 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..90}; do
+            if curl --silent --fail http://127.0.0.63:3461/health >/dev/null; then break; fi
+            kill -0 "$server" || exit 1
+            sleep 1
+          done
+          node scripts/member-acceptance.mjs
 
       - name: Gate release on reference answers, submission handling and recovery
         timeout-minutes: 6

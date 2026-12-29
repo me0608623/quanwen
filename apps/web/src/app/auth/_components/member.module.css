@@ -1,0 +1,65 @@
+.sheet {
+  display:grid;
+  grid-template-columns: minmax(0, 1fr) minmax(490px, 1fr);
+  min-height:100svh;
+  background: var(--qw-paper) var(--qw-fibre);
+  color: var(--sheet-ink);
+  font-family: var(--qw-sans);
+}
+.art {
+  background: #eee0cb url("/paper/together-portrait.webp") center / cover;
+  box-shadow: inset -12px 0 26px -20px #5e412c66;
+}
+.page {padding:clamp(28px,5vh,64px) 9%;display:flex;flex-direction:column;position:relative}
+.mark {display:flex;align-items:center;gap:9px;font:700 25px var(--qw-song);width:fit-content}
+.mark span {font: 500 20px Georgia,serif;letter-spacing:-.03em}
+.content {margin:auto; padding:42px 0 60px;width:min(100%,400px)}
+.content h1 {font: 600 clamp(36px,3.25vw,50px)/1.3 var(--qw-song);letter-spacing:.04em}
+.content p {color:var(--qw-muted);margin:12px 0 30px;line-height:1.75}
+.roles {display:flex;gap:5px;border-radius:12px;background:#eee8dc;padding:5px;margin-bottom:24px}
+.roles label {flex:1;text-align:center;cursor:pointer;position:relative}
+.roles input {position:absolute;opacity:0;width:1px;height:1px}
+.roles span {display:block;border-radius:9px;line-height:44px;font-weight:600;color:#635d51}
+.roles input:checked + span {background:#fffdf7;box-shadow:0 1px 6px #4e321421;color:#245340}
+.field {display:grid;gap:8px;font-size:15px;font-weight:600;margin-bottom:19px}
+.field input {background:#fffdf8;border:1px solid #c9bda8;border-radius:9px;padding:0 15px;height:52px;font-size:16px;font-weight:400;width:100%;min-width:0;color:#232e29}
+.field input::placeholder {color:#807c71}
+.password {position:relative}
+.password input {padding-right:54px}
+.password button {position:absolute;inset:0 0 0 auto;width:50px;display:grid;place-items:center}
+.submit,.switch,.exit {display:flex;gap:8px;align-items:center;justify-content:center;min-height:44px}
+.submit {background:#214c3f;color:#fffdf8;border-radius:9px;min-height:54px;font-size:17px;letter-spacing:.06em;font-weight:600;width:100%;margin-top:26px}
+.submit:hover {background:#163c30}
+.sheet button:disabled,.switch:disabled,.exit:disabled {opacity:.65;cursor:wait}
+.agree {display:flex;gap:10px;align-items:center;margin-top:4px;font-size:14px}
+.agree input {width:18px;height:18px;accent-color:#214c3f}
+.change {text-align:center;margin-top:22px;font-size:15px}
+.content a {text-decoration:underline;text-underline-offset:4px;color:#934125;font-weight:600;margin:0 3px}
+.error {color:#9a3423;font-size:15px;line-height:1.6;padding:7px 0;text-align:center}
+.switch {background:#e3ece2;border-radius:8px;padding:0 14px}
+.exit {text-decoration:underline;text-underline-offset:4px;min-width:42px}
+.sheet :focus-visible,.roles input:focus-visible + span,.switch:focus-visible,.exit:focus-visible {outline:3px solid #a45432;outline-offset:3px}
+@media (prefers-reduced-motion:no-preference) {
+  .content {animation:rise .42s var(--qw-ease)}
+  .roles span,.submit {transition:background .2s,box-shadow .2s}
+  @keyframes rise { from {opacity:0;transform:translateY(9px)} }
+}
+@media (max-width:800px){
+  .sheet {display:block}
+  .art {height:clamp(125px,23svh,200px);background-image:url("/paper/together.webp");background-position:center 52%;box-shadow:inset 0 -10px 20px -22px #5e412c66}
+  .page {padding:0 max(24px,7vw);max-width:520px;margin:auto}
+  .mark {font-size:21px;margin-top:22px}
+  .mark svg {width:32px;height:32px}
+  .mark span {font-size:18px}
+  .content {padding:22px 0 40px;width:100%}
+  .content h1 {font-size:32px}
+  .content p {margin:6px 0 20px;font-size:15px}
+  .field {margin-bottom:14px}
+  .roles {margin-bottom:18px}
+  .submit {margin-top:18px}
+  .switch {padding:0 9px;gap:5px}
+}
+@media (max-width:380px) {
+  .switch svg {display:none}
+  .switch {padding:0 6px}
+}

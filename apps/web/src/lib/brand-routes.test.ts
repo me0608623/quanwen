@@ -13,7 +13,7 @@ const visit = (path: string, host = "quanwen.tw") =>
   middleware(new NextRequest("https://" + host + path));
 it.each([
   "/",
-  "/beta",
+  "/auth/login", "/auth/register",
   "/paper/birds.webp",
   "/about",
   "/trust",
@@ -25,18 +25,18 @@ it.each([
 ])("publishes %s without a rewrite", (path) => {
   expect(visit(path).headers.get("x-middleware-next")).toBe("1");
 });
-it.each(["/admin", "/auth/login", "/dashboard", "/shop", "/wallet", "/tasks"])(
-  "keeps %s behind invitations",
+it.each(["/admin", "/beta", "/dashboard", "/shop", "/wallet", "/tasks"])(
+  "keeps %s behind sign-in",
   (path) => {
-    expect(visit(path).headers.get("location")).toBe("https://quanwen.tw/beta");
+    expect(visit(path).headers.get("location")).toBe("https://quanwen.tw/auth/login");
   },
 );
-it("keeps beta on its own entrance, canonicalizes www and routes legal notices", () => {
+it("routes old links to sign-in, canonicalizes www and routes legal notices", () => {
   expect(visit("/", "www.quanwen.tw").headers.get("location")).toBe(
     "https://quanwen.tw/",
   );
   expect(visit("/", "beta.quanwen.tw").headers.get("location")).toBe(
-    "https://beta.quanwen.tw/beta",
+    "https://quanwen.tw/auth/login",
   );
   expect(visit("/privacy").headers.get("location")).toBe(
     "https://quanwen.tw/#privacy",
@@ -63,5 +63,5 @@ it("opens demos without exposing arbitrary subpaths", () => {
     "/about/team",
     "/products/create/edit",
   ])
-    expect(visit(path).headers.get("location")).toBe("https://quanwen.tw/beta");
+    expect(visit(path).headers.get("location")).toBe("https://quanwen.tw/auth/login");
 });

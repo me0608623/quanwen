@@ -1,3 +1,4 @@
+import { surveyRef } from "./member-links";
 import { closedOrigin } from "./closed-origin";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -48,32 +49,41 @@ export async function closedRelay(request: Request) {
     if (!ready) retryHeaders(headers, retryAt, throttled);
     return new Response(null, { status: ready ? 204 : 202, headers });
   }
-  const access = pathname === "/api/v1/beta/access" && method === "POST";
+  const members = process.env.NEXT_PUBLIC_CLOSED_BETA === "1";
+  const legacy = pathname === "/api/v1/beta/access" && method === "POST";
+  if (legacy && members) return error(403);
+  const access = legacy || (members && method === "POST" &&
+    ["/api/v1/members/login", "/api/v1/members/register"].includes(pathname));
+  const switching = members && method === "POST" && pathname === "/api/v1/members/switch";
+  const issue = access || switching;
+  const resumeMember = members && method === "GET" && pathname === "/api/v1/members/session";
+  if (pathname.startsWith("/api/v1/members/") && !issue && !resumeMember) return error(403);
   const intake =
     method === "POST" &&
     !search &&
     (pathname === "/api/v1/beta/inquiries" ||
       pathname === "/api/v1/beta/progress");
   if (
-    intake &&
+    (intake || (members && issue)) &&
     !/^application\/json(?:$|;)/i.test(
       request.headers.get("content-type") ?? "",
     )
   )
     return error(400);
-  if (access && search) return error(400);
+  if ((issue || resumeMember) && search) return error(400);
   // Reject invalid input before any wake request. Reuse the checked bytes
   // for the one upstream write, including when Content-Length was omitted.
-  const payload = access || intake ? await readPublicJson(request) : null;
-  if ((access || intake) && !payload) return error(400);
+  const payload = issue || intake ? await readPublicJson(request) : null;
+  if ((issue || intake) && !payload) return error(400);
   const logout = pathname === "/api/v1/beta/end" && method === "POST";
   const cookies = new NextRequest(request.url, { headers: request.headers })
     .cookies;
-  const session = cookies.get("qw_closed")?.value;
+  const memberKey = local ? "qw_member" : "__Host-qw_member";
+  const session = cookies.get(members ? memberKey : "qw_closed")?.value;
   const guestCookie = (kind: string) =>
     (local ? "" : "__Host-") + "qw_guest_" + kind;
   let guest: "surveyor" | "respondent" | undefined;
-  if (access && payload) {
+  if (legacy && payload) {
     const { data } = payload;
     if ("guest" in data) {
       if (
@@ -94,6 +104,7 @@ export async function closedRelay(request: Request) {
   if (logout) {
     const response = NextResponse.json({ ok: true }, { headers });
     for (const key of [
+      memberKey, memberKey + "_role",
       "qw_closed",
       "qw_kind",
       guestCookie("surveyor"),
@@ -124,7 +135,7 @@ export async function closedRelay(request: Request) {
   try {
     const entry =
       intake ||
-      access ||
+      issue || resumeMember ||
       (method === "GET" && pathname === "/api/v1/beta/session");
     // Compatibility for open clients. Only the anonymous health check
     // can be retried. A user request is forwarded at most once.
@@ -159,10 +170,23 @@ export async function closedRelay(request: Request) {
       retryHeaders(headers, Math.max(wake.retryAt, shared?.retryAt ?? 0), !!shared || wake.limited);
       return error(503);
     }
-    if (access && upstream.ok) {
+    if (members && issue && !upstream.ok) {
+      if ([400, 401, 403, 409, 429].includes(upstream.status)) return error(upstream.status);
+      return error(503);
+    }
+    if (issue && upstream.ok) {
       const { token, id, kind, guestKey } = await upstream.json();
       if (!token || !id || !kind) return error(503);
       const response = NextResponse.json({ id, kind }, { headers });
+      if (members) {
+        if (!surveyRef(id) || (kind !== "respondent" && kind !== "surveyor") ||
+          typeof token !== "string" || token.length > 3500) return error(503);
+        response.cookies.set(memberKey, token, opts);
+        response.cookies.set(memberKey + "_role", kind, opts);
+        for (const old of ["qw_closed", "qw_kind", guestCookie("surveyor"), guestCookie("respondent")])
+          response.cookies.set(old, "", { ...opts, maxAge:0 });
+        return response;
+      }
       if (guest) {
         if (kind !== guest) return error(503);
         if (guestKey !== undefined) {

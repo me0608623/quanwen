@@ -1,5 +1,6 @@
 ﻿"use client";
 
+import { MemberEntry } from "../_components/member-entry";
 import { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -208,7 +209,7 @@ function RegisterForm() {
 export default function RegisterPage() {
   return (
     <Suspense fallback={<LoadingSpinner variant="screen" label="正在載入註冊頁面" />}>
-      <RegisterForm />
+      {process.env.NEXT_PUBLIC_CLOSED_BETA === '1' ? <MemberEntry mode="register" /> : <RegisterForm />}
     </Suspense>
   );
 }

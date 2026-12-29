@@ -331,7 +331,7 @@ export default function NewSurveyPage() {
         </button>
       </div>
 
-      {closedBeta && <p className="rounded-xl bg-[#f4e9dc] p-4 text-sm leading-6">本期僅開放站內固定問幣問卷，使用本地品質規則。請勿收集真實個資。僅店家席次可加發測試券。</p>}
+      {closedBeta && <p className="rounded-xl bg-[#f4e9dc] p-4 text-sm leading-6">建立站內問卷，發布後即可分享給其他會員填寫。請勿收集身分證字號、電話等個人資料。</p>}
       {!closedBeta && <>
       {/* Type selector */}
       <section className="space-y-3 rounded-lg border border-border p-4">

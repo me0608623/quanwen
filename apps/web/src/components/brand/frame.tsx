@@ -165,7 +165,7 @@ export function BrandFrame({
           ))}
         </nav>
         <div className={s.actions}>
-          <a className={s.cta} href="/beta">
+          <a className={s.cta} href="/auth/login">
             進入平台 <ArrowUpRight aria-hidden size={17} />
           </a>
           <button

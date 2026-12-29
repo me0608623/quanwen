@@ -1,3 +1,4 @@
+import { memberMode } from '../deployment/member-mode';
 import { sql, type SQL } from 'drizzle-orm';
 
 export function pilotEnabled() {
@@ -10,6 +11,15 @@ export function pilotVisible(member?: string | SQL | null, id: SQL = sql`surveys
   if (!pilotEnabled()) return sql`true`;
   const account = member && (typeof member !== 'string' || !member.startsWith('public:')) ? member : null;
   const ordinary = sql`NOT EXISTS (SELECT FROM merchant_pilots mp WHERE mp.survey_id=${id})`;
+  if (memberMode()) {
+    if (!account) return sql`false`;
+    // The owner may be in either workspace. A seat or the owner can never participate.
+    return sql`(${ordinary} AND EXISTS (
+      SELECT 1 FROM surveys ms JOIN users mu ON mu.id=ms.surveyor_id
+      WHERE ms.id=${id} AND mu.id<>${account}
+      AND mu.password_hash IS NOT NULL AND mu.status='active' AND mu.deleted_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM beta_seats bs WHERE bs.user_id=mu.id)))`;
+  }
   if (!account) return ordinary;
   return sql`(${ordinary} OR EXISTS (
     SELECT FROM pilot_passes pp JOIN merchant_pilots mp ON mp.id=pp.pilot_id AND mp.survey_id=pp.survey_id

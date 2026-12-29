@@ -2,8 +2,6 @@
 
 import { TaskPicks, ResumeTask, useTaskVisit, useWarmForm } from './task-picks';
 import { FirstGuide } from './first-guide';
-import { CoinTarget } from './coin-target';
-import { useWallet } from '@/hooks/use-wallet';
 import { resumePriority } from '@/lib/resume-priority';
 import { TaskCoinGoal } from '@/components/feedback/coin-goal';
 import { useHydrated } from '@/hooks/use-hydrated';
@@ -46,11 +44,12 @@ import { lotteryWinnerActions } from '@/lib/lottery-result-actions';
 const closedBeta = process.env.NEXT_PUBLIC_CLOSED_BETA === '1';
 const TAB = { available: '一般問卷', drafts: '未完成問卷', history: '填答紀錄', lottery: '抽獎回饋', brand: '企業品牌問卷' } as const;
 type TabKey = keyof typeof TAB;
-const TAB_KEYS = (['available', 'drafts', 'history', 'lottery', 'brand'] as const satisfies readonly TabKey[]).filter(key=>!closedBeta || key!=='lottery');
+const TAB_KEYS = (['available', 'drafts', 'history', 'lottery', 'brand'] as const satisfies readonly TabKey[]).filter(key=>!closedBeta || (key!=='lottery' && key!=='brand'));
 
 const PAGE_SIZE = 20;
 
 function rewardLabel(survey: { rewardMode?: 'fixed' | 'lottery'; rewardPoints: number; lotteryPrize?: string | null; isBrandSurvey?: boolean; couponTitle?: string | null }) {
+  if (closedBeta) return '無獎勵';
   if (survey.isBrandSurvey && survey.couponTitle && survey.rewardMode !== 'lottery') {
     return survey.rewardPoints > 0 ? `${wenCoins(survey.rewardPoints)} ＋ 優惠券` : '品牌優惠券';
   }
@@ -83,12 +82,6 @@ function readTaskPreferences(): { sortBy: SortOrder; urgentOnly: boolean } {
 export default function TasksPage() {
   if (!useHydrated()) return <LoadingSpinner />;
   return <Suspense fallback={<LoadingSpinner />}><TasksContent /></Suspense>;
-}
-
-function ClosedGoal({ member }: {member: string}) {
-  const {data, isError} = useWallet();
-  if (isError || !data || data.userId !== member) return null;
-  return <CoinTarget member={member} balance={data.cashBalance} />;
 }
 
 function TasksContent() {
@@ -165,7 +158,7 @@ function TasksContent() {
   });
 
   return (
-    <PaperPage paper="tasks" title={closedBeta ? "可填問卷" : "填問卷賺獎勵"} description={closedBeta ? "請使用模擬資料作答，示範券與問幣均無兌換價值。" : "分享你的觀點，累積問幣兌換獎勵"}>
+    <PaperPage paper="tasks" title={closedBeta ? "可填問卷" : "填問卷賺獎勵"} description={closedBeta ? "選擇感興趣的問卷，或接續上次未完成的填答。" : "分享你的觀點，累積問幣兌換獎勵"}>
       {/* 申訴 modal */}
       {appealTarget && (
         <div
@@ -234,9 +227,6 @@ function TasksContent() {
         <Link href="/tasks/external" className={p.button}><Ticket size={18} aria-hidden />外部問卷獎勵與抽獎</Link>
       </div>
       </>}
-      {closedBeta && viewer?.id && viewer.role === 'respondent' && tab === 'available' && (
-        <div className="mb-5 empty:hidden"><ClosedGoal key={viewer.id} member={viewer.id} /></div>
-      )}
       {/* Tabs — horizontally scrollable on mobile to prevent overflow */}
       <div
         role="tablist"
@@ -313,7 +303,7 @@ function TasksContent() {
             aria-label="排序方式"
           >
             <option value="recommended">推薦</option>
-            <option value="reward">獎勵高 → 低</option>
+            {!closedBeta && <option value="reward">獎勵高 → 低</option>}
             <option value="newest">最新</option>
           </select>
           <button
@@ -420,7 +410,7 @@ function TasksContent() {
                     </div>
                   </div>
                   <div className="absolute top-3 right-3">
-                    <span className="text-sm font-extrabold text-white drop-shadow-lg">{rewardLabel(s)}</span>
+                    {!closedBeta && <span className="text-sm font-extrabold text-white drop-shadow-lg">{rewardLabel(s)}</span>}
                   </div>
                 </div>
               ) : null}
@@ -440,7 +430,7 @@ function TasksContent() {
                       </div>
                     </div>
                     <div className="max-w-[42%] shrink-0 break-words text-right">
-                      <span className="text-base font-extrabold text-paper-reward">{rewardLabel(s)}</span>
+                      {!closedBeta && <span className="text-base font-extrabold text-paper-reward">{rewardLabel(s)}</span>}
                       <p className="text-[10px] uppercase tracking-wide text-paper-muted mt-0.5">獎勵</p>
                     </div>
                   </div>
@@ -489,7 +479,7 @@ function TasksContent() {
                   </div>
                 )}
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                  {s.coverImageUrl && <span className="text-base font-extrabold text-paper-reward">{rewardLabel(s)}</span>}
+                  {!closedBeta && s.coverImageUrl && <span className="text-base font-extrabold text-paper-reward">{rewardLabel(s)}</span>}
                   <span className={p.taskAction}>查看問卷 <ArrowRight size={16} aria-hidden /></span>
                 </div>
               </div>
@@ -523,7 +513,7 @@ function TasksContent() {
               這裡是企業品牌投放問卷的專屬空間。完成品牌問卷並通過品質審核，
               即可獲得該品牌提供的優惠券，自動存入你的「優惠券夾」。
             </p>
-            <Link href={closedBeta ? "/beta" : "/wallet?tab=coupons"} className="mt-3 inline-block text-sm font-semibold text-paper-clay underline hover:text-paper-clay">
+            <Link href={"/wallet?tab=coupons"} className="mt-3 inline-block text-sm font-semibold text-paper-clay underline hover:text-paper-clay">
               查看我的優惠券夾 →
             </Link>
           </div>
@@ -716,10 +706,10 @@ function TasksContent() {
                   r.status === 'rejected' ? 'bg-red-100 text-red-700' :
                   'bg-paper-sand text-paper-muted',
                 ].join(' ')}>
-                  {r.rewardStatus === 'paid' ? '問幣已入帳' : r.rewardStatus === 'pending' ? '問幣待入帳'
+                  {closedBeta ? (STATUS_LABELS[r.status] ?? r.status) : r.rewardStatus === 'paid' ? '問幣已入帳' : r.rewardStatus === 'pending' ? '問幣待入帳'
                     : r.rewardStatus === 'held' ? '歷史獎勵核對中' : r.rewardStatus === 'review' ? '審核中' : STATUS_LABELS[r.status] ?? r.status}
                 </span>
-                <p className="text-sm font-bold mt-1.5 text-paper-sage">{rewardLabel(r)}</p>
+                {!closedBeta && <p className="text-sm font-bold mt-1.5 text-paper-sage">{rewardLabel(r)}</p>}
               </div>
             </div>
           ))}

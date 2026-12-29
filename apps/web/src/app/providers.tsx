@@ -1,7 +1,7 @@
 'use client';
 
 import { paperTone, paperVars } from '@/components/paper/system';
-import { Mark } from '@/components/brand/mark';
+import { MemberBar } from './auth/_components/member-entry';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { useEffect, useState } from 'react';
@@ -26,11 +26,7 @@ function ClosedSite({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   if (isBrandPath(pathname)) return children;
   return <AppProviders>
-    <nav className="qw-mast" aria-label="平台導覽">
-      <a href="/" aria-label="券問 QuanWen 首頁"><Mark size={36} animate />券問<span>QuanWen</span></a>
-      <span>模擬問幣無現金價值</span>
-      <a href="/beta">使用者中心</a>
-    </nav>
+    {!pathname.startsWith('/auth/') && <MemberBar />}
     {children}
   </AppProviders>;
 }
@@ -55,7 +51,7 @@ function AppProviders({ children }: { children: React.ReactNode }) {
       rememberPosition();
       clearTabDrafts();
       queryClient.clear();
-      window.location.replace(localStorage.getItem(TOKEN_KEY) ? '/dashboard' : '/auth/login');
+      window.location.replace(process.env.NEXT_PUBLIC_CLOSED_BETA !== '1' && localStorage.getItem(TOKEN_KEY) ? '/dashboard' : '/auth/login');
     };
     // 返回快取頁面時，瀏覽器可能沒有派送背景期間的 storage 事件。
     let suspendedOwner: string | null | undefined;

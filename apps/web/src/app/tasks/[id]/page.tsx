@@ -332,10 +332,10 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
                 約 {survey.estimatedMinutes} 分鐘
               </GlassPill>
             ) : null}
-            <GlassPill tone="warm">
+            {process.env.NEXT_PUBLIC_CLOSED_BETA !== '1' && <GlassPill tone="warm">
               <Gift className="h-3.5 w-3.5" strokeWidth={1.8} />
               {survey.rewardMode === 'lottery' ? `抽 ${survey.lotteryPrize ?? '獎品'}` : wenCoins(survey.rewardPoints)}
-            </GlassPill>
+            </GlassPill>}
           </div>
           <ExternalSurveyLink url={survey.externalUrl} />
           <div className="mt-4">
@@ -387,11 +387,11 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
               <Link className="mt-1 inline-flex min-h-11 items-center font-semibold underline underline-offset-4" href="/tasks?tab=history">查看填答紀錄</Link>
             </div>
           )}
-          {survey.isBrandSurvey && survey.couponTitle && (
+          {process.env.NEXT_PUBLIC_CLOSED_BETA !== '1' && survey.isBrandSurvey && survey.couponTitle && (
             <div className="mx-auto mb-4 max-w-sm space-y-2 text-sm">
               <p className="break-words leading-6">「{survey.couponTitle}」須通過審核後才會發放。</p>
               <Link className="flex min-h-11 w-full items-center justify-center whitespace-nowrap rounded-xl border border-teal-200 bg-teal-50 px-4 font-semibold text-teal-900 hover:bg-teal-100 focus-visible:ring-2"
-                href={process.env.NEXT_PUBLIC_CLOSED_BETA === '1' ? "/beta" : "/wallet?tab=coupons"}>查看優惠券夾</Link>
+                href="/wallet?tab=coupons">查看優惠券夾</Link>
             </div>
           )}
           {justSubmitted && !flagged && survey.rewardMode === 'lottery' && (

@@ -1,5 +1,6 @@
 "use client";
 
+import { MemberEntry } from "../_components/member-entry";
 import { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -175,7 +176,7 @@ function LoginForm() {
 export default function LoginPage() {
   return (
     <Suspense fallback={<LoadingSpinner variant="screen" label="正在載入登入頁面" />}>
-      <LoginForm />
+      {process.env.NEXT_PUBLIC_CLOSED_BETA === '1' ? <MemberEntry mode="login" /> : <LoginForm />}
     </Suspense>
   );
 }

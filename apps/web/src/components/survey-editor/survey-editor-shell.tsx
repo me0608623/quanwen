@@ -325,7 +325,7 @@ export function SurveyEditorShell({
               { id: 'questions' as SidebarTab, label: '題目' },
               { id: 'flow' as SidebarTab, label: '流程' },
               { id: 'styling' as SidebarTab, label: '樣式' },
-              { id: 'rewards' as SidebarTab, label: '獎勵' },
+              ...(process.env.NEXT_PUBLIC_CLOSED_BETA === '1' ? [] : [{ id: 'rewards' as SidebarTab, label: '獎勵' }]),
               { id: 'settings' as SidebarTab, label: '設定' },
             ]).map((tab) => (
               <button

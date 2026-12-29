@@ -238,7 +238,7 @@ export default function DashboardPage() {
             aria-label="排序方式"
           >
             <option value="newest">最新建立</option>
-            <option value="reward">獎勵高 → 低</option>
+            {!closed && <option value="reward">獎勵高 → 低</option>}
             <option value="responses">回收多 → 少</option>
           </select>
           {(query || statusFilter !== 'all') && (
@@ -285,9 +285,9 @@ export default function DashboardPage() {
                       </span>
                     ) : (
                       <>
-                        <span>
+                        {!closed && <span>
                           {survey.rewardMode === 'lottery' ? <><Gift aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 抽 {survey.lotteryPrize ?? '獎品'}</> : <><Gift size={16} aria-hidden />{wenCoins(survey.rewardPoints)}</>}
-                        </span>
+                        </span>}
                       </>
                     )}
                     {survey.deadlineTier && survey.deadlineTier !== 'standard' && (

@@ -1,6 +1,8 @@
 import { growthOverview } from "../admin/growth-overview";
 import { qualityOverview } from "../admin/quality-overview";
 import { serviceStatus } from "../common/operations";
+import { memberMode } from "./member-mode";
+import { memberAccess } from "./member-access";
 import { intake } from "./intake";
 import { parseGuestRole } from "./guest-role";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -135,10 +137,11 @@ export async function activate(
 class GuestLimit extends Error {}
 
 // Mounted before static files, callbacks and Nest controllers. All paths
-// except liveness, public intake and access exchange require a live, unrevoked seat.
+// except liveness, public intake and sign-in require an active account.
 export function closedAccess(db: AppDb): RequestHandler {
   const jwt = new JwtService({ secret: process.env.JWT_SECRET });
   const requests = intake(db);
+  const members = memberAccess(db, jwt, permitted);
   const parse = json({ limit: "4kb" });
   let windowStart = 0,
     tries = 0;
@@ -185,6 +188,7 @@ export function closedAccess(db: AppDb): RequestHandler {
           return deny(400);
         return requests.receive(req.body, res, key === "POST beta/progress");
       }
+      if (memberMode()) return members(req, res, next, key);
       if (key === "POST beta/access") {
         if (Date.now() - windowStart >= 60000) {
           tries = 0;
@@ -282,7 +286,7 @@ export function closedAccess(db: AppDb): RequestHandler {
         res.status(503).json({ message: "平台服務暫時無法連線，請稍後重試" });
       });
     };
-    if (path.startsWith("/api/v1/beta/") && req.method === "POST") {
+    if ((path.startsWith("/api/v1/beta/") || path.startsWith("/api/v1/members/")) && req.method === "POST") {
       parse(req, res, (err) => {
         if (err) deny(400);
         else start();

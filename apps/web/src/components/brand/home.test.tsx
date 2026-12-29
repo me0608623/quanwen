@@ -24,7 +24,7 @@ it("explains both benefits without a form on the homepage and links directly to 
   const { container } = render(<BrandHome />);
   expect(container.textContent).not.toContain("封測");
   expect(screen.getAllByRole("link", { name: /進入平台/ })
-    .map((link) => link.getAttribute("href"))).toEqual(["/beta", "/beta"]);
+    .map((link) => link.getAttribute("href"))).toEqual(["/auth/login", "/auth/login"]);
   expect(container.querySelector('a[href="#join"]')).toBeNull();
   expect(screen.getByRole("heading", { level: 1 }).textContent).toContain(
     "讓好問題，遇見對的人。",
