@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS member_audit (
  state text NOT NULL DEFAULT 'started' CHECK(state IN ('started','done','failed')),
  created timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE member_audit ADD COLUMN IF NOT EXISTS initial_score integer;
+ALTER TABLE member_audit ADD COLUMN IF NOT EXISTS appealed boolean;
+ALTER TABLE member_audit ADD COLUMN IF NOT EXISTS revision text;
 CREATE INDEX IF NOT EXISTS recent_actions ON member_audit(created DESC);
 CREATE TABLE IF NOT EXISTS member_checks (
  day date PRIMARY KEY, checked timestamptz NOT NULL DEFAULT now(), signals int NOT NULL

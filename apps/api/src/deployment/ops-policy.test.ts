@@ -3,6 +3,7 @@ import { mayOperate, noticeText, percent } from './ops-policy';
 
 const ACTIONS = [
   'overview',
+  'lock',
   'closeTicket',
   'reply',
   'approveResponse',
@@ -12,14 +13,20 @@ const ACTIONS = [
   'restore',
   'decline',
   'feature',
+  'lookup',
+  'recall',
+  'screen',
   'grantCoins',
   'enterprise',
   'resolveAlert',
   'runCheck',
 ];
 const MATRIX: [role: string, allowed: string[]][] = [
-  ['support', ['overview', 'closeTicket', 'reply']],
-  ['reviewer', ['overview', 'closeTicket', 'reply', 'approveResponse', 'denyResponse', 'pauseSurvey']],
+  ['support', ['overview', 'lock', 'closeTicket', 'reply']],
+  [
+    'reviewer',
+    ['overview', 'lock', 'closeTicket', 'reply', 'approveResponse', 'denyResponse', 'pauseSurvey', 'screen'],
+  ],
   ['owner', ACTIONS],
 ];
 const JUNK = [

@@ -1,0 +1,87 @@
+.guide,
+.check {
+  padding: clamp(16px, 3vw, 28px);
+  line-height: 1.75;
+  color: #29463e;
+  border: 1px solid #e0d7c5;
+  border-radius: 20px 5px;
+  background: linear-gradient(108deg, #eef2e9, #fffaf1 58%, #fae9e2);
+  margin: 16px auto;
+  font-size: 15px;
+}
+.guide {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+.guide h2 {
+  font:
+    600 clamp(20px, 2vw, 26px)/1.65 'Noto Serif TC',
+    serif;
+}
+.guide p {
+  max-width: 46ch;
+}
+.tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.tools :is(button, a, select),
+.issue,
+.check summary {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #fffcf8;
+  border: 1px solid #dbcbb4;
+  cursor: pointer;
+}
+.tools button:last-child {
+  background: #31574a;
+  color: white;
+}
+.tools button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.check summary {
+  display: list-item;
+  padding-left: 0;
+  border: none;
+  background: transparent;
+}
+.issue {
+  display: block;
+  color: #823c21;
+  text-align: left;
+  margin: 5px 0;
+}
+.check {
+  margin: 10px auto;
+  max-width: 768px;
+}
+.tools select {
+  font-size: 16px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .guide h2,
+  .check {
+    animation: reveal 0.32s ease-out both;
+  }
+}
+@keyframes reveal {
+  from {
+    transform: translateY(6px);
+    opacity: 0.25;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}

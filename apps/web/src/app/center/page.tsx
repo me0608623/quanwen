@@ -1,9 +1,11 @@
 'use client';
+import { LocalImport } from '@/components/local-import';
 import { useState, useEffect } from 'react';
 import { memberApi, dateLabel, type Hub } from '@/lib/hub';
 import { NextStep } from './next-step';
 import p from './paper.module.css';
 const types: Record<string, string> = {
+  recall: '撤回核發',
   grant: '問幣申請',
   report: '問卷檢舉',
   support: '會員協助',
@@ -37,7 +39,7 @@ export default function Center() {
       .then((h) => {
         if (!active) return;
         set(h);
-        if (['#help', '#saved', '#records'].includes(location.hash))
+        if (['#ledger', '#coupons', '#help', '#saved', '#records'].includes(location.hash))
           requestAnimationFrame(() => document.getElementById(location.hash.slice(1))?.scrollIntoView());
       })
       .catch((e) => {
@@ -71,12 +73,23 @@ export default function Center() {
         </div>
       )}
       {!data ? (
-        <p>{notice ? <a href="/account">前往個人資料確認信箱</a> : '正在讀取會員紀錄…'}</p>
+        <p>
+          {notice ? (
+            <>
+              <button onClick={() => void run(async () => '已更新紀錄')} disabled={busy}>
+                重試連線
+              </button>
+              　<a href="/account">前往個人資料確認信箱</a>
+            </>
+          ) : (
+            '正在讀取會員紀錄…'
+          )}
+        </p>
       ) : (
         <>
           <section className={p.hero}>
             <div className={p.row}>
-              <strong>{data.balance} 問幣</strong>
+              <strong className={p.balance}>{data.balance} 問幣</strong>
               <span>可用</span>
               <span>另有 {data.locked} 問幣保留於問卷預算</span>
             </div>
@@ -86,6 +99,9 @@ export default function Center() {
                 {data.role === 'surveyor' ? '建立問卷' : '找可填問卷'}
               </a>
               {data.staff && <a href="/operations">營運後台</a>}
+              <a href="#ledger">收支</a>
+              <a href="#coupons">優惠券</a>
+              <a href="#help">申請與協助</a>
               <a href="/center">更新紀錄</a>
             </div>
           </section>
@@ -98,17 +114,22 @@ export default function Center() {
           {data.progress && <NextStep now={now} info={data.progress} />}
           <div className={p.grid}>
             <section className={p.card}>
-              <h2>近期收支</h2>
+              <h2 id="ledger">近期收支</h2>
               {!data.ledger.length && <p>收到第一筆問幣後，就能在這裡查看明細。</p>}
               {data.ledger.map((t) => (
                 <div key={t.id} className={p.item}>
-                  {types[t.type]}　{t.type === 'reward_out' ? '−' : t.type === 'refund' ? '解鎖 ' : '＋'}
+                  {types[t.type]}　
+                  {t.type === 'reward_out' || t.type === 'recall'
+                    ? '−'
+                    : t.type === 'refund'
+                      ? '解鎖 '
+                      : '＋'}
                   {t.amount} 問幣<small>{dateLabel(t.created)}</small>
                 </div>
               ))}
             </section>
             <section className={p.card}>
-              <h2>我的優惠券</h2>
+              <h2 id="coupons">我的優惠券</h2>
               {!data.coupons.length && <p>選擇附贈優惠券的問卷，通過審核後即可取得專屬券碼。</p>}
               {data.coupons.map((c) => (
                 <div key={c.id} className={p.item}>
@@ -187,6 +208,11 @@ export default function Center() {
                 </div>
               ))}
             </section>
+            {data.role === 'surveyor' && (
+              <section className={p.card}>
+                <LocalImport />
+              </section>
+            )}
             {data.role === 'surveyor' && (
               <section className={p.card}>
                 <h2>企業認證</h2>

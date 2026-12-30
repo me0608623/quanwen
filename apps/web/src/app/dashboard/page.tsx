@@ -1,4 +1,5 @@
 'use client';
+import {Starter} from '@/components/member-guide';
 import {Pace} from '@/components/member-launch';
 
 import { useHydrated } from '@/hooks/use-hydrated';
@@ -152,6 +153,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {closed&&!isLoading&&!surveys.length&&<Starter/>}
       {/* KPI cards */}
       {!isLoading && surveys.length > 0 && (
         <div className={p.metrics}>

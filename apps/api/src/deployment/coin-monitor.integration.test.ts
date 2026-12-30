@@ -49,6 +49,20 @@ it('keeps confirmed gaps on hold until repaired, never freezes a shared device a
     expect((await pg.query('select sum(cash_balance)::int as total from wallets')).rows).toEqual([
       { total: 15 },
     ]);
+    // A compensating transaction must reverse both legs. A wallet-only reversal still balances
+    // the wallet but must fail the independent journal check.
+    await pg.exec(`INSERT INTO transactions(id,user_id,amount,external_provider)
+ VALUES(gen_random_uuid(),'${user}',15,'member_recall');
+ INSERT INTO journal_entries SELECT gen_random_uuid(),id,'wallet_${user}',15,0 FROM transactions WHERE external_provider='member_recall';
+ INSERT INTO journal_entries SELECT gen_random_uuid(),id,'platform_adjustment',0,15 FROM transactions WHERE external_provider='member_recall';
+ UPDATE wallets SET cash_balance=0 WHERE user_id='${user}'`);
+    await reconcile(db, true);
+    expect(await blocked(db, user)).toBe(false);
+    await pg.exec(
+      `UPDATE journal_entries SET credit_amount=14 WHERE account_name='platform_adjustment' AND credit_amount=15`,
+    );
+    await reconcile(db, true);
+    expect(await blocked(db, user)).toBe(true);
   } finally {
     await pg.close();
   }

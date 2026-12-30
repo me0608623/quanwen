@@ -157,3 +157,16 @@ test('only the first baseline check gets the cold-start window, including after 
   assert.deepEqual(modes,[true,false,false]);
   assert.deepEqual(posts,[['/deploys',{clearCache:'do_not_clear'}]]);
 });
+
+test('recovers after five throttled probes without duplicate deploys',async()=>{
+ const waits=[];
+ const {posts,result}=run([...Array(5).fill({limited:true,hint:'60'}),'ok','ok'],false,waits);
+ await result;
+ assert.deepEqual(waits,[60000,75000,90000,90000,90000,10000]);
+ assert.deepEqual(posts,[['/deploys',{clearCache:'do_not_clear'}]]);
+});
+test('persistent throttle stays bounded without promoting',async()=>{
+ const {posts,result}=run(Array(8).fill({limited:true,hint:null}));
+ await assert.rejects(result,/could not be verified/);
+ assert.equal(posts.length,0);
+});

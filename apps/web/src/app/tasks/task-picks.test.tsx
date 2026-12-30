@@ -144,3 +144,10 @@ it('offers a longer time only for eligible visible picks and does not start a su
   fireEvent.click(screen.getByRole('button',{name:'改看 10 分鐘內'}));
   expect(screen.getByRole('link').getAttribute('href')).toBe('/tasks/long');
 });
+
+it('uses only the page time filter even with a different saved card setting', () => {
+  localStorage.setItem('qw:task-minutes:page', '3');
+  render(<TaskPicks member="page" filteredByPage tasks={[task('wanted', { estimatedMinutes: 8 })]} drafts={[]} now={Date.now()}/>);
+  expect(screen.queryByRole('combobox', { name: '推薦填答時間' })).toBeNull();
+  expect(screen.getByRole('link').getAttribute('href')).toBe('/tasks/wanted');
+});

@@ -43,7 +43,7 @@ export async function release({api, probe, wait, log}) {
   if (!valid(previous?.id) || previous.status !== 'live') throw Error('Confirm current live revision before promotion');
   // Share a bounded cooldown budget across preflight and verification.
   // Stop rather than violating a long Retry-After or retrying a deploy POST.
-  let remaining = 420000;
+  let remaining = 660000;
   let strikes = 0;
   async function pause(state, fallback) {
     if (!state?.limited) {
@@ -63,12 +63,14 @@ export async function release({api, probe, wait, log}) {
   }
   let ready = false;
   let cold = true;
-  for (let i=0; i<5; i++) {
+  // Extra preflight slots only for a sleeping host. A failed probe never retries the deployment itself.
+  for (let i=0; i<8; i++) {
     const state = await probe(cold);
     cold = Boolean(state?.limited);
     log('Preflight ' + (i + 1) + ': ' + (state?.limited ? 'throttled' : state));
     if (state === 'ok') { ready=true; strikes=0; break; }
-    if (i < 4) await pause(state, 12000);
+    if (i >= 4 && !state?.limited) break;
+    if (i < 7) await pause(state, 12000);
   }
   if (!ready) throw Error('Current service could not be verified');
   const before = (await recent())[0];

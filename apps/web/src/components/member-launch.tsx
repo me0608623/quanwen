@@ -148,6 +148,13 @@ export function Pace({ completed, target, opened }: { completed: number; target:
 export function LocalInsight({ id }: { id: string }) {
   const [report, set] = useState<{
       sample: number;
+      evidence?: {
+        range: number[] | null;
+        accepted: number;
+        decided: number;
+        timed: number;
+        quartiles: number[] | null;
+      };
       pending: number;
       rejected: number | null;
       groups: Groups;
@@ -173,7 +180,7 @@ export function LocalInsight({ id }: { id: string }) {
       {report && (
         <>
           <p>
-            最近 {report.sample} 份交卷 · {report.pending} 份待複核 · 未通過比例{' '}
+            最近 {report.sample} 份交卷 · {report.pending} 份待複核 · 未通過占全部交卷{' '}
             {report.rejected == null ? '尚無資料' : report.rejected + '%'}
           </p>
           <p>
@@ -189,6 +196,43 @@ export function LocalInsight({ id }: { id: string }) {
                 ' 分。建議先檢查填答時長與題意。'
               : '需至少 20 筆有效評分且兩群差異足夠才顯示分群。'}
           </p>
+          {report.evidence && (
+            <div className="my-3 border-y border-[#b3c5b9] py-3">
+              <strong>已判定樣本的通過率</strong>
+              {report.evidence.range ? (
+                <p>
+                  {report.evidence.accepted} / {report.evidence.decided} 份 ·{' '}
+                  {Math.round((report.evidence.accepted * 1000) / report.evidence.decided) / 10}%（Wilson 95%
+                  信賴區間 {report.evidence.range.join('–')}%）
+                </p>
+              ) : (
+                <p>尚無已判定樣本。</p>
+              )}
+              <p>排除待複核。區間假設樣本獨立，無法校正招募偏差。</p>
+              {report.evidence.quartiles ? (
+                <p>
+                  通過者填答中位數 {report.evidence.quartiles[1]} 秒 · 中間一半 {report.evidence.quartiles[0]}
+                  –{report.evidence.quartiles[2]} 秒（有效計時 {report.evidence.timed} 份）
+                </p>
+              ) : (
+                <p>未滿 5 份有效計時，暫不顯示分布。</p>
+              )}
+              <p>
+                {report.pending
+                  ? '還有待複核的交卷，建議結案後再匯出最終報告。'
+                  : report.evidence.decided < 30
+                    ? '樣本偏少，建議繼續收集並檢查受眾分布。'
+                    : '請對照逐題統計與樣本來源，再決定是否擴大發放。'}
+              </p>
+              <button
+                type="button"
+                className="min-h-11 underline print:hidden"
+                onClick={() => window.print()}
+              >
+                列印頁面或另存 PDF
+              </button>
+            </div>
+          )}
           <p>最多取最近 1,000 份。分群僅供參考，不影響審核或獎勵。</p>
         </>
       )}

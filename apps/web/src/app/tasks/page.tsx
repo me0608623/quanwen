@@ -1,5 +1,6 @@
 'use client';
 import {memberApi} from '@/lib/hub';
+import {fits,fitOrder} from '@/lib/match-window';
 import {filterMarked,type Mark} from '@/lib/retention';
 
 import { TaskPicks, ResumeTask, useTaskVisit, useWarmForm } from './task-picks';
@@ -106,6 +107,7 @@ function TasksContent() {
   const [preferences] = useState(readTaskPreferences);
   const [sortBy, setSortBy] = useState(preferences.sortBy);
   const [urgentOnly, setUrgentOnly] = useState(preferences.urgentOnly);
+  const [windowMinutes,setWindowMinutes]=useState(0);
   const [query, setQuery] = useState('');
   const [nudgeDismissed, setNudgeDismissed] = useState(false);
   const [page, setPage] = useState({ filter: '', limit: PAGE_SIZE });
@@ -122,7 +124,7 @@ function TasksContent() {
       save(prev=>{const next={...prev};if(mark)next[id]=mark;else delete next[id];return next;});
     }catch(e){say((e as Error).message);}finally{wait(false);}
   };
-  const filter = JSON.stringify([view,category, sortBy, urgentOnly, query]);
+  const filter = JSON.stringify([windowMinutes,view,category, sortBy, urgentOnly, query]);
   const availableLimit = page.filter === filter ? page.limit : PAGE_SIZE;
   const [historyLimit, setHistoryLimit] = useState(PAGE_SIZE);
   const { data: myProfile } = useMyProfile();
@@ -164,10 +166,11 @@ function TasksContent() {
   const { regular: ordinary, brandSurveys, catCounts } = groupTasks(surveys);
   const regular=closedBeta?filterMarked(surveys,marks,view):ordinary;
   const filteredSurveys = regular
+    .filter(s=>fits(s,windowMinutes))
     .filter((s) => !category || (s.category || 'uncategorized') === category)
     .filter((s) => !urgentOnly || (s.deadlineTier && s.deadlineTier !== 'standard'))
     .filter((s) => matches(s.title));
-  const displayedSurveys = sortBy === 'recommended' ? filteredSurveys : [...filteredSurveys].sort((a, b) => {
+  const displayedSurveys = sortBy === 'recommended' ? (closedBeta?fitOrder(filteredSurveys,marks):filteredSurveys) : [...filteredSurveys].sort((a, b) => {
     if (sortBy === 'reward') return (b.rewardPoints ?? 0) - (a.rewardPoints ?? 0);
     if (sortBy === 'newest') return new Date(b.publishedAt ?? 0).getTime() - new Date(a.publishedAt ?? 0).getTime();
     return 0;
@@ -237,10 +240,14 @@ function TasksContent() {
       {closedBeta&&tab==='available'&&<div className="mb-4 flex flex-wrap gap-2">
         {(['all','saved','later','hidden'] as const).map((k,i)=><button type="button" key={k} aria-pressed={view===k} onClick={()=>choose(k)}
          className="min-h-11 rounded-full border bg-white px-4 text-sm aria-pressed:bg-[#305848] aria-pressed:text-white">{['全部','已收藏','稍後填','已隱藏'][i]}</button>)}
-        {problem&&<p role="status">{problem}</p>}
+        <div className="basis-full rounded-2xl bg-[#f8f3e9] p-3 text-sm text-paper-forest">
+ <div className="flex flex-wrap items-center gap-2"><strong>今天有幾分鐘？</strong>
+ {[0,3,5,10].map(n=><button type="button" key={n} aria-pressed={windowMinutes===n} className="min-h-11 rounded-xl bg-white px-3 aria-pressed:bg-[#305848] aria-pressed:text-white" onClick={()=>setWindowMinutes(n)}>{n?n+' 分內':'不限'}</button>)}</div>
+ <p className="mt-2">依預估時間篩選。推薦排序優先考慮稍後填與收藏，穿插不同分類及仍缺樣本的問卷。</p></div>
+ {problem&&<p role="status">{problem}</p>}
       </div>}
       {view==='all' && tab === 'available' && viewer?.id && !surveysLoading && !surveysError && (
-        <TaskPicks key={viewer.id} member={viewer.id} tasks={filteredSurveys} drafts={drafts.items} now={drafts.now} />
+        <TaskPicks filteredByPage={closedBeta} key={viewer.id} member={viewer.id} tasks={closedBeta?displayedSurveys:filteredSurveys} drafts={drafts.items} now={drafts.now} />
       )}
 
       {!closedBeta && <>
@@ -335,16 +342,16 @@ function TasksContent() {
           >
             <InlineIcon icon={Zap} /> 只看加急
           </button>
-          {!surveysLoading && !surveysError && (category || urgentOnly || query) && (
+          {!surveysLoading && !surveysError && (windowMinutes>0 || category || urgentOnly || query) && (
             <span role="status" className="text-sm text-paper-muted">顯示 {displayedSurveys.length} / {regular.length} 份</span>
           )}
-          {(category || urgentOnly || query || sortBy !== 'recommended') && (
+          {(windowMinutes>0 || category || urgentOnly || query || sortBy !== 'recommended') && (
             <button
               type="button"
               onClick={() => {
                 setCategory('');
                 setUrgentOnly(false);
-                setQuery('');
+                setWindowMinutes(0);setQuery('');
                 setSortBy('recommended');
               }}
               className="text-xs text-paper-muted underline hover:text-paper-ink"
@@ -405,7 +412,7 @@ function TasksContent() {
               <button type="button" className={p.button} onClick={() => {
                 setCategory('');
                 setUrgentOnly(false);
-                setQuery('');
+                setWindowMinutes(0);setQuery('');
               }}>查看全部問卷</button>
             </div>
           )}

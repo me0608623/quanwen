@@ -42,6 +42,11 @@ export async function launchChecks(call, register, verify, data) {
   assert.equal((await overview()).role, 'owner');
   const desk = await overview();
   confirmations = desk.confirmations;
+  assert.equal(desk.report.length, 7);
+  assert.equal(typeof desk.latency.requests, 'number');
+  await call('members/office', reader.token, { action: 'lookup', term: author.id }, [403]);
+  assert.equal((await office('lookup', { term: staff.id })).member, null);
+  await office('lookup', { term: '%' }, [400]);
   assert.ok(desk.counts.weekly <= desk.counts.members);
   assert.ok(desk.queue.overdue <= desk.queue.open);
   await office('feature', { id: 'rewards', enabled: false, note: '確認防護', confirm: '無效' }, [400]);
@@ -118,6 +123,11 @@ export async function launchChecks(call, register, verify, data) {
   const unit = (await hub(author.token, { action: 'quote', amount: 5 })).unit;
   assert.equal((await hub(author.token)).locked, 4 * unit);
   const id = draft.id;
+  const listing = (await overview()).listings.find((x) => x.id === id);
+  assert.ok(listing.questions.length > 0);
+  await office('screen', { id, revision: 'stale', note: '驗證異動保護' }, [409]);
+  await office('screen', { id, revision: listing.revision, note: '確認上架內容' });
+  assert.ok(!(await overview()).listings.some((x) => x.id === id));
   await hub(reader.token, { action: 'mark', id, mark: 'saved' });
   assert.equal((await hub(reader.token, { action: 'marks' }))[id], 'saved');
   assert.deepEqual(await hub(author.token, { action: 'marks' }), {});
@@ -166,6 +176,8 @@ export async function launchChecks(call, register, verify, data) {
   assert.equal((await hub(reader.token)).coupons[0].code, null);
   const info = await hub(author.token, { action: 'insight', id });
   assert.equal(info.sample, 1);
+  assert.deepEqual(info.evidence.range, [20.7, 100]);
+  assert.equal(info.evidence.accepted, 1);
   assert.equal(info.groups, null);
   await office('pauseSurvey', { id, note: '受理檢舉' });
   await call('surveys/' + id + '/publish', author.token, {}, [409]);
@@ -191,7 +203,29 @@ export async function launchChecks(call, register, verify, data) {
   console.log(
     'PASS insufficient budget rollback, feature gate, marks, one payout, single-use merchant coupon, moderation',
   );
+  const match = (await office('lookup', { term: author.id })).member;
+  assert.equal(match.id, author.id);
+  assert.ok(!JSON.stringify(match).includes('@'));
+  await office('recall', { id: match.grants[0].id, amount: 100, note: '已有支出' }, [409]);
   const peer = await member('surveyor');
+  await hub(peer.token, request);
+  const fresh = (await overview()).tickets.find((t) => t.kind === 'grant');
+  await office('grantCoins', { id: fresh.id, amount: 15, note: '合成測試' });
+  const source = (await office('lookup', { term: peer.id })).member.grants[0];
+  const undo = { id: source.id, amount: 15, note: '核發更正' };
+  await office('recall', { ...undo, confirm: 'no' }, [400]);
+  await office('recall', { ...undo, amount: 16 }, [409]);
+  const collide = await Promise.all([1, 2].map(() => office('recall', undo, [200, 409])));
+  assert.equal(collide.filter((x) => x.ok).length, 1);
+  const fixed = await hub(peer.token);
+  assert.equal(fixed.balance, 0);
+  assert.equal(fixed.ledger.filter((t) => t.type === 'recall').length, 1);
+  assert.equal(Number((await overview()).funds.recalled), 15);
+  const totals = await overview();
+  assert.equal(Number(totals.funds.netweek), 100);
+  assert.equal(Number(totals.funds.flowweek), 5);
+  assert.ok(totals.calibration.reviewed >= 0);
+  console.log('PASS weekly report, scoped lookup, moderated listings, single reversal and spent protection');
   for (const who of [author, peer]) await publish(who.token, await create(who.token, { type: 'mutual' }));
   const pairs = await call('mutual', peer.token);
   assert.ok(pairs.length);
@@ -214,6 +248,8 @@ export async function launchChecks(call, register, verify, data) {
   }
   assert.equal((await call(pair, author.token)).pair.status, 'both_done');
   assert.equal((await hub(author.token)).balance, 100 - unit);
+  await office('lock');
+  await office('overview', {}, [403]);
   await call('members/switch', staff.token, { role: 'respondent' });
   await office('overview', {}, [401]);
   console.log('PASS mutual enrollment, respondent isolation and elevated session revocation');

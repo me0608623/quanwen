@@ -13,6 +13,8 @@ const OPERATIONS = new Map<string, string>([
   ['feature', '變更開關'],
   ['enterprise', '企業審核'],
   ['suspend', '停權'],
+  ['recall', '撤回核發'],
+  ['screen', '確認上架'],
   ['grantCoins', '發放問幣'],
   ['restore', '會員復權'],
   ['decline', '駁回申訴'],

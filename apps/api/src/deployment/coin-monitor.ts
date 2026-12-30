@@ -27,10 +27,14 @@ async function signals(db: DbExecutor) {
       entries: number;
     }>(sql`
  SELECT t.user_id,t.amount,count(j.id)::int AS entries,
- coalesce(sum(j.credit_amount) FILTER (WHERE j.account_name='wallet_'||t.user_id::text AND j.debit_amount=0),0)::float8 AS credit,
- coalesce(sum(-j.debit_amount) FILTER (WHERE j.account_name='platform_adjustment' AND j.credit_amount=0),0)::float8 AS debit
+ coalesce(sum(CASE WHEN t.external_provider='member_recall' AND j.credit_amount=0 THEN j.debit_amount
+ WHEN t.external_provider='member_grant' AND j.debit_amount=0 THEN j.credit_amount ELSE 0 END)
+ FILTER (WHERE j.account_name='wallet_'||t.user_id::text),0)::float8 AS credit,
+ coalesce(sum(CASE WHEN t.external_provider='member_recall' AND j.debit_amount=0 THEN -j.credit_amount
+ WHEN t.external_provider='member_grant' AND j.credit_amount=0 THEN -j.debit_amount ELSE 0 END)
+ FILTER (WHERE j.account_name='platform_adjustment'),0)::float8 AS debit
  FROM transactions t LEFT JOIN journal_entries j ON j.transaction_id=t.id
- WHERE t.external_provider='member_grant' GROUP BY t.id,t.user_id,t.amount`)
+ WHERE t.external_provider IN ('member_grant','member_recall') GROUP BY t.id,t.user_id,t.amount`)
   ).rows;
   for (const g of grants)
     if (!grantBalanced(g.amount, g.credit, g.debit, g.entries)) flag(g.user_id, 'journal');

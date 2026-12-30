@@ -26,7 +26,7 @@ export async function closedRelay(request: Request) {
     ? "http://127.0.0.63:3461"
     : closedOrigin();
   const method = request.method;
-  const headers = new Headers({ "Cache-Control": "private, no-store" });
+  const headers = new Headers({ "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin" });
   const error = (status: number) =>
     NextResponse.json(
       { message: status === 401 ? "請重新進入平台" : "平台服務目前無法連線" },

@@ -1,4 +1,5 @@
 'use client';
+import {EditorGuide} from '@/components/member-guide';
 import { Reach,LaunchTools,Quote} from '@/components/member-launch';
 
 import { useHydrated } from '@/hooks/use-hydrated';
@@ -459,7 +460,7 @@ export default function NewSurveyPage() {
             onChange={(e) => setTitle(e.target.value)}
             placeholder="輸入問卷標題"
             maxLength={200}
-            aria-label="問卷標題"
+            id="member-title" aria-label="問卷標題"
             className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
           />
         </div>
@@ -721,7 +722,9 @@ export default function NewSurveyPage() {
       </div>
       {/* Keep pending question uploads mounted when the author tries an external link. */}
       {(!linkOnly || isUploading) && (
-      <div id="questions-workspace" hidden={linkOnly} className="min-w-0 scroll-mt-[68px]">
+      <div id="questions-workspace" hidden={linkOnly} tabIndex={-1} className="min-w-0 scroll-mt-[68px]">
+      {closedBeta&&!linkOnly&&<EditorGuide title={title} questions={questions} minutes={minutes} current={current}
+        go={goToQuestion} move={handleMove} preview={()=>{setView('preview');requestAnimationFrame(()=>document.getElementById('member-preview')?.scrollIntoView({block:'center'}))}}/>}
         <div className="sticky top-[68px] z-20 mb-3 flex items-center justify-between gap-2 border-y border-border bg-background py-2">
           <h2 className="hidden text-sm font-semibold md:block">題目編輯 · {questions.length} / {MAX_SURVEY_QUESTIONS}</h2>
           <div className="flex w-full items-center gap-1 md:w-auto">
@@ -791,13 +794,15 @@ export default function NewSurveyPage() {
               className="w-full rounded-lg border border-primary py-3 text-sm font-medium text-primary disabled:opacity-50 disabled:cursor-not-allowed">＋ 新增分頁與第一題</button>
           </section>
           <section className={cn('min-w-0 overflow-x-auto rounded-xl border border-border bg-card p-3 xl:sticky xl:top-36 xl:max-h-[calc(100dvh-10rem)] xl:overflow-y-auto',view !== 'preview' && 'hidden xl:block')}>
-            <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">即時預覽</h2>
+            <div id="member-preview" className="scroll-mt-36"><h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">即時預覽</h2>
+            {closedBeta&&<button type="button" className="min-h-11 text-sm underline" onClick={()=>goToQuestion(Math.max(0,Math.min(current,questions.length-1)))}>回到題目</button>}</div>
+            <div className={closedBeta?'mx-auto max-w-[390px]':''}>
             <SurveyPreviewPlayer
               title={title}
               description={description}
               coverImageUrl={coverImageUrl}
               questions={questions}
-            />
+            /></div>
           </section>
         </div>
       </div>

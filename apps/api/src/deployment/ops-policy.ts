@@ -7,6 +7,7 @@ const ANY_ROLE = new Set(['owner', 'reviewer', 'support']);
 /** action → roles allowed to run it; Map/Set lookups never touch Object.prototype. */
 const POLICY = new Map<string, ReadonlySet<string>>([
   ['overview', ANY_ROLE],
+  ['lock', ANY_ROLE],
   ['closeTicket', ANY_ROLE],
   ['reply', ANY_ROLE],
   ['approveResponse', OWNER_OR_REVIEWER],
@@ -16,6 +17,9 @@ const POLICY = new Map<string, ReadonlySet<string>>([
   ['restore', OWNER],
   ['decline', OWNER],
   ['feature', OWNER],
+  ['lookup', OWNER],
+  ['recall', OWNER],
+  ['screen', OWNER_OR_REVIEWER],
   ['grantCoins', OWNER],
   ['enterprise', OWNER],
   ['resolveAlert', OWNER],

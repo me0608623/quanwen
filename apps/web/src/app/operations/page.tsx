@@ -3,7 +3,26 @@ import { useState, useEffect } from 'react';
 import { memberApi, dateLabel, type Groups } from '@/lib/hub';
 import p from '../center/paper.module.css';
 
+type MemberHit = {
+  id: string;
+  status: string;
+  verified: boolean;
+  history: { kind: string; created: string }[];
+  grants: { id: string; amount: number; created: string; recalled: boolean }[];
+};
+type Daily = Record<'joined' | 'received' | 'issued' | 'launched' | 'handled', number> & { label: string };
 type Overview = {
+  calibration?: Record<'reviewed' | 'appeals' | 'reversed' | 'cleared' | 'low', number> | null;
+  report?: Daily[];
+  listings?: { id: string; title: string; revision: string; questions: string[] | null }[];
+  latency?: {
+    requests: number;
+    p95: number | null;
+    errors: number;
+    submitP95: number | null;
+    dbP95: number | null;
+  };
+
   role: 'owner' | 'reviewer' | 'support';
   confirmations: Record<string, string>;
   updated: string;
@@ -55,6 +74,11 @@ const labels: Record<string, string> = {
   support: '會員協助',
   report: '問卷檢舉',
   grant: '問幣申請',
+  lookup: '會員查詢',
+  recall: '撤回核發',
+  screen: '上架複查',
+  self: '自行停用',
+  appeal: '停權申訴',
   runCheck: '立即對帳',
   resolveAlert: '結案覆核',
   shared: '7 日共用裝置帳號數',
@@ -89,10 +113,12 @@ export default function Office() {
     extra: object;
   }>();
   const api = <T,>(body: object) => memberApi<T>('members/office', body);
+  const [hit, show] = useState<MemberHit | null>();
   const [unlockTime, stamp] = useState(0);
   useEffect(() => {
     if (!unlockTime) return;
     const clear = () => {
+      show(undefined);
       set(undefined);
       pick(undefined);
       say('授權已到期，請再次驗證。');
@@ -113,11 +139,30 @@ export default function Office() {
     say('');
     const started = Date.now();
     try {
-      if (body) await api(body);
+      if (body?.action === 'lock') {
+        set(undefined);
+        pick(undefined);
+        show(undefined);
+        stamp(0);
+        await api(body);
+        say('已鎖定後台。');
+        return;
+      }
+      if (body?.action === 'lookup') {
+        show(undefined);
+        const found = await api<{ member: MemberHit | null }>(body);
+        if (Date.now() < unlockTime + 600000) show(found.member);
+        return;
+      }
+      if (body) {
+        show(undefined);
+        await api(body);
+      }
       if (body?.action === 'unlock') stamp(started);
       pick(undefined);
       const next = await api<Overview>({ action: 'overview' });
       if (Date.now() >= (body?.action === 'unlock' ? started : unlockTime) + 600000) {
+        show(undefined);
         set(undefined);
         say('授權已到期，請再次驗證。');
         return;
@@ -127,6 +172,7 @@ export default function Office() {
     } catch (e) {
       say((e as Error).message);
       if (/權限|重新登入/.test((e as Error).message)) {
+        show(undefined);
         set(undefined);
         pick(undefined);
       }
@@ -155,6 +201,8 @@ export default function Office() {
     </button>
   );
   const owner = data?.role === 'owner';
+  const total = (key: keyof Omit<Daily, 'label'>) => data?.report?.reduce((sum, d) => sum + d[key], 0) ?? 0;
+  const perf = data?.latency;
   const jobs = data?.health?.jobs;
   return (
     <main className={p.page}>
@@ -209,7 +257,7 @@ export default function Office() {
                     registration: f.get('registration'),
                     confirm: f.get('confirm'),
                     note: f.get('note'),
-                    amount: Number(f.get('amount')),
+                    amount: 'expected' in selected.extra ? selected.extra.expected : Number(f.get('amount')),
                   });
                 }}
               >
@@ -272,6 +320,9 @@ export default function Office() {
               <button disabled={busy} onClick={() => void run()}>
                 重新整理
               </button>
+              <button disabled={busy} onClick={() => void run({ action: 'lock' })}>
+                立即鎖定
+              </button>
             </div>
             <p>
               24 小時收件 {data.counts.received} 份 · 待寄信件 {data.counts.queued} · 24 小時寄送失敗{' '}
@@ -302,9 +353,79 @@ export default function Office() {
               </>
             )}
           </section>
+          <nav aria-label="營運區段" className={p.row}>
+            <a href="#inbox">客服申請</a>
+            {data.role !== 'support' && <a href="#review">問卷審查</a>}
+            {owner && (
+              <>
+                <a href="#members">會員查詢</a>
+                <a href="#ledger">對帳與風險</a>
+                <a href="#audit">操作紀錄</a>
+              </>
+            )}
+          </nav>
+          {owner && data.report?.length === 7 && (
+            <section className={p.card}>
+              <h2>營運週報</h2>
+              <small>台北時間 · 今日及前六日 · 核發淨額已扣除撤回</small>
+              <div className={p.rows}>
+                <table>
+                  <thead>
+                    <tr>
+                      {['日期', '新會員', '上架', '交卷', '結案', '淨核發'].map((t) => (
+                        <th key={t}>{t}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.report.map((d) => (
+                      <tr key={d.label}>
+                        <th scope="row">{d.label}</th>
+                        <td>{d.joined}</td>
+                        <td>{d.launched}</td>
+                        <td>{d.received}</td>
+                        <td>{d.handled}</td>
+                        <td>{d.issued}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <th>合計</th>
+                      {(['joined', 'launched', 'received', 'handled', 'issued'] as const).map((key) => (
+                        <td key={key}>{total(key)}</td>
+                      ))}
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+              {perf && (
+                <div role="status" className={p.item}>
+                  <strong>近 15 分鐘 · 本機執行個體</strong>
+                  <p>
+                    請求 {perf.requests} 次 · 伺服器錯誤 {perf.errors} 次
+                  </p>
+                  <p>
+                    P95（毫秒）　API {perf.p95 ?? '—'}　資料庫 {perf.dbP95 ?? '—'}　交卷{' '}
+                    {perf.submitP95 ?? '—'}
+                  </p>
+                  {(perf.errors > 0 ||
+                    (perf.p95 ?? 0) >= 500 ||
+                    data.counts.failed > 0 ||
+                    !jobs ||
+                    jobs.late > 0 ||
+                    jobs.manual > 0 ||
+                    Number(data.funds?.held) > 0 ||
+                    data.queue.overdue > 0) && (
+                    <p className={p.warn}>有項目需檢查，請查看逾時、寄信、服務指標與對帳紀錄。</p>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
           <div className={p.grid}>
             <section className={p.card}>
-              <h2>待回覆申請</h2>
+              <h2 id="inbox">待回覆申請</h2>
               {!data.tickets.length && '目前沒有待辦。'}
               {data.tickets.map((t) => (
                 <div key={t.id} className={p.item}>
@@ -323,7 +444,48 @@ export default function Office() {
             </section>
             {data.role !== 'support' && (
               <section className={p.card}>
+                <h2 id="review">問卷上架複查</h2>
+                <small>按上架時間顯示最早 10 件，確認後保留上架，內容更新後重新複查。</small>
+                {!data.listings?.length && <p>沒有待複查問卷。</p>}
+                {data.listings?.map((q) => (
+                  <details key={q.id} className={p.item}>
+                    <summary>{q.title}</summary>
+                    <ol>
+                      {q.questions?.map((v, i) => (
+                        <li key={i}>
+                          {i + 1}．{v}
+                        </li>
+                      ))}
+                    </ol>
+                    <div className={p.row}>
+                      {btn('保留上架', 'screen', q.id, { revision: q.revision })}
+                      {btn('暫停問卷', 'pauseSurvey', q.id)}
+                    </div>
+                  </details>
+                ))}
                 <h2>品質複核與申訴</h2>
+                {data.calibration && (
+                  <details className="my-4">
+                    <summary className="cursor-pointer py-3">
+                      品質判定追蹤 · 90 日內複核 {data.calibration.reviewed} 份
+                    </summary>
+                    <p>
+                      初評低於 60 分且未申訴者，人工通過 {data.calibration.cleared} / {data.calibration.low}{' '}
+                      份
+                      {data.calibration.low >= 30
+                        ? '（' +
+                          Math.round((1000 * data.calibration.cleared) / data.calibration.low) / 10 +
+                          '%）'
+                        : '（未滿 30 份，暫不推估）'}
+                    </p>
+                    <p>
+                      申訴改判通過 {data.calibration.reversed} / {data.calibration.appeals} 份
+                    </p>
+                    <small>
+                      僅含開始追蹤後有複核結果的答卷，每份取最後一次。送審樣本無法代表整體誤判率，不據此自動拒發獎勵。
+                    </small>
+                  </details>
+                )}
                 {data.groups && (
                   <p>
                     近期 {data.groups.size} 筆評分的兩群均值為 {data.groups.low} 與 {data.groups.high}
@@ -360,9 +522,10 @@ export default function Office() {
               <>
                 {data.funds && data.alerts && (
                   <section className={p.card}>
-                    <h2>問幣對帳與風險</h2>
+                    <h2 id="ledger">問幣對帳與風險</h2>
                     <p>
-                      累計核發 {data.funds.total} · 可用 {data.funds.available} · 保留 {data.funds.locked}
+                      累計核發 {data.funds.total} · 撤回 {data.funds.recalled ?? 0} · 可用{' '}
+                      {data.funds.available} · 保留 {data.funds.locked}
                     </p>
                     <p>
                       累計獎勵 {data.funds.paid} · 退回預算 {data.funds.returned}
@@ -371,6 +534,28 @@ export default function Office() {
                       每日自動核對 · {data.funds.checked ? dateLabel(data.funds.checked) : '尚未完成'} ·
                       帳務異常 {data.funds.held} 件
                     </small>
+                    {data.funds.netweek != null && (
+                      <div className="my-4">
+                        <h3>問幣供給與流通</h3>
+                        <p>
+                          近 7 日淨核發 {data.funds.netweek} · 填答獎勵入帳 {data.funds.flowweek}
+                        </p>
+                        <p>近 24 小時尚可核發 {Math.max(0, 1000 - Number(data.funds.issued))} 問幣</p>
+                        <meter
+                          className="w-full"
+                          aria-label="每日核發上限使用量"
+                          min={0}
+                          max={1000}
+                          value={Number(data.funds.issued)}
+                        />
+                        {Number(data.funds.issued) >= 800 && (
+                          <p role="status" className={p.warn}>
+                            已使用至少八成額度，請先核對異常與待辦。
+                          </p>
+                        )}
+                        <small>獎勵由預算轉入會員錢包，不增加發行量。撤回不恢復核發額度。</small>
+                      </div>
+                    )}
                     {btn('立即對帳', 'runCheck', 'daily')}
                     <p>僅帳務不符會暫停核發與新增獎勵預算，差額消除後才能結案。行為提示需人工查證。</p>
                     {!data.alerts.length && '目前沒有待處理提示。'}
@@ -388,25 +573,55 @@ export default function Office() {
                   </section>
                 )}
                 <section className={p.card}>
-                  <h2>帳號管理</h2>
+                  <h2 id="members">會員與核發紀錄</h2>
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      pick({
-                        label: '停權',
-                        action: 'suspend',
-                        id: String(new FormData(e.currentTarget).get('id')),
-                        extra: {},
-                      });
-                      window.scrollTo(0, 0);
+                      const form = e.currentTarget;
+                      void run({ action: 'lookup', term: new FormData(form).get('term') });
+                      form.reset();
                     }}
                   >
                     <label>
-                      已核對的會員編號
-                      <input name="id" aria-label="已核對的會員編號" required maxLength={36} />
+                      完整會員編號或信箱
+                      <input
+                        aria-label="完整會員編號或信箱"
+                        name="term"
+                        required
+                        maxLength={254}
+                        autoComplete="off"
+                      />
                     </label>
-                    <button>審查停權</button>
+                    <button disabled={busy}>查詢會員</button>
                   </form>
+                  {hit === null && <p role="status">查無可管理的會員。</p>}
+                  {hit && (
+                    <div className={p.item}>
+                      <strong>
+                        {hit.verified ? '信箱已驗證' : '信箱未驗證'} ·{' '}
+                        {hit.status === 'active' ? '使用中' : '停用中'}
+                      </strong>
+                      <small>{hit.id}</small>
+                      {hit.status === 'active' && btn('停權', 'suspend', hit.id)}
+                      {hit.history.map((v, i) => (
+                        <p key={i}>
+                          {dateLabel(v.created)}　{labels[v.kind]}
+                        </p>
+                      ))}
+                      <h3>最近五筆核發</h3>
+                      <small>
+                        限 24 小時內整筆撤回，核發後若有支出、保留預算或帳務待查即拒絕，原額度不重置。
+                      </small>
+                      {hit.grants.map((g) => (
+                        <div key={g.id} className={p.item}>
+                          {dateLabel(g.created)} · {g.amount} 問幣　
+                          {g.recalled
+                            ? '已撤回'
+                            : btn('撤回 ' + g.amount + ' 問幣', 'recall', g.id, { expected: g.amount })}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {data.cases.map((c) => (
                     <div key={c.id} className={p.item}>
                       申訴 · {c.id} · {dateLabel(c.created)}
@@ -453,7 +668,7 @@ export default function Office() {
                   ))}
                 </section>
                 <section className={p.card}>
-                  <h2>近期操作紀錄</h2>
+                  <h2 id="audit">近期操作紀錄</h2>
                   {data.audit.map((a, i) => (
                     <div key={i} className={p.item}>
                       {dateLabel(a.created)} · {labels[a.action]} ·{' '}

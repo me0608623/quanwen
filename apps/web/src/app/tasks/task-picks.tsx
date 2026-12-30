@@ -97,16 +97,17 @@ function readSkips(key: string, now: number): Skip[] {
   } catch { return []; }
 }
 
-type Props = { member: string; tasks: AvailableSurvey[]; drafts: UnfinishedSurvey[]; now: number };
+type Props = { filteredByPage?: boolean; member: string; tasks: AvailableSurvey[]; drafts: UnfinishedSurvey[]; now: number };
 
-export function TaskPicks({ member, tasks, drafts, now }: Props) {
+export function TaskPicks({ member, tasks, drafts, now, filteredByPage = false }: Props) {
   const key = 'qw:task-minutes:' + member;
-  const [limit, setLimit] = useState(() => {
+  const [storedLimit, setLimit] = useState(() => {
     try {
       const saved = Number(localStorage.getItem(key));
       return budgets.includes(saved) ? saved : 0;
     } catch { return 0; }
   });
+  const limit = filteredByPage ? 0 : storedLimit;
   const [selected, setSelected] = useState('');
   const skipKey = 'qw:task-skips:' + member;
   const [skipped, setSkipped] = useState(() => readSkips(skipKey, now));
@@ -143,11 +144,11 @@ export function TaskPicks({ member, tasks, drafts, now }: Props) {
   return <section className={styles.picks} aria-label="個人化推薦">
     <div className={styles.heading}>
       <h2>今日推薦</h2>
-      <label><Clock3 size={18} aria-hidden/>
+      {!filteredByPage && <label><Clock3 size={18} aria-hidden/>
         <select aria-label="推薦填答時間" value={limit} onChange={e => change(Number(e.target.value))}>
           {budgets.map(value => <option key={value} value={value}>{value ? value+' 分鐘內' : '不限時間'}</option>)}
         </select>
-      </label>
+      </label>}
     </div>
     {task ? <div ref={card} className={styles.pick}>
       <div aria-live="polite" aria-atomic="true" className="min-w-0">

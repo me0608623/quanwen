@@ -7,6 +7,7 @@ import { featureFlags } from './member-offers';
 import type { OfficeServices } from './member-office';
 import { permitAttempt, type Identity } from './member-security';
 import { noticeText, percent } from './ops-policy';
+import { evidence } from './evidence';
 import { cluster } from './local-outliers';
 
 export const canonicalId = (id: unknown): id is string =>
@@ -48,8 +49,8 @@ export async function memberHub(
  WHERE user_id=${uid} ORDER BY (resolved IS NULL) DESC,created DESC LIMIT 20`)
     ).rows;
     const ledger = (
-      await db.execute(sql`SELECT id,amount,type,created_at AS created FROM transactions WHERE user_id=${uid}
- AND status='success' AND (type IN ('reward_in','reward_out','refund') OR external_provider='member_grant')
+      await db.execute(sql`SELECT id,amount,CASE WHEN external_provider='member_recall' THEN 'recall' ELSE type::text END AS type,created_at AS created FROM transactions WHERE user_id=${uid}
+ AND status='success' AND (type IN ('reward_in','reward_out','refund') OR external_provider IN ('member_grant','member_recall'))
  ORDER BY created_at DESC LIMIT 30`)
     ).rows;
     const coupons = (
@@ -125,7 +126,8 @@ export async function memberHub(
       await db.execute<{
         score: number | null;
         status: string;
-      }>(sql`SELECT quality_score AS score,r.status FROM survey_responses r
+        seconds: number | null;
+      }>(sql`SELECT quality_score AS score,r.status,r.fill_duration_seconds AS seconds FROM survey_responses r
  JOIN surveys s ON s.id=r.survey_id WHERE s.surveyor_id=${uid} AND s.id=${id} AND r.status<>'in_progress'
  ORDER BY r.submitted_at DESC,r.id LIMIT 1000`)
     ).rows;
@@ -133,6 +135,7 @@ export async function memberHub(
     const rejected = rows.filter((r) => r.status === 'rejected').length;
     return res.json({
       sample: rows.length,
+      evidence: evidence(rows),
       pending,
       rejected: percent(rejected, rows.length),
       groups: cluster(rows.map((row) => row.score)),

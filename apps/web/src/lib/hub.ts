@@ -4,12 +4,17 @@ export async function memberApi<T>(path: string, body?: object): Promise<T> {
     cache: 'no-store',
     credentials: 'same-origin',
     redirect: 'error',
+    signal: AbortSignal.timeout(35000),
     ...(body
       ? {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(body),
         }
       : {}),
+  }).catch(() => {
+    throw new Error(
+      body ? '連線中斷，操作結果未確認。請更新紀錄後再決定是否重試。' : '連線中斷，請稍後重新整理。',
+    );
   });
   if (!response.ok)
     throw new Error(

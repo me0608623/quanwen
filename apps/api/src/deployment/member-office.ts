@@ -1,3 +1,5 @@
+import { runtime } from '../common/runtime-signals';
+import { deskReport, findMember, recall } from './office-tools';
 import type { MutualService } from '../mutual/mutual.service';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { sql } from 'drizzle-orm';
@@ -61,6 +63,9 @@ async function overview(db: AppDb, role: string, actor: string) {
         await db.execute(sql`SELECT
  (SELECT coalesce(sum(amount),0) FROM transactions WHERE external_provider='member_grant' AND created_at>now()-interval '24 hours') AS issued,
  (SELECT coalesce(sum(amount),0) FROM transactions WHERE external_provider='member_grant' AND status='success') AS total,
+ (SELECT coalesce(sum(CASE WHEN external_provider='member_recall' THEN -amount ELSE amount END),0) FROM transactions WHERE external_provider IN ('member_grant','member_recall') AND status='success' AND created_at>now()-interval '168 hours') AS netweek,
+ (SELECT coalesce(sum(amount),0) FROM transactions WHERE type='reward_in' AND status='success' AND completed_at>now()-interval '168 hours' AND user_id IN(SELECT id FROM users WHERE ${eligible})) AS flowweek,
+ (SELECT coalesce(sum(amount),0) FROM transactions WHERE external_provider='member_recall' AND status='success') AS recalled,
  (SELECT coalesce(sum(cash_balance),0) FROM wallets WHERE user_id IN (SELECT id FROM users WHERE ${eligible})) AS available,
  (SELECT coalesce(sum(locked_cash),0) FROM wallets WHERE user_id IN (SELECT id FROM users WHERE ${eligible})) AS locked,
  (SELECT coalesce(sum(amount),0) FROM transactions WHERE type='reward_in' AND status='success' AND user_id IN(SELECT id FROM users WHERE ${eligible})) AS paid,
@@ -68,7 +73,7 @@ async function overview(db: AppDb, role: string, actor: string) {
  (SELECT count(*) FROM member_alerts WHERE resolved IS NULL AND kind IN ('balance','journal')) AS held,
  (SELECT max(checked) FROM member_checks) AS checked,
  (SELECT count(*) FROM (SELECT t.id FROM transactions t LEFT JOIN journal_entries j ON j.transaction_id=t.id
- WHERE t.external_provider='member_grant' GROUP BY t.id,t.amount HAVING count(j.id)<>2 OR sum(j.credit_amount)<>t.amount OR sum(j.debit_amount)<>t.amount) a) AS anomalies`)
+ WHERE t.external_provider IN ('member_grant','member_recall') GROUP BY t.id,t.amount HAVING count(j.id)<>2 OR sum(j.credit_amount)<>t.amount OR sum(j.debit_amount)<>t.amount) a) AS anomalies`)
       ).rows[0]
     : null;
   const alerts = owner
@@ -109,6 +114,15 @@ async function overview(db: AppDb, role: string, actor: string) {
  ORDER BY r.submitted_at LIMIT 50`)
       ).rows
     : [];
+  const listings = review
+    ? (
+        await db.execute(sql`SELECT s.id,s.title,s.updated_at::text AS revision,
+  (SELECT json_agg(left(q.title,140) ORDER BY q.sort_order) FROM survey_questions q WHERE q.survey_id=s.id) AS questions
+  FROM surveys s WHERE status='published' AND type='standard' AND surveyor_id<>${actor}
+  AND NOT EXISTS(SELECT FROM member_audit a WHERE a.action='screen' AND a.subject=s.id::text AND a.state='done' AND a.revision=s.updated_at::text)
+  ORDER BY s.published_at,s.id LIMIT 10`)
+      ).rows
+    : [];
   const groups =
     review && flags.analysis
       ? cluster(
@@ -127,6 +141,7 @@ async function overview(db: AppDb, role: string, actor: string) {
       ).rows
     : [];
   const now = Date.now();
+  const { requests, errors, p95, dbP95, submitP95 } = runtime.snapshot();
   const summarize = (items: Record<string, unknown>[], kind: string) =>
     items.map((row) => ({
       kind: String(row.kind ?? (row.appeal ? 'appeal' : kind)),
@@ -145,6 +160,8 @@ async function overview(db: AppDb, role: string, actor: string) {
     'feature',
     'enterprise',
     'suspend',
+    'recall',
+    'screen',
     'grantCoins',
     'restore',
     'decline',
@@ -155,6 +172,22 @@ async function overview(db: AppDb, role: string, actor: string) {
     'closeTicket',
   ].filter((a) => mayOperate(role, a));
   return {
+    calibration:
+      review && flags.analysis
+        ? (
+            await db.execute(sql`WITH samples AS (
+ SELECT DISTINCT ON(subject) initial_score,action,appealed FROM member_audit
+ WHERE state='done' AND action IN ('approveResponse','denyResponse') AND appealed IS NOT NULL AND created>now()-interval '90 days'
+ ORDER BY subject,created DESC,id DESC)
+ SELECT count(*)::int AS reviewed,count(*) FILTER(WHERE appealed)::int AS appeals,
+ count(*) FILTER(WHERE appealed AND action='approveResponse')::int AS reversed,
+ count(*) FILTER(WHERE NOT appealed AND initial_score BETWEEN 0 AND 59)::int AS low,
+ count(*) FILTER(WHERE NOT appealed AND initial_score BETWEEN 0 AND 59 AND action='approveResponse')::int AS cleared FROM samples`)
+          ).rows[0]
+        : null,
+    latency: owner ? { requests, errors, p95, dbP95, submitP95 } : null,
+    report: owner ? await deskReport(db) : [],
+    listings,
     queue: queueSummary(pending, now),
     updated: new Date(now),
     confirmations: Object.fromEntries(actions.map((a) => [a, confirmation(a)])),
@@ -216,8 +249,21 @@ export async function memberOffice(
     return res.json({ ok: true });
   }
   if (!staff.live || typeof action !== 'string' || !mayOperate(role, action)) return fail();
-  if (!(await permitAttempt(db, 'office-action', actor, 40))) return fail(429);
+  if (action === 'lock') {
+    await db.execute(
+      sql`UPDATE member_staff SET sid=NULL,until_at=NULL WHERE user_id=${actor} AND sid=${sid}`,
+    );
+    return res.json({ ok: true });
+  }
+  if (!(await permitAttempt(db, action === 'overview' ? 'office-read' : 'office-action', actor, 40)))
+    return fail(429);
   if (action === 'overview') return res.json(await overview(db, role, actor));
+  if (action === 'lookup') {
+    if (!(await permitAttempt(db, 'member-search', actor, 8))) return fail(429);
+    const term = typeof b.term === 'string' ? b.term.trim().toLowerCase() : '';
+    if (term.length > 254 || (!canonicalId(term) && !/^\S+@[^@\s]+\.[^@\s]+$/.test(term))) return fail(400);
+    return res.json({ member: await findMember(db, actor, term) });
+  }
   const challenge = confirmation(action);
   if (challenge && b.confirm !== challenge) return fail(400);
   const note = noticeText(b.note);
@@ -228,6 +274,13 @@ export async function memberOffice(
     if (!['analysis', 'mutual', 'merchant', 'rewards'].includes(id) || typeof b.enabled !== 'boolean')
       return fail(400);
   } else if (!canonicalId(id)) return fail(400);
+  if (action === 'recall') {
+    if (await recall(db, actor, sid, id, b.amount, note)) return res.json({ ok: true });
+    await db.execute(
+      sql`INSERT INTO member_audit(actor,action,subject,reason,state) VALUES(${actor},'recall',${id},'撤回條件不符','failed')`,
+    );
+    return fail(409);
+  }
   if (action === 'grantCoins') {
     if (typeof b.amount !== 'number') return fail(400);
     if (await grantCoins(db, actor, sid, id, b.amount, note)) return res.json({ ok: true });
@@ -243,9 +296,19 @@ export async function memberOffice(
     }>(sql`INSERT INTO member_audit(actor,action,subject,reason)
  VALUES(${actor},${action},${id},${(action === 'pauseSurvey' && b.release === true ? '解除暫停 · ' : action === 'feature' ? (b.enabled ? '啟用 · ' : '停用 · ') : action === 'enterprise' ? String(b.status).slice(0, 10) + ' · ' : '') + note}) RETURNING id`)
   ).rows[0]!;
+  let initial: number | null = null,
+    appealed: boolean | null = null;
   let ok = false;
   try {
     switch (action) {
+      case 'screen':
+        ok =
+          typeof b.revision === 'string' &&
+          !!(
+            await db.execute(sql`SELECT id FROM surveys WHERE id=${id} AND updated_at::text=${b.revision}
+          AND surveyor_id<>${actor} AND status='published' AND type='standard'`)
+          ).rows.length;
+        break;
       case 'runCheck':
         ok = await reconcile(db, true);
         break;
@@ -319,11 +382,14 @@ export async function memberOffice(
         const pending = (
           await db.execute<{
             appeal: string | null;
-          }>(sql`SELECT a.id AS appeal FROM survey_responses r JOIN surveys s ON s.id=r.survey_id
+            score: number | null;
+          }>(sql`SELECT r.quality_score AS score,a.id AS appeal FROM survey_responses r JOIN surveys s ON s.id=r.survey_id
  LEFT JOIN response_appeals a ON a.response_id=r.id AND a.status='pending'
  WHERE r.id=${id} AND r.respondent_id<>${actor} AND s.surveyor_id<>${actor} AND (r.status='pending_review' OR a.id IS NOT NULL)`)
         ).rows[0];
         if (!pending || pending.appeal !== (b.appeal ?? null)) break;
+        initial = pending.score;
+        appealed = !!pending.appeal;
         const approve = action === 'approveResponse';
         if (pending.appeal) {
           if (approve) await svc.appeals.approveAppeal(pending.appeal, actor, note);
@@ -336,7 +402,9 @@ export async function memberOffice(
       }
     }
   } finally {
-    await db.execute(sql`UPDATE member_audit SET state=${ok ? 'done' : 'failed'} WHERE id=${log.id}`);
+    await db.execute(
+      sql`UPDATE member_audit SET initial_score=${initial},appealed=${appealed},revision=${ok && action === 'screen' ? b.revision : null},state=${ok ? 'done' : 'failed'} WHERE id=${log.id}`,
+    );
   }
   return ok ? res.json({ ok: true }) : fail(409);
 }
