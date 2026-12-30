@@ -1,3 +1,4 @@
+import {fundCards,settleCards} from '../deployment/scratch-pool';
 import { allowOffer } from '../deployment/member-offers';
 import { memberMode } from '../deployment/member-mode';
 import { z } from 'zod';
@@ -341,6 +342,7 @@ export class SurveysService {
     }
     const [changed] = await this.db.update(surveys).set(updateData).where(and(
       eq(surveys.id, surveyId), eq(surveys.status, 'published'),
+      dto.theme===undefined?undefined:sql`(theme->'cards') IS NOT DISTINCT FROM ${dto.theme.cards ? JSON.stringify(dto.theme.cards) : null}::jsonb`,
       editorRevision === undefined ? undefined
         : sql`date_trunc('milliseconds', updated_at) = ${editorRevision}::timestamptz`,
       dto.audienceCriteria === undefined ? undefined : sql`(
@@ -539,6 +541,7 @@ export class SurveysService {
   }
 
   async publishFunded(tx: DbExecutor, survey: typeof surveys.$inferSelect) {
+    await fundCards(tx,survey);
     await publishContract(tx, survey, this.wallet);
   }
 
@@ -738,6 +741,7 @@ export class SurveysService {
 
     this.logger.log(`Closed survey ${surveyId} (${title}): ${reason}`);
 
+    await settleCards(this.db,surveyId).catch(()=>this.logger.warn("刮刮卡待重試"));
     // 退回未用預算（與自動截止一致）；失敗時 warn 不拋，避免結案成功但回傳 500
     await this.wallet
       .unlockSurveyBudget(surveyorId, surveyId, closed[0]?.completedCount ?? 0)

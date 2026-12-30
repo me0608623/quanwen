@@ -1,3 +1,4 @@
+import { CardsSchema } from '../deployment/scratch-deck';
 import {
   BadRequestException, Body, ConflictException, Controller, Get, Inject,
   NotFoundException, Param, Post, Req, UseGuards,
@@ -6,7 +7,7 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { DB, type AppDb, type DbExecutor } from '../db';
-import { MAX_SURVEY_QUESTIONS } from './dto/create-survey.dto';
+import { MAX_SURVEY_QUESTIONS, SocialSchema, ScratchStyleSchema } from './dto/create-survey.dto';
 
 const text = z.string();
 const number = z.number().finite();
@@ -27,7 +28,7 @@ const common = {
 // An incomplete editor may have empty questions or options. Full survey validation
 // still runs on manual save. Never persist agreement flags or respondent data.
 const fresh = z.object({
-  ...common, type: z.enum(['standard', 'mutual']), category: text, aiReviewEnabled: z.boolean(),
+  ...common, cards:CardsSchema.optional(), social: SocialSchema.optional(), scratchCard: ScratchStyleSchema.optional(), type: z.enum(['standard', 'mutual']), category: text, aiReviewEnabled: z.boolean(),
   externalUrl: text, isExternal: z.boolean(), estimatedMinutes: number,
 }).strict();
 const existing = z.object({
@@ -81,9 +82,11 @@ export async function attachNewHistory(tx: DbExecutor, owner: string, surveyId: 
   await tx.execute(sql`
     INSERT INTO editor_draft_versions(owner_id,scope,survey_id,version,content,committed,saved_at)
     SELECT owner_id, ${surveyId}, ${surveyId}, version,
-      (content - ARRAY['type','category','aiReviewEnabled','externalUrl','isExternal','estimatedMinutes'])
+      (content - ARRAY['type','category','aiReviewEnabled','externalUrl','isExternal','estimatedMinutes','scratchCard','social','cards'])
       || '{"minReputation":0,"scheduledPublishAt":"","autoCloseAt":"","autoCloseAfterN":"",
-            "theme":{},"thankYouMessage":"","thankYouImages":[],"thankYouRedirectUrl":""}'::jsonb,
+            "thankYouMessage":"","thankYouImages":[],"thankYouRedirectUrl":""}'::jsonb
+      || jsonb_build_object('theme', (CASE WHEN content->>'scratchCard' IN ('jade','rose')
+        THEN jsonb_build_object('scratchCard',content->>'scratchCard') ELSE '{}'::jsonb END) || CASE WHEN content ? 'social' THEN jsonb_build_object('social',content->'social') ELSE '{}'::jsonb END || CASE WHEN content ? 'cards' THEN jsonb_build_object('cards',content->'cards') ELSE '{}'::jsonb END),
       committed, saved_at
     FROM editor_draft_versions WHERE ${where(owner, 'new')}
       AND version > (SELECT COALESCE(max(version),0) FROM editor_draft_versions

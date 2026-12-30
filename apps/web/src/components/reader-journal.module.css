@@ -1,0 +1,183 @@
+.book,
+.room .board {
+  background: #fffdf7;
+  color: #2c4e43;
+  border: 1px solid #dedcca;
+  border-radius: 20px;
+  padding: clamp(14px, 3vw, 24px);
+  margin: 14px auto;
+  text-align: left;
+  line-height: 1.65;
+  font-size: 15px;
+  min-width: 0;
+  scroll-margin-top: 95px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.book {
+  background: radial-gradient(ellipse at right bottom, #f8e4c354, transparent 64%), #f5f6ed;
+}
+.line,
+.actions,
+.people {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.portrait {
+  width: clamp(62px, 13vw, 92px);
+}
+.identity {
+  flex: 1 1 155px;
+}
+.book small,
+.board small {
+  display: block;
+  color: #5d6256;
+  line-height: 1.6;
+  font-size: 13px;
+}
+.book strong {
+  display: block;
+  font:
+    700 23px/1.6 Georgia,
+    serif;
+  letter-spacing: 0.02em;
+}
+.amount strong {
+  color: #9b512f;
+}
+.amount a,
+.room > button {
+  font-size: 14px;
+  color: #265f55;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-align: left;
+  min-height: 40px;
+}
+.book progress {
+  display: block;
+  accent-color: #487463;
+  width: min(100%, 260px);
+  height: 8px;
+  margin: 6px 0;
+}
+.book h2 {
+  font: 700 20px/1.4 serif;
+  margin: 24px 0 4px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin: 15px 0;
+}
+.book .grid button {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.6;
+  background: #fffcf7;
+  color: #3e4d45;
+  border: 1px solid #ddd6c8;
+  border-radius: 14px;
+  padding: 8px 2px;
+  min-width: 0;
+}
+.grid svg {
+  max-width: 78px;
+  width: 86%;
+}
+.book .grid button[aria-pressed='true'] {
+  border-color: #357260;
+  box-shadow: inset 0 0 0 1px #357260;
+  background: #e6f0e7;
+}
+.actions {
+  justify-content: space-between;
+  margin: 8px 0;
+  gap: 8px;
+}
+.actions button,
+.room .actions button {
+  font: 600 14px/1.4 sans-serif;
+  border: 1px solid #bfcbbf;
+  background: #fffef9;
+  color: #30594a;
+  border-radius: 10px;
+  min-height: 42px;
+  padding: 8px 12px;
+}
+.book .actions button:last-child,
+.board textarea + .actions button {
+  color: white;
+  background: #346251;
+}
+.actions button:disabled,
+.grid button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.room {
+  min-width: 0;
+  width: 100%;
+  max-width: 740px;
+  margin-inline: auto;
+  text-align: left;
+}
+.room .board {
+  background: #fffdf9;
+}
+.board b {
+  display: block;
+  margin: 6px 0;
+  font: 700 17px/1.5 serif;
+}
+.people span {
+  border-radius: 20px;
+  font-size: 13px;
+  background: #e7ede1;
+  padding: 4px 10px;
+}
+.board textarea {
+  color: #384439;
+  background: white;
+  border: 1px solid #d9d4c5;
+  border-radius: 10px;
+  padding: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 10px;
+  resize: vertical;
+  font-size: 16px;
+}
+.post {
+  border-top: 1px dashed #ddd8cb;
+  padding: 6px 0;
+}
+.post p {
+  white-space: pre-wrap;
+}
+@media (max-width: 550px) {
+  .amount {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    width: 100%;
+    border-top: 1px dashed #d9d4c5;
+    padding-top: 12px;
+  }
+  .amount strong {
+    font-size: 18px;
+  }
+  .amount a {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+  }
+}

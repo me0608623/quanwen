@@ -1,3 +1,4 @@
+import {settleCards} from '../deployment/scratch-pool';
 import {memberMode} from '../deployment/member-mode';
 import { retryDelay } from '../common/latency-budget';
 import { runtime, timedRead } from '../common/runtime-signals';
@@ -210,6 +211,7 @@ export class ResponsesService {
         title: surveys.title,
         description: surveys.description,
         category: surveys.category,
+        cards: sql<number[]|null>`${surveys.theme}->'cards'`,
         rewardPoints: surveys.rewardPoints,
         rewardMode: surveys.rewardMode,
         lotteryCoinAmount: surveys.lotteryCoinAmount,
@@ -433,6 +435,7 @@ export class ResponsesService {
         targetCount: surveys.targetCount,
         completedCount: surveys.completedCount,
         surveyorId: surveys.surveyorId,
+        hasCards: sql<boolean>`coalesce(${surveys.theme}->'cards' IS NOT NULL,false)`,
         rewardPoints: surveys.rewardPoints,
         isBrandSurvey: surveys.isBrandSurvey,
         rewardMode: surveys.rewardMode,
@@ -499,7 +502,7 @@ export class ResponsesService {
     if (survey.status !== 'published') throw new BadRequestException('此問卷目前不開放填答');
     if (survey.completedCount >= survey.targetCount) throw new BadRequestException('此問卷已達配額');
 
-    const rewarded = survey.rewardPoints > 0 || survey.rewardMode === 'lottery' || survey.isBrandSurvey;
+    const rewarded = survey.hasCards || survey.rewardPoints > 0 || survey.rewardMode === 'lottery' || survey.isBrandSurvey;
     if (rewarded && respondentId === survey.surveyorId) {
       throw new ForbiddenException('發卷人無法填答自己的獎勵問卷，請使用問卷預覽');
     }
@@ -1033,6 +1036,7 @@ export class ResponsesService {
           expiresAt: survey.couponExpiresAt ?? null,
         });
     }
+    if (!survey.guest) await settleCards(this.db,survey.surveyId).catch(()=>this.logger.warn("刮刮卡待重試"));
     if (survey.guest && survey.rewardPoints > 0) {
       await this.walletService.unlockSurveyBudget(survey.surveyorId, survey.surveyId);
     } else if (survey.rewardMode === 'fixed' && survey.rewardPoints > 0) {
@@ -1594,6 +1598,16 @@ export class ResponsesService {
         surveyId: surveyResponses.surveyId,
         status: surveyResponses.status,
         payment: transactions.status,
+        // Expose only the supported skin and the value of the respondent's matching credit.
+        scratchCard: sql<string | null>`case when ${surveys.type}='standard'
+          and ${surveys.rewardMode}='fixed' and ${surveys.rewardPoints}>0
+          and ${surveys.externalUrl} is null and ${surveys.theme}->>'scratchCard' in ('jade','rose')
+          then ${surveys.theme}->>'scratchCard' end`,
+        cardPrize: sql<{tier:number;amount:number}|null>`(select json_build_object('tier',win.metadata->'tier','amount',win.amount) from transactions win where win.external_provider='card_win' and win.external_ref=${surveyResponses.id}::text and win.user_id=${surveyResponses.respondentId} and win.related_survey_id=${surveys.id} and win.status='success')`,
+        cards: sql<number[]|null>`${surveys.theme}->'cards'`,
+        couponTitle: sql<string | null>`(select c.title from user_coupons c where c.response_id=${surveyResponses.id} and c.user_id=${surveyResponses.respondentId} and c.survey_id=${surveys.id} limit 1)`,
+        creditedPoints: sql<number | null>`case when ${transactions.status}='success'
+          and ${transactions.amount}>0 then ${transactions.amount} end`,
         evidence: this.jobs?.enabled ? legacyEvidence : sql<null>`null`,
         approved: sql<boolean>`${surveyResponses.qualityBreakdown} @> '{"manuallyApproved":true}'::jsonb`,
         submittedAt: surveyResponses.submittedAt,

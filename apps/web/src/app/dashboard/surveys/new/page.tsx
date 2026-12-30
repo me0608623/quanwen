@@ -1,4 +1,8 @@
 'use client';
+import {CardPool} from '@/components/card-pool';
+import {pool} from '@/lib/card-levels';
+import {CommunitySettings,type Social} from '@/components/paper-friends';
+import { ScratchOptions, type ScratchStyle, supportsScratch } from '@/components/scratch-card';
 import {EditorGuide} from '@/components/member-guide';
 import { Reach,LaunchTools,Quote} from '@/components/member-launch';
 
@@ -94,6 +98,9 @@ export default function NewSurveyPage() {
   const [description, setDescription] = useState('');
   const [coverImageUrl, setCoverImageUrl] = useState<string | undefined>(undefined);
   const [welcomeImages, setWelcomeImages] = useState<string[]>([]);
+  const [cards,setCards]=useState<number[]>();
+  const [social,setSocial]=useState<Social>();
+  const [scratchCard,setScratchCard]=useState<ScratchStyle>();
   const [brand, setBrand] = useState(emptyBrand);
   const [rewardMode, setRewardMode] = useState<'fixed' | 'lottery'>('fixed');
   const [rewardPoints, setRewardPoints] = useState(0);
@@ -117,7 +124,7 @@ export default function NewSurveyPage() {
     value: {
       type, category, reviewModel, aiReviewEnabled, externalUrl,
       isExternal, estimatedMinutes, title, description, coverImageUrl,
-      welcomeImages, brand, rewardMode, rewardPoints, lotteryPrize, poolCoins, lotteryWinnerCount,
+      welcomeImages, brand, cards,social, scratchCard, rewardMode, rewardPoints, lotteryPrize, poolCoins, lotteryWinnerCount,
       lotteryDrawMode, lotteryDrawAt, deadlineTier, targetCount, audience,
       minutes, questions,
     },
@@ -134,6 +141,9 @@ export default function NewSurveyPage() {
       setCoverImageUrl(draft.coverImageUrl);
       setWelcomeImages(draft.welcomeImages);
       setBrand(draft.brand ?? emptyBrand);
+      setScratchCard(draft.scratchCard);
+      setSocial(draft.social);
+      setCards(draft.cards);
       setRewardMode(draft.rewardMode);
       setRewardPoints(draft.rewardPoints);
       setLotteryPrize(draft.lotteryPrize);
@@ -275,6 +285,8 @@ export default function NewSurveyPage() {
         estimatedMinutes: linkOnly
           ? (type === 'standard' ? estimatedMinutes : undefined)
           : minutes ? Number(minutes) : undefined,
+        theme: type==='standard' && !isExternal && (cards || social || scratchCard)
+          ? {social,cards:rewardMode==="fixed"?cards:undefined, scratchCard:supportsScratch(rewardMode,rewardPoints)?scratchCard:undefined} : undefined,
         rewardPoints: type === 'mutual' ? 0 : rewardPoints,
         ...brandFields(brand, type === 'standard' && !isExternal && rewardMode === 'fixed'),
         rewardMode: type === 'mutual' ? 'fixed' : rewardMode,
@@ -606,7 +618,11 @@ export default function NewSurveyPage() {
               onTargetChange={setTargetCount} onTierChange={setDeadlineTier} onRewardChange={setRewardPoints}/>
           )}
           {type === 'standard' && !isExternal && rewardMode === 'fixed' && <BrandReward value={brand} onChange={setBrand} />}
-          {closedBeta && <Quote amount={rewardPoints} target={targetCount}/>}
+          {type==='standard' && !isExternal && rewardMode==='fixed' &&
+            <ScratchOptions style={scratchCard} amount={rewardPoints} onChange={setScratchCard}/>}
+          {closedBeta && type==='standard' && !isExternal && <CommunitySettings value={social} onChange={setSocial}/>}
+          {closedBeta && type==="standard" && !isExternal && rewardMode==="fixed" && <CardPool cards={cards} target={targetCount} change={setCards}/>}
+          {closedBeta && <Quote extra={type==="standard"?pool(cards).cost:0} amount={rewardPoints} target={targetCount}/>}
           {!closedBeta && rewardMode === 'fixed' && (
           <PricingAdviceCard
             advice={pricingAdvice.data}

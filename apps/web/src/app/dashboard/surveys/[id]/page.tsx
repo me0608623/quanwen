@@ -1,4 +1,8 @@
 'use client';
+import {CardPool} from '@/components/card-pool';
+import {pool} from '@/lib/card-levels';
+import {CommunitySettings} from '@/components/paper-friends';
+import {ScratchOptions,supportsScratch} from '@/components/scratch-card';
 
 export const dynamic = 'force-static';
 export const dynamicParams = false;
@@ -356,7 +360,8 @@ export default function SurveyDetailPage() {
     }
 
     const infoFields = {
-      title, description, audienceCriteria, theme,
+      title, description, audienceCriteria,
+      theme: {...theme, scratchCard: survey?.type==='standard' && supportsScratch(rewardMode,rewardPoints,survey.externalUrl) ? theme.scratchCard : undefined},
       coverImageUrl: coverImageUrl ?? null,
       welcomeImages,
       thankYouMessage: thankYouMessage.trim() || null,
@@ -443,7 +448,7 @@ export default function SurveyDetailPage() {
       }
       const budget = result.isSuccess ? result.data : undefined;
       const requiresBudget = survey?.type !== 'mutual' && (
-        rewardMode === 'lottery' ? poolCoins > 0 : !survey?.externalUrl && rewardPoints > 0
+        rewardMode === 'lottery' ? poolCoins > 0 : !survey?.externalUrl && (rewardPoints > 0||pool(theme.cards).cost>0)
       );
       if (requiresBudget && (
         !budget || !Number.isSafeInteger(budget.requiredAmount) || budget.requiredAmount <= 0 ||
@@ -756,7 +761,7 @@ export default function SurveyDetailPage() {
       <SurveyStylePanel
         value={theme}
         onChange={(next) => {
-          setTheme(next);
+          setTheme({...next,cards:theme.cards,social:theme.social,scratchCard:theme.scratchCard});
           markDirty();
         }}
         disabled={!canEditInfo}
@@ -827,6 +832,14 @@ export default function SurveyDetailPage() {
       pricingLoading={pricingAdvice.isPending}
       disabled={!canEdit}
     />
+    {process.env.NEXT_PUBLIC_CLOSED_BETA==='1' && survey.type==='standard' && !survey.externalUrl &&
+      <div className="px-3"><CardPool cards={theme.cards} target={Math.min(targetCount,Number(autoCloseAfterN)||targetCount)} disabled={!canEdit} change={cards=>{setTheme(prev=>({...prev,cards}));markDirty()}}/></div>}
+    {process.env.NEXT_PUBLIC_CLOSED_BETA==="1" && survey.type==="standard" && !survey.externalUrl &&
+      <div className="px-3"><CommunitySettings value={theme.social} disabled={!canEditInfo}
+        onChange={social=>{setTheme(prev=>({...prev,social}));markDirty()}}/></div>}
+    {survey.type==='standard' && !survey.externalUrl && rewardMode==='fixed' &&
+      <div className="px-3"><ScratchOptions style={theme.scratchCard} amount={rewardPoints} disabled={!canEdit}
+        onChange={scratchCard=>{setTheme(prev=>({...prev,scratchCard}));markDirty()}}/></div>}
     {survey.type === 'standard' && !survey.externalUrl && rewardMode === 'fixed' &&
       <BrandReward value={brand} disabled={!canEdit} onChange={v => { setBrand(v); markDirty(); }} />}
     </div>
@@ -1358,7 +1371,8 @@ export default function SurveyDetailPage() {
                     </>
                   )}
                   <div className="flex justify-between">
-                    <span className="text-muted-foreground">實際鎖定預算</span>
+                    {pool(theme.cards).cost>0&&<span>含 {pool(theme.cards).count} 張刮刮卡 · {pool(theme.cards).cost} 問幣</span>}
+                    <span className="text-muted-foreground">發布所需預算</span>
                     <span className="font-semibold">{wenCoins(required)}</span>
                   </div>
                   <div className="flex justify-between">

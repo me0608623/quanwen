@@ -1,4 +1,9 @@
 'use client';
+import {Journal,Lounge} from '@/components/reader-journal';
+import {credited} from '@/lib/reader-journal';
+import {pool,levels} from '@/lib/card-levels';
+import {ReceiptCard,BonusReceipt} from '@/components/scratch-receipt';
+import {validStyle} from '@/components/scratch-card';
 import {memberApi} from '@/lib/hub';
 import {fits,fitOrder} from '@/lib/match-window';
 import {filterMarked,type Mark} from '@/lib/retention';
@@ -51,7 +56,8 @@ const TAB_KEYS = (['available', 'drafts', 'history', 'lottery', 'brand'] as cons
 
 const PAGE_SIZE = 20;
 
-function rewardLabel(survey: { rewardMode?: 'fixed' | 'lottery'; rewardPoints: number; lotteryPrize?: string | null; isBrandSurvey?: boolean; couponTitle?: string | null }) {
+function rewardLabel(survey: {cards?:number[]|null; rewardMode?: 'fixed' | 'lottery'; rewardPoints: number; lotteryPrize?: string | null; isBrandSurvey?: boolean; couponTitle?: string | null }) {
+  if(pool(survey.cards).count)return [survey.rewardPoints?wenCoins(survey.rewardPoints):'',survey.isBrandSurvey?'優惠券':'',pool(survey.cards).count+' 張刮刮卡'].filter(Boolean).join(' ＋ ');
   if (closedBeta && !survey.rewardPoints && !survey.isBrandSurvey) return '自願填答';
   if (survey.isBrandSurvey && survey.couponTitle && survey.rewardMode !== 'lottery') {
     return survey.rewardPoints > 0 ? `${wenCoins(survey.rewardPoints)} ＋ 優惠券` : '品牌優惠券';
@@ -126,6 +132,8 @@ function TasksContent() {
   };
   const filter = JSON.stringify([windowMinutes,view,category, sortBy, urgentOnly, query]);
   const availableLimit = page.filter === filter ? page.limit : PAGE_SIZE;
+  const [searchHistory,search]=useState('');
+  const [paidOnly,showPaid]=useState(false);
   const [historyLimit, setHistoryLimit] = useState(PAGE_SIZE);
   const { data: myProfile } = useMyProfile();
   const respondentProfile = isRespondentProfile(myProfile) ? myProfile : null;
@@ -155,7 +163,8 @@ function TasksContent() {
   const availableLotteryCount = surveys.filter((s) => s.rewardMode === 'lottery').length;
   const fixedRewardSurveys = surveys.filter((s) => s.rewardMode !== 'lottery');
   const potentialReward = fixedRewardSurveys.reduce((sum, s) => sum + (s.rewardPoints ?? 0), 0);
-  const earnedReward = earnings?.totalEarned ?? history
+  const shownHistory=history.filter(r=>r.surveyTitle.toLowerCase().includes(searchHistory.trim().toLowerCase())&&(!paidOnly||credited(r)>0));
+  const earnedReward = closedBeta ? history.reduce((sum,r)=>sum+credited(r),0) : earnings?.totalEarned ?? history
     .filter((r) => r.rewardStatus === 'paid' || (r.rewardStatus === undefined && r.status === 'rewarded'))
     .reduce((sum, r) => sum + (r.rewardPoints ?? 0), 0);
   const completedCount = history.filter((r) => r.status === 'rewarded' || r.status === 'submitted').length;
@@ -614,6 +623,12 @@ function TasksContent() {
       {/* History */}
       {tab === 'history' && (
         <div role="tabpanel" id="tasks-panel-history" aria-labelledby="tasks-tab-history" className="space-y-3">
+          {closedBeta&&!historyError&&!historyLoading&&<Journal earned={earnedReward}/>}
+          {history.length>0&&<div className="flex flex-wrap items-center gap-3 text-sm">
+            <input type="search" aria-label="搜尋填過的問卷" placeholder="搜尋填過的問卷" value={searchHistory} className="min-h-11 min-w-0 flex-1 rounded-xl border border-paper-line bg-background px-3 text-base" onChange={e=>{search(e.target.value);setHistoryLimit(PAGE_SIZE)}}/>
+            <label><input type="checkbox" aria-label="只看已入帳" checked={paidOnly} onChange={e=>{showPaid(e.target.checked);setHistoryLimit(PAGE_SIZE)}}/> 只看已入帳</label>
+            <span>共 {shownHistory.length} 筆</span>
+          </div>}
           <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
             {appeals.isError && <span role="alert">無法取得申訴進度，請重試。</span>}
             <button type="button" disabled={appeals.isFetching || historyLoading}
@@ -654,13 +669,13 @@ function TasksContent() {
             <div className="flex justify-end">
               <button
                 onClick={() => {
-                  const rows: string[][] = [['問卷', '狀態', '提交時間', '獎勵', '品質分']];
-                  for (const r of history) {
+                  const rows: string[][] = [['問卷', '狀態', '提交時間', '獎勵方式', '實收問幣', '刮刮卡等級', '其中刮刮卡問幣', '優惠券', '品質分']];
+                  for (const r of shownHistory) {
                     rows.push([
                       r.surveyTitle,
                       STATUS_LABELS[r.status] ?? r.status,
                       r.submittedAt ? new Date(r.submittedAt).toLocaleString('zh-TW') : '',
-                      rewardLabel(r),
+                      rewardLabel(r), String(credited(r)), r.cardPrize?levels[r.cardPrize.tier]?.name+'卡':'',String(r.cardPrize?.amount??0), r.couponTitle??'',
                       r.qualityScore != null ? String(r.qualityScore) : '',
                     ]);
                   }
@@ -678,7 +693,8 @@ function TasksContent() {
             </div>
           )}
 
-          {history.slice(0, historyLimit).map((r) => (
+          {history.length>0&&!shownHistory.length&&<p>沒有符合條件的紀錄。</p>}
+          {shownHistory.slice(0, historyLimit).map((r) => (
             <div key={r.responseId} className="rounded-xl border border-paper-line bg-background p-4 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
               <div className="flex-1 min-w-0">
                 <p className="font-medium truncate">{r.surveyTitle}</p>
@@ -721,6 +737,16 @@ function TasksContent() {
                 )}
                 {r.isBrandSurvey && ['submitted','rewarded'].includes(r.status) &&
                   <Link className="mt-2 inline-flex min-h-11 items-center text-xs font-semibold text-paper-forest underline" href={'/tasks/'+r.surveyId}>查看品牌問卷回饋與聯絡邀請</Link>}
+                {r.couponTitle&&<p className="mt-2 text-sm text-paper-forest">已領優惠券 · {r.couponTitle}</p>}
+                {closedBeta&&['submitted','pending_review','rewarded'].includes(r.status)&&<Lounge id={r.surveyId}/>}
+                {r.cardPrize&&<details className="mt-2"><summary className="cursor-pointer py-3 font-semibold text-paper-forest">
+                  {levels[r.cardPrize.tier]?.name}卡 · 加碼 +{r.cardPrize.amount} 問幣 · 刮開
+                </summary><BonusReceipt row={r}/></details>}
+                {r.cards&&!r.cardPrize&&r.status!=='rejected'&&<small>尚未獲得加碼卡</small>}
+                {validStyle(r.scratchCard)&&r.rewardStatus==='paid'&&Number(r.creditedPoints)>0&&
+                  <details className="mt-2"><summary className="cursor-pointer py-3 font-semibold text-paper-forest">查看獎勵刮刮卡</summary>
+                    <ReceiptCard row={r}/>
+                  </details>}
                 {r.ticket && <TicketLink id={r.surveyId} ticket={r.ticket}/>}
                 {r.rewardMode === 'lottery' && ['submitted', 'rewarded'].includes(r.status) && (
                   <p className="mt-1 text-xs font-semibold text-paper-brown">
@@ -741,18 +767,18 @@ function TasksContent() {
                   {r.rewardStatus === 'paid' ? '問幣已入帳' : r.rewardStatus === 'pending' ? '問幣待入帳'
                     : r.rewardStatus === 'held' ? '歷史獎勵核對中' : r.rewardStatus === 'review' ? '審核中' : STATUS_LABELS[r.status] ?? r.status}
                 </span>
-                {<p className="text-sm font-bold mt-1.5 text-paper-sage">{rewardLabel(r)}</p>}
+                {<p className="text-sm font-bold mt-1.5 text-paper-sage">{credited(r)>0?'實收 +'+credited(r)+' 問幣':r.rewardMode==='lottery'?rewardLabel(r):r.rewardPoints>0?'尚未入帳 · '+r.rewardPoints+' 問幣':r.cards?'抽加碼卡':'自願填答'}</p>}
               </div>
             </div>
           ))}
 
-          {historyLimit < history.length && (
+          {historyLimit < shownHistory.length && (
             <button
               type="button"
               onClick={() => setHistoryLimit((n) => n + PAGE_SIZE)}
               className="w-full rounded-xl border border-dashed border-paper-line py-3 text-sm font-medium text-paper-muted hover:bg-paper-sand transition-colors"
             >
-              載入更多（還有 {history.length - historyLimit} 筆）
+              載入更多（還有 {shownHistory.length - historyLimit} 筆）
             </button>
           )}
         </div>

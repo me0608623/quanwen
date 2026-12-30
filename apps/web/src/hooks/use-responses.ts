@@ -11,6 +11,7 @@ import type { SurveyTheme } from '@/hooks/use-surveys';
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface AvailableSurvey {
+  cards?: number[] | null;
   recommendation?:{score:number;reasons:string[];pick?:{
     order:number; source:'personal'|'urgent'|'new'|'discovery'|'random'; ticket:string;
   }};
@@ -105,6 +106,11 @@ export interface AnswerInput {
 }
 
 export interface MyResponseRecord {
+  cards?: number[]|null;
+  cardPrize?:{tier:number;amount:number}|null;
+  couponTitle?: string | null;
+  scratchCard?: SurveyTheme['scratchCard'] | null;
+  creditedPoints?: number | null;
   isBrandSurvey?:boolean;
   rewardStatus?: 'paid' | 'pending' | 'review' | 'held' | null;
   responseId: string;

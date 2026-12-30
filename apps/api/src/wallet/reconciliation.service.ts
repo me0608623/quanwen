@@ -249,8 +249,10 @@ export class ReconciliationService {
       .where(eq(journalEntries.accountName, 'voucher_payable'));
     report.totals.voucherPayableOutstanding = vouchers?.net ?? 0;
 
+    const [extras] = await db.select({net:sql<number>`COALESCE(SUM(credit_amount-debit_amount),0)::float8`})
+      .from(journalEntries).where(sql`account_name IN ('card_pool','avatar_redemption')`);
     const expectedEscrow = walletCashSum + walletLockedSum + report.totals.platformFeeRevenue
-      + report.totals.voucherPayableOutstanding + platformAdjNetCredit;
+      + report.totals.voucherPayableOutstanding + platformAdjNetCredit + (extras?.net ?? 0);
     const escrowDiff = totalEscrow - expectedEscrow;
     report.invariants.push({
       label: '託管帳 = 錢包總和 + 累計手續費 + 禮券應付 + 管理員調整',

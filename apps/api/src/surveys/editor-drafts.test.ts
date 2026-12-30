@@ -32,12 +32,13 @@ beforeAll(async () => {
 afterAll(async () => { await pg.close(); });
 
 it('serializes new autosaves, protects private history and rolls back failed manual saves', async () => {
-  const submit = () => drafts.save(one, 'new', { content: fresh, expectedVersion: 0 });
+  const withCard = { ...fresh, social: {roster:true,discussion:false,sticker:'bow'}, scratchCard: 'rose', rewardPoints: 5 };
+  const submit = () => drafts.save(one, 'new', { content: withCard, expectedVersion: 0 });
   const result = await Promise.allSettled([submit(), submit()]);
   expect(result.map(r => r.status).sort()).toEqual(['fulfilled', 'rejected']);
   expect((await drafts.list(other, 'new')).versions).toEqual([]);
   await expect(drafts.read(other, 'new', '1')).rejects.toThrow(NotFoundException);
-  expect((await drafts.read(one, 'new', '1')).content).toEqual(fresh);
+  expect((await drafts.read(one, 'new', '1')).content).toEqual(withCard);
   const commit = () => db.transaction(tx => commitEditorVersion(tx, one.user.id, 'new', 1));
   await expect(db.transaction(async tx => {
     await commitEditorVersion(tx, one.user.id, 'new', 1);
@@ -45,7 +46,7 @@ it('serializes new autosaves, protects private history and rolls back failed man
   })).rejects.toThrow('failed insert');
   await commit();
   await db.transaction(tx => attachNewHistory(tx, one.user.id, scope, 1));
-  expect((await drafts.read(one, scope, '1')).content).toEqual(existing);
+  expect((await drafts.read(one, scope, '1')).content).toEqual({ ...existing, rewardPoints: 5, theme: { social: {roster:true,discussion:false,sticker:'bow'}, scratchCard: 'rose' } });
   await pg.exec("DELETE FROM editor_draft_versions WHERE survey_id IS NOT NULL");
   await expect(commit()).rejects.toThrow(ConflictException);
   expect((await drafts.list(one, 'new')).versions[0].committed).toBe(true);
@@ -56,7 +57,7 @@ it('serializes new autosaves, protects private history and rolls back failed man
 });
 
 it('rejects consents and more than 50 questions', async () => {
-  for (const invalid of [{ lotteryTermsAccepted: true }, { questions: Array(51).fill(common.questions[0]) }]) {
+  for (const invalid of [{social:{roster:1,discussion:false,sticker:'bow'}},{social:{roster:true,discussion:true,sticker:'https://example.com'}},{ scratchCard: 'random' }, { lotteryTermsAccepted: true }, { questions: Array(51).fill(common.questions[0]) }]) {
     await expect(drafts.save(other, 'new', { content: { ...fresh, ...invalid }, expectedVersion: 0 })).rejects.toThrow('格式');
   }
 });

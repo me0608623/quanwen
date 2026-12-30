@@ -32,7 +32,7 @@ export const operatingMargin = sql`(
   'issuedPoints',coalesce(sum(amount) FILTER (WHERE type='points_in'),0),
   'deposits',coalesce(sum(amount) FILTER (WHERE type='deposit'),0),
   'depositReturns',coalesce(sum(amount) FILTER (WHERE external_provider='ecpay_stage_refund'),0),
-  'vouchers',coalesce(sum(amount) FILTER (WHERE type='coin_spend'),0),
+  'vouchers',coalesce(sum(amount) FILTER (WHERE type='coin_spend' AND external_provider IS DISTINCT FROM 'member_avatar' AND external_provider IS DISTINCT FROM 'card_buy'),0),
   'adjustments',coalesce(sum(support) FILTER (WHERE type='admin_adjustment'),0),
   'incomplete',count(*) FILTER (WHERE incomplete)
  ) FROM ledger

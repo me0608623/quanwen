@@ -53,7 +53,7 @@ export function LaunchTools({
     </section>
   );
 }
-export function Quote({ amount, target }: { amount: number; target: number }) {
+export function Quote({ amount, target,extra=0 }: {extra?:number; amount: number; target: number }) {
   const [hub, set] = useState<Hub>(),
     [quote, price] = useState<{ amount: number; unit: number }>(),
     [failed, fail] = useState(false);
@@ -91,7 +91,7 @@ export function Quote({ amount, target }: { amount: number; target: number }) {
       clearTimeout(timer);
     };
   }, [amount]);
-  const unit = quote?.amount === amount ? quote.unit : undefined;
+  const unit = amount===0?0:quote?.amount === amount ? quote.unit : undefined;
   if (failed)
     return (
       <p>
@@ -110,10 +110,10 @@ export function Quote({ amount, target }: { amount: number; target: number }) {
       </a>
       {!hub.flags.rewards ? (
         ' · 暫停新增問幣預算'
-      ) : unit && target > 0 ? (
+      ) : unit!==undefined && target > 0 ? (
         <p>
-          每份含服務費 {unit} × {target} 份，發布時保留 {target * unit} 問幣。
-          {target * unit > hub.balance ? '餘額不足，請調低獎勵或目標數量。' : '結案後退回未用預算。'}
+          每份含服務費 {unit} × {target} 份，加碼刮刮卡 {extra} 問幣，合計 {target * unit+extra} 問幣。
+          {target * unit + extra > hub.balance ? '餘額不足，請調低獎勵或目標數量。' : '結案後退回未用預算。'}
         </p>
       ) : null}
       {!hub.merchant && (

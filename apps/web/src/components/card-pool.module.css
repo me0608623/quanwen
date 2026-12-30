@@ -1,0 +1,126 @@
+.box,
+.terms {
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 14px 0;
+  padding: 12px;
+  border-radius: 16px;
+  border: 1px solid #ded6c4;
+  color: #284c42;
+  background: #fffdf7;
+  font:
+    14px/1.7 system-ui,
+    sans-serif;
+  text-align: left;
+  container-type: inline-size;
+}
+.box summary,
+.terms summary {
+  cursor: pointer;
+  font-weight: 700;
+  line-height: 1.6;
+  padding: 6px 0;
+}
+.box summary span {
+  float: right;
+  font-size: 13px;
+  color: #95532e;
+}
+.box p,
+.terms p {
+  font-size: 13px;
+  margin: 8px 0;
+  color: #5d584e;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  min-width: 0;
+  border: none;
+  margin: 16px 0;
+  padding: 0;
+}
+@container (min-width:410px) {
+  .grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (min-width:800px) {
+  .grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+.grid > div {
+  border-radius: 14px;
+  border: 1px solid var(--dark);
+  background: #fff;
+  min-width: 0;
+  overflow: hidden;
+}
+.grid > div[data-selected='true'] {
+  outline: 2px solid #b78032;
+  outline-offset: 2px;
+}
+.grid > div > button {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  padding: 10px 1px;
+  color: #fff8e4;
+  background:
+    radial-gradient(ellipse at top left, var(--tint), transparent 80%),
+    repeating-radial-gradient(circle at 100% 90%, #ffe29c20 0 1px, transparent 1px 6px), var(--dark);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.grid b {
+  font: 700 17px/1.6 serif;
+  letter-spacing: 1px;
+}
+.grid small {
+  font-size: 12px;
+}
+.step {
+  display: flex;
+  align-items: center;
+  height: 43px;
+}
+.step button,
+.step input {
+  color: var(--dark);
+  background: transparent;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  flex: 1;
+  width: 33%;
+  font-size: 16px;
+  text-align: center;
+}
+.step input {
+  appearance: textfield;
+  background: #faf6ea;
+  border-radius: 0;
+}
+.step input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.step button:disabled {
+  opacity: 0.35;
+}
+.total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.total button {
+  text-decoration: underline;
+  min-height: 40px;
+}
+.box p[role='alert'] {
+  color: #983b2d;
+}

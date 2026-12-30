@@ -1,4 +1,9 @@
 'use client';
+import {CardTerms} from '@/components/card-pool';
+import {Lounge} from '@/components/reader-journal';
+import {Sticker} from '@/components/paper-friends';
+import {ScratchReceipt} from '@/components/scratch-receipt';
+import {validStyle,supportsScratch} from '@/components/scratch-card';
 
 import { AnswerProgress, PaperSeal } from '@/components/paper/motion';
 import { ResponsePaper } from '@/components/paper/response';
@@ -355,6 +360,7 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
   // ── Submitted / already submitted ──
   if (submitted || survey.alreadySubmitted) {
     const justSubmitted = submitted === 'new';
+    const scratch=justSubmitted && (!!survey.theme?.cards || validStyle(survey.theme?.scratchCard) && supportsScratch(survey.rewardMode,survey.rewardPoints,survey.externalUrl));
     return (
       <GlassShell {...themeProps}>
         <GlassCard className="mx-auto mt-12 max-w-lg text-center">
@@ -379,7 +385,8 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
               {reviewMessage}
             </p>
           )}
-          {justSubmitted && !flagged && survey.rewardMode !== 'lottery' && survey.rewardPoints > 0 && (
+          {scratch && <ScratchReceipt id={id}/>}
+          {!scratch && justSubmitted && !flagged && survey.rewardMode !== 'lottery' && survey.rewardPoints > 0 && (
             <div className="mx-auto mb-6 max-w-sm rounded-xl border border-[#e6cca3] bg-[#fff6e4] p-4 text-paper-reward">
               <p className="text-sm">本次問卷獎勵</p>
               <strong className="block text-2xl tabular-nums">{wenCoins(survey.rewardPoints)}</strong>
@@ -441,6 +448,7 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
             )}
           </div>
         </GlassCard>
+        {process.env.NEXT_PUBLIC_CLOSED_BETA==='1' && <Lounge id={id} auto/>}
         {process.env.NEXT_PUBLIC_CLOSED_BETA !== '1' && justSubmitted && <div className="mx-auto max-w-lg"><PromotionSlot placement="complete" /></div>}
         {process.env.NEXT_PUBLIC_CLOSED_BETA !== '1' && survey.isBrandSurvey && <LeadOffer key={id} survey={id}/>}
       </GlassShell>
@@ -456,6 +464,8 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
         <Link href="/tasks?tab=drafts">未完成問卷</Link>
       </>}
       sidebar={<SidebarNav model={surveyModel} />}>
+      <Sticker pose={survey.theme?.social?.sticker}/>
+      <CardTerms cards={survey.theme?.cards}/>
       {/* Lottery disclosure */}
       {survey.rewardMode === 'lottery' && (
         <div className="my-5 rounded-xl border border-amber-300/40 bg-amber-50 p-4 text-xs leading-6 text-amber-700"

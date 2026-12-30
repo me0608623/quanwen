@@ -1,3 +1,4 @@
+import {sweepCards} from '../deployment/scratch-pool';
 import { ConflictException, Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { and, eq, sql } from 'drizzle-orm';
@@ -57,6 +58,7 @@ export class SettlementService implements OnApplicationBootstrap {
       more = processed === 20;
       if (continuation) return;
       await this.wallet.reconcileClosedBudgets();
+      await sweepCards(this.db,()=>this.logger.warn("刮刮卡待重試")).catch(()=>this.logger.warn("刮刮卡排程待重試"));
       const daily = await this.jobs.claim('reconcile');
       if (daily) {
         try {

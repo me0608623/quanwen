@@ -216,7 +216,7 @@ export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, 
       if(!body||typeof body.action!=='string')return fail(400);
       try{
         return office?await memberOffice(db,member,claims.sid,services,body,res):
-          await memberHub(db,member,services,body,res);
+          await memberHub(db,member,services,body,res,claims.sid);
       }catch(err){
         const status=(err as {getStatus?:()=>number})?.getStatus?.();
         return fail(status&&status>=400&&status<500?status:503);

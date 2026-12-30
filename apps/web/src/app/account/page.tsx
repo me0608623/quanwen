@@ -1,4 +1,5 @@
 "use client";
+import {Journal} from '@/components/reader-journal';
 
 import {useState,useEffect,useRef,type FormEvent} from "react";
 import {ArrowLeft, CheckCircle2, Mail} from "lucide-react";
@@ -90,6 +91,7 @@ function Editor({user}:{user:Account}){
         <p role="status">{notice}</p>
         {user.mailReady ? <a href="/auth/forgot-password">透過信箱重設密碼</a> : <p>目前無法寄送帳號信件，請稍後再試。</p>}
       </section>
+      {user.verified && <Journal shop/>}
       <form onSubmit={send} aria-busy={busy} onChange={()=>report("")}>
         <label>暱稱<input aria-label="暱稱" disabled={busy} required value={draft.displayName} autoComplete="nickname" onChange={e=>edit({...draft,displayName:e.target.value})}/></label>
         <p>以下資料可協助媒合問卷。選擇「不提供」即可清除該欄位。</p>

@@ -1,10 +1,14 @@
 'use client';
+import Link from 'next/link';
+import {Journal} from '@/components/reader-journal';
 import { LocalImport } from '@/components/local-import';
 import { useState, useEffect } from 'react';
 import { memberApi, dateLabel, type Hub } from '@/lib/hub';
 import { NextStep } from './next-step';
 import p from './paper.module.css';
 const types: Record<string, string> = {
+  card_win:'刮刮卡獎勵',card_buy:'刮刮卡購買',card_return:'刮刮卡退款',
+  avatar: '頭貼兌換',
   recall: '撤回核發',
   grant: '問幣申請',
   report: '問卷檢舉',
@@ -67,6 +71,7 @@ export default function Center() {
     <main className={p.page}>
       <small>我的券問　／　會員服務</small>
       <h1>問幣與優惠券</h1>
+      {data?.role==='respondent' && <><Journal/><Link href="/tasks?tab=history">查看填答紀錄與實收獎勵 →</Link></>}
       {notice && (
         <div role="status" className={p.message}>
           {notice}
@@ -119,7 +124,7 @@ export default function Center() {
               {data.ledger.map((t) => (
                 <div key={t.id} className={p.item}>
                   {types[t.type]}　
-                  {t.type === 'reward_out' || t.type === 'recall'
+                  {t.type === 'reward_out' || t.type === 'recall' || t.type === 'avatar' || t.type==='card_buy'
                     ? '−'
                     : t.type === 'refund'
                       ? '解鎖 '

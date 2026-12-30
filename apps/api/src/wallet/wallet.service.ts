@@ -1,3 +1,4 @@
+import {cardsOf,cost} from '../deployment/scratch-deck';
 import { inconsistentAwards } from './settlement-integrity';
 import { assessGuarantee } from './guarantee-policy';
 import { WorkQueue } from '../db/work-queue';
@@ -610,7 +611,7 @@ export class WalletService {
   }> {
     const wallet = await this.getWallet(surveyorId);
     const surveyRows = await this.db
-      .select({ rewardPoints: surveys.rewardPoints, targetCount: surveys.targetCount, surveyorId: surveys.surveyorId,
+      .select({ theme:surveys.theme,rewardPoints: surveys.rewardPoints, targetCount: surveys.targetCount, surveyorId: surveys.surveyorId,
         lotteryCoinAmount:surveys.lotteryCoinAmount, lotteryWinnerCount:surveys.lotteryWinnerCount,
         deadlineTier:surveys.deadlineTier, audienceCriteria:surveys.audienceCriteria, externalUrl:surveys.externalUrl })
       .from(surveys)
@@ -624,7 +625,7 @@ export class WalletService {
 
     // 含 10% 手續費，與實際發獎扣款一致；否則剛好足額本金的問卷會通過檢查卻發不出獎。
     const requiredAmount = survey.lotteryCoinAmount ? survey.lotteryCoinAmount * (survey.lotteryWinnerCount ?? 0)
-      : survey.externalUrl ? 0 : this.unitCostFor(survey.rewardPoints) * survey.targetCount;
+      : survey.externalUrl ? 0 : this.unitCostFor(survey.rewardPoints) * survey.targetCount + cost(cardsOf(survey.theme));
     const walletBalance = wallet?.cashBalance ?? 0;
 
     return {

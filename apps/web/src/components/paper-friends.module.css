@@ -1,0 +1,113 @@
+.animal {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.head,
+.paw {
+  transform-origin: 60px 92px;
+}
+.animal[data-pose='bow'] .head {
+  animation: bow 2.8s ease-in-out 3;
+}
+.animal[data-pose='wave'] .paw {
+  transform-origin: 81px 100px;
+  animation: wave 1.6s ease-in-out 5;
+}
+@keyframes bow {
+  0%,
+  12%,
+  78%,
+  100% {
+    transform: none;
+  }
+  40%,
+  55% {
+    transform: translateY(13px) scale(1.04, 0.8);
+  }
+}
+@keyframes wave {
+  0%,
+  100% {
+    transform: none;
+  }
+  32%,
+  68% {
+    transform: translate(19px, -28px) rotate(-30deg);
+  }
+  50% {
+    transform: translate(24px, -21px) rotate(25deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .animal[data-pose] .head,
+  .animal[data-pose] .paw {
+    animation: none;
+  }
+}
+.sticker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 10px auto;
+  color: #78422a;
+  font: 600 16px/1.5 serif;
+}
+.sticker > div {
+  flex: 0 0 clamp(60px, 18vw, 94px);
+}
+.sticker span {
+  border: 1px solid #e9caa6;
+  border-radius: 20px 20px 20px 4px;
+  padding: 9px 14px;
+  background: #fff6df;
+  transform: rotate(-2deg);
+  box-shadow: 0 4px 0 #c493610e;
+}
+.sticker button {
+  min-width: 40px;
+  height: 44px;
+  color: #766456;
+  font-size: 21px;
+}
+.settings {
+  margin: 18px 0;
+  border: 1px solid #e1d9c8;
+  border-radius: 18px;
+  padding: 14px;
+  min-width: 0;
+  background: #fffdf8;
+  color: #2b5046;
+  font-size: 14px;
+}
+.settings legend {
+  font: 700 17px serif;
+  padding: 0 6px;
+}
+.settings label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-weight: 600;
+  min-height: 42px;
+}
+.settings select {
+  padding: 9px;
+  border-radius: 10px;
+  background: #f0eee4;
+  max-width: 100%;
+}
+.settings input {
+  accent-color: #296052;
+  height: 18px;
+  width: 18px;
+}
+.settings small {
+  display: block;
+  color: #635f53;
+  font-size: 13px;
+  line-height: 1.65;
+}

@@ -110,11 +110,22 @@ export async function launchChecks(call, register, verify, data) {
   });
   const draft = await create(author.token, {
     rewardPoints: 5,
+    theme: {
+      cards: [4, 0, 0, 0, 0, 0],
+      scratchCard: 'jade',
+      social: { discussion: true, roster: true, sticker: 'bow' },
+    },
     targetCount: 4,
     isBrandSurvey: true,
     couponTitle: '合成優惠券',
     couponExpiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
   });
+  await publish(
+    author.token,
+    await create(author.token, { rewardPoints: 0, targetCount: 4, theme: { cards: [0, 0, 0, 0, 0, 1] } }),
+    [400],
+  );
+  assert.equal((await hub(author.token)).balance, 100);
   const toggle = (enabled) => office('feature', { id: 'rewards', enabled, note: '驗證發布保護' });
   await toggle(false);
   await publish(author.token, draft, [403]);
@@ -122,6 +133,7 @@ export async function launchChecks(call, register, verify, data) {
   await publish(author.token, draft);
   const unit = (await hub(author.token, { action: 'quote', amount: 5 })).unit;
   assert.equal((await hub(author.token)).locked, 4 * unit);
+  assert.equal((await hub(author.token)).balance, 80 - 4 * unit);
   const id = draft.id;
   const listing = (await overview()).listings.find((x) => x.id === id);
   assert.ok(listing.questions.length > 0);
@@ -139,6 +151,7 @@ export async function launchChecks(call, register, verify, data) {
   });
   const task = 'tasks/' + id;
   const form = await call(task, reader.token);
+  assert.equal(form.theme?.scratchCard, 'jade');
   const submit = {
     answers: [
       {
@@ -149,6 +162,11 @@ export async function launchChecks(call, register, verify, data) {
     startToken: form.startToken,
     fingerprintId: crypto.randomUUID(),
   };
+  assert.equal(form.theme.social.sticker, 'bow');
+  const lounge = { action: 'lounge', id };
+  const wear = { action: 'wear', skin: 'fox', cost: 5, confirm: '兌換頭貼' };
+  await hub(reader.token, lounge, [403]);
+  await hub(reader.token, wear, [409]);
   await call(task + '/submit', reader.token, submit);
   await call(task + '/submit', reader.token, submit, [400, 403, 409]);
   for (let i = 0; i < 35; i++) {
@@ -158,14 +176,27 @@ export async function launchChecks(call, register, verify, data) {
         id: review.id,
         note: '人工確認測試資料',
       });
-    if ((await hub(reader.token)).balance === 5) break;
+    if ((await hub(reader.token)).balance > 5) break;
     await new Promise((r) => setTimeout(r, 400));
   }
   const result = await hub(reader.token);
   assert.equal(result.progress.approved, 1);
   assert.equal(result.progress.saved, 0);
   assert.deepEqual(result.progress.projects, []);
-  assert.equal(result.balance, 5);
+  const bonus = result.ledger.find((t) => t.type === 'card_win')?.amount;
+  assert.ok(bonus >= 4 && bonus <= 6);
+  assert.equal(result.balance, 5 + bonus);
+  await call('tasks/history', author.token, null, [403]);
+  for (let view = 0; view < 2; view++) {
+    const items = (await call('tasks/history', reader.token)).filter((r) => r.surveyId === id);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].scratchCard, 'jade');
+    assert.equal(items[0].rewardStatus, 'paid');
+    assert.equal(items[0].creditedPoints, 5);
+    assert.deepEqual(items[0].cardPrize, { tier: 0, amount: bonus });
+    assert.equal(items[0].couponTitle, '合成優惠券');
+  }
+  assert.equal((await hub(reader.token)).balance, 5 + bonus);
   assert.equal(result.coupons.length, 1);
   const { code } = result.coupons[0];
   const redeem = (token, status) =>
@@ -174,6 +205,23 @@ export async function launchChecks(call, register, verify, data) {
   await redeem(author.token);
   await redeem(author.token, [409]);
   assert.equal((await hub(reader.token)).coupons[0].code, null);
+  assert.equal((await hub(reader.token, lounge)).listed, false);
+  await hub(staff.token, lounge, [403]);
+  await hub(reader.token, { action: 'roster', id, listed: true });
+  const post = { action: 'comment', id, content: '這份問卷很有意思！' };
+  await hub(reader.token, { ...post, content: 'name@example.com' }, [400]);
+  await hub(reader.token, post);
+  await hub(reader.token, post);
+  const view = await hub(author.token, lounge);
+  assert.equal(view.people.length, 1);
+  assert.equal(view.posts.length, 1);
+  assert.equal(view.posts[0].name, view.people[0].name);
+  assert.equal(view.posts[0].content, post.content);
+  assert.ok(!JSON.stringify(view).includes(reader.id));
+  await hub(author.token, { action: 'hidePost', id, post: view.posts[0].id });
+  await hub(reader.token, { action: 'roster', id, listed: false });
+  assert.equal((await hub(reader.token, lounge)).posts.length, 0);
+  assert.equal((await hub(author.token, lounge)).people.length, 0);
   const info = await hub(author.token, { action: 'insight', id });
   assert.equal(info.sample, 1);
   assert.deepEqual(info.evidence.range, [20.7, 100]);
@@ -184,6 +232,18 @@ export async function launchChecks(call, register, verify, data) {
   await office('pauseSurvey', { id, note: '解除暫停', release: true });
   await call('surveys/' + id + '/publish', author.token, {});
   await call('surveys/' + id + '/close', author.token, {});
+  const closet = () => hub(reader.token, { action: 'closet' });
+  assert.equal((await closet()).completed, 1);
+  await hub(reader.token, { ...wear, cost: 0 }, [409]);
+  await hub(reader.token, { ...wear, confirm: '' }, [409]);
+  const sales = await Promise.all([1, 2].map(() => hub(reader.token, wear, [200, 409])));
+  assert.equal(sales.filter((x) => x.ok).length, 1);
+  assert.equal((await closet()).balance, bonus);
+  await hub(reader.token, { action: 'wear', skin: 'bear', cost: 0 });
+  await hub(reader.token, { action: 'wear', skin: 'fox', cost: 0 });
+  assert.equal((await closet()).skin, 'fox');
+  assert.equal((await hub(reader.token)).ledger.filter((t) => t.type === 'avatar').length, 1);
+  console.log('PASS consent, pseudonyms, moderation, history, achievements and single avatar redemption');
   const settled = await hub(author.token);
   const project = settled.progress.projects.find((p) => p.id === id);
   assert.equal(project.issued, 1);
@@ -199,7 +259,7 @@ export async function launchChecks(call, register, verify, data) {
   assert.equal(Number(reconciled.funds.total), 100);
   assert.equal(Number(reconciled.funds.paid), 5);
   assert.equal(settled.locked, 0);
-  assert.equal(settled.balance, 100 - unit);
+  assert.equal(settled.balance, 100 - unit - bonus);
   console.log(
     'PASS insufficient budget rollback, feature gate, marks, one payout, single-use merchant coupon, moderation',
   );
@@ -247,7 +307,7 @@ export async function launchChecks(call, register, verify, data) {
     if (check) await office('approveResponse', { id: check.id, note: '互惠複核通過' });
   }
   assert.equal((await call(pair, author.token)).pair.status, 'both_done');
-  assert.equal((await hub(author.token)).balance, 100 - unit);
+  assert.equal((await hub(author.token)).balance, 100 - unit - bonus);
   await office('lock');
   await office('overview', {}, [403]);
   await call('members/switch', staff.token, { role: 'respondent' });

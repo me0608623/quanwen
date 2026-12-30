@@ -1,3 +1,4 @@
+import { community, communityActions } from './member-community';
 import { progress, reach } from './member-progress';
 import { blocked } from './coin-monitor';
 import { sql } from 'drizzle-orm';
@@ -10,8 +11,8 @@ import { noticeText, percent } from './ops-policy';
 import { evidence } from './evidence';
 import { cluster } from './local-outliers';
 
-export const canonicalId = (id: unknown): id is string =>
-  typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
+import { canonicalId } from './member-id';
+export { canonicalId };
 
 export async function memberHub(
   db: AppDb,
@@ -19,10 +20,12 @@ export async function memberHub(
   services: OfficeServices,
   body: Record<string, unknown>,
   res: Response,
+  sid: string,
 ) {
   const { action, id, kind, mark } = body;
   const fail = (n = 400) => res.status(n).json({ ok: false });
   const uid = user.id;
+  if (communityActions.includes(String(action))) return community(db,user,sid,body,res);
   if (action === 'home' || action === 'budget') {
     const account = (
       await db.execute(sql`SELECT cash_balance AS balance,locked_cash AS locked,
@@ -49,8 +52,8 @@ export async function memberHub(
  WHERE user_id=${uid} ORDER BY (resolved IS NULL) DESC,created DESC LIMIT 20`)
     ).rows;
     const ledger = (
-      await db.execute(sql`SELECT id,amount,CASE WHEN external_provider='member_recall' THEN 'recall' ELSE type::text END AS type,created_at AS created FROM transactions WHERE user_id=${uid}
- AND status='success' AND (type IN ('reward_in','reward_out','refund') OR external_provider IN ('member_grant','member_recall'))
+      await db.execute(sql`SELECT id,amount,CASE WHEN external_provider IN ('card_buy','card_win','card_return') THEN external_provider WHEN external_provider='member_avatar' THEN 'avatar' WHEN external_provider='member_recall' THEN 'recall' ELSE type::text END AS type,created_at AS created FROM transactions WHERE user_id=${uid}
+ AND status='success' AND (type IN ('reward_in','reward_out','refund') OR external_provider IN ('member_grant','member_recall','member_avatar','card_buy','card_win','card_return'))
  ORDER BY created_at DESC LIMIT 30`)
     ).rows;
     const coupons = (

@@ -218,6 +218,9 @@ export const DEADLINE_TIER_OPTIONS: Array<{
 ];
 
 export interface SurveyTheme {
+  cards?: number[];
+  social?: import('@/components/paper-friends').Social;
+  scratchCard?: 'jade' | 'rose';
   accentColor?: string;
   backgroundColor?: string;
   fontFamily?: 'sans' | 'serif' | 'rounded';

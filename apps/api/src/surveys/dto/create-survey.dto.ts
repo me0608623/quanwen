@@ -1,3 +1,4 @@
+import { CardsSchema } from '../../deployment/scratch-deck';
 import { fieldError, metricRule } from '../../../../../packages/shared-types/survey-fields';
 import { areaShape } from '../../profile/area';
 import { z } from 'zod';
@@ -102,7 +103,13 @@ export const SurveyQuestionSchema = z.object({
 
 // 樣式主題：問卷外觀設定，套用到填答頁與預覽。顏色限 #RGB / #RRGGBB
 const HEX_COLOR = z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, '顏色需為 #RRGGBB 格式');
+// Presentation only. This never changes allocation, eligibility or payout.
+export const SocialSchema = z.object({ roster: z.boolean(), discussion: z.boolean(), sticker: z.enum(["none","bow","wave"]) }).strict();
+export const ScratchStyleSchema = z.enum(['jade', 'rose']);
 export const SurveyThemeSchema = z.object({
+  cards: CardsSchema.optional(),
+  social: SocialSchema.optional(),
+  scratchCard: ScratchStyleSchema.optional(),
   accentColor: HEX_COLOR.optional(),
   backgroundColor: HEX_COLOR.optional(),
   fontFamily: z.enum(['sans', 'serif', 'rounded']).optional(),
