@@ -1372,7 +1372,7 @@ export default function SurveyDetailPage() {
                   )}
                   <div className="flex justify-between">
                     {pool(theme.cards).cost>0&&<span>含 {pool(theme.cards).count} 張刮刮卡 · {pool(theme.cards).cost} 問幣</span>}
-                    <span className="text-muted-foreground">發布所需預算</span>
+                    <span className="text-muted-foreground">{pool(theme.cards).cost>0?'發布所需預算':'實際鎖定預算'}</span>
                     <span className="font-semibold">{wenCoins(required)}</span>
                   </div>
                   <div className="flex justify-between">
