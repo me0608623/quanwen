@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
 test('跨平台題目須授權，取消不建卷，確認後儲存站內互惠草稿', async ({ page }) => {
   const writes: string[] = [];
   page.on('request', (r) => {
-    if (r.method() === 'POST' && r.url().includes('/surveys/import?')) writes.push(r.url());
+    if (r.method() === 'POST' && r.url().includes('/surveys/import')) writes.push(r.url());
   });
   await page.getByRole('tab', { name: '貼上題目' }).click();
   await page.getByText('載入範例').click();
@@ -23,7 +23,7 @@ test('跨平台題目須授權，取消不建卷，確認後儲存站內互惠�
   await page.getByText('返回修改').click();
   await expect(rights).not.toBeChecked();
   expect(writes).toHaveLength(1);
-  expect(writes[0]).toContain('action=preview');
+  expect(writes[0]).toContain('/import/preview?');
   await rights.check();
   await preview.click();
   await page.getByLabel(/設為站內互惠問卷/).check();
@@ -122,4 +122,35 @@ test('從互惠入口匯入 SurveyMonkey 設計，保留題序並預選互惠', 
   await page.getByRole('button', { name: '預覽題目' }).click();
   await expect(page.getByText('天天 ／ 偶爾')).toBeVisible();
   await expect(page.getByLabel(/設為站內互惠問卷/)).toBeChecked();
+});
+
+test('切換來源、清除再復原、重新整理後必須重新授權', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 960 });
+  const tab = page.getByRole('tab', { name: '貼上題目' });
+  await tab.click();
+  await page.getByText('載入範例').click();
+  const input = page.getByLabel('問卷名稱');
+  await input.fill('交通調查');
+  await page.getByRole('tab', { name: 'SurveyCake' }).click();
+  await tab.click();
+  await expect(input).toHaveValue('交通調查');
+  await page.getByRole('button', { name: '清除輸入' }).click();
+  await expect(page.getByRole('textbox', { name: '問卷名稱' })).toHaveValue('');
+  await page.getByRole('button', { name: '復原清除' }).click();
+  await expect(input).toHaveValue('交通調查');
+  await page.getByLabel(/我是權利人/).check();
+  await page.getByRole('button', { name: '預覽題目' }).click();
+  await expect(page.getByText(/已暫存於此分頁/)).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: '恢復預覽' }).click();
+  await expect(page.getByLabel('草稿名稱')).toHaveValue('交通調查');
+  await expect(page.getByLabel(/我是權利人/)).not.toBeChecked();
+  const save = page.getByRole('button', { name: '確認建立草稿' });
+  await expect(save).toBeDisabled();
+  await page.getByLabel(/我是權利人/).check();
+  await expect(save).toBeEnabled();
+  await page.getByRole('button', { name: '刪除暫存' }).click();
+  await page.reload();
+  await expect(tab).toBeVisible();
+  await expect(page.getByRole('button', { name: '恢復預覽' })).toHaveCount(0);
 });

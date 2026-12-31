@@ -1,0 +1,94 @@
+.root :is(button, summary, input:not([type='checkbox']), label:has(input[type='checkbox'])) {
+  min-height: 44px;
+}
+.root :is(button, a, input, textarea, summary):focus-visible {
+  outline: 2px solid #246050;
+  outline-offset: 3px;
+}
+.root :is(input, textarea):not([type='checkbox']) {
+  background: #fff;
+  border-color: #c8c2b4;
+}
+.root input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: #18574e;
+}
+.steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.steps li {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 0;
+  border-bottom: 3px solid #dedad1;
+  color: #6e695d;
+  font-size: 14px;
+}
+.steps li[data-reached='true'] {
+  border-color: #226054;
+  color: #174d44;
+  font-weight: 700;
+}
+.steps span {
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font: 600 12px var(--qw-sans, sans-serif);
+}
+.steps li[aria-current='step'] span {
+  color: white;
+  background: #205a50;
+  border-color: #205a50;
+}
+.panel {
+  box-shadow: 0 6px 20px #422e1210;
+}
+.panel :is(button, input, textarea) {
+  transition:
+    background-color 0.18s ease-out,
+    border-color 0.18s ease-out;
+}
+.root summary {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+@media (max-width: 540px) {
+  .steps li {
+    flex-direction: column;
+    font-size: 13px;
+  }
+  .root :is(input, textarea) {
+    font-size: 16px;
+  }
+  .root {
+    padding-inline: 2px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .panel > div:not([hidden]),
+  .panel > div > div:not([hidden]) {
+    animation: arrive 0.2s ease-out;
+  }
+  @keyframes arrive {
+    from {
+      opacity: 0.5;
+      transform: translateY(4px);
+    }
+  }
+}

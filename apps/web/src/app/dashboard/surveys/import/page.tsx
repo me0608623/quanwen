@@ -20,7 +20,12 @@ import {
   parseSurveyMonkey,
 } from '@/lib/question-transfer';
 import { InlineIcon } from '@/components/icons/inline-icon';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useHydrated } from '@/hooks/use-hydrated';
+import { useMe } from '@/hooks/use-auth';
+import css from './import.module.css';
+import { cachePreview, discard, readSnapshot, snapshotKey } from './recovery';
 import { useTabsKeyboard } from '@/hooks/use-tabs-keyboard';
 import { useRouter } from 'next/navigation';
 import { extractApiError } from '@/lib/extract-error';
@@ -61,7 +66,28 @@ type PanelProps = {
 };
 
 export default function SurveyImportPage() {
+  const { data: me, isLoading } = useMe();
+  const hydrated = useHydrated();
+  if (!hydrated || isLoading)
+    return (
+      <p role="status" className="p-6">
+        載入匯入工具…
+      </p>
+    );
+  return <ImportWorkspace key={me?.id ?? 'guest'} owner={me?.id} />;
+}
+
+function ImportWorkspace({ owner }: { owner?: string }) {
   const router = useRouter();
+  const { showToast, toastNode } = useAppToast();
+  const key = snapshotKey(owner);
+  const [backup, setBackup] = useState(() => readSnapshot(key, keys));
+  const [cached, setCached] = useState(false);
+  const [started, start] = useState(false);
+  const [slots, setSlots] = useState([{ tab: 'google-forms' as ImportTab, id: 0 }]);
+  const [undo, setUndo] = useState<number | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [fromMutual] = useState(() => new URLSearchParams(window.location.search).get('mode') === 'mutual');
   const [activeTab, select] = useState<ImportTab>('google-forms');
   const [rights, confirm] = useState(false);
   const generation = useRef(0);
@@ -74,29 +100,129 @@ export default function SurveyImportPage() {
   const [error, setError] = useState('');
   const save = useImportJson('draft');
   const source = tabs.find((t) => t.key === activeTab)!;
-  const Panel = source.panel;
+  const activeSlot = slots.find((s) => s.tab === activeTab)!;
   const preview = result?.template;
+  const reset = () => {
+    invalidate();
+    confirm(false);
+    setError('');
+    setResult(null);
+    if (preview) setBackup(readSnapshot(key, keys));
+    start(true);
+  };
+  const replaceInput = (restore: boolean) => {
+    reset();
+    setSlots([
+      { tab: activeTab, id: restore ? undo! : generation.current },
+      ...slots.filter((s) => s.tab !== activeTab || (!restore && s.id === activeSlot.id)),
+    ]);
+    setUndo(restore ? null : activeSlot.id);
+    showToast(restore ? '已復原輸入內容' : '已清除本頁輸入', 'success');
+  };
   const switchSource = (tab: ImportTab) => {
     if (tab === activeTab || save.isPending) return;
-    invalidate();
+    reset();
+    setSlots([
+      { tab, id: slots.find((s) => s.tab === tab)?.id ?? generation.current },
+      ...slots.filter((s) => s.tab !== tab && s.id !== undo),
+    ]);
+    setUndo(null);
     select(tab);
-    confirm(false);
-    setResult(null);
-    setError('');
   };
   const { handleKeyDown, registerRef } = useTabsKeyboard(keys, activeTab, switchSource);
   const created = result?.status === 'draft';
+  const step = created ? 4 : preview ? 3 : started || rights ? 2 : 1;
+  useEffect(() => {
+    if (step >= 3) heading.current?.focus();
+  }, [step]);
+  function acceptPreview(r: ImportResult, tab: ImportTab) {
+    if (generation.current !== current || !rights || tab !== activeTab) return;
+    if (!r.template || r.status !== 'preview') {
+      setError('預覽失敗，請重新確認來源。');
+      return;
+    }
+    invalidate();
+    setResult(r);
+    setError('');
+    setBackup(null);
+    setCached(cachePreview(key, tab, r));
+  }
   return (
-    <main className="mx-auto w-full max-w-3xl space-y-5 pb-12 text-paper-ink">
-      <header className="flex items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold">匯入問卷</h1>
-        <button type="button" onClick={() => router.back()} className="text-sm underline underline-offset-4">
-          返回
-        </button>
+    <main className={css.root + ' mx-auto w-full max-w-3xl space-y-5 pb-12 text-paper-ink'}>
+      {toastNode}
+      <nav aria-label="麵包屑" className="flex items-center gap-3 text-sm text-paper-muted">
+        <Link
+          className="inline-flex min-h-11 items-center underline underline-offset-4"
+          href={fromMutual ? '/mutual' : '/dashboard'}
+        >
+          {fromMutual ? '互惠問卷' : '我的問卷'}
+        </Link>
+        <span aria-hidden>›</span>
+        {preview ? (
+          <button disabled={save.isPending} onClick={reset} className="underline underline-offset-4">
+            匯入問卷
+          </button>
+        ) : (
+          '匯入問卷'
+        )}
+        {step >= 3 && (
+          <>
+            <span aria-hidden>›</span>
+            <span aria-current="page">{created ? '草稿已建立' : '預覽核對'}</span>
+          </>
+        )}
+      </nav>
+      <header>
+        <h1
+          ref={heading}
+          tabIndex={-1}
+          className="mb-2 scroll-mt-24 font-serif text-3xl font-bold outline-none"
+        >
+          {fromMutual ? '匯入互惠問卷' : '匯入問卷'}
+        </h1>
+        <p className="text-sm leading-6 text-paper-muted">
+          將題目轉成可編輯的草稿。原問卷保持不變，歷史回覆不會搬過來。
+        </p>
       </header>
-      <p className="text-sm leading-6">
-        把現有題目轉成可以編輯的券問草稿。原問卷保持不變，歷史回覆不會搬過來。
-      </p>
+      <ol aria-label="匯入進度" className={css.steps}>
+        {['選擇來源', '輸入內容', '預覽核對', '建立草稿'].map((label, i) => (
+          <li key={label} data-reached={step >= i + 1} aria-current={step === i + 1 ? 'step' : undefined}>
+            <span>{step > i + 1 ? '✓' : i + 1}</span>
+            {label}
+          </li>
+        ))}
+      </ol>
+      {backup && !preview && !created && (
+        <aside className="rounded-xl border border-paper-line bg-paper-sand p-4 text-sm">
+          <strong>上次預覽的 {backup.result.questionsCount} 題還在此分頁</strong>
+          <p>恢復後請重新確認授權與轉換提醒。</p>
+          <div className="flex gap-5">
+            <button
+              type="button"
+              className="font-bold underline"
+              onClick={() => {
+                const saved = readSnapshot(key, keys);
+                setBackup(null);
+                if (!saved) return showToast('暫存已過期，請重新匯入', 'info');
+                switchSource(saved.source as ImportTab);
+                confirm(false);
+                setCached(true);
+                setResult(saved.result);
+              }}
+            >
+              恢復預覽
+            </button>
+            <button
+              onClick={() => {
+                discard(key);
+                setBackup(null);
+              }}
+            >
+              捨棄暫存
+            </button>
+          </div>
+        </aside>
+      )}
       {!created && (
         <>
           <div
@@ -116,7 +242,10 @@ export default function SurveyImportPage() {
                 ref={(el) => registerRef(key, el)}
                 onKeyDown={handleKeyDown}
                 disabled={save.isPending}
-                onClick={() => switchSource(key)}
+                onClick={() => {
+                  start(true);
+                  switchSource(key);
+                }}
                 className={
                   'min-h-11 rounded-lg px-2 text-sm font-semibold ' +
                   (activeTab === key ? 'bg-paper-ink text-white' : 'hover:bg-white/70')
@@ -131,53 +260,107 @@ export default function SurveyImportPage() {
             role="tabpanel"
             id={'import-panel-' + activeTab}
             aria-labelledby={'import-tab-' + activeTab}
-            className="space-y-5 rounded-2xl border border-paper-line bg-white p-4 sm:p-6"
+            className={css.panel + ' space-y-5 rounded-2xl border border-paper-line bg-white p-4 sm:p-6'}
           >
             {!preview && (
-              <div>
-                <label className="flex items-start gap-3 text-sm font-semibold leading-6">
-                  <input
-                    type="checkbox"
-                    checked={rights}
-                    onChange={(e) => {
-                      invalidate();
-                      confirm(e.target.checked);
-                    }}
-                    className="mt-1 size-4 shrink-0 accent-teal-800"
-                  />
-                  我是權利人或已獲授權，可在券問重製及使用題目，並已移除填答紀錄與個資。
-                </label>
-                <p className="ml-7 mt-1 text-xs leading-5 text-paper-muted">
-                  公開連結不代表授權。量表、圖片與題庫請另查授權範圍。請勿為了匯入而公開私人表單。
-                  {closed && '會員須先完成信箱驗證。'}
-                </p>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-semibold">{source.label}</h2>
+                <div className="flex gap-3 text-sm text-paper-muted underline underline-offset-4">
+                  {undo !== null && <button onClick={() => replaceInput(true)}>復原清除</button>}
+                  <button onClick={() => replaceInput(false)}>清除輸入</button>
+                </div>
               </div>
             )}
-            <div hidden={!!preview}>
-              <Panel
-                key={activeTab}
-                disabled={!rights || !!preview}
-                onError={(message) => {
-                  if (generation.current === current) setError(message);
-                }}
-                onSuccess={(r) => {
-                  if (generation.current !== current) return;
-                  if (!rights || !r.template || r.status !== 'preview') {
-                    setError('預覽失敗，請重新確認來源。');
-                    return;
-                  }
-                  invalidate();
-                  setResult(r);
-                  setError('');
-                }}
-              />
+            <div className="rounded-xl bg-paper-sand/70 p-3">
+              <label className="flex items-start gap-3 text-sm font-semibold leading-6">
+                <input
+                  aria-label="我是權利人或已獲授權，可在券問重製及使用題目，並已移除填答紀錄與個資。"
+                  type="checkbox"
+                  checked={rights}
+                  disabled={save.isPending}
+                  onChange={(e) => {
+                    invalidate();
+                    confirm(e.target.checked);
+                  }}
+                  className="mt-1 size-4 shrink-0 accent-teal-800"
+                />
+                我是權利人或已獲授權，可在券問重製及使用題目，並已移除填答紀錄與個資。
+              </label>
+              <p className="ml-7 mt-1 text-xs leading-5 text-paper-muted">
+                公開連結不代表授權。量表、圖片與題庫請另查授權範圍。請勿為了匯入而公開私人表單。
+                {closed && '會員須先完成信箱驗證。'}
+              </p>
+              <details className="ml-7 text-xs text-paper-muted">
+                <summary title="他人編製的量表、圖片或題庫可能需要另外授權">
+                  哪些內容需要另外取得授權？
+                </summary>
+                若題目來自他人編製的量表、題庫或教材，請先核對授權是否涵蓋重製、修改與線上發布。無法確認時，請先移除相關內容。
+              </details>
+            </div>
+            <div
+              hidden={!!preview}
+              onClick={(event) => {
+                if ((event.target as Element).closest('[data-source-mode]')) {
+                  reset();
+                }
+              }}
+              onChange={() => {
+                invalidate();
+                start(true);
+                setError('');
+              }}
+            >
+              {slots.map(({ tab, id }) => {
+                const Panel = tabs.find((t) => t.key === tab)!.panel;
+                const active = id === activeSlot.id;
+                return (
+                  <div hidden={!active} key={tab + id}>
+                    <Panel
+                      disabled={!rights || !!preview || !active}
+                      onError={(message) => {
+                        if (active && generation.current === current) setError(message);
+                      }}
+                      onSuccess={(r) => {
+                        if (active) acceptPreview(r, tab);
+                      }}
+                    />
+                  </div>
+                );
+              })}
               {!rights && <p className="mt-3 text-xs text-paper-muted">請先勾選上方授權聲明，再預覽題目。</p>}
             </div>
+            {preview && (
+              <div className="text-sm text-paper-muted" role="status">
+                {cached ? '已暫存於此分頁，最多保留 24 小時。' : '本次預覽未暫存，請在離開前建立草稿。'}
+                {cached && (
+                  <button
+                    className="ml-3 underline"
+                    onClick={() => {
+                      discard(key);
+                      setCached(false);
+                    }}
+                  >
+                    刪除暫存
+                  </button>
+                )}
+              </div>
+            )}
             {preview && (
               <ImportPreview
                 template={preview}
                 warnings={result.warnings}
                 busy={save.isPending}
+                authorized={rights}
+                rename={(title) => {
+                  if (
+                    cached &&
+                    !cachePreview(key, activeTab, {
+                      ...result,
+                      template: { ...preview, survey: { ...preview.survey, title } },
+                    })
+                  )
+                    setCached(false);
+                }}
                 back={() => {
                   setResult(null);
                   setError('');
@@ -190,6 +373,9 @@ export default function SurveyImportPage() {
                     { ...template },
                     {
                       onSuccess: (r) => {
+                        discard(key);
+                        setCached(false);
+                        showToast('草稿已建立，尚未發布', 'success');
                         setResult({ ...r, warnings: [...new Set([...result.warnings, ...r.warnings])] });
                         confirm(false);
                       },
@@ -231,6 +417,7 @@ function TextPanel({ onSuccess, onError, disabled }: PanelProps) {
       <label className="block text-sm">
         問卷名稱
         <input
+          aria-label="問卷名稱"
           value={title}
           onChange={(e) => name(e.target.value)}
           maxLength={200}
@@ -240,6 +427,7 @@ function TextPanel({ onSuccess, onError, disabled }: PanelProps) {
       <label className="block text-sm">
         題目與選項
         <textarea
+          aria-label="題目與選項"
           rows={10}
           className="mt-1 block w-full rounded-md border p-3"
           value={content}
@@ -293,12 +481,16 @@ function ImportPreview({
   template,
   warnings,
   busy,
+  authorized,
+  rename,
   back,
   save,
 }: {
   template: ImportTemplate;
   warnings: string[];
   busy: boolean;
+  authorized: boolean;
+  rename: (title: string) => void;
   back: () => void;
   save: (t: ImportTemplate) => void;
 }) {
@@ -310,18 +502,39 @@ function ImportPreview({
       (!survey.externalUrl && new URLSearchParams(window.location.search).get('mode') === 'mutual'),
   );
   const [accepted, ack] = useState(false);
+  const skipped = warnings.filter((w) => /^(略過第|跳過第|第 .+已略過)/.test(w)).length;
+  const review = warnings.length - skipped;
   return (
     <div className="space-y-4 break-words">
       <h2 className="text-lg font-bold" role="status">
         預覽 · {survey.questions.length} 題
       </h2>
+      <div className="grid grid-cols-3 divide-x divide-paper-line rounded-xl bg-paper-sand py-3 text-center text-sm">
+        {(
+          [
+            ['成功轉換', survey.questions.length],
+            ['略過項目', skipped],
+            ['待核對提醒', review],
+          ] as const
+        ).map(([text, n]) => (
+          <div key={text}>
+            <strong className="block text-xl tabular-nums">{n}</strong>
+            {text}
+          </div>
+        ))}
+      </div>
       <label className="block text-sm">
         草稿名稱
         <input
+          aria-label="草稿名稱"
           className="mt-1 block w-full rounded-md border p-2"
           value={title}
           maxLength={200}
-          onChange={(e) => name(e.target.value)}
+          disabled={busy}
+          onChange={(e) => {
+            name(e.target.value);
+            rename(e.target.value);
+          }}
         />
       </label>
       {survey.description && <p className="whitespace-pre-line text-sm">{survey.description}</p>}
@@ -331,6 +544,10 @@ function ImportPreview({
       <p className="text-sm leading-6">
         請核對選項、必填與題序。外部平台的分頁、圖片與跳題規則可能需要在編輯器重設。建立草稿後仍須自行發布。
       </p>
+      <details className="text-sm text-paper-muted">
+        <summary title="建立草稿後，可於編輯器手動補上漏題">如何處理被略過的項目？</summary>
+        請對照原問卷，在建立草稿後手動補上漏題與跳題設定。提醒數量包含整份問卷的設定，一題可能有多則提醒。
+      </details>
       {warnings.length > 0 && (
         <aside className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
           <ul className="list-inside list-disc">
@@ -339,7 +556,13 @@ function ImportPreview({
             ))}
           </ul>
           <label className="mt-2 flex gap-2">
-            <input type="checkbox" checked={accepted} onChange={(e) => ack(e.target.checked)} />
+            <input
+              aria-label="我已確認略過的項目與轉換提醒"
+              type="checkbox"
+              disabled={busy}
+              checked={accepted}
+              onChange={(e) => ack(e.target.checked)}
+            />
             我已確認略過的項目與轉換提醒
           </label>
         </aside>
@@ -367,7 +590,9 @@ function ImportPreview({
       {!survey.externalUrl && (
         <label className="flex items-start gap-2 text-sm">
           <input
+            aria-label="設為站內互惠問卷（不發問幣，發布並配對後須在期限內互填）"
             type="checkbox"
+            disabled={busy}
             className="mt-1"
             checked={mutual}
             onChange={(e) => setMutual(e.target.checked)}
@@ -378,7 +603,7 @@ function ImportPreview({
       <div className="flex flex-wrap gap-3">
         <button
           type="button"
-          disabled={busy || !title.trim() || (!accepted && warnings.length > 0)}
+          disabled={!authorized || busy || !title.trim() || (!accepted && warnings.length > 0)}
           className="rounded-lg bg-paper-ink px-5 py-2 font-semibold text-white disabled:opacity-50"
           onClick={() =>
             save({
@@ -452,6 +677,7 @@ function ImportAppealSection({ highlight }: { highlight: boolean }) {
           <div>
             <label className="mb-1 block text-xs font-medium">問卷連結 *</label>
             <input
+              aria-label="問卷連結"
               type="url"
               value={surveyUrl}
               onChange={(e) => setSurveyUrl(e.target.value)}
@@ -462,6 +688,7 @@ function ImportAppealSection({ highlight }: { highlight: boolean }) {
           <div>
             <label className="mb-1 block text-xs font-medium">問卷主題（選填）</label>
             <input
+              aria-label="問卷主題（選填）"
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -472,6 +699,7 @@ function ImportAppealSection({ highlight }: { highlight: boolean }) {
           <div>
             <label className="mb-1 block text-xs font-medium">說明（選填）</label>
             <textarea
+              aria-label="說明（選填）"
               value={note}
               onChange={(e) => setNote(e.target.value)}
               rows={2}
@@ -590,6 +818,7 @@ function CsvImportPanel({
         }`}
       >
         <input
+          aria-label="上傳 CSV"
           ref={inputRef}
           type="file"
           accept=".csv,.txt"
@@ -716,6 +945,7 @@ function ExcelImportPanel({
         }`}
       >
         <input
+          aria-label="上傳 Excel"
           ref={inputRef}
           type="file"
           accept=".xlsx,.xls"
@@ -821,6 +1051,7 @@ function JsonImportPanel({
       </p>
       <div className="flex items-center gap-3">
         <input
+          aria-label="上傳 JSON"
           ref={inputRef}
           type="file"
           accept=".json"
@@ -844,6 +1075,7 @@ function JsonImportPanel({
       <div>
         <label className="mb-1 block text-sm font-medium">或直接貼上 JSON</label>
         <textarea
+          aria-label="問卷 JSON 內容"
           value={jsonText}
           onChange={(e) => {
             fileVersion.current++;
@@ -925,6 +1157,7 @@ function GoogleFormsImportPanel({
       <div className="flex gap-2">
         <button
           type="button"
+          data-source-mode
           onClick={() => setMode('url')}
           className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
             mode === 'url' ? 'bg-muted font-semibold' : 'text-muted-foreground hover:bg-muted/50'
@@ -934,6 +1167,7 @@ function GoogleFormsImportPanel({
         </button>
         <button
           type="button"
+          data-source-mode
           onClick={() => setMode('googleJson')}
           className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
             mode === 'googleJson' ? 'bg-muted font-semibold' : 'text-muted-foreground hover:bg-muted/50'
@@ -947,6 +1181,7 @@ function GoogleFormsImportPanel({
         <div>
           <label className="mb-1 block text-sm font-medium">Google Forms 連結</label>
           <input
+            aria-label="Google 表單連結"
             type="url"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
@@ -962,6 +1197,7 @@ function GoogleFormsImportPanel({
         <div>
           <label className="mb-1 block text-sm font-medium">Google Forms API 問卷 JSON</label>
           <textarea
+            aria-label="Google 表單設計 JSON"
             value={googleJson}
             onChange={(e) => setGoogleJson(e.target.value)}
             placeholder="貼上由 forms.get 取得的表單定義（info、items）"
@@ -1041,6 +1277,7 @@ function GoogleSheetsImportPanel({
       <div>
         <label className="mb-1 block text-sm font-medium">Google Sheets 連結</label>
         <input
+          aria-label="Google Sheets 連結"
           type="url"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
@@ -1054,6 +1291,7 @@ function GoogleSheetsImportPanel({
           Sheet GID <span className="font-normal text-muted-foreground">（選填，預設第一個 sheet）</span>
         </label>
         <input
+          aria-label="Sheet GID（選填，預設第一個 sheet）"
           type="text"
           value={gid}
           onChange={(e) => setGid(e.target.value)}
@@ -1095,7 +1333,7 @@ function ImportResultCard({ result, onEdit }: { result: ImportResult; onEdit: ()
 
       <div className="text-sm text-green-800 space-y-1">
         <p>
-          已建立問卷草稿，共 <span className="font-semibold">{result.questionsCount}</span> 題。
+          尚未發布。已建立問卷草稿，共 <span className="font-semibold">{result.questionsCount}</span> 題。
         </p>
         {result.warnings.length > 0 && (
           <div className="mt-2 rounded-md bg-yellow-50 border border-yellow-200 px-3 py-2">
@@ -1220,6 +1458,7 @@ function PdfImportPanel({
         }`}
       >
         <input
+          aria-label="上傳 PDF"
           ref={inputRef}
           type="file"
           accept=".pdf"
@@ -1322,6 +1561,7 @@ function SurveyCakeImportPanel({
       <div className="flex gap-2">
         <button
           type="button"
+          data-source-mode
           onClick={() => setMode('url')}
           className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
             mode === 'url' ? 'bg-muted font-semibold' : 'text-muted-foreground hover:bg-muted/50'
@@ -1331,6 +1571,7 @@ function SurveyCakeImportPanel({
         </button>
         <button
           type="button"
+          data-source-mode
           onClick={() => setMode('json')}
           className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
             mode === 'json' ? 'bg-muted font-semibold' : 'text-muted-foreground hover:bg-muted/50'
@@ -1344,6 +1585,7 @@ function SurveyCakeImportPanel({
         <div>
           <label className="mb-1 block text-sm font-medium">SurveyCake 連結</label>
           <input
+            aria-label="SurveyCake 連結"
             type="url"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
@@ -1359,6 +1601,7 @@ function SurveyCakeImportPanel({
         <div>
           <label className="mb-1 block text-sm font-medium">SurveyCake JSON</label>
           <textarea
+            aria-label="SurveyCake 設計 JSON"
             value={jsonText}
             onChange={(e) => setJsonText(e.target.value)}
             placeholder="從 SurveyCake 匯出的 JSON，貼在這裡"

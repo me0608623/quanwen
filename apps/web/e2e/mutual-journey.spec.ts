@@ -81,3 +81,42 @@ for (const width of [1366, 390]) {
     await expect(page.getByText('外部互惠測試 ' + width, { exact: true })).toBeVisible();
   });
 }
+
+test('手機配對池分批載入、更新、取消與失效提示', async ({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await login(page,'surveyor');
+  const items=Array.from({length:23},(_,i)=>({
+    id:'00000000-0000-4000-8000-'+String(i).padStart(12,'0'),
+    surveyId:'00000000-0000-4000-9000-'+String(i).padStart(12,'0'),
+    surveyTitle:'城市漫遊問卷 '+i, category:'休閒', external:i===0, estimatedMinutes:3,
+    owner:{displayName:'互惠會員',reputationScore:4}, createdAt:new Date().toISOString(),
+  }));
+  let matches=0, refreshed=0;
+  await page.route('**/mutual/pool?*',route=>{
+    const next=new URL(route.request().url()).searchParams.has('cursor');
+    if(!next)refreshed++;
+    return route.fulfill({json:next?{items:items.slice(19),nextCursor:null}:{items:items.slice(0,20),nextCursor:'more'}});
+  });
+  await page.route('**/mutual/match-by-code',route=>{
+    matches++;
+    return route.fulfill({status:404,json:{message:'配對已失效'}});
+  });
+  await page.goto('/mutual');
+  await page.getByRole('button',{name:'更新配對池'}).click();
+  await expect.poll(()=>refreshed).toBeGreaterThan(1);
+  const buttons=page.getByRole('button',{name:'確認配對條件'});
+  await buttons.first().click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog.getByText(/外部問卷須上傳截圖/)).toBeVisible();
+  await dialog.getByText('返回列表').click();
+  expect(matches).toBe(0);
+  await page.getByText('城市漫遊問卷 19',{exact:true}).scrollIntoViewIfNeeded();
+  await expect(buttons).toHaveCount(23);
+  await buttons.last().click();
+  await dialog.getByText('確認並配對').click();
+  await expect(dialog.getByRole('alert')).toContainText('配對已失效');
+  expect(matches).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});

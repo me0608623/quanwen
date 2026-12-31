@@ -172,6 +172,21 @@ export class MutualService {
   }
 
   async listAvailablePool(userId: string): Promise<MutualPoolItem[]> {
+    return (await this.poolPage(userId)).items;
+  }
+
+  async poolPage(userId: string, cursor?: unknown) {
+    let before;
+    if (cursor !== undefined) {
+      const parts = typeof cursor === 'string' && cursor.length < 90 ? cursor.split('|') : [];
+      const [time, id] = parts;
+      if (parts.length !== 2 || !UUID_RE.test(id) ||
+          !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(time) ||
+          !Number.isFinite(Date.parse(time)) || new Date(time).toISOString().slice(0, 23) !== time.slice(0, 23)) {
+        throw new BadRequestException('分頁位置無效，請重新整理配對池。');
+      }
+      before = sql`(${mutualPairs.createdAt}, ${mutualPairs.id}) < (${time}::timestamptz, ${id}::uuid)`;
+    }
     // 尚未發佈時可先瀏覽兩種問卷。有候選問卷時，先篩選再取最新 20 份。
     const modes = await this.db
       .selectDistinct({ needsProof })
@@ -201,6 +216,8 @@ export class MutualService {
         ownerName: users.displayName,
         reputationScore: respondentProfiles.reputationScore,
         createdAt: mutualPairs.createdAt,
+        // Preserve PostgreSQL microseconds across the JS Date boundary.
+        stamp: sql<string>`to_char(${mutualPairs.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
       })
       .from(mutualPairs)
       .innerJoin(surveys, eq(surveys.id, mutualPairs.aSurveyId))
@@ -208,7 +225,7 @@ export class MutualService {
       .leftJoin(respondentProfiles, eq(respondentProfiles.userId, mutualPairs.aUserId))
       .where(
         and(
-          availablePair,
+          availablePair, before,
           ne(mutualPairs.aUserId, userId),
           modes.length === 1 ? eq(needsProof, modes[0].needsProof) : undefined,
           or(needsProof, and(
@@ -217,10 +234,10 @@ export class MutualService {
           )),
         ),
       )
-      .orderBy(desc(mutualPairs.createdAt))
-      .limit(20);
+      .orderBy(desc(mutualPairs.createdAt), desc(mutualPairs.id))
+      .limit(21);
 
-    return rows.map((row) => ({
+    const items: MutualPoolItem[] = rows.slice(0, 20).map((row) => ({
       id: row.id,
       surveyId: row.surveyId,
       surveyTitle: row.surveyTitle,
@@ -236,6 +253,7 @@ export class MutualService {
       },
       createdAt: row.createdAt,
     }));
+    return { items, nextCursor: rows.length > 20 ? rows[19].stamp + '|' + rows[19].id : null };
   }
 
   async matchByCode(userId: string, code: string): Promise<{ pairId: string }> {

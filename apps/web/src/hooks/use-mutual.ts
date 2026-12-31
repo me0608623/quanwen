@@ -1,6 +1,6 @@
 'use client';
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
 function shouldRetry(failureCount: number, error: unknown): boolean {
@@ -162,13 +162,20 @@ export function useMutualPoolStats() {
   });
 }
 
+type PoolPage = {items: MutualPoolItem[]; nextCursor: string | null};
+
 export function useMutualPool() {
-  return useQuery<MutualPoolItem[]>({
-    queryKey: ['mutual', 'pool'],
-    queryFn: async () => {
-      const { data } = await api.get<MutualPoolItem[]>('/mutual/pool');
-      return data;
+  return useInfiniteQuery({
+    queryKey: ['mutual', 'pool', 'pages'],
+    initialPageParam: null as string | null,
+    queryFn: async ({pageParam, signal}): Promise<PoolPage> => {
+      const {data} = await api.get<PoolPage | MutualPoolItem[]>('/mutual/pool', {
+        params: {paged: 1, cursor: pageParam ?? undefined}, signal,
+      });
+      // Older servers return the first batch only during a rolling deployment.
+      return Array.isArray(data) ? {items:data,nextCursor:null} : data;
     },
+    getNextPageParam: page => page.nextCursor ?? undefined,
     staleTime: 15_000,
     refetchInterval: 30_000,
     retry: shouldRetry,

@@ -84,7 +84,7 @@ export default function NewSurveyPage() {
   const { showToast, toastNode } = useAppToast();
   const { trackUpload, uploadsPending, isUploading } = useImageUploadGuard(showToast);
 
-  const [type, setType] = useState<'standard' | 'mutual'>('standard');
+  const [type, setType] = useState<'standard' | 'mutual'>(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mode') === 'mutual' ? 'mutual' : 'standard');
   const [category, setCategory] = useState<SurveyCategory | ''>('');
   const [reviewModel, setReviewModel] = useTaskModel('review');
   const closedBeta = process.env.NEXT_PUBLIC_CLOSED_BETA === '1';

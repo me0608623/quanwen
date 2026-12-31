@@ -220,6 +220,19 @@ describe('MutualService (integration)', () => {
     expect((await service.getPairWithSurvey(first, U1)).pair.status).toBe('waiting');
   });
 
+  it('配對池以時間及編號穩定分頁，舊版只取 20 份', async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 22; i++) ids.push(await enqueue(U2, await createMutualSurvey(U2, '問卷' + i)));
+    await db.update(schema.mutualPairs).set({ createdAt: new Date() });
+    const first = await service.poolPage(U1);
+    expect(first.items).toHaveLength(20);
+    expect(await service.listAvailablePool(U1)).toEqual(first.items);
+    const second = await service.poolPage(U1, first.nextCursor);
+    expect(second.nextCursor).toBeNull();
+    expect([...first.items, ...second.items].map(item => item.id)).toEqual(ids.sort().reverse());
+    await expect(service.poolPage(U1, 'invalid')).rejects.toThrow(/分頁/);
+  });
+
   it('手動選單依自己等待中的填答方式篩選，尚無問卷或兩種方式皆有時可瀏覽全部', async () => {
     const external = await enqueue(U2, await createExternalSurvey(U2, '外部'));
     const internal = await enqueue(U3, await createMutualSurvey(U3, '站內'));

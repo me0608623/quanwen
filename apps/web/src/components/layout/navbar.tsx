@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { InlineIcon } from '@/components/icons/inline-icon';
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
@@ -79,6 +79,7 @@ export function Navbar() {
   const { data: wallet } = useWallet();
   const { data: mutualPairs } = useMyMutualPairs();
   const logout = useLogout();
+  const mobileToggle=useRef<HTMLButtonElement>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -114,7 +115,7 @@ export function Navbar() {
 
   return (
     <>
-      <nav aria-label="主要導覽" data-paper={pathname.slice(1)} className={isAdmin ? "sticky top-0 z-50 border-b border-border bg-background/90 backdrop-blur-sm" : p.nav}>
+      <nav onKeyDown={e=>{if(e.key==='Escape'&&mobileOpen){setMobileOpen(false);mobileToggle.current?.focus()}}} aria-label="主要導覽"  data-paper={pathname.slice(1)} className={isAdmin ? "sticky top-0 z-50 border-b border-border bg-background/90 backdrop-blur-sm" : p.nav}>
         <div className={isAdmin ? "mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3" : p.navBar}>
           {/* Logo */}
           {isAdmin ? <Link href={homeHref} className="shrink-0 text-base font-bold tracking-tight">
@@ -218,6 +219,7 @@ export function Navbar() {
 
             {/* Mobile: hamburger */}
             <button
+              ref={mobileToggle}
               onClick={() => setMobileOpen((v) => !v)}
               className="lg:hidden rounded-md p-3 hover:bg-paper-sand"
               aria-expanded={mobileOpen}
@@ -245,6 +247,7 @@ export function Navbar() {
               </div>
             </div>
 
+            {me.role==='surveyor' && <Link className="flex min-h-11 items-center px-3 text-sm font-semibold" href="/dashboard/surveys/import" onClick={()=>setMobileOpen(false)}>匯入問卷</Link>}
             {tabs.map((tab) => {
               const count = badgeFor(tab.href);
               return (
@@ -254,7 +257,7 @@ export function Navbar() {
                   href={tab.href}
                   onClick={() => setMobileOpen(false)}
                   className={[
-                    'flex items-center justify-between rounded-md px-3 py-2 text-sm transition-colors',
+                    'flex min-h-11 items-center justify-between rounded-md px-3 py-2 text-sm transition-colors',
                     isActive(tab.matches)
                       ? 'bg-paper-leaf text-paper-forest font-semibold'
                       : 'text-paper-muted hover:text-foreground hover:bg-paper-sand',

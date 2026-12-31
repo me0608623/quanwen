@@ -473,3 +473,35 @@ a:is(:hover, :focus-visible) .taskAction { text-decoration: underline; text-unde
   .primary:enabled:active,.button:enabled:active { transform:translateY(1px); }
 }
 @keyframes paperArrival { from { opacity:.3; transform:translate(9px,6px) rotate(2deg); } }
+
+.page[data-paper='mutual'] :is(button, input, a),
+.dialog[data-paper='mutual'] button {
+  min-height: 44px;
+}
+.page[data-paper='mutual'] .row a {
+  display:inline-flex;
+  align-items:center;
+}
+.page[data-paper='mutual'] .row {
+  overflow-wrap:anywhere;
+}
+.exchange {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:24px;
+}
+@media (max-width: 560px) {
+  .page[data-paper='mutual'] input {font-size:16px}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .page[data-paper='mutual'] .banner:after {
+    animation: exchangePan 4.5s ease-out both;
+  }
+  .page[data-paper='mutual'] .row {
+    animation: paperArrival .24s ease-out;
+  }
+}
+@keyframes exchangePan {
+  from { transform:translateX(2%) scale(1.05) }
+  to { transform:translateX(0) scale(1) }
+}
