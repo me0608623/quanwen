@@ -11,6 +11,10 @@ const GET_ROUTES = ['mutual', 'mutual/pool-stats', 'mutual/my-stats', 'mutual/po
   exact,
 );
 const POST_ROUTES = [
+  'surveys/import',
+  'surveys/import/preview',
+  'surveys/import/preview/google-forms',
+  'surveys/import/preview/surveycake',
   'mutual/match-by-code',
   `${MI}/submit`,
   `mutual/re-enqueue/${ID}`,

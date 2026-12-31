@@ -1,3 +1,5 @@
+import { readTemplate } from './template-input';
+import { type ImportTarget } from './import-rights';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import {
   V1_SCHEMA_TAG,
@@ -27,7 +29,7 @@ import { SurveyImportService, type ImportResult } from './survey-import.service'
  *   呼應 v1 schema 跨環境 tagId 失效的處理策略。
  */
 
-const ALLOWED_HOSTS = new Set<string>(['docs.google.com']);
+const ALLOWED_HOSTS = new Set<string>(['docs.google.com', 'forms.gle']);
 const FETCH_TIMEOUT_MS = 10_000;
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
@@ -49,7 +51,7 @@ export class GoogleFormsImportService {
   constructor(private readonly importer: SurveyImportService) {}
 
   async importFromGoogleForms(
-    userId: string,
+    userId: ImportTarget,
     input: GoogleFormsImportInput,
   ): Promise<GoogleFormsImportResult> {
     if (!input.url && !input.html) {
@@ -104,7 +106,7 @@ export class GoogleFormsImportService {
     const warnings = [...result.warnings, ...skippedWarnings];
 
     this.logger.log(
-      `Google Forms 匯入完成 user=${userId.slice(0, 8)} ` +
+      `Google Forms 匯入完成 user=${typeof userId === 'string' ? userId.slice(0, 8) : 'preview'} ` +
         `survey=${result.id} 匯入=${result.questionsCount} 跳過=${skipped.length}`,
     );
 
@@ -131,15 +133,14 @@ export class GoogleFormsImportService {
     let currentUrl = this.validateUrl(rawUrl);
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
 
       let res: Response;
       try {
         res = await fetch(currentUrl, {
           method: 'GET',
           redirect: 'manual',
-          signal: controller.signal,
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
           headers: {
             'User-Agent': 'QuanWen-Importer/1.0 (+https://quanwen.tw)',
             Accept: 'text/html,application/xhtml+xml',
@@ -147,14 +148,13 @@ export class GoogleFormsImportService {
           },
         });
       } catch (err) {
-        clearTimeout(timeout);
         const msg = (err as Error)?.name === 'AbortError' ? '請求逾時(10s)' : (err as Error)?.message;
         throw new BadRequestException(`抓取 Google Forms HTML 失敗: ${msg}`);
       }
-      clearTimeout(timeout);
 
       // 處理 redirect:重新驗 hostname
       if (res.status >= 300 && res.status < 400) {
+        await res.body?.cancel();
         const loc = res.headers.get('location');
         if (!loc) throw new BadRequestException(`HTTP ${res.status} 但無 Location header`);
         const next = new URL(loc, currentUrl);
@@ -171,17 +171,7 @@ export class GoogleFormsImportService {
         throw new BadRequestException(`預期 text/html 回應,實際 ${ct || '無 content-type'}`);
       }
 
-      // size 防護:先看 content-length,再做 streaming 截斷
-      const lenHeader = res.headers.get('content-length');
-      if (lenHeader && Number(lenHeader) > MAX_HTML_BYTES) {
-        throw new BadRequestException(`HTML 超過 ${MAX_HTML_BYTES} bytes 上限`);
-      }
-
-      const html = await res.text();
-      if (html.length > MAX_HTML_BYTES) {
-        throw new BadRequestException(`HTML 超過 ${MAX_HTML_BYTES} bytes 上限`);
-      }
-      return html;
+      return readTemplate(res, MAX_HTML_BYTES);
     }
 
     throw new BadRequestException(`超過 ${MAX_REDIRECTS} 次重導`);
@@ -205,20 +195,13 @@ export class GoogleFormsImportService {
         `URL 主機名 ${u.hostname} 不在白名單;只接受 ${[...ALLOWED_HOSTS].join(', ')}`,
       );
     }
-    // 雙保險:IP literal / localhost / 內網
-    if (this.isPrivateHostname(u.hostname)) {
-      throw new BadRequestException('不接受 IP 字面或內網位址');
+    const validPath = u.hostname === 'forms.gle'
+      ? /^\/[\w-]+\/?$/
+      : /^\/forms\/(?:u\/\d+\/)?d\/(?:e\/)?[\w-]+\/viewform\/?$/;
+    if (u.username || u.password || u.port || !validPath.test(u.pathname)) {
+      throw new BadRequestException('請使用 Google 表單的填答連結，請勿貼上編輯或回覆頁。');
     }
-    return u.toString();
-  }
-
-  private isPrivateHostname(hostname: string): boolean {
-    const lower = hostname.toLowerCase();
-    if (lower === 'localhost') return true;
-    // IPv4
-    if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(lower)) return true;
-    // IPv6 字面(任意含 `:` 的)
-    if (lower.includes(':')) return true;
-    return false;
+    // Drop pre-filled answers and tracking fields, including on each redirect.
+    return u.origin + u.pathname;
   }
 }

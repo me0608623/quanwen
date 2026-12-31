@@ -1,3 +1,5 @@
+import { readTemplate, rejectResponses } from './template-input';
+import { type ImportTarget } from './import-rights';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { V1_SCHEMA_TAG, type QuanWenSurveyV1 } from './quanwen-survey-v1.schema';
 import { SurveyImportService, type ImportResult } from './survey-import.service';
@@ -34,6 +36,8 @@ import { parseSurveyCakeNative } from './surveycake-native-parser';
 
 const TYPE_MAP: Record<string, string> = {
   // SurveyCake 題型
+  single_choice: 'single_choice',
+  multiple_choice: 'multiple_choice',
   radio: 'single_choice',
   select: 'single_choice',
   dropdown: 'single_choice',
@@ -60,10 +64,6 @@ const TYPE_MAP: Record<string, string> = {
   矩陣: 'text', // QuanWen matrix 需要特殊 config，這裡 fallback
 };
 
-const VALID_QUESTION_TYPES = new Set([
-  'single_choice', 'multiple_choice', 'text', 'rating',
-]);
-
 @Injectable()
 export class SurveyCakeImportService {
   private readonly logger = new Logger(SurveyCakeImportService.name);
@@ -73,13 +73,16 @@ export class SurveyCakeImportService {
   /**
    * 從 SurveyCake JSON 匯入
    */
-  async importFromJson(userId: string, raw: unknown): Promise<ImportResult> {
+  async importFromJson(userId: ImportTarget, raw: unknown): Promise<ImportResult> {
     if (!raw || typeof raw !== 'object') {
       throw new BadRequestException('SurveyCake JSON 格式錯誤：必須是 JSON 物件');
     }
 
+    rejectResponses(raw);
     const data = raw as Record<string, unknown>;
     const warnings: string[] = [];
+
+    if (Array.isArray(data.subjects)) return this.importNative(userId, data);
 
     // 嘗試從各種 SurveyCake 格式中提取題目
     const questions = this.extractQuestions(data, warnings);
@@ -121,7 +124,7 @@ export class SurveyCakeImportService {
   /**
    * 從 SurveyCake 分享連結匯入（嘗試抓取頁面並解析）
    */
-  async importFromUrl(userId: string, url: string): Promise<ImportResult> {
+  async importFromUrl(userId: ImportTarget, url: string): Promise<ImportResult> {
     // 驗證 URL
     let parsedUrl: URL;
     try {
@@ -131,36 +134,24 @@ export class SurveyCakeImportService {
     }
 
     const allowedHosts = ['www.surveycake.com', 'surveycake.com', 'app.surveycake.com'];
-    if (!allowedHosts.some((h) => parsedUrl.hostname === h || parsedUrl.hostname.endsWith('.' + h))) {
-      throw new BadRequestException(
-        `不支援的主機: ${parsedUrl.hostname}，僅支援 surveycake.com`,
-      );
+    const match = /^\/s\/([A-Za-z0-9_-]{1,32})\/?$/.exec(parsedUrl.pathname);
+    if (parsedUrl.protocol !== 'https:' || !allowedHosts.includes(parsedUrl.hostname) ||
+        parsedUrl.username || parsedUrl.password || parsedUrl.port || !match) {
+      throw new BadRequestException('請提供 SurveyCake 的 HTTPS 填答連結（/s/問卷代碼）。');
     }
-
-    // 主路徑:/s/{svid} 填答頁是 SPA,題目 JSON 在固定靜態路徑 s3/json/{svid}.json
-    const svidMatch = /^\/s\/([A-Za-z0-9_-]{1,32})\/?$/.exec(parsedUrl.pathname);
-    if (svidMatch) {
-      const native = await this.tryImportNative(userId, svidMatch[1]);
-      if (native) return native;
-    }
-
-    // 嘗試 fetch 頁面
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15_000);
+    url = parsedUrl.origin + parsedUrl.pathname;
 
     let response: Response;
     try {
       response = await fetch(url, {
-        signal: controller.signal,
+        signal: AbortSignal.timeout(15_000),
         headers: { 'User-Agent': 'QuanWen/1.0' },
-        redirect: 'follow',
+        redirect: 'error',
       });
     } catch (err) {
       throw new BadRequestException(
         `無法連線 SurveyCake: ${err instanceof Error ? err.message : String(err)}`,
       );
-    } finally {
-      clearTimeout(timeout);
     }
 
     if (!response.ok) {
@@ -169,7 +160,7 @@ export class SurveyCakeImportService {
       );
     }
 
-    const html = await response.text();
+    const html = await readTemplate(response);
 
     // 嘗試從 HTML 中提取 embedded JSON（SurveyCake 通常會在 script 標籤中嵌入問卷資料）
     const jsonData = this.extractJsonFromHtml(html);
@@ -177,38 +168,50 @@ export class SurveyCakeImportService {
       return this.importFromJson(userId, jsonData);
     }
 
-    // Fallback: 嘗試純 HTML 解析
+    // Never derive an unpublished resource from a form ID. Only follow the
+    // public page's own explicit reference to the matching template.
+    const resource = '/s3/json/' + match[1] + '.json';
+    if (html.includes('"'+resource+'"') || html.includes('"https://www.surveycake.com'+resource+'"')) {
+      const native = await this.tryImportNative(userId, match[1]);
+      if (native) return native;
+    }
+
     throw new BadRequestException(
-      '無法從 SurveyCake 頁面中提取問卷資料。建議：從 SurveyCake 匯出 JSON 檔案後直接上傳。',
+      '無法從 SurveyCake 頁面中提取問卷資料。請改用「貼上題目」或獲授權的問卷結構 JSON。',
     );
   }
 
   /**
    * 從 SurveyCake 靜態 JSON(s3/json/{svid}.json)匯入原生格式。
-   * 失敗(404 / 非 JSON / 零題)回傳 null,讓呼叫端 fallback 到 HTML 解析路徑。
+   * 僅限公開頁面明示的結構檔。讀取失敗時請使用者提供檔案。
    */
-  private async tryImportNative(userId: string, svid: string): Promise<ImportResult | null> {
+  private async tryImportNative(userId: ImportTarget, svid: string): Promise<ImportResult | null> {
     const jsonUrl = `https://www.surveycake.com/s3/json/${svid}.json`;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15_000);
-
     let raw: unknown;
     try {
       const res = await fetch(jsonUrl, {
-        signal: controller.signal,
+        signal: AbortSignal.timeout(15_000),
         headers: { 'User-Agent': 'QuanWen/1.0', Accept: 'application/json' },
-        redirect: 'follow',
+        redirect: 'error',
       });
       if (!res.ok) return null;
-      raw = await res.json();
+      raw = JSON.parse(await readTemplate(res));
     } catch {
       return null;
-    } finally {
-      clearTimeout(timeout);
     }
 
-    const parsed = parseSurveyCakeNative(raw);
-    if (parsed.questions.length === 0) return null;
+    return this.importNative(userId, raw);
+  }
+
+  private async importNative(userId: ImportTarget, raw: unknown): Promise<ImportResult> {
+    rejectResponses(raw);
+    let parsed;
+    try {
+      parsed = parseSurveyCakeNative(raw);
+    } catch {
+      throw new BadRequestException('無法讀取 SurveyCake 題目，請改用貼上題目。');
+    }
+    if (!parsed.questions.length) throw new BadRequestException('沒有可匯入的 SurveyCake 題目。');
 
     const v1: QuanWenSurveyV1 = {
       $schema: V1_SCHEMA_TAG,
@@ -228,7 +231,7 @@ export class SurveyCakeImportService {
 
     const result = await this.importer.importFromJson(userId, v1);
     this.logger.log(
-      `SurveyCake 原生匯入完成 user=${userId.slice(0, 8)} svid=${svid} ` +
+      `SurveyCake 原生匯入完成 user=${typeof userId === 'string' ? userId.slice(0, 8) : 'preview'} ` +
         `匯入=${result.questionsCount} warnings=${parsed.warnings.length}`,
     );
     return {
@@ -253,7 +256,7 @@ export class SurveyCakeImportService {
 
     if (!questionsRaw || questionsRaw.length === 0) {
       // 嘗試深層搜尋
-      const deep = this.deepSearchQuestions(data);
+      const deep = this.deepSearchQuestions(data, warnings);
       if (deep.length > 0) return deep;
       return [];
     }
@@ -266,12 +269,16 @@ export class SurveyCakeImportService {
 
       const raw = item as Record<string, unknown>;
       const title = this.extractString(raw, ['subject', 'title', 'text', 'label', 'question', 'name']);
-      if (!title) continue;
+      if (!title) {
+        warnings.push('第 ' + (i+1) + ' 項缺少題目文字，已略過。');
+        continue;
+      }
 
       const rawType = this.extractString(raw, ['type', 'questionType', 'qtype']) || 'text';
-      const mappedType = TYPE_MAP[rawType.toLowerCase()] || 'text';
+      const supported = Object.prototype.hasOwnProperty.call(TYPE_MAP, rawType.toLowerCase());
+      const mappedType = supported ? TYPE_MAP[rawType.toLowerCase()] : 'text';
 
-      if (!VALID_QUESTION_TYPES.has(mappedType)) {
+      if (!supported || rawType === '矩陣') {
         warnings.push(`第 ${i + 1} 題「${title}」題型「${rawType}」不支援，已轉為文字題`);
       }
 
@@ -341,7 +348,6 @@ export class SurveyCakeImportService {
     const patterns = [
       /window\.__INITIAL_STATE__\s*=\s*({[\s\S]*?});?\s*<\/script>/,
       /window\.surveyData\s*=\s*({[\s\S]*?});?\s*<\/script>/,
-      /"questions"\s*:\s*\[/,
       /<script[^>]*type="application\/json"[^>]*>([\s\S]*?)<\/script>/g,
     ];
 
@@ -350,7 +356,8 @@ export class SurveyCakeImportService {
       if (match) {
         try {
           const jsonStr = match[1] || match[0];
-          return JSON.parse(jsonStr);
+          const parsed = JSON.parse(jsonStr);
+          if (parsed && typeof parsed === 'object' && ['subjects','questions','questionList','items','fields','elements'].some(k => Array.isArray(parsed[k]))) return parsed;
         } catch {
           continue;
         }
@@ -363,7 +370,7 @@ export class SurveyCakeImportService {
   /**
    * 深層搜尋整個 JSON 找 questions 陣列
    */
-  private deepSearchQuestions(data: unknown, depth = 0): any[] {
+  private deepSearchQuestions(data: unknown, warnings: string[], depth = 0): any[] {
     if (depth > 5) return [];
     if (!data || typeof data !== 'object') return [];
 
@@ -372,7 +379,7 @@ export class SurveyCakeImportService {
       if (Array.isArray(obj[key]) && obj[key].length > 0) {
         const arr = obj[key] as unknown[];
         if (arr.every((item) => typeof item === 'object' && item !== null)) {
-          return this.extractQuestions(obj, []);
+          return this.extractQuestions(obj, warnings);
         }
       }
     }
@@ -380,7 +387,7 @@ export class SurveyCakeImportService {
     // 遞迴搜尋
     for (const value of Object.values(obj)) {
       if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-        const result = this.deepSearchQuestions(value, depth + 1);
+        const result = this.deepSearchQuestions(value, warnings, depth + 1);
         if (result.length > 0) return result;
       }
     }

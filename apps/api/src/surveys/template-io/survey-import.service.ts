@@ -1,3 +1,5 @@
+import { rejectResponses } from './template-input';
+import { PREVIEW, type ImportTarget } from './import-rights';
 import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
 import { inArray } from 'drizzle-orm';
 import { DB } from '../../db';
@@ -27,6 +29,7 @@ export interface ImportResult {
   status: string;
   questionsCount: number;
   warnings: string[];
+  template?: import("./quanwen-survey-v1.schema").QuanWenSurveyV1;
 }
 
 @Injectable()
@@ -38,7 +41,8 @@ export class SurveyImportService {
     private readonly surveys: SurveysService,
   ) {}
 
-  async importFromJson(userId: string, raw: unknown): Promise<ImportResult> {
+  async importFromJson(userId: ImportTarget, raw: unknown): Promise<ImportResult> {
+    rejectResponses(raw);
     // Validate both accepted shapes before normalizing, so oversized direct imports
     // don't turn into unrelated errors about missing template metadata.
     const payload = raw as { questions?: unknown; survey?: { questions?: unknown } } | null;
@@ -63,6 +67,9 @@ export class SurveyImportService {
     const warnings: string[] = [];
     const v1 = parsed.data;
     const survey = v1.survey;
+    if (userId === PREVIEW && !survey.externalUrl && survey.questions.length === 0) {
+      throw new BadRequestException('沒有辨識到題目，請檢查來源格式。');
+    }
 
     // 2. 跨環境 tagId 過濾
     let audience = survey.audienceCriteria ?? undefined;
@@ -98,6 +105,13 @@ export class SurveyImportService {
       audienceCriteria: audience,
       questions: survey.questions,
     };
+
+    if (userId === PREVIEW) {
+      return {
+        id: '', status: 'preview', questionsCount: survey.questions.length, warnings,
+        template: { ...v1, survey: { ...survey, audienceCriteria: audience } },
+      };
+    }
 
     // 4. 走既有 create — 落 status='draft'
     const created = await this.surveys.create(userId, dto);

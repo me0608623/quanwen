@@ -21,7 +21,7 @@ export interface ImportAppeal {
 export function useSubmitImportAppeal() {
   return useMutation({
     mutationFn: async (body: { surveyUrl: string; title?: string; note?: string }) => {
-      const { data } = await api.post('/surveys/import-appeals', body);
+      const { data } = await api.post('/surveys/import-appeals?rights=template-v1', body);
       return data as { message: string };
     },
   });

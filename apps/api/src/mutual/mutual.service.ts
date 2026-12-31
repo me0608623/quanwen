@@ -18,7 +18,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { and, eq, or, lt, desc, inArray, ne, sql, exists, not, notExists, type SQLWrapper } from 'drizzle-orm';
+import { and, eq, or, gt, lt, desc, inArray, ne, sql, exists, not, notExists, type SQLWrapper } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { DB } from '../db';
 import type { AppDb, DbExecutor } from '../db';
@@ -41,10 +41,19 @@ import { RedisLockService } from '../common/redis/redis-lock.service';
 
 // 站內互填解鎖雙方答案，外部互填則需要雙方的截圖才能互評。
 const needsProof = sql<boolean>`(coalesce(${surveys.externalUrl}, '') <> '')`;
+// Keep manual selection, automatic matching, counters and the final locked check consistent.
+const openSurvey = and(
+  eq(surveys.status, 'published'), eq(surveys.type, 'mutual'),
+  sql`(${surveys.expiresAt} is null or ${surveys.expiresAt} > now())`,
+);
+const eligibleOwner = sql`exists (
+  select 1 from users u left join respondent_profiles rp on rp.user_id = u.id
+  where u.id = ${surveys.surveyorId} and u.status = 'active'
+    and (rp.suspended_until is null or rp.suspended_until <= now())
+)`;
 const availablePair = and(
   eq(mutualPairs.status, 'waiting'),
-  eq(surveys.status, 'published'),
-  eq(surveys.type, 'mutual'),
+  openSurvey, eligibleOwner, eq(surveys.surveyorId, mutualPairs.aUserId),
 );
 
 const MUTUAL_TTL_MS = 72 * 60 * 60 * 1000; // 72 小時超時
@@ -93,6 +102,9 @@ export interface MutualPoolItem {
   surveyTitle: string;
   surveyDescription: string | null;
   category: string | null;
+  external: boolean;
+  estimatedMinutes: number | null;
+  deadline: Date | null;
   owner: {
     userId: string;
     displayName: string;
@@ -146,20 +158,11 @@ export class MutualService {
   // ─── 配對池狀態（給用戶看「等等就有對手」） ──────────────────────────────
 
   async getPoolStats(userId: string): Promise<{ waiting: number; myWaiting: number }> {
-    // 兩個 COUNT 查詢比拉全表再 .filter 省，配對池可能上百萬筆
-    const [waitingRow] = await this.db
-      .select({ n: sql<number>`COUNT(*)::int` })
-      .from(mutualPairs)
-      .where(eq(mutualPairs.status, 'waiting'));
-    const [myWaitingRow] = await this.db
-      .select({ n: sql<number>`COUNT(*)::int` })
-      .from(mutualPairs)
-      .where(and(eq(mutualPairs.status, 'waiting'), eq(mutualPairs.aUserId, userId)));
-
-    return {
-      waiting: Number(waitingRow?.n ?? 0),
-      myWaiting: Number(myWaitingRow?.n ?? 0),
-    };
+    const [row] = await this.db.select({
+      waiting: sql<number>`count(*)::int`,
+      mine: sql<number>`count(*) filter (where ${mutualPairs.aUserId} = ${userId})::int`,
+    }).from(mutualPairs).innerJoin(surveys, eq(surveys.id, mutualPairs.aSurveyId)).where(availablePair);
+    return { waiting: Number(row.waiting), myWaiting: Number(row.mine) };
   }
 
   // 站內問卷每人僅能有一筆作答，退件或配對超時也不會釋放該名額。
@@ -169,6 +172,21 @@ export class MutualService {
   }
 
   async listAvailablePool(userId: string): Promise<MutualPoolItem[]> {
+    return (await this.poolPage(userId)).items;
+  }
+
+  async poolPage(userId: string, cursor?: unknown) {
+    let before;
+    if (cursor !== undefined) {
+      const parts = typeof cursor === 'string' && cursor.length < 90 ? cursor.split('|') : [];
+      const [time, id] = parts;
+      if (parts.length !== 2 || !UUID_RE.test(id) ||
+          !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(time) ||
+          !Number.isFinite(Date.parse(time)) || new Date(time).toISOString().slice(0, 23) !== time.slice(0, 23)) {
+        throw new BadRequestException('分頁位置無效，請重新整理配對池。');
+      }
+      before = sql`(${mutualPairs.createdAt}, ${mutualPairs.id}) < (${time}::timestamptz, ${id}::uuid)`;
+    }
     // 尚未發佈時可先瀏覽兩種問卷。有候選問卷時，先篩選再取最新 20 份。
     const modes = await this.db
       .selectDistinct({ needsProof })
@@ -181,7 +199,7 @@ export class MutualService {
       .innerJoin(surveys, eq(surveys.id, mine.aSurveyId))
       .where(and(
         eq(mine.status, 'waiting'), eq(mine.aUserId, userId),
-        eq(surveys.status, 'published'), eq(surveys.type, 'mutual'), not(needsProof),
+        openSurvey, eligibleOwner, eq(surveys.surveyorId, mine.aUserId), not(needsProof),
         this.unanswered(mine.aSurveyId, mutualPairs.aUserId),
       )));
     const rows = await this.db
@@ -191,10 +209,15 @@ export class MutualService {
         surveyTitle: surveys.title,
         surveyDescription: surveys.description,
         category: surveys.category,
+        external: needsProof,
+        estimatedMinutes: surveys.estimatedMinutes,
+        deadline: surveys.expiresAt,
         ownerUserId: mutualPairs.aUserId,
         ownerName: users.displayName,
         reputationScore: respondentProfiles.reputationScore,
         createdAt: mutualPairs.createdAt,
+        // Preserve PostgreSQL microseconds across the JS Date boundary.
+        stamp: sql<string>`to_char(${mutualPairs.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
       })
       .from(mutualPairs)
       .innerJoin(surveys, eq(surveys.id, mutualPairs.aSurveyId))
@@ -202,7 +225,7 @@ export class MutualService {
       .leftJoin(respondentProfiles, eq(respondentProfiles.userId, mutualPairs.aUserId))
       .where(
         and(
-          availablePair,
+          availablePair, before,
           ne(mutualPairs.aUserId, userId),
           modes.length === 1 ? eq(needsProof, modes[0].needsProof) : undefined,
           or(needsProof, and(
@@ -211,15 +234,18 @@ export class MutualService {
           )),
         ),
       )
-      .orderBy(desc(mutualPairs.createdAt))
-      .limit(20);
+      .orderBy(desc(mutualPairs.createdAt), desc(mutualPairs.id))
+      .limit(21);
 
-    return rows.map((row) => ({
+    const items: MutualPoolItem[] = rows.slice(0, 20).map((row) => ({
       id: row.id,
       surveyId: row.surveyId,
       surveyTitle: row.surveyTitle,
       surveyDescription: row.surveyDescription,
       category: row.category,
+      external: row.external,
+      estimatedMinutes: row.estimatedMinutes,
+      deadline: row.deadline,
       owner: {
         userId: memberMode()?'peer':row.ownerUserId,
         displayName: memberMode()?'互惠會員':row.ownerName ?? '對方',
@@ -227,6 +253,7 @@ export class MutualService {
       },
       createdAt: row.createdAt,
     }));
+    return { items, nextCursor: rows.length > 20 ? rows[19].stamp + '|' + rows[19].id : null };
   }
 
   async matchByCode(userId: string, code: string): Promise<{ pairId: string }> {
@@ -560,6 +587,8 @@ export class MutualService {
   // ─── 停權檢查（共享 standard 的邏輯）──────────────────────────────────────
 
   private async assertNotSuspended(db: DbExecutor, userId: string): Promise<void> {
+    const [account] = await db.select({ status: users.status }).from(users).where(eq(users.id, userId));
+    if (account?.status !== 'active') throw new ForbiddenException('帳號暫停互惠');
     const rows = await db
       .select({
         suspendedUntil: respondentProfiles.suspendedUntil,
@@ -598,7 +627,7 @@ export class MutualService {
     // 手動和退件後自動進池共用問卷鎖。配對後 B 方的等待列會被刪除，僅靠 A 方唯一索引不足。
     return this.db.transaction(async tx => {
       const [survey] = await tx
-        .select({ surveyorId: surveys.surveyorId, type: surveys.type, status: surveys.status })
+        .select({ surveyorId: surveys.surveyorId, type: surveys.type, status: surveys.status, expiresAt: surveys.expiresAt })
         .from(surveys)
         .where(eq(surveys.id, surveyId))
         .for('update');
@@ -606,6 +635,8 @@ export class MutualService {
       if (survey.surveyorId !== userId) throw new ForbiddenException('無權操作此問卷');
       if (survey.type !== 'mutual') throw new BadRequestException('僅互惠問卷可進配對池');
       if (survey.status !== 'published') throw new BadRequestException('問卷需上架後才能進配對池');
+      if (survey.expiresAt && survey.expiresAt <= new Date()) throw new BadRequestException('問卷已到期');
+      await this.assertNotSuspended(tx, userId);
       if (await this.activePairForSurvey(tx, surveyId)) return false;
 
       const [inserted] = await tx.insert(mutualPairs)
@@ -661,7 +692,8 @@ export class MutualService {
     }
 
     const [target] = await db.select({ needsProof }).from(surveys).where(and(
-      eq(surveys.id, targetSurveyId), eq(surveys.type, 'mutual'), eq(surveys.status, 'published'),
+      eq(surveys.id, targetSurveyId), openSurvey, eligibleOwner,
+      eq(surveys.surveyorId, isA ? pair.bUserId : pair.aUserId),
     )).limit(1);
     if (!target) throw new BadRequestException('對方問卷目前未開放填答');
     if (target.needsProof && mode !== 'proof') throw new BadRequestException('外部問卷請上傳完成截圖');
@@ -995,11 +1027,11 @@ export class MutualService {
   // ─── Phase C-3: 互評信譽 ────────────────────────────────────────────────────
 
   async rateOther(pairId: string, userId: string, rating: number) {
-    if (rating < 1 || rating > 5) throw new BadRequestException('評分需在 1-5 之間');
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new BadRequestException('評分需在 1-5 之間');
 
     const delta = rating >= 4 ? 2 : rating <= 2 ? -3 : 0;
     // 鎖定後才檢查是否已評分，並讓評分、信譽分和歷史紀錄一起成功或回滾。
-    const otherId = await this.db.transaction(async tx => {
+    const { otherId, applied } = await this.db.transaction(async tx => {
       const [pair] = await tx.select().from(mutualPairs).where(eq(mutualPairs.id, pairId)).for('update');
       if (!pair) throw new NotFoundException('配對不存在');
       const isA = pair.aUserId === userId;
@@ -1012,24 +1044,33 @@ export class MutualService {
       }
 
       const recipient = isA ? pair.bUserId : pair.aUserId;
+      // Serialize this rater across different pairs, including when the A/B roles change.
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
+      await this.assertNotSuspended(tx, userId);
       const now = new Date();
+      const cutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      const [recent] = await tx.select({id: mutualPairs.id}).from(mutualPairs).where(or(
+        and(eq(mutualPairs.aUserId, userId), eq(mutualPairs.bUserId, recipient), gt(mutualPairs.aRatedAt, cutoff)),
+        and(eq(mutualPairs.bUserId, userId), eq(mutualPairs.aUserId, recipient), gt(mutualPairs.bRatedAt, cutoff)),
+      )).limit(1);
+      const applied = recent ? 0 : delta;
       await tx.update(mutualPairs)
         .set(isA ? { aRating: rating, aRatedAt: now, updatedAt: now } : { bRating: rating, bRatedAt: now, updatedAt: now })
         .where(eq(mutualPairs.id, pairId));
-      if (delta !== 0) {
-        await this.reputation.adjust(recipient, delta, `互惠互評 ${rating} 星`, tx);
+      if (applied !== 0) {
+        await this.reputation.adjust(recipient, applied, `互惠互評 ${rating} 星`, tx);
       }
-      return recipient;
+      return { otherId: recipient, applied };
     });
 
     await this.notifyAfterCommit({
       userId: otherId,
-      title: `你收到一則互惠評分：${rating} 星`,
-      body: rating >= 4 ? '對方給了你好評，信譽分上升！' : rating <= 2 ? '對方給了你低評，信譽分下降，請認真完成互惠問卷。' : '對方給了你普通評分。',
-      metadata: { pairId, rating },
+      title: '你收到一則互惠評分',
+      body: '對方已完成評分。雙方都評分後，可在互惠紀錄中查看星等。',
+      metadata: { pairId },
     });
 
-    return { pairId, rating, otherReputationDelta: delta };
+    return { pairId, rating, otherReputationDelta: applied };
   }
 
   // 資料已寫入，單筆通知失敗不應讓提交回報失敗，也不能中斷後續通知或獎勵。
@@ -1146,17 +1187,22 @@ export class MutualService {
     b: Pick<typeof mutualPairs.$inferSelect, 'id' | 'aUserId' | 'aSurveyId'>,
   ) {
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + MUTUAL_TTL_MS);
+    if (a.aUserId === b.aUserId) throw new BadRequestException('不能與自己配對');
 
     await this.db.transaction(async (tx) => {
       // 兩人同時以對方編號配對時，一律按相同順序鎖定兩筆待配對紀錄。
-      const candidates = await tx.select({ id: mutualPairs.id, external: needsProof })
+      const candidates = await tx.select({ id: mutualPairs.id, external: needsProof, deadline: surveys.expiresAt,
+        owner: mutualPairs.aUserId, survey: mutualPairs.aSurveyId })
         .from(mutualPairs).innerJoin(surveys, eq(surveys.id, mutualPairs.aSurveyId))
         .where(and(availablePair, inArray(mutualPairs.id, [a.id, b.id])))
         .orderBy(mutualPairs.id).for('update', { of: mutualPairs });
-      if (candidates.length !== 2 || candidates[0].external !== candidates[1].external) {
+      if (candidates.length !== 2 || candidates[0].external !== candidates[1].external ||
+          ![a,b].every(x => candidates.some(c => c.id === x.id && c.owner === x.aUserId && c.survey === x.aSurveyId))) {
         throw new BadRequestException('配對條件已變更，請重新選擇');
       }
+      const expiresAt = new Date(Math.min(now.getTime() + MUTUAL_TTL_MS,
+        ...candidates.map(c => c.deadline?.getTime() ?? Infinity)));
+      if (expiresAt.getTime() <= Date.now()) throw new BadRequestException('問卷已到期');
       const updated = await tx
         .update(mutualPairs)
         .set({
@@ -1247,14 +1293,14 @@ export class MutualService {
       await this.notifyAfterCommit({
         userId: p.aUserId,
         title: '互惠配對超時',
-        body: '72 小時內未完成填答，此配對已標記為超時。',
+        body: '配對期限已到，未解鎖回答。若問卷仍開放，可重新排隊。',
         metadata: { pairId: p.id },
       });
       if (p.bUserId) {
         await this.notifyAfterCommit({
           userId: p.bUserId,
           title: '互惠配對超時',
-          body: '72 小時內未完成填答，此配對已標記為超時。',
+          body: '配對期限已到，未解鎖回答。若問卷仍開放，可重新排隊。',
           metadata: { pairId: p.id },
         });
       }

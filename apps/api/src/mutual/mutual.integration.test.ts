@@ -220,6 +220,19 @@ describe('MutualService (integration)', () => {
     expect((await service.getPairWithSurvey(first, U1)).pair.status).toBe('waiting');
   });
 
+  it('配對池以時間及編號穩定分頁，舊版只取 20 份', async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 22; i++) ids.push(await enqueue(U2, await createMutualSurvey(U2, '問卷' + i)));
+    await db.update(schema.mutualPairs).set({ createdAt: new Date() });
+    const first = await service.poolPage(U1);
+    expect(first.items).toHaveLength(20);
+    expect(await service.listAvailablePool(U1)).toEqual(first.items);
+    const second = await service.poolPage(U1, first.nextCursor);
+    expect(second.nextCursor).toBeNull();
+    expect([...first.items, ...second.items].map(item => item.id)).toEqual(ids.sort().reverse());
+    await expect(service.poolPage(U1, 'invalid')).rejects.toThrow(/分頁/);
+  });
+
   it('手動選單依自己等待中的填答方式篩選，尚無問卷或兩種方式皆有時可瀏覽全部', async () => {
     const external = await enqueue(U2, await createExternalSurvey(U2, '外部'));
     const internal = await enqueue(U3, await createMutualSurvey(U3, '站內'));
@@ -1230,7 +1243,7 @@ describe('MutualService (integration)', () => {
     const history = await db.select().from(schema.reputationHistory);
     expect(history).toEqual(delta ? [expect.objectContaining({ userId: to, delta, newScore: 60 + delta })] : []);
     expect(notify).toHaveBeenCalledOnce();
-    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ userId: to, metadata: { pairId: id, rating: stars } }));
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ userId: to, metadata: { pairId: id } }));
   });
 
   it.each([false, true])('交卷通知寫入失敗不影響成功回覆、另一方通知或轉盤機會（雙方完成 %s）', async bothDone => {
@@ -1460,6 +1473,58 @@ describe('MutualService (integration)', () => {
     const matchedUserIds = [matched!.aUserId, matched!.bUserId];
     expect(matchedUserIds).toContain(U1);
     expect(matchedUserIds).toContain(U3);
+  });
+
+  it('排隊時問卷到期，統計、邀請與自動配對均排除該問卷', async () => {
+    const surveyId = await createMutualSurvey(U1,'到期');
+    const id = await enqueue(U1,surveyId);
+    await enqueue(U2,await createMutualSurvey(U2,'仍開放'));
+    await client.query("UPDATE surveys SET expires_at=now()-interval '1 hour' WHERE id=$1",[surveyId]);
+    expect(await service.getPoolStats(U1)).toEqual({waiting:1,myWaiting:0});
+    expect(await service.listAvailablePool(U2)).toHaveLength(0);
+    await expect(service.matchByCode(U2,id)).rejects.toThrow('找不到');
+    await service.doMatchWaitingPairs();
+    expect((await service.listMyPairs(U2))[0].status).toBe('waiting');
+    await expect(service.reEnqueueSurvey(U1,surveyId)).rejects.toThrow('到期');
+  });
+
+  it('停權排隊者不占用其他人的有效配對', async () => {
+    const id=await enqueue(U1,await createMutualSurvey(U1,'暫停'));
+    await enqueue(U2,await createMutualSurvey(U2,'甲'));
+    await enqueue(U3,await createMutualSurvey(U3,'乙'));
+    await client.query("INSERT INTO respondent_profiles (user_id,suspended_until) VALUES ($1, now()+interval '1 day')",[U1]);
+    await expect(service.matchByCode(U2,id)).rejects.toThrow('找不到');
+    await service.doMatchWaitingPairs();
+    expect((await service.listMyPairs(U2))[0].other?.userId).toBe(U3);
+  });
+
+  it('配對期限不超過較早截止的問卷，過期後不得補交', async () => {
+    const first=await createMutualSurvey(U1,'較短');
+    const second=await createMutualSurvey(U2,'較長');
+    const end=new Date(Date.now()+60_000);
+    await client.query('UPDATE surveys SET expires_at=$1 WHERE id=$2',[end.toISOString(),first]);
+    const id=await enqueue(U1,first);
+    await enqueue(U2,second);
+    await service.doMatchWaitingPairs();
+    expect((await service.getPairWithSurvey(id,U2)).pair.expiresAt).toEqual(end);
+    await client.query("UPDATE surveys SET expires_at=now()-interval '1 minute' WHERE id=$1",[first]);
+    await expect(service.submitMutualResponse(id,U2,[{questionId:await getQuestionId(first),textAnswer:'測試'}])).rejects.toThrow('未開放');
+  });
+
+  it('同一方向跨配對並行互評只計一次信譽，通知不提前透露星等',async()=>{
+    const {id,ratings,notify}=await completedPairForRating();
+    const second=await matchForSubmission(true);
+    await service.submitProof(second.id,U1,'https://example.test/second-a.png');
+    await service.submitProof(second.id,U2,'https://example.test/second-b.png');
+    await expect(ratings.rateOther(id,U1,4.5)).rejects.toThrow('評分');
+    const results=await Promise.all([id,second.id].map(key=>ratings.rateOther(key,U1,5)));
+    expect(results.map(r=>r.otherReputationDelta).sort()).toEqual([0,2]);
+    expect(await db.select().from(schema.reputationHistory)).toHaveLength(1);
+    for (const [msg] of notify.mock.calls) {
+      expect(msg.metadata).not.toHaveProperty('rating');
+      expect(msg.title+msg.body).not.toMatch(/5 星|好評|低評/);
+    }
+    expect((await ratings.rateOther(second.id,U2,1)).otherReputationDelta).toBe(-3);
   });
 
   it('15. submitMutualResponse: 被停權者不能填', async () => {

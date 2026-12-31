@@ -60,6 +60,9 @@ export class MutualController {
   @Get('pool')
   pool(@Req() req: Request) {
     const user = req.user as AuthenticatedUser;
+    if (req.query.paged === '1' || req.query.cursor !== undefined) {
+      return this.mutual.poolPage(user.id, req.query.cursor);
+    }
     return this.mutual.listAvailablePool(user.id);
   }
 

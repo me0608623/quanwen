@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowRight, Eye, EyeOff, ArrowLeftRight, UserRound } from "lucide-react";
+import { Menu, ArrowRight, Eye, EyeOff, ArrowLeftRight, UserRound } from "lucide-react";
 import { Mark } from "@/components/brand/mark";
 import { memberHome, memberLink, surveyRef } from "@/lib/member-links";
 import { ensureClosedReady } from "@/lib/closed-ready";
@@ -153,6 +153,10 @@ export function MemberBar() {
   const path=usePathname();
   const neutral=path==="/center"||path==="/operations";
   const waiting=neutral&&!memberRole;
+  const [menuPath,setMenuPath] = useState('');
+  const expanded=menuPath===path;
+  const expand=(value:boolean)=>setMenuPath(value?path:'');
+  const toggle = useRef<HTMLButtonElement>(null);
   const creator=neutral?memberRole==="surveyor":path.startsWith("/dashboard")||path.startsWith("/mutual");
   const [busy, pending] = useState(false);
   const [message, report] = useState("");
@@ -185,10 +189,18 @@ export function MemberBar() {
       </button>
       <button type="button" className={s.exit} disabled={busy} onClick={()=>change(true)}>登出</button>
     </nav>
-    <nav aria-label="會員服務" className="flex flex-wrap justify-center gap-x-6 border-b border-stone-200 bg-[#faf6ee] text-sm font-semibold text-[#35594f]">
-      <a href="/center" className="py-3">問幣與優惠券</a>
-      {creator&&<a href="/mutual" className="py-3">互惠交換</a>}
-      <a href="/center#help" className="py-3">服務紀錄</a>
+    <nav aria-label="會員服務" className="border-b border-stone-200 bg-[#faf6ee] text-sm font-semibold text-[#35594f]"
+      onKeyDown={e=>{if(e.key==='Escape'&&expanded){expand(false);toggle.current?.focus()}}}>
+      {creator && <button ref={toggle} type="button" aria-expanded={expanded} aria-controls="member-links"
+        className="mx-auto flex min-h-11 items-center gap-2 px-5 sm:hidden" onClick={()=>expand(!expanded)}>
+        <Menu size={17} aria-hidden />{expanded?'收起選單':'問卷與會員選單'}
+      </button>}
+      <div id="member-links" className={(creator&&!expanded?'hidden sm:flex':'flex')+' flex-wrap justify-center gap-x-5 px-2'}>
+        {creator&&<><Link prefetch={false} href="/dashboard/surveys/import" className="py-3" onClick={()=>expand(false)}>匯入問卷</Link>
+          <Link prefetch={false} href="/mutual" className="py-3" onClick={()=>expand(false)}>互惠交換</Link></>}
+        <a href="/center" className="py-3">問幣與優惠券</a>
+        <a href="/center#help" className="py-3">服務紀錄</a>
+      </div>
     </nav>
     {warning && <div className={s.note} role="alert">有新的瀏覽器登入，請<a href="/account#devices">確認登入紀錄</a>。</div>}
     {welcome && <div className={s.note} role="status">發布、交卷或領獎前請先驗證信箱。可從<a href="/account">個人資料</a>確認驗證狀態。<button onClick={()=>show(false)} aria-label="關閉提示">×</button></div>}

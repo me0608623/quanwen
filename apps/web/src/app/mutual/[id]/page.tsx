@@ -105,7 +105,7 @@ export default function MutualFillPage() {
       {toastNode}
         <h1 className="text-2xl font-bold"><InlineIcon icon={TimerOff} /> 配對超時</h1>
         <p className="text-sm text-muted-foreground">
-          這次配對超過 72 小時未完成，已自動失效。你的問卷沒有送出去，可以回列表重新發佈一份。
+          這次配對已到期，回答仍未解鎖。若你的問卷仍開放，可以回互惠列表重新排隊。
         </p>
         <div className="flex gap-3">
           <Link href="/mutual" className="rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-muted">
@@ -435,6 +435,7 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
   const iAmA = myUserId && myUserId === pair.aUserId;
   const myProof = iAmA ? pair.aProofUrl : pair.bProofUrl;
   const otherProof = iAmA ? pair.bProofUrl : pair.aProofUrl;
+  const peerRating = iAmA ? pair.bRating : pair.aRating;
   const myRating = iAmA ? pair.aRating : pair.bRating;
   const isDone = pair.status === 'both_done';
   const isDead = pair.status === 'expired' || pair.status === 'cancelled';
@@ -518,7 +519,7 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
             {!isDone ? (
               <p className="text-xs text-muted-foreground">雙方都上傳截圖後才能互評。</p>
             ) : myRating != null ? (
-              <p className="text-sm text-emerald-700"><InlineIcon icon={Check} size={14} /> 你已給對方 {myRating} 星</p>
+              <p className="text-sm text-emerald-700"><InlineIcon icon={Check} size={14} /> 你已給對方 {myRating} 星。{peerRating != null ? '對方給你 ' + peerRating + ' 星' : '雙方都評分後才顯示對方星等。'}</p>
             ) : (
               <div className="space-y-2">
                 <div className="flex gap-1.5">
@@ -544,7 +545,7 @@ function ExternalMutualView({ data, myUserId }: { data: MutualPairDetail; myUser
                   {rate.isPending ? '送出中…' : '送出評分'}
                 </button>
                 <p className="text-xs text-muted-foreground">
-                  4-5 星 → 對方信譽 +2；1-2 星 → 對方信譽 -3。請誠實評分。
+                  4–5 星加 2 分，1–2 星扣 3 分。若你在過去 24 小時已評過同一人，本次只記錄星等。
                 </p>
               </div>
             )}

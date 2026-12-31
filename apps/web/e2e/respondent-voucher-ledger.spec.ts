@@ -139,13 +139,20 @@ test.describe('AC3: Creator export', () => {
     const listResp = await request.get(`${API}/surveys`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    const surveys = await listResp.json();
-    test.skip(!Array.isArray(surveys) || surveys.length === 0, '無 demo 問卷，跳過 CSV 下載測試');
-
-    const resp = await request.get(`${API}/surveys/${surveys[0].id}/export.stream.csv`, {
+    expect(listResp.ok()).toBeTruthy();
+    const surveys: { id: string; type: string }[] = await listResp.json();
+    // Other journeys may have just imported or published a mutual survey.
+    // Those answers are intentionally excluded from the creator export.
+    const standard = surveys.find(s => s.type === 'standard');
+    expect(standard, '需要一份可匯出的普通問卷').toBeDefined();
+    const download = (id: string) => request.get(`${API}/surveys/${id}/export.stream.csv`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    expect(resp.ok()).toBeTruthy();
+    const resp = await download(standard!.id);
+    expect(resp.status()).toBe(200);
+    expect(resp.headers()['content-type']).toMatch(/^text\/csv\b/);
+    const mutual = surveys.find(s => s.type === 'mutual');
+    if (mutual) expect((await download(mutual.id)).status()).toBe(404);
   });
 
   test('Wallet page surveyor sees 可用問幣 (not respondent earnings view)', async ({ page }) => {

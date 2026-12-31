@@ -1,3 +1,4 @@
+import { ImportRightsGuard, PREVIEW } from './template-io/import-rights';
 import {
   Controller,
   Get,
@@ -291,22 +292,32 @@ export class SurveysController {
     return payload;
   }
 
+  // A separate path keeps older servers from interpreting a preview as a write.
+  @UseGuards(ImportRightsGuard)
+  @Post('import/preview')
+  @HttpCode(HttpStatus.OK)
+  async previewJson(@Body() body: unknown) {
+    return { success: true, data: await this.importService.importFromJson(PREVIEW, body) };
+  }
+
   /**
    * POST /surveys/import
    * 匯入 v1 JSON,建立新問卷(status=draft);AI 審核要等呼叫 /publish 才會跑。
    * Body 為 raw JSON,由 SurveyImportService 內部用 Zod 驗證,失敗回 422 結構化錯誤。
    */
+  @UseGuards(ImportRightsGuard)
   @Post('import')
   @HttpCode(HttpStatus.CREATED)
   async importJson(@Req() req: Request, @Body() body: unknown) {
-    const user = req.user as AuthenticatedUser;
-    const result = await this.importService.importFromJson(user.id, body);
+    if (req.query.action !== 'draft') throw new BadRequestException('請更新頁面後再確認建立草稿。');
+    const target = (req.user as AuthenticatedUser).id;
+    const result = await this.importService.importFromJson(target, body);
     return { success: true, data: result };
   }
 
   /**
    * GET /surveys/template/xlsx
-   * 下載空白 Excel 樣板(問卷主填好後再透過 /surveys/import/xlsx 上傳)。
+   * 下載空白 Excel 樣板(問卷主填好後再透過 /surveys/import/preview/xlsx 上傳)。
    */
   @Get('template/xlsx')
   async downloadExcelTemplate(@Res({ passthrough: true }) res: Response) {
@@ -317,88 +328,84 @@ export class SurveysController {
   }
 
   /**
-   * POST /surveys/import/xlsx
-   * 上傳填好的 Excel 樣板 → 解析為 v1 → 走 importer 落 DB(status=draft)。
+   * POST /surveys/import/preview/xlsx
+   * 上傳填好的 Excel 樣板 → 解析為 v1 → 僅預覽。
    * 檔案上限 5MB;multer memory storage。
    */
-  @Post('import/xlsx')
-  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(ImportRightsGuard)
+  @Post('import/preview/xlsx')
+  @HttpCode(HttpStatus.OK)
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }),
   )
   async importXlsx(
-    @Req() req: Request,
     // multer 的 File 型別需 @types/multer;這裡只取我們真正用到的欄位,避開額外依賴
     @UploadedFile() file: { buffer?: Buffer; originalname?: string; mimetype?: string; size?: number } | undefined,
   ) {
     if (!file?.buffer) {
       throw new BadRequestException('缺少 file 欄位(multipart/form-data)');
     }
-    const user = req.user as AuthenticatedUser;
-    const result = await this.excelImport.importFromXlsx(user.id, file.buffer);
+    const result = await this.excelImport.importFromXlsx(PREVIEW, file.buffer);
     return { success: true, data: result };
   }
 
   /**
-   * POST /surveys/import/google-forms
+   * POST /surveys/import/preview/google-forms
    * 從 Google Forms viewform 匯入問卷。Body 二擇一:
    *   - { "url": "https://docs.google.com/forms/d/e/<id>/viewform" }
    *   - { "html": "<整份 viewform HTML>" }
    * URL 路徑走 SSRF 防護白名單;HTML 路徑供離線/需登入 forms 的 fallback。
    * 不支援題型(date/time/file_upload 等)會列入 warnings 但不擋整份匯入。
    */
-  @Post('import/google-forms')
-  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(ImportRightsGuard)
+  @Post('import/preview/google-forms')
+  @HttpCode(HttpStatus.OK)
   async importGoogleForms(
-    @Req() req: Request,
     @Body(new ZodValidationPipe(GoogleFormsImportSchema)) dto: GoogleFormsImportDto,
   ) {
-    const user = req.user as AuthenticatedUser;
-    const result = await this.googleFormsImport.importFromGoogleForms(user.id, dto);
+    const result = await this.googleFormsImport.importFromGoogleForms(PREVIEW, dto);
     return { success: true, data: result };
   }
 
   // ─── Phase 2: CSV / Google Sheets 匯入 ─────────────────────────────────────
 
   /**
-   * POST /surveys/import/csv
+   * POST /surveys/import/preview/csv
    * 上傳 CSV 檔案（Google Sheets 匯出或手動建立）→ 解析為 v1 → 落 DB。
    * CSV 欄位與 Excel 模板 Questions sheet 同結構。
    */
-  @Post('import/csv')
-  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(ImportRightsGuard)
+  @Post('import/preview/csv')
+  @HttpCode(HttpStatus.OK)
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }),
   )
   async importCsv(
-    @Req() req: Request,
     @UploadedFile() file: { buffer?: Buffer; originalname?: string; mimetype?: string; size?: number } | undefined,
   ) {
     if (!file?.buffer) {
       throw new BadRequestException('缺少 file 欄位 (multipart/form-data)');
     }
-    const user = req.user as AuthenticatedUser;
-    const result = await this.csvImport.importFromCsv(user.id, file.buffer);
+    const result = await this.csvImport.importFromCsv(PREVIEW, file.buffer);
     return { success: true, data: result };
   }
 
   /**
-   * POST /surveys/import/google-sheets
+   * POST /surveys/import/preview/google-sheets
    * 從 Google Sheets 公開連結匯入。Body:
    *   { "url": "https://docs.google.com/spreadsheets/d/{ID}/edit", "gid": "0" }
    * 試算表需設為「知道連結的人都能查看」或「發布到網路」。
    */
-  @Post('import/google-sheets')
-  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(ImportRightsGuard)
+  @Post('import/preview/google-sheets')
+  @HttpCode(HttpStatus.OK)
   async importGoogleSheets(
-    @Req() req: Request,
     @Body() body: { url?: string; gid?: string },
   ) {
     if (!body?.url) {
       throw new BadRequestException('缺少 url 欄位');
     }
-    const user = req.user as AuthenticatedUser;
-    const result = await this.googleSheetsImport.importFromGoogleSheets(user.id, {
+    const result = await this.googleSheetsImport.importFromGoogleSheets(PREVIEW, {
       url: body.url,
       gid: body.gid,
     });
@@ -408,38 +415,37 @@ export class SurveysController {
   // ─── Phase 3: PDF / SurveyCake 匯入 ────────────────────────────────────────
 
   /**
-   * POST /surveys/import/pdf
-   * 上傳 PDF 檔案 → 解析文字結構 → 產生問卷題目 → 落 DB (status=draft)。
+   * POST /surveys/import/preview/pdf
+   * 上傳 PDF 檔案 → 解析文字結構 → 產生問卷題目 → 預覽。
    * 支援表格式、純文字、帶選項符號的問卷 PDF。
    * 掃描圖片式 PDF 無法解析（需含可選取文字）。
    */
-  @Post('import/pdf')
-  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(ImportRightsGuard)
+  @Post('import/preview/pdf')
+  @HttpCode(HttpStatus.OK)
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }),
   )
   async importPdf(
-    @Req() req: Request,
     @UploadedFile() file: { buffer?: Buffer; originalname?: string; mimetype?: string; size?: number } | undefined,
   ) {
     if (!file?.buffer) {
       throw new BadRequestException('缺少 file 欄位 (multipart/form-data)');
     }
-    const user = req.user as AuthenticatedUser;
-    const result = await this.pdfImport.importFromPdf(user.id, file.buffer);
+    const result = await this.pdfImport.importFromPdf(PREVIEW, file.buffer);
     return { success: true, data: result };
   }
 
   /**
-   * POST /surveys/import/surveycake
+   * POST /surveys/import/preview/surveycake
    * 從 SurveyCake 匯入問卷。Body 二擇一：
    *   - { "json": { ... } }   — 直接貼上 SurveyCake 匯出的 JSON
    *   - { "url": "https://www.surveycake.com/s/..." } — 從公開連結匯入
    */
-  @Post('import/surveycake')
-  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(ImportRightsGuard)
+  @Post('import/preview/surveycake')
+  @HttpCode(HttpStatus.OK)
   async importSurveyCake(
-    @Req() req: Request,
     @Body() body: { json?: Record<string, unknown>; url?: string },
   ) {
     if (!body?.json && !body?.url) {
@@ -448,10 +454,9 @@ export class SurveysController {
     if (body.json && body.url) {
       throw new BadRequestException('json 與 url 不可同時提供');
     }
-    const user = req.user as AuthenticatedUser;
     const result = body.url
-      ? await this.surveycakeImport.importFromUrl(user.id, body.url)
-      : await this.surveycakeImport.importFromJson(user.id, body.json);
+      ? await this.surveycakeImport.importFromUrl(PREVIEW, body.url)
+      : await this.surveycakeImport.importFromJson(PREVIEW, body.json);
     return { success: true, data: result };
   }
 

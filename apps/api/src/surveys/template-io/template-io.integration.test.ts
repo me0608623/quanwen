@@ -12,7 +12,10 @@
  *  6. Excel:generate 樣板 → parser 解回來 → 含 5 個示範題型
  *  7. Excel parser:壞題型 → ExcelParseError(422 details 對應)
  */
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { PREVIEW } from './import-rights';
+import { GoogleFormsImportService } from './google-forms.service';
+import { SurveyCakeImportService } from './surveycake-import.service';
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { drizzle } from 'drizzle-orm/pglite';
 import { PGlite } from '@electric-sql/pglite';
 import { BadRequestException } from '@nestjs/common';
@@ -75,6 +78,45 @@ describe('Template IO (integration)', () => {
     await client.exec(
       'DELETE FROM question_options; DELETE FROM survey_questions; DELETE FROM surveys; DELETE FROM interest_tags;',
     );
+  });
+
+  it('短連結先預覽，略過附件且不傳預填值，確認後才存核對過的內容',async()=>{
+    const data=[null,['說明',[[1,'顏色',null,2,[[null,[['紅'],['藍']],null,null,1]]],[2,'附件',null,13,[]]],null,null,null,null,null,null,'選色']];
+    const fetcher=vi.fn()
+      .mockResolvedValueOnce(new Response(null,{status:302,headers:{location:'https://docs.google.com/forms/d/e/abc/viewform?entry.123=private'}}))
+      .mockResolvedValueOnce(new Response('var FB_PUBLIC_LOAD_DATA_ = '+JSON.stringify(data)+';',{headers:{'content-type':'text/html'}}));
+    vi.stubGlobal('fetch',fetcher);
+    try {
+      const preview=await new GoogleFormsImportService(importer).importFromGoogleForms(PREVIEW,{url:'https://forms.gle/test?ref=private'});
+      expect(fetcher.mock.calls.map(c=>c[0])).toEqual(['https://forms.gle/test','https://docs.google.com/forms/d/e/abc/viewform']);
+      expect(preview).toMatchObject({status:'preview',questionsCount:1,template:{survey:{title:'選色'}}});
+      expect(preview.warnings.join('')).toContain('附件');
+      expect(await db.select().from(schema.surveys)).toHaveLength(0);
+      const saved=await importer.importFromJson(USER1,preview.template);
+      expect(saved.status).toBe('draft');
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(await db.select().from(schema.surveys)).toMatchObject([{surveyorId:USER1,status:'draft',title:'選色'}]);
+      expect(await db.select().from(schema.questionOptions)).toMatchObject([{label:'紅'},{label:'藍'}]);
+    } finally {vi.unstubAllGlobals();}
+  });
+
+  it('SurveyCake 公開連結轉成題目預覽，回覆檔案一律退回',async()=>{
+    const cake=new SurveyCakeImportService(importer);
+    const source={title:'旅遊',subjects:[{type:'CHOICEONE',text:'交通',required:1,options:[{text:'火車'},{text:'客運'}]}]};
+    const fetcher=vi.fn().mockResolvedValueOnce(new Response('<html><script>var path="/s3/json/abcd.json";</script></html>'))
+      .mockResolvedValueOnce(Response.json(source));
+    vi.stubGlobal('fetch',fetcher);
+    try{
+      const r=await cake.importFromUrl(PREVIEW,'https://www.surveycake.com/s/abcd?ref=unused');
+      expect(fetcher.mock.calls[0][0]).toBe('https://www.surveycake.com/s/abcd');
+      expect(r.template?.survey.questions).toMatchObject([{title:'交通',type:'single_choice',isRequired:true}]);
+      await expect(cake.importFromJson(PREVIEW,{...source,responses:[{}]})).rejects.toThrow('填答資料');
+      await expect(importer.importFromJson(USER1,{...r.template,answers:[]})).rejects.toThrow('填答資料');
+      expect(await db.select().from(schema.surveys)).toHaveLength(0);
+      fetcher.mockResolvedValueOnce(new Response('<html>請登入</html>'));
+      await expect(cake.importFromUrl(PREVIEW,'https://www.surveycake.com/s/locked')).rejects.toThrow('改用');
+      expect(fetcher).toHaveBeenCalledTimes(3);
+    }finally{vi.unstubAllGlobals();}
   });
 
   // ─── 1. exportAsJson 結構正確、剝掉執行期欄位 ─────────────────────────────
