@@ -1,3 +1,4 @@
+import { type ImportTarget } from './import-rights';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { SurveyImportService, type ImportResult } from './survey-import.service';
 import { CsvImportService } from './csv-import.service';
@@ -33,10 +34,9 @@ export class GoogleSheetsImportService {
 
   constructor(private readonly csvImport: CsvImportService) {}
 
-  async importFromGoogleSheets(userId: string, input: GoogleSheetsImportInput): Promise<ImportResult> {
+  async importFromGoogleSheets(userId: ImportTarget, input: GoogleSheetsImportInput): Promise<ImportResult> {
     const csvUrl = this.buildCsvUrl(input.url, input.gid);
 
-    this.logger.log(`fetching Google Sheets CSV: ${csvUrl}`);
 
     // Fetch CSV
     const controller = new AbortController();

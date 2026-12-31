@@ -12,6 +12,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   useMatchMutualByCode,
+  useReEnqueueMutual,
   useMyMutualPairs,
   useMutualPool,
   useMutualPoolStats,
@@ -41,6 +42,7 @@ function formatRemaining(expiresAt: string | null): string {
   const ms = new Date(expiresAt).getTime() - Date.now();
   if (ms <= 0) return '已超時';
   const hours = Math.floor(ms / (1000 * 60 * 60));
+  if (hours < 1) return '剩 ' + Math.ceil(ms / 60000) + ' 分鐘';
   if (hours >= 24) return `剩 ${Math.floor(hours / 24)} 天`;
   return `剩 ${hours} 小時`;
 }
@@ -170,6 +172,7 @@ export default function MutualPage() {
         </div>
         <div className={p.actions}>
           <RulesModal />
+          <Link href="/dashboard/surveys/import?mode=mutual" className={p.button}>匯入互惠問卷</Link>
           <Link href="/dashboard/surveys/new" className={p.primary}>
             <Plus size={18} aria-hidden />發佈互惠問卷
           </Link>
@@ -229,7 +232,7 @@ export default function MutualPage() {
           ))
         ) : (
           <div className="rounded-lg border border-paper-line bg-paper-sand/30 p-4 text-sm text-paper-muted">
-            目前沒有可配對的互惠問卷。你可以先發佈自己的互惠問卷，或請朋友提供互惠編號。
+            目前沒有可配對的互惠問卷。{pool?.myWaiting ? '你的問卷已在排隊，可把下方的互惠編號分享給有同類型問卷的朋友。' : '請先建立或匯入自己的問卷，選擇互惠並發布。'}
           </div>
         )}
       </Section>
@@ -261,7 +264,7 @@ export default function MutualPage() {
       )}
 
       {expired.length > 0 && (
-        <Section title={<> <InlineIcon icon={TimerOff} /> 超時</>} subtitle="72 小時內未完成">
+        <Section title={<> <InlineIcon icon={TimerOff} /> 超時</>} subtitle="配對期限內未完成，問卷仍開放時可重新排隊">
           {expired.map((p) => <PairCard key={p.id} pair={p} />)}
         </Section>
       )}
@@ -304,8 +307,8 @@ function RulesModal() {
           <ol className="mt-4 space-y-3 text-sm text-paper-muted">
             <li><span className="font-semibold text-paper-ink">1.</span> 先發佈一份類型為互惠的問卷，問卷會進入配對池。</li>
             <li><span className="font-semibold text-paper-ink">2.</span> 可等待系統自動配對，也可從列表選別人的問卷，或輸入朋友提供的互惠編號。</li>
-            <li><span className="font-semibold text-paper-ink">3.</span> 你送出填答後，對方可以在「進行中」查看進度。</li>
-            <li><span className="font-semibold text-paper-ink">4.</span> 站內問卷在雙方通過審核後解鎖答案，任一方退件會取消配對。外部問卷則在雙方上傳完成截圖後開放互評。</li>
+            <li><span className="font-semibold text-paper-ink">3.</span> 配對最長 72 小時，以較早截止的問卷為限。你送出填答後，對方可以在「進行中」查看進度。</li>
+            <li><span className="font-semibold text-paper-ink">4.</span> 站內問卷在雙方通過審核後解鎖答案，任一方退件會取消配對。外部問卷則在雙方上傳截圖後開放互評。截圖無法保證填答品質，請遮住個資。</li>
           </ol>
         </Dialog.Content>
       </Dialog.Portal>
@@ -314,6 +317,7 @@ function RulesModal() {
 }
 
 function PairCard({ pair }: { pair: MutualPair }) {
+  const retry = useReEnqueueMutual();
   const action = STATUS_LABEL[pair.status] ?? ACTION_LABEL[pair.nextAction];
   const canFill = pair.nextAction === 'fill_other';
   const canView = pair.nextAction === 'unlocked' || pair.nextAction === 'review_pending';
@@ -367,6 +371,13 @@ function PairCard({ pair }: { pair: MutualPair }) {
         </div>
 
         <div className="shrink-0 flex flex-col items-end gap-2">
+          {pair.status === 'expired' && <>
+            <button type="button" className={p.button} disabled={retry.isPending || retry.isSuccess}
+              onClick={()=>retry.mutate(pair.self.surveyId)}>
+              {retry.isSuccess ? '已重新排隊' : retry.isPending ? '排隊中…' : '重新排隊'}
+            </button>
+            {retry.isError && <span role="alert" className="max-w-52 text-xs text-red-700">{extractApiError(retry.error,'請確認問卷仍開放且未在排隊。')}</span>}
+          </>}
           {canFill && (
             <Link
               href={`/mutual/${pair.id}`}
@@ -413,6 +424,11 @@ function PoolCard({
             {item.category && <span>{item.category}</span>}
           </div>
           <p className="font-semibold">{item.surveyTitle}</p>
+          <p className="mt-1 text-sm text-paper-muted">
+            {item.external ? '外部連結 · 須提供截圖' : '站內填答 · 雙方通過審核後解鎖'}
+            {item.estimatedMinutes ? ' · 約 ' + item.estimatedMinutes + ' 分鐘' : ''}
+            {item.deadline && ' · ' + formatRemaining(item.deadline)}
+          </p>
           {item.surveyDescription && (
             <p className="mt-1 line-clamp-2 text-sm text-paper-muted">{item.surveyDescription}</p>
           )}

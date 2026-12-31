@@ -839,7 +839,22 @@ export function usePreReview(surveyId: string) {
 
 // ─── Survey Import (QUA-236 / QUA-239) ──────────────────────────────────────
 
+export interface ImportTemplate {
+  survey: {
+    title: string;
+    description?: string;
+    type: 'standard' | 'mutual';
+    externalUrl?: string | null;
+    rewardPoints: number;
+    questions: {
+      type: string; title: string; isRequired: boolean; description?: string;
+      options?: { label: string }[]; config?: Record<string, unknown>;
+    }[];
+  };
+}
+
 export interface ImportResult {
+  template?: ImportTemplate;
   id: string;
   status: string;
   questionsCount: number;
@@ -850,96 +865,85 @@ export interface GoogleFormsImportResult extends ImportResult {
   skippedFromSource: { type: string; title: string }[];
 }
 
-export function useImportJson() {
+export function useImportJson(action: 'preview' | 'draft' = 'preview') {
   const qc = useQueryClient();
   return useMutation<ImportResult, Error, Record<string, unknown>>({
+    onSuccess: () => { if (action === 'draft') void qc.invalidateQueries({queryKey:['surveys']}); },
     mutationFn: async (surveyJson) => {
-      const { data } = await api.post<{ success: boolean; data: ImportResult }>('/surveys/import', surveyJson);
+      const { data } = await api.post<{ success: boolean; data: ImportResult }>('/surveys/import?rights=template-v1&action=' + action, surveyJson);
       return data.data;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['surveys'] }),
   });
 }
 
 export function useImportXlsx() {
-  const qc = useQueryClient();
   return useMutation<ImportResult, Error, File>({
     mutationFn: async (file) => {
       const form = new FormData();
       form.append('file', file);
-      const { data } = await api.post<{ success: boolean; data: ImportResult }>('/surveys/import/xlsx', form, {
+      const { data } = await api.post<{ success: boolean; data: ImportResult }>('/surveys/import/xlsx?rights=template-v1&action=preview', form, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       return data.data;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['surveys'] }),
   });
 }
 
 export function useImportGoogleForms() {
-  const qc = useQueryClient();
   return useMutation<GoogleFormsImportResult, Error, { url?: string; html?: string }>({
     mutationFn: async (payload) => {
       const { data } = await api.post<{ success: boolean; data: GoogleFormsImportResult }>(
-        '/surveys/import/google-forms',
+        '/surveys/import/google-forms?rights=template-v1&action=preview',
         payload,
       );
       return data.data;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['surveys'] }),
   });
 }
 
 export function useImportCsv() {
-  const qc = useQueryClient();
   return useMutation<ImportResult, Error, File>({
     mutationFn: async (file) => {
       const form = new FormData();
       form.append('file', file);
       const { data } = await api.post<{ success: boolean; data: ImportResult }>(
-        '/surveys/import/csv',
+        '/surveys/import/csv?rights=template-v1&action=preview',
         form,
         { headers: { 'Content-Type': 'multipart/form-data' } },
       );
       return data.data;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['surveys'] }),
   });
 }
 
 export function useImportPdf() {
-  const qc = useQueryClient();
   return useMutation<ImportResult, Error, File>({
     mutationFn: async (file) => {
       const form = new FormData();
       form.append('file', file);
       const { data } = await api.post<{ success: boolean; data: ImportResult }>(
-        '/surveys/import/pdf',
+        '/surveys/import/pdf?rights=template-v1&action=preview',
         form,
         { headers: { 'Content-Type': 'multipart/form-data' } },
       );
       return data.data;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['surveys'] }),
   });
 }
 
 export function useImportGoogleSheets() {
-  const qc = useQueryClient();
   return useMutation<ImportResult, Error, { url: string; gid?: string }>({
     mutationFn: async (payload) => {
       const { data } = await api.post<{ success: boolean; data: ImportResult }>(
-        '/surveys/import/google-sheets',
+        '/surveys/import/google-sheets?rights=template-v1&action=preview',
         payload,
       );
       return data.data;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['surveys'] }),
   });
 }
 
 export function useImportSurveyCake() {
-  const qc = useQueryClient();
   return useMutation<
     ImportResult,
     Error,
@@ -947,12 +951,11 @@ export function useImportSurveyCake() {
   >({
     mutationFn: async (payload) => {
       const { data } = await api.post<{ success: boolean; data: ImportResult }>(
-        '/surveys/import/surveycake',
+        '/surveys/import/surveycake?rights=template-v1&action=preview',
         payload,
       );
       return data.data;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['surveys'] }),
   });
 }
 

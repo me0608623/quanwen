@@ -1,3 +1,4 @@
+import { ImportRightsGuard } from './template-io/import-rights';
 import { Controller, Get, Post, Body, Param, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { ImportAppealsService } from './import-appeals.service';
@@ -11,6 +12,7 @@ import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 export class ImportAppealsController {
   constructor(private readonly service: ImportAppealsService) {}
 
+  @UseGuards(ImportRightsGuard)
   @Post()
   submit(@Body() body: { surveyUrl: string; title?: string; note?: string }, @Req() req: Request) {
     const user = req.user as AuthenticatedUser;

@@ -1,3 +1,4 @@
+import { type ImportTarget } from './import-rights';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import * as pdfParseModule from 'pdf-parse';
 import { V1_SCHEMA_TAG, type QuanWenSurveyV1 } from './quanwen-survey-v1.schema';
@@ -41,7 +42,7 @@ export class PdfImportService {
 
   constructor(private readonly importer: SurveyImportService) {}
 
-  async importFromPdf(userId: string, buffer: Buffer): Promise<ImportResult> {
+  async importFromPdf(userId: ImportTarget, buffer: Buffer): Promise<ImportResult> {
     let text: string;
     try {
       const data = await pdfParse(buffer);

@@ -1,3 +1,4 @@
+import { type ImportTarget } from './import-rights';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { CreateSurveyBaseSchema, MAX_SURVEY_QUESTIONS } from '../dto/create-survey.dto';
 import { read, utils } from 'xlsx';
@@ -44,7 +45,7 @@ export class ExcelImportService {
 
   constructor(private readonly importer: SurveyImportService) {}
 
-  async importFromXlsx(userId: string, buffer: Buffer): Promise<ImportResult> {
+  async importFromXlsx(userId: ImportTarget, buffer: Buffer): Promise<ImportResult> {
     let v1: QuanWenSurveyV1;
     try {
       v1 = await this.parseToV1(buffer);

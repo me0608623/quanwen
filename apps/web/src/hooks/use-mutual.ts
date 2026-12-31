@@ -58,6 +58,9 @@ export interface MutualPoolItem {
   surveyTitle: string;
   surveyDescription: string | null;
   category: string | null;
+  external: boolean;
+  estimatedMinutes: number | null;
+  deadline: string | null;
   owner: {
     userId: string;
     displayName: string;

@@ -139,14 +139,12 @@ export default function DashboardPage() {
               <Megaphone size={18} aria-hidden />企業廣告
             </Link>
           )}
-          {!closed && <>
-          <Link href="/dashboard/external" className={p.button}>
+          {!closed && <Link href="/dashboard/external" className={p.button}>
             <Gift size={18} aria-hidden />外部問卷獎勵
-          </Link>
+          </Link>}
           <Link href="/dashboard/surveys/import" className={p.button}>
             <Upload size={18} aria-hidden />匯入問卷
           </Link>
-          </>}
           <Link href="/dashboard/surveys/new" className={`${p.primary} ${p.create}`}>
             <Plus size={19} aria-hidden />新增問卷
           </Link>
@@ -208,12 +206,12 @@ export default function DashboardPage() {
             >
               建立第一份問卷
             </Link>
-            {!closed && <Link
+            <Link
               href="/dashboard/surveys/import"
               className={p.button}
             >
               或匯入現有問卷
-            </Link>}
+            </Link>
           </div>
         </div>
       )}

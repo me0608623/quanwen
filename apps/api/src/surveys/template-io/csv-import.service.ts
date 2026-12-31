@@ -1,3 +1,4 @@
+import { type ImportTarget } from './import-rights';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { parse as parseCsvSync } from 'csv-parse/sync';
 import { SurveyImportService, type ImportResult } from './survey-import.service';
@@ -20,7 +21,7 @@ export class CsvImportService {
 
   constructor(private readonly importer: SurveyImportService) {}
 
-  async importFromCsv(userId: string, buffer: Buffer): Promise<ImportResult> {
+  async importFromCsv(userId: ImportTarget, buffer: Buffer): Promise<ImportResult> {
     const raw = buffer.toString('utf-8');
     const rows = this.parseCsv(raw);
 
@@ -42,7 +43,7 @@ export class CsvImportService {
 
   // ── 純題目格式 ──
   private async importQuestionsOnly(
-    userId: string,
+    userId: ImportTarget,
     header: string[],
     dataRows: string[][],
   ): Promise<ImportResult> {
@@ -68,7 +69,7 @@ export class CsvImportService {
 
   // ── 混合格式（第一列 metadata + 後續列題目）──
   private async importMixedFormat(
-    userId: string,
+    userId: ImportTarget,
     header: string[],
     dataRows: string[][],
   ): Promise<ImportResult> {

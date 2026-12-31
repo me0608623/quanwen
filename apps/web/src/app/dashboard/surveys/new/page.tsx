@@ -422,12 +422,11 @@ export default function NewSurveyPage() {
       </>}
 
       {!linkOnly && (<>
-      {!closedBeta && <>
       {/* AI Draft */}
       <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-[1_1_16rem]">
+        {!closedBeta && <div className="min-w-0 flex-[1_1_16rem]">
           <AiDraftPanel onApply={applyAiDraft} />
-        </div>
+        </div>}
         <button
           type="button"
           onClick={() => { if (confirmLeave()) router.push('/dashboard/surveys/import'); }}
@@ -436,7 +435,7 @@ export default function NewSurveyPage() {
           <FileInput aria-hidden="true" size={16} strokeWidth={1.8} className="inline-block shrink-0 align-text-bottom" /> 匯入表單
         </button>
       </div>
-      </>}
+
 
       <div id="templates" className="scroll-mt-28" /><IndustryTemplates onApply={draft => {
         if (applyAiDraft(draft) === false) return false;
