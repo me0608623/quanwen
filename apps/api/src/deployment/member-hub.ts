@@ -1,3 +1,4 @@
+import { voucherAction } from './member-vouchers';
 import { community, communityActions } from './member-community';
 import { progress, reach } from './member-progress';
 import { blocked } from './coin-monitor';
@@ -25,6 +26,13 @@ export async function memberHub(
   const { action, id, kind, mark } = body;
   const fail = (n = 400) => res.status(n).json({ ok: false });
   const uid = user.id;
+  if (action === 'vouchers' || action === 'claimVoucher' || action === 'openVoucher') {
+    if (!user.verified) return fail(403);
+    if (!(await permitAttempt(db, 'vouchers', uid, 15, 300))) return fail(429);
+    const result = await voucherAction(db, uid, sid, body);
+    res.set('Cache-Control', 'private, no-store');
+    return result ? res.json(result) : fail(409);
+  }
   if (communityActions.includes(String(action))) return community(db,user,sid,body,res);
   if (action === 'home' || action === 'budget') {
     const account = (
@@ -52,8 +60,8 @@ export async function memberHub(
  WHERE user_id=${uid} ORDER BY (resolved IS NULL) DESC,created DESC LIMIT 20`)
     ).rows;
     const ledger = (
-      await db.execute(sql`SELECT id,amount,CASE WHEN external_provider IN ('card_buy','card_win','card_return') THEN external_provider WHEN external_provider='member_avatar' THEN 'avatar' WHEN external_provider='member_recall' THEN 'recall' ELSE type::text END AS type,created_at AS created FROM transactions WHERE user_id=${uid}
- AND status='success' AND (type IN ('reward_in','reward_out','refund') OR external_provider IN ('member_grant','member_recall','member_avatar','card_buy','card_win','card_return'))
+      await db.execute(sql`SELECT id,amount,CASE WHEN external_provider='voucher_void' THEN 'voucher_void' WHEN external_provider='member_voucher' THEN 'voucher' WHEN external_provider IN ('card_buy','card_win','card_return') THEN external_provider WHEN external_provider='member_avatar' THEN 'avatar' WHEN external_provider='member_recall' THEN 'recall' ELSE type::text END AS type,created_at AS created FROM transactions WHERE user_id=${uid}
+ AND status='success' AND (type IN ('reward_in','reward_out','refund') OR external_provider IN ('member_voucher','member_grant','member_recall','member_avatar','card_buy','card_win','card_return'))
  ORDER BY created_at DESC LIMIT 30`)
     ).rows;
     const coupons = (

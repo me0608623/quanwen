@@ -1,4 +1,5 @@
 'use client';
+import { Vouchers } from './vouchers';
 import Link from 'next/link';
 import {Journal} from '@/components/reader-journal';
 import { LocalImport } from '@/components/local-import';
@@ -8,6 +9,8 @@ import { NextStep } from './next-step';
 import p from './paper.module.css';
 const types: Record<string, string> = {
   card_win:'刮刮卡獎勵',card_buy:'刮刮卡購買',card_return:'刮刮卡退款',
+  voucher_void: '禮券作廢退回',
+  voucher: '電子禮券兌換',
   avatar: '頭貼兌換',
   recall: '撤回核發',
   grant: '問幣申請',
@@ -43,7 +46,7 @@ export default function Center() {
       .then((h) => {
         if (!active) return;
         set(h);
-        if (['#ledger', '#coupons', '#help', '#saved', '#records'].includes(location.hash))
+        if (['#vouchers', '#ledger', '#coupons', '#help', '#saved', '#records'].includes(location.hash))
           requestAnimationFrame(() => document.getElementById(location.hash.slice(1))?.scrollIntoView());
       })
       .catch((e) => {
@@ -105,6 +108,7 @@ export default function Center() {
               </a>
               {data.staff && <a href="/operations">營運後台</a>}
               <a href="#ledger">收支</a>
+              <a href="#vouchers">電子禮券</a>
               <a href="#coupons">優惠券</a>
               <a href="#help">申請與協助</a>
               <a href="/center">更新紀錄</a>
@@ -117,6 +121,7 @@ export default function Center() {
             </p>
           )}
           {data.progress && <NextStep now={now} info={data.progress} />}
+          <Vouchers reload={reload} />
           <div className={p.grid}>
             <section className={p.card}>
               <h2 id="ledger">近期收支</h2>
@@ -124,7 +129,7 @@ export default function Center() {
               {data.ledger.map((t) => (
                 <div key={t.id} className={p.item}>
                   {types[t.type]}　
-                  {t.type === 'reward_out' || t.type === 'recall' || t.type === 'avatar' || t.type==='card_buy'
+                  {t.type === 'voucher' || t.type === 'reward_out' || t.type === 'recall' || t.type === 'avatar' || t.type==='card_buy'
                     ? '−'
                     : t.type === 'refund'
                       ? '解鎖 '
