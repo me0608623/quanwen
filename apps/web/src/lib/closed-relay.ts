@@ -1,4 +1,4 @@
-import { surveyRef } from "./member-links";
+import { sessionCookie, socialRelay } from "./member-social-relay";
 import { closedOrigin } from "./closed-origin";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -50,6 +50,9 @@ export async function closedRelay(request: Request) {
     return new Response(null, { status: ready ? 204 : 202, headers });
   }
   const members = process.env.NEXT_PUBLIC_CLOSED_BETA === "1";
+  if (members && (pathname.startsWith('/api/v1/members/social/') || /^\/api\/v1\/auth\/(google|line)\/callback$/.test(pathname))) {
+    return socialRelay(request,base,local,headers);
+  }
   const legacy = pathname === "/api/v1/beta/access" && method === "POST";
   if (legacy && members) return error(403);
   const access = legacy || (members && method === "POST" &&
@@ -110,7 +113,7 @@ export async function closedRelay(request: Request) {
   if (logout) {
     const response = NextResponse.json({ ok: true }, { headers });
     for (const key of [
-      memberKey, memberKey + "_role",
+      memberKey, memberKey + "_role", local ? "qw_social" : "__Host-qw_social",
       "qw_closed",
       "qw_kind",
       guestCookie("surveyor"),
@@ -186,12 +189,7 @@ export async function closedRelay(request: Request) {
       if (!token || !id || !kind) return error(503);
       const response = NextResponse.json({ id, kind }, { headers });
       if (members) {
-        if (!surveyRef(id) || (kind !== "respondent" && kind !== "surveyor") ||
-          typeof token !== "string" || token.length > 3500) return error(503);
-        response.cookies.set(memberKey, token, opts);
-        response.cookies.set(memberKey + "_role", kind, opts);
-        for (const old of ["qw_closed", "qw_kind", guestCookie("surveyor"), guestCookie("respondent")])
-          response.cookies.set(old, "", { ...opts, maxAge:0 });
+        if(!sessionCookie(response,{token,id,kind},local))return error(503);
         return response;
       }
       if (guest) {

@@ -48,11 +48,19 @@ export function memberRecovery(db: AppDb, active: SQL) {
         ? sql`password_hash=${await hash(body.password, 12)},role_selected_at=clock_timestamp(),`
         : sql``;
       // Compare and consume atomically. Password changes also invalidate every pre-reset JWT.
-      const updated = await db.execute(sql`
-        UPDATE users SET ${change} email_verified=true, updated_at=now(),
-          email_verification_token=NULL,email_verification_expires_at=NULL,
-          password_reset_token=NULL,password_reset_expires_at=NULL
-        WHERE id=${user.id} AND password_hash=${user.current_hash} AND ${active} AND ${condition} RETURNING id`);
+      const updated = await db.transaction(async (tx) => {
+        const result = await tx.execute(sql`
+          UPDATE users SET ${change} email_verified=true, updated_at=now(),
+            email_verification_token=NULL,email_verification_expires_at=NULL,
+            password_reset_token=NULL,password_reset_expires_at=NULL
+          WHERE id=${user.id} AND password_hash=${user.current_hash} AND ${active} AND ${condition} RETURNING id`);
+        if (result.rows.length) {
+          // Reset proves control of the inbox, not the social identity that initiated signup.
+          if (reset) await tx.execute(sql`DELETE FROM member_identities WHERE user_id=${user.id} AND confirmed_at IS NULL`);
+          else await tx.execute(sql`UPDATE member_identities SET confirmed_at=now() WHERE user_id=${user.id} AND confirmed_at IS NULL`);
+        }
+        return result;
+      });
       return updated.rows.length ? res.json({ ok: true }) : reject();
     } finally {
       pending--;

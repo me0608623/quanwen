@@ -1,3 +1,5 @@
+import { insertMember } from './member-registration';
+import { memberSocial } from './member-social';
 import { memberHub } from './member-hub';
 import { memberOffice, type OfficeServices } from './member-office';
 import { memberRoute, featureFor } from './launch-policy';
@@ -40,21 +42,7 @@ function readEntry(body: Record<string, unknown>, register: boolean) {
 
 async function registerMember(db: AppDb, email: string, role: Role, password: string) {
   const digest = await hash(password, 12);
-  return db.transaction(async (tx) => {
-    const member = (
-      await tx.execute<Identity>(sql`
-      INSERT INTO users(email,password_hash,role,display_name,email_verified,role_selected_at,email_opt_out)
-      VALUES(${email},${digest},${role},'券問會員',false,now(),true)
-      ON CONFLICT(email) DO NOTHING RETURNING ${columns}`)
-    ).rows[0];
-    if (!member) return;
-    await tx.execute(sql`INSERT INTO respondent_profiles(user_id,is_onboarding_done) VALUES(${member.id},true)`);
-    await tx.execute(
-      sql`INSERT INTO surveyor_profiles(user_id,is_onboarding_done,is_verified) VALUES(${member.id},true,false)`,
-    );
-    await tx.execute(sql`INSERT INTO wallets(user_id,cash_balance) VALUES(${member.id},0)`);
-    return member;
-  });
+  return db.transaction((tx) => insertMember(tx, email, role, digest));
 }
 
 export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, role: string) => boolean,services?:OfficeServices) {
@@ -91,6 +79,20 @@ export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, 
       (req.originalUrl !== req.path || (req.method === 'POST' && !req.is('application/json')))
     )
       return fail(400);
+    // Share the password work limit across email and social enrollment / reauthentication.
+    async function social(member?: Identity & { sid: string }) {
+      if (!['POST members/social/register', 'POST members/social/bind', 'POST members/social/unlink'].includes(key))
+        return memberSocial(db, key, req, res, grant, member);
+      if (running >= 4) return fail(429);
+      running++;
+      try {
+        return await memberSocial(db, key, req, res, grant, member);
+      } finally {
+        running--;
+      }
+    }
+    if (['GET members/social/providers', 'POST members/social/start', 'POST members/social/finish', 'POST members/social/register'].includes(key))
+      return social();
     if (['POST members/forgot', 'POST members/verify', 'POST members/reset'].includes(key))
       return recover(key, req, res);
     const appeal = key === 'POST members/appeal';
@@ -153,6 +155,8 @@ export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, 
         AND role_selected_at=${claims.version}::timestamptz AND ${active} AND ${liveSession(claims.sid)}`)
     ).rows[0];
     if (!member) return fail(401);
+    if (['GET members/social/links','POST members/social/bind','POST members/social/unlink','POST members/social/finish-bind'].includes(key))
+      return social({ ...member, sid: claims.sid });
     if (key === 'POST members/security') {
       const status = await protectAccount(db, member, claims.sid, req.body);
       return status === 200 ? res.json({ ok: true }) : fail(status);

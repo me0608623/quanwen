@@ -9,12 +9,13 @@ import { memberHome, memberLink, surveyRef } from "@/lib/member-links";
 import { ensureClosedReady } from "@/lib/closed-ready";
 import { getToken, setToken, removeToken } from "@/lib/token";
 import {getAccount,accountRequest} from "./account-request";
+import {SocialButtons, socialNotice, startSocial} from "./member-social";
 import s from "./member.module.css";
 
 type Role = "surveyor" | "respondent";
 type Mode = "login" | "register";
 
-async function enter(action: Mode | "switch" | "session", survey?:string | null, data?:object) {
+async function enter(action: Mode | "social/register" | "switch" | "session", survey?:string | null, data?:object) {
   const before = getToken();
   if (action !== "session" && !await ensureClosedReady()) throw new Error();
   if (getToken() !== before) return;
@@ -31,6 +32,8 @@ async function enter(action: Mode | "switch" | "session", survey?:string | null,
     location.replace("/auth/login?expired=1");
     return;
   }
+  if (action==="social/register" && res.status===401) return "授權已逾時，請重新登入。";
+  if (action==="social/register" && res.status===409) return "此信箱或登入方式已使用。請用原帳號登入，再到個人資料綁定。";
   if (res.status === 401) return "電子郵件或密碼不正確，請再試一次。";
   if (res.status === 423) return "帳號已停用。你可以申請人工複核。";
   if (res.status === 409) return "無法建立帳號。若已經註冊，請直接登入。";
@@ -43,25 +46,38 @@ async function enter(action: Mode | "switch" | "session", survey?:string | null,
   // Only a non-secret owner marker is available to client code.
   setToken(id,id);
   if (survey && kind === "surveyor") return "請選擇「填問卷」並登入，即可開啟分享的問卷。";
-  location.replace(memberHome(kind,survey)+(action==="register" && !survey ? "?welcome=1" : ""));
+  location.replace(memberHome(kind,survey)+((action==="register" || action==="social/register") && !survey ? "?welcome=1" : ""));
 }
 
 export function MemberEntry({ mode }: {mode:Mode}) {
   const params = useSearchParams();
   const survey = surveyRef(params.get("survey"));
   const signup = mode === "register";
-  const [role, select] = useState<Role>(survey ? "respondent" : "surveyor");
+  const social=params.get("social");
+  const onboarding=signup && (social==="google"||social==="line") ? social : null;
+  const [role, select] = useState<Role>(survey || (onboarding && params.get("role")==="respondent") ? "respondent" : "surveyor");
   const [visible, reveal] = useState(false);
   const [busy, pending] = useState(false);
   const lock = useRef(false);
-  const [message, report] = useState(params.has("expired") ? "登入已逾時，請重新登入。" : "");
+  const [message, report] = useState(params.has("expired") ? "登入已逾時，請重新登入。" : socialNotice(social));
   useEffect(() => {
-    if (mode !== "login" || params.has("expired") || params.has("reset") || !getToken()) return;
+    if (mode !== "login" || params.has("expired") || params.has("reset") || (social ? social!=="success" : !getToken())) return;
     lock.current = true;
     void Promise.resolve().then(() => {pending(true); return enter("session", survey);}).then(msg => report(msg ?? "")).catch(() => {
       report("暫時無法確認登入狀態，請稍後再試。");
     }).finally(() => { lock.current = false; pending(false); });
-  }, [mode,params,survey]);
+  }, [mode,params,survey,social]);
+  async function authorize(provider:"google"|"line"){
+    if(lock.current)return;
+    lock.current=true;
+    pending(true);
+    report("");
+    try {
+      const issue=await startSocial(provider,role,survey);
+      if(issue)report(issue);
+    } catch { report("目前無法開啟第三方登入，請稍後再試或使用電子郵件。"); }
+    finally {lock.current=false;pending(false);}
+  }
   async function submit(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (lock.current) return;
@@ -80,7 +96,7 @@ export function MemberEntry({ mode }: {mode:Mode}) {
         report(status===202 ? "已受理帳號複核申請，無需重複送出。" : "未能送出，請稍後重新登入。");
         return;
       }
-      const result = await enter(mode,survey,{email:values.get("email"),password,role,
+      const result = await enter(onboarding?"social/register":mode,survey,{...(onboarding?{provider:onboarding}:{}),email:values.get("email"),password,role,
         ...(signup ? {consent:values.has("consent")} : {})});
       if (result) report(result);
     } catch {
@@ -93,14 +109,16 @@ export function MemberEntry({ mode }: {mode:Mode}) {
       <Link className={s.mark} href="/" aria-label="回券問首頁"><Mark size={42} animate />券問 <span>QuanWen</span></Link>
       <div className={s.content}>
         <h1 id="entry-heading">{signup ? "建立會員帳號" : "歡迎回來"}</h1>
-        <p>{survey ? "登入後，繼續填寫分享給你的問卷。" : "一個帳號，隨時切換發問卷與填問卷。"}</p>
+        {onboarding ? <p>首次使用 {onboarding==="google"?"Google":"LINE"} 進入「{role==="surveyor"?"發問卷":"填問卷"}」。請設定會員信箱與備援密碼，完成信箱驗證後即可直接登入。已有帳號請<a className="underline" href={memberLink("login",survey)}>用原帳號登入</a>，再到個人資料綁定。</p> :
+        <p>{survey ? "登入後，繼續填寫分享給你的問卷。" : "一個帳號，隨時切換發問卷與填問卷。"}</p>}
         <form onSubmit={submit} aria-busy={busy}>
-          {!survey && <fieldset className={s.roles} disabled={busy}>
+          {!survey && !onboarding && <fieldset className={s.roles} disabled={busy}>
             <legend className="sr-only">進入哪個工作區</legend>
             {(["surveyor","respondent"] as const).map(kind =>
               <label key={kind} htmlFor={kind}><input id={kind} type="radio" aria-label={kind==="surveyor" ? "發問卷":"填問卷"} name="role" checked={role===kind} onChange={()=>select(kind)} />
                 <span>{kind==="surveyor" ? "發問卷" : "填問卷"}</span></label>)}
           </fieldset>}
+          {!onboarding && <SocialButtons busy={busy} onStart={authorize}/>}
           <label className={s.field} htmlFor="member-email">電子郵件
             <input id="member-email" aria-label="電子郵件" type="email" name="email" autoComplete="username" maxLength={254} placeholder="name@example.com" required />
           </label>

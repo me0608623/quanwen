@@ -7,6 +7,7 @@ import {Mark} from "@/components/brand/mark";
 import {memberHome} from "@/lib/member-links";
 import {REGION_OPTIONS,AGE_RANGE_OPTIONS,GENDER_OPTIONS,EMPLOYMENT_OPTIONS} from "@/lib/profile-options";
 import {getAccount,accountRequest,type Account,type Details} from "../auth/_components/account-request";
+import {SocialLinks} from "../auth/_components/member-social";
 import {Security} from "./security";
 import s from "./account.module.css";
 
@@ -109,6 +110,7 @@ function Editor({user}:{user:Account}){
         <div role="status">{info}</div>
       </form>
     </div>
+    <SocialLinks user={user}/>
     <Security user={user} key={JSON.stringify(user.sessions)}/>
   </>;
 }

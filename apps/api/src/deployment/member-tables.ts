@@ -7,6 +7,21 @@ CREATE TABLE IF NOT EXISTS member_sessions (
  warning boolean NOT NULL DEFAULT false, acknowledged timestamptz
 );
 CREATE INDEX IF NOT EXISTS member_session_owner ON member_sessions(user_id,created DESC);
+CREATE TABLE IF NOT EXISTS member_identities (
+ provider text NOT NULL CHECK(provider IN ('google','line')), subject_digest text NOT NULL,
+ user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ linked_at timestamptz NOT NULL DEFAULT now(), confirmed_at timestamptz, last_login timestamptz,
+ PRIMARY KEY (provider,subject_digest), UNIQUE (user_id,provider)
+);
+CREATE TABLE IF NOT EXISTS member_oauth_flows (
+ proof_digest text PRIMARY KEY, state text UNIQUE, nonce text, verifier text,
+ provider text NOT NULL CHECK(provider IN ('google','line')),
+ role text NOT NULL CHECK(role IN ('surveyor','respondent')), survey uuid,
+ bind_session uuid REFERENCES member_sessions(id) ON DELETE CASCADE, subject_digest text,
+ expires timestamptz NOT NULL DEFAULT now()+interval '5 minutes'
+);
+CREATE INDEX IF NOT EXISTS member_flow_expiry ON member_oauth_flows(expires);
+REVOKE ALL ON member_identities,member_oauth_flows FROM PUBLIC;
 CREATE TABLE IF NOT EXISTS member_cases (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL REFERENCES users(id),
  kind text NOT NULL CHECK(kind IN ('self','suspend','appeal','restore','decline')),
