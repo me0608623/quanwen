@@ -104,18 +104,16 @@ export async function socialRelay(request: Request, base: string, local: boolean
             : upstream.status === 403
               ? 'verify'
               : upstream.status === 423
-                ? 'inactive'
+                ? 'inactive&provider=' + platform
                 : 'failed',
         );
       const data = await upstream.json();
+      if (!bind && data.appealed === true) return back('/auth/login?social=appealed');
+      if (bind && data.checked === true) return back('/account?social=checked');
       if (bind) return data.linked === true ? back('/account?social=linked') : error('failed');
       const survey = surveyRef(data.survey ?? upstream.headers.get('x-qw-survey'));
       const suffix = survey ? '&survey=' + survey : '';
-      if (secret(data.ticket) && roleOK(data.kind)) {
-        const response = back('/auth/register?social=' + platform + '&role=' + data.kind + suffix, false);
-        response.cookies.set(name, 'register.' + platform + '.' + data.ticket, { ...options, maxAge: 600 });
-        return response;
-      }
+      if (data.ticket) return error('expired');
       const response = back('/auth/login?social=success' + suffix);
       return sessionCookie(response, data, local) ? response : error('failed');
     }
@@ -126,7 +124,8 @@ export async function socialRelay(request: Request, base: string, local: boolean
       if (!upstream.ok) return fail(upstream.status === 401 ? 401 : 503);
       const data = await upstream.json();
       const list = providers.filter((p) => Array.isArray(data.providers) && data.providers.includes(p));
-      if (action === 'providers') return NextResponse.json({ providers: list, testing: data.testing === true }, { headers });
+      if (action === 'providers')
+        return NextResponse.json({ providers: list, testing: data.testing === true }, { headers });
       const links = (Array.isArray(data.links) ? data.links : [])
         .filter((item: { provider: string }) => providers.includes(item?.provider))
         .map(
@@ -142,30 +141,38 @@ export async function socialRelay(request: Request, base: string, local: boolean
             lastLogin: string | null;
           }) => ({ provider, confirmed, linkedAt, lastLogin }),
         );
-      return NextResponse.json({ providers: list, testing: data.testing === true, links }, { headers });
+      return NextResponse.json(
+        {
+          providers: list,
+          testing: data.testing === true,
+          checked: providers.includes(data.checked) ? data.checked : undefined,
+          links,
+        },
+        { headers },
+      );
     }
-    if (request.method !== 'POST' || !['start', 'bind', 'unlink', 'register'].includes(action))
+    if (request.method !== 'POST' || !['start', 'bind', 'unlink', 'recheck', 'contact'].includes(action))
       return fail(403);
     if (!/^application\/json(?:$|;)/i.test(request.headers.get('content-type') ?? '')) return fail(400);
     const payload = await readPublicJson(request);
     if (!payload) return fail(400);
     const body = payload.data as Record<string, unknown>;
     const provider = body.provider;
-    if (provider !== 'google' && provider !== 'line') return fail(400);
-    const account = action === 'bind' || action === 'unlink';
+    if (action !== 'contact' && provider !== 'google' && provider !== 'line') return fail(400);
+    const account = action !== 'start';
     if (account && !session) return fail(401);
-    if (action === 'register' && (mode !== 'register' || !secret(proof) || platform !== provider))
-      return fail(401);
-    const upstream = await fetchApi(action, action === 'register' ? { ...body, proof } : body, account);
+    const upstream = await fetchApi(action, body, account);
     if (!upstream.ok)
       return fail([400, 401, 403, 409, 423, 429].includes(upstream.status) ? upstream.status : 503);
     const data = await upstream.json();
-    if (action === 'register') {
-      const response = NextResponse.json({ id: data.id, kind: data.kind }, { headers });
+    if (action === 'contact') {
+      if (upstream.status === 202) return NextResponse.json({ ok: true }, { status: 202, headers });
+      const response = NextResponse.json({ ok: true }, { headers });
       return sessionCookie(response, data, local) ? response : fail(503);
     }
     if (action === 'unlink')
       return data.ok === true ? NextResponse.json({ ok: true }, { headers }) : fail(503);
+    if (provider !== 'google' && provider !== 'line') return fail(400);
     const redirect = new URL(data.redirectUrl);
     const state = redirect.searchParams.get('state');
     if (

@@ -2,8 +2,8 @@ import { sql } from 'drizzle-orm';
 import type { AppDb } from '../db';
 import { CryptoService } from '../common/crypto.service';
 import { mailBudget, retryDelay } from './mail-policy';
-import { activeMember } from './member-security';
-import { challengeDigest, issueChallenge, type Purpose } from './member-challenge';
+import { activeMember, liveSession } from './member-security';
+import { contactProof, challengeDigest, issueChallenge, type Purpose } from './member-challenge';
 
 const endpoint = 'https://api.resend.com/emails';
 const site = 'https://quanwen.tw';
@@ -13,21 +13,33 @@ export function mailReady() {
 
 // The caller cannot supply a sender, a redirect, or a custom message. The
 // browser reads the fragment, so neither proxy nor web server receives it on GET.
-async function dispatch(to: string, purpose: Purpose, challenge: ReturnType<typeof issueChallenge>) {
+async function dispatch(
+  to: string,
+  purpose: Purpose,
+  challenge: ReturnType<typeof issueChallenge>,
+  contact = false,
+) {
   if (!mailReady()) return { status: 503 };
   const verify = purpose === 'verify';
   const action = verify ? '驗證電子郵件' : '重設密碼';
   const url = site + '/auth/' + (verify ? 'verify-email' : 'reset-password') + '#' + challenge.code;
-  const text = [
-    '券問 QuanWen',
-    '',
-    verify ? '請確認這是你本人註冊的券問會員帳號。' : '我們收到你的密碼重設申請。',
-    '請在 ' + challenge.ttlMinutes + ' 分鐘內開啟以下連結，於 quanwen.tw 完成' + action + '。',
-    '',
-    url,
-    '',
-    '這個連結只能使用一次，請勿轉傳。若你並未提出申請，請忽略這封信。',
-  ].join('\n');
+  const text = contact
+    ? [
+        '券問 QuanWen',
+        '請在已登入的券問個人資料頁輸入以下驗證碼，以確認聯絡信箱。',
+        challenge.code.slice(0, 10),
+        '驗證碼 30 分鐘內有效，限用一次。請勿提供給他人。若未申請，請忽略此信。',
+      ].join('\n')
+    : [
+        '券問 QuanWen',
+        '',
+        verify ? '請確認這是你本人註冊的券問會員帳號。' : '我們收到你的密碼重設申請。',
+        '請在 ' + challenge.ttlMinutes + ' 分鐘內開啟以下連結，於 quanwen.tw 完成' + action + '。',
+        '',
+        url,
+        '',
+        '這個連結只能使用一次，請勿轉傳。若你並未提出申請，請忽略這封信。',
+      ].join('\n');
   try {
     const res = await fetch(endpoint, {
       method: 'POST',
@@ -67,7 +79,12 @@ function vault() {
 }
 const workers = new WeakMap<AppDb, () => void>();
 
-export async function issueMail(db: AppDb, purpose: Purpose, email: string) {
+export async function issueMail(
+  db: AppDb,
+  purpose: Purpose,
+  email: string,
+  contact?: { id: string; sid: string },
+) {
   if (!mailReady()) return 'unavailable';
   const challenge = issueChallenge(purpose);
   const verify = purpose === 'verify';
@@ -82,12 +99,24 @@ export async function issueMail(db: AppDb, purpose: Purpose, email: string) {
     ).rows[0];
     const budget = mailBudget(used, monthly, purpose);
     if (!budget.allowed) return 'unavailable';
-    const { rows } = await tx.execute<{ id: string }>(sql`
+    if (contact) await tx.execute(sql`DELETE FROM member_contacts WHERE expires<=now()`);
+    const { rows } = await tx.execute<{ id: string }>(
+      contact
+        ? sql`
+      INSERT INTO member_contacts(user_id,digest,destination,proof,expires)
+      SELECT id,${challenge.digest},${email},${contactProof(contact.id, challenge.code.slice(0, 10))},now()+interval '30 minutes'
+      FROM users WHERE id=${contact.id} AND password_hash IS NULL AND NOT email_verified
+        AND ${activeMember} AND ${liveSession(contact.sid)} AND NOT EXISTS(SELECT 1 FROM users WHERE email=${email})
+      ON CONFLICT(user_id) DO UPDATE SET digest=excluded.digest,destination=excluded.destination,
+        proof=excluded.proof,expires=excluded.expires,attempts=0 WHERE member_contacts.expires<=now()+interval '29 minutes'
+      RETURNING user_id AS id`
+        : sql`
     UPDATE users SET ${digest}=${challenge.digest}, ${expires}=now()+${challenge.ttlMinutes}::int*interval '1 minute'
     WHERE email=${email} AND status='active' AND deleted_at IS NULL AND password_hash IS NOT NULL
     AND role IN ('surveyor','respondent') AND NOT EXISTS (SELECT 1 FROM beta_seats s WHERE s.user_id=users.id)
     AND (${expires} IS NULL OR ${expires}<=now()+${challenge.ttlMinutes - 1}::int*interval '1 minute')
-    AND ${verify ? sql`NOT email_verified` : sql`true`} RETURNING id`);
+    AND ${verify ? sql`NOT email_verified` : sql`true`} RETURNING id`,
+    );
     if (!rows.length) return 'unchanged';
     const sealed = vault().encrypt(challenge.code);
     await tx.execute(sql`INSERT INTO member_mail(digest,user_id,purpose,sealed,expires)
@@ -106,6 +135,7 @@ type Letter = {
   attempts: number;
   lease: string;
   email: string | null;
+  contact: boolean;
 };
 export async function drainOne(db: AppDb) {
   if (!mailReady()) return false;
@@ -118,11 +148,12 @@ export async function drainOne(db: AppDb) {
           SELECT digest FROM member_mail WHERE state IN ('sending','queued') AND due<=now()
           ORDER BY due LIMIT 1 FOR UPDATE SKIP LOCKED)
         RETURNING *)
-    SELECT c.digest,c.purpose,c.sealed,c.attempts,c.lease,
-      (SELECT email FROM users WHERE id=c.user_id AND ${activeMember} AND c.expires>now() AND (
-        (c.purpose='verify' AND NOT email_verified AND email_verification_token=c.digest AND email_verification_expires_at>now())
+    SELECT c.digest,c.purpose,c.sealed,c.attempts,c.lease,ct.user_id IS NOT NULL AS contact,
+      (SELECT COALESCE(ct.destination,email) FROM users WHERE id=c.user_id AND ${activeMember} AND c.expires>now() AND (
+        (ct.user_id IS NOT NULL AND password_hash IS NULL AND NOT email_verified AND ct.expires>now())
+        OR (c.purpose='verify' AND NOT email_verified AND email_verification_token=c.digest AND email_verification_expires_at>now())
         OR (c.purpose='reset' AND password_reset_token=c.digest AND password_reset_expires_at>now()))) AS email
-    FROM claimed c`)
+    FROM claimed c LEFT JOIN member_contacts ct ON ct.user_id=c.user_id AND ct.digest=c.digest`)
   ).rows[0];
   if (!row) return false;
   const { digest, purpose, email, attempts, lease } = row;
@@ -132,7 +163,12 @@ export async function drainOne(db: AppDb) {
     try {
       const code = vault().decrypt(row.sealed);
       if (challengeDigest(purpose, code) !== digest) throw Error();
-      const result = await dispatch(email, purpose, { code, digest, ttlMinutes: purpose === 'verify' ? 30 : 15 });
+      const result = await dispatch(
+        email,
+        purpose,
+        { code, digest, ttlMinutes: purpose === 'verify' ? 30 : 15 },
+        row.contact,
+      );
       status = result.status;
       delay = retryDelay(attempts, status, result.hint);
     } catch {

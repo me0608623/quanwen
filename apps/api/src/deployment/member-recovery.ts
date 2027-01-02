@@ -37,7 +37,7 @@ export function memberRecovery(db: AppDb, active: SQL) {
         : sql`email_verification_token=${digest} AND email_verification_expires_at>now() AND NOT email_verified`;
       const user = (
         await db.execute<{ id: string; current_hash: string }>(sql`
-        SELECT id,password_hash AS current_hash FROM users WHERE ${active} AND ${condition} LIMIT 1`)
+        SELECT id,password_hash AS current_hash FROM users WHERE password_hash IS NOT NULL AND ${active} AND ${condition} LIMIT 1`)
       ).rows[0];
       if (!user) return reject();
       // Bind verification to both mailbox control and knowledge of the registered passphrase.

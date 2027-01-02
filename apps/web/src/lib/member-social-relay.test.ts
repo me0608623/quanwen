@@ -6,8 +6,7 @@ const origin = 'https://quanwen.tw';
 const base = origin + '/api/v1/members/social/';
 const callback = origin + '/api/v1/auth/google/callback';
 const state = 'a'.repeat(64),
-  proof = 'b'.repeat(64),
-  ticket = 'c'.repeat(64);
+  proof = 'b'.repeat(64);
 const cookie = '__Host-qw_social=login.google.' + proof + '.' + state;
 const id = '52000000-0000-0000-0000-000000000001';
 const redirectUrl =
@@ -39,7 +38,9 @@ it('protects the flow cookie, only permits Google redirects and blocks stale cal
   expect((await send('start', '', 'https://preview.example.org')).status).toBe(403);
   expect((await send('finish')).status).toBe(403);
   expect((await send('bind')).status).toBe(401);
-  expect((await send('register')).status).toBe(401);
+  expect((await send('register')).status).toBe(403);
+  expect((await send('contact')).status).toBe(401);
+  expect((await send('recheck')).status).toBe(401);
   expect((await receive('', state)).headers.get('location')).toContain('social=expired');
   expect((await receive(cookie, 'd'.repeat(64))).headers.get('set-cookie')).toBeNull();
   expect(fetcher).not.toHaveBeenCalled();
@@ -53,23 +54,22 @@ it('protects the flow cookie, only permits Google redirects and blocks stale cal
   for (const value of [cookie, 'HttpOnly', 'Secure', 'SameSite=lax', 'Max-Age=300'])
     expect(res.headers.get('set-cookie')).toContain(value);
 });
-it('uses a single server-side ticket and only returns the public account marker on registration', async () => {
-  fetcher.mockResolvedValueOnce(Response.json({ ticket, kind: 'surveyor' }));
+it('creates the session at callback and refreshes it on contact confirmation without exposing tokens', async () => {
+  fetcher.mockResolvedValueOnce(Response.json({ id, kind: 'surveyor', token: 'session' }));
   const result = await receive();
   expect(result.status).toBe(303);
-  expect(result.headers.get('location')).toBe(origin + '/auth/register?social=google&role=surveyor');
-  expect(result.headers.get('set-cookie')).toContain('register.google.' + ticket);
+  expect(result.headers.get('location')).toBe(origin + '/auth/login?social=success');
+  expect(result.headers.get('set-cookie')).toContain('__Host-qw_member=session');
   expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({
     provider: 'google',
     state,
     code: 'once',
     proof,
   });
-  fetcher.mockResolvedValueOnce(Response.json({ id, kind: 'surveyor', token: 'private-session' }));
-  const done = await send('register', '__Host-qw_social=register.google.' + ticket);
-  expect(JSON.parse(fetcher.mock.calls[1][1].body).proof).toBe(ticket);
-  expect(await done.json()).toEqual({ id, kind: 'surveyor' });
-  expect(done.headers.get('set-cookie')).toContain('__Host-qw_member=private-session');
+  fetcher.mockResolvedValueOnce(Response.json({ id, kind: 'surveyor', token: 'updated' }));
+  const done = await send('contact', '__Host-qw_member=session');
+  expect(await done.json()).toEqual({ ok: true });
+  expect(done.headers.get('set-cookie')).toContain('__Host-qw_member=updated');
   expect(done.headers.get('set-cookie')).toContain('HttpOnly');
 });
 it('retains survey navigation on login and only authenticates the binding callback with the current session', async () => {

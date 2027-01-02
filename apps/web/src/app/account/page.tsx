@@ -7,7 +7,7 @@ import {Mark} from "@/components/brand/mark";
 import {memberHome} from "@/lib/member-links";
 import {REGION_OPTIONS,AGE_RANGE_OPTIONS,GENDER_OPTIONS,EMPLOYMENT_OPTIONS} from "@/lib/profile-options";
 import {getAccount,accountRequest,type Account,type Details} from "../auth/_components/account-request";
-import {SocialLinks} from "../auth/_components/member-social";
+import {SocialLinks, ContactVerification} from "../auth/_components/member-social";
 import {Security} from "./security";
 import s from "./account.module.css";
 
@@ -85,12 +85,12 @@ function Editor({user}:{user:Account}){
     <div className={s.spread}>
       <section>
         <h2><Mail size={20}/>帳號與安全</h2>
-        <strong>{user.email}</strong>
+        <strong>{user.email || "免密碼會員"}</strong>
         {user.verified ? <p className={s.done}><CheckCircle2 size={17}/>信箱已驗證</p> :
-          <><p>信箱尚未驗證。請開啟驗證信，輸入目前密碼完成確認。</p>
+          user.passwordless ? <ContactVerification user={user}/> : <><p>信箱尚未驗證。請開啟驗證信，輸入目前密碼完成確認。</p>
           {user.mailReady && <button type="button" disabled={busy || !!remaining} onClick={()=>send()}>{remaining ? remaining+" 秒後可重寄" : "重寄驗證信"}</button>}</>}
         <p role="status">{notice}</p>
-        {user.mailReady ? <a href="/auth/forgot-password">透過信箱重設密碼</a> : <p>目前無法寄送帳號信件，請稍後再試。</p>}
+        {user.passwordless ? <p>登入時請使用已綁定的帳號。若無法登入，請先向該平台復原帳號。</p> : user.mailReady ? <a href="/auth/forgot-password">透過信箱重設密碼</a> : <p>目前無法寄送帳號信件，請稍後再試。</p>}
       </section>
       {user.verified && <Journal shop/>}
       <form onSubmit={send} aria-busy={busy} onChange={()=>report("")}>

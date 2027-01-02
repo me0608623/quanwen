@@ -115,10 +115,12 @@ describe('OAuth browser handoff with isolated accounts', () => {
     mockProvider('google', flow.nonce, 'tester@example.org');
     expect(await check('other@example.org')).toBeNull();
     expect(await check('')).toBeNull();
-    expect(await check('Tester@example.org')).toBe('account-google');
+    expect(await check('Tester@example.org')).toEqual({sub:'account-google',address:null});
     mockProvider('google', flow.nonce, 'tester@example.org', false);
     expect(await check('tester@example.org')).toBeNull();
-    expect(await check()).toBe('account-google');
+    expect(await check()).toEqual({sub:'account-google',address:null});
+    mockProvider('google', flow.nonce, 'tester@gmail.com');
+    expect(await check()).toEqual({sub:'account-google',address:'tester@gmail.com'});
   });
 
   it('only exposes configured providers on their exact preview host', () => {

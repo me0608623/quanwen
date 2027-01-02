@@ -2,11 +2,17 @@ import { sql } from 'drizzle-orm';
 import type { DbExecutor } from '../db';
 import { type Identity, memberColumns as columns } from './member-security';
 
-export async function insertMember(tx: DbExecutor, email: string, role: Identity['role'], digest: string) {
+export async function insertMember(
+  tx: DbExecutor,
+  email: string,
+  role: Identity['role'],
+  digest: string | null,
+  verified = false,
+) {
   const member = (
     await tx.execute<Identity>(sql`
       INSERT INTO users(email,password_hash,role,display_name,email_verified,role_selected_at,email_opt_out)
-      VALUES(${email},${digest},${role},'券問會員',false,now(),true)
+      VALUES(${email},${digest},${role},'券問會員',${verified},now(),true)
       ON CONFLICT(email) DO NOTHING RETURNING ${columns}`)
   ).rows[0];
   if (!member) return;
