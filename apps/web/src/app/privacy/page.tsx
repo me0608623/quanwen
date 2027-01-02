@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
+import { SUPPORT_EMAIL, SUPPORT_MAILTO } from "@/lib/support-email";
 
 export const metadata: Metadata = {
   title: "隱私權政策",
@@ -64,8 +65,8 @@ export default function PrivacyPage() {
           <p>
             你可申請查詢、更正、刪除或限制使用你的個人資料。請聯繫
             {" "}
-            <a href="mailto:privacy@quanwen.tw" className="text-[#1F6FEB] underline hover:opacity-80">
-              privacy@quanwen.tw
+            <a href={SUPPORT_MAILTO} className="text-[#1F6FEB] underline hover:opacity-80">
+              {SUPPORT_EMAIL}
             </a>
             。
           </p>

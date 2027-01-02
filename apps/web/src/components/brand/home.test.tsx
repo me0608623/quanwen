@@ -5,7 +5,9 @@ import { Showcase, type Stage, distribution } from "./showcase";
 import { draftMail, isTopic } from "./information";
 import { catalog } from "./catalog";
 import { BrandHome } from "./home";
-import { SUPPORT_EMAIL } from "@/lib/support-email";
+import ContactPage from "@/app/contact/page";
+import PrivacyPage from "@/app/privacy/page";
+import TermsPage from "@/app/terms/page";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -139,14 +141,47 @@ it("rounds to tenths and handles an empty edited poll", () => {
     shares: [0, 0, 0, 0],
   });
 });
+const officialEmail = "quanwen.tw@gmail.com";
+
+it.each([ContactPage, PrivacyPage, TermsPage])(
+  "shows the official address and links to it on %s",
+  (Page) => {
+    render(<Page />);
+    expect(screen.getByRole("link", { name: officialEmail }).getAttribute("href"))
+      .toBe("mailto:" + officialEmail);
+  },
+);
+
+it("keeps the visitor address in the message and the official address as the recipient", () => {
+  render(<ContactPage />);
+  const link = screen.getByText("開啟郵件程式");
+  expect(link.getAttribute("href")).toBeNull();
+  const fill = (label: RegExp, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fill(/姓名/, "訪客");
+  fill(/回覆 Email/, "guest@example.com");
+  fill(/訊息/, "想了解問卷合作 &cc=other");
+  const draft = new URL(link.getAttribute("href")!);
+  expect(draft.pathname).toBe(officialEmail);
+  expect(draft.searchParams.get("body")).toContain("guest@example.com");
+  expect(draft.searchParams.has("cc")).toBe(false);
+});
+
+it.each(["contact", "join", "partner"] as const)(
+  "addresses the %s draft to the official mailbox",
+  (kind) => {
+    const link = new URL(draftMail(kind, "操作問題", "", "測試").href);
+    expect(link.protocol).toBe("mailto:");
+    expect(link.pathname).toBe(officialEmail);
+  },
+);
+
 it("keeps inquiries inside the editable message, including punctuation", () => {
   expect(isTopic("constructor")).toBe(false);
   expect(isTopic("join")).toBe(true);
   const url = new URL(
     draftMail("partner", "新品測試", "咖啡 #1 & 2", "A+B? &cc=other").href,
   );
-  expect(url.protocol).toBe("mailto:");
-  expect(url.pathname).toBe(SUPPORT_EMAIL);
   expect(url.searchParams.get("subject")).toContain("企業合作");
   expect(url.searchParams.get("body")).toContain("咖啡 #1 & 2\nA+B? &cc=other");
   expect(url.searchParams.has("cc")).toBe(false);
