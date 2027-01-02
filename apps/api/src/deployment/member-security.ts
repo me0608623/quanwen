@@ -11,9 +11,11 @@ export type Identity = {
   role: 'respondent' | 'surveyor';
   version: string;
   verified: boolean;
+  passwordless?: boolean;
 };
-export const memberColumns = sql`id,email,role,email_verified AS verified,role_selected_at::text AS version`;
-export const eligible = sql`deleted_at IS NULL AND password_hash IS NOT NULL AND role IN ('surveyor','respondent')
+export const memberColumns = sql`id,email,role,password_hash IS NULL AS passwordless,email_verified AS verified,role_selected_at::text AS version`;
+export const eligible = sql`deleted_at IS NULL AND (password_hash IS NOT NULL OR EXISTS
+  (SELECT 1 FROM member_identities mi WHERE mi.user_id=users.id AND mi.confirmed_at IS NOT NULL)) AND role IN ('surveyor','respondent')
   AND NOT EXISTS (SELECT 1 FROM beta_seats b WHERE b.user_id=users.id)`;
 export const activeMember = sql`status='active' AND ${eligible}`;
 
@@ -61,7 +63,12 @@ export async function devices(db: AppDb, member: Identity, sid: string) {
 }
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-export async function protectAccount(db: AppDb, member: Identity, sid: string, body: Record<string, unknown>) {
+export async function protectAccount(
+  db: AppDb,
+  member: Identity,
+  sid: string,
+  body: Record<string, unknown>,
+) {
   if (!body || body.id !== member.id || typeof body.action !== 'string') return 400;
   const { action, target, password, nextPassword } = body;
   const n = Object.keys(body).length;
@@ -85,17 +92,22 @@ export async function protectAccount(db: AppDb, member: Identity, sid: string, b
     return r.rows.length ? 200 : 409;
   }
   if (!['password', 'deactivate', 'logout-all'].includes(action)) return 400;
+  const socialDeactivate = member.passwordless && action === 'deactivate';
+  if (member.passwordless && action === 'password') return 403;
   if (
-    action === 'logout-all'
+    action === 'logout-all' || socialDeactivate
       ? n !== 2
       : !validPassphrase(password) ||
-        (action === 'password' ? n !== 4 || !validPassphrase(nextPassword) || password === nextPassword : n !== 3)
+        (action === 'password'
+          ? n !== 4 || !validPassphrase(nextPassword) || password === nextPassword
+          : n !== 3)
   )
     return 400;
   const match = sql`id=${member.id} AND role_selected_at=${member.version}::timestamptz
     AND ${activeMember} AND ${liveSession(sid)}`;
   let change = sql``;
-  if (action !== 'logout-all') {
+  if (socialDeactivate) change = sql`status='suspended',`;
+  else if (action !== 'logout-all') {
     if (!(await permitAttempt(db, 'reauth', member.id, 5))) return 429;
     const row = (
       await db.execute<{ digest: string }>(sql`SELECT password_hash AS digest FROM users WHERE ${match}`)
@@ -120,12 +132,22 @@ export async function protectAccount(db: AppDb, member: Identity, sid: string, b
       ).rows.length
     )
       return 409;
+    if (
+      socialDeactivate &&
+      !(
+        await tx.execute(sql`DELETE FROM member_social_checks WHERE sid=${sid}
+      AND expires>now() RETURNING sid`)
+      ).rows.length
+    )
+      return 403;
     const result =
       await tx.execute(sql`UPDATE users SET ${change} role_selected_at=clock_timestamp(),updated_at=now(),
       password_reset_token=NULL,password_reset_expires_at=NULL,email_verification_token=NULL,email_verification_expires_at=NULL
       WHERE ${match} RETURNING id`);
     if (!result.rows.length) return 401;
-    await tx.execute(sql`UPDATE member_sessions SET revoked=now() WHERE user_id=${member.id} AND revoked IS NULL`);
+    await tx.execute(
+      sql`UPDATE member_sessions SET revoked=now() WHERE user_id=${member.id} AND revoked IS NULL`,
+    );
     if (action === 'deactivate')
       await tx.execute(sql`INSERT INTO member_cases(user_id,kind) VALUES(${member.id},'self')`);
     return 200;

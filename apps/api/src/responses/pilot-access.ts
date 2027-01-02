@@ -17,7 +17,8 @@ export function pilotVisible(member?: string | SQL | null, id: SQL = sql`surveys
     return sql`(${ordinary} AND EXISTS (
       SELECT 1 FROM surveys ms JOIN users mu ON mu.id=ms.surveyor_id
       WHERE ms.id=${id} AND mu.id<>${account}
-      AND mu.password_hash IS NOT NULL AND mu.status='active' AND mu.deleted_at IS NULL
+      AND (mu.password_hash IS NOT NULL OR EXISTS
+        (SELECT 1 FROM member_identities mi WHERE mi.user_id=mu.id AND mi.confirmed_at IS NOT NULL)) AND mu.status='active' AND mu.deleted_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM beta_seats bs WHERE bs.user_id=mu.id)))`;
   }
   if (!account) return ordinary;

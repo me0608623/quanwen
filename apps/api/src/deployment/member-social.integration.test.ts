@@ -5,11 +5,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { expect, it, vi } from 'vitest';
 import type { AppDb } from '../db';
+import * as oauth from '../auth/oauth-providers';
 import { memberAccess } from './member-access';
 import { drainOne } from './member-mail';
 import { MEMBER_DDL } from './member-tables';
 
-it('keeps social identity separate until verification, enforces one-use flows and binds only to the authorizing member session', async () => {
+it('creates a passwordless member once, verifies contact separately and requires a linked identity for account changes', async () => {
   const pg = new PGlite();
   const secret = randomUUID();
   const password = randomUUID(),
@@ -26,7 +27,7 @@ it('keeps social identity separate until verification, enforces one-use flows an
     actualChallenge = '';
   const network = vi.fn(async (url: string, init: RequestInit) => {
     if (url === 'https://api.resend.com/emails') {
-      verification = JSON.parse(String(init.body)).text.split('#')[1].slice(0, 64);
+      verification = JSON.parse(String(init.body)).text.split('\n')[2];
       return Response.json({ id: 'sent' });
     }
     const form = init.body as URLSearchParams;
@@ -76,7 +77,7 @@ it('keeps social identity separate until verification, enforces one-use flows an
         kind: string;
         redirectUrl: string;
         proof: string;
-        ticket: string;
+        checked?: string;
         providers: string[];
         links: unknown[];
       };
@@ -101,10 +102,10 @@ it('keeps social identity separate until verification, enforces one-use flows an
     expect((await call('social/providers')).providers).toEqual(['line']);
     const provider = 'line',
       role = 'respondent';
-    const start = async (token?: string, id?: string) => {
+    const start = async (token?: string, id?: string, consent = true, appeal = false) => {
       const result = token
-        ? await call('social/bind', { provider, id, password }, token)
-        : await call('social/start', { provider, role, survey: randomUUID() });
+        ? await call('social/recheck', { provider, id }, token)
+        : await call('social/start', { provider, role, survey: randomUUID(), consent, appeal });
       const q = new URL(result.redirectUrl).searchParams;
       expect(q.get('scope')).toBe('openid');
       expect(q.get('redirect_uri')).toBe('https://quanwen.tw/api/v1/auth/line/callback');
@@ -124,55 +125,96 @@ it('keeps social identity separate until verification, enforces one-use flows an
     await call('social/finish', { ...first, state: '0'.repeat(64) }, undefined, 401);
     await call('social/finish', { ...first, proof: '0'.repeat(64) }, undefined, 401);
     expect(network).not.toHaveBeenCalled();
-    const { ticket } = await call('social/finish', first);
+    const account = await call('social/finish', first);
     expect(actualChallenge).toBe(first.challenge);
-    await call('social/finish', first, undefined, 401);
-    const registration = { provider, email, password, proof: ticket, consent: true };
-    const account = await call('social/register', registration);
     expect(account.kind).toBe(role);
-    await call('social/register', registration, undefined, 401);
-    await call('social/finish', await start(), undefined, 403);
-    await drainOne(db);
-    await call('verify', { code: verification, password });
+    await call('social/finish', first, undefined, 401);
     await call('social/finish', { ...(await start()), code: 'bad' }, undefined, 401);
     const second = await call('social/finish', await start());
     expect(second.id).toBe(account.id);
     expect((await call('social/links', undefined, second.token)).links).toMatchObject([
       { provider, confirmed: true, lastLogin: expect.anything() },
     ]);
-    subject = 'different-line-subject';
-    const other = await call('social/finish', await start());
-    expect(other.token).toBeUndefined();
-    await call('social/register', { ...registration, proof: other.ticket }, undefined, 409);
-    expect((await pg.query('SELECT cash_balance FROM wallets')).rows).toEqual([{ cash_balance: 0 }]);
-    const auth = { id: account.id, provider, password };
-    await call('social/unlink', { ...auth, password: randomUUID() }, second.token, 403);
-    await call('social/unlink', auth, second.token);
-    await call('social/links', undefined, account.token, 401);
-    const bind = await start(second.token, account.id);
-    await call('social/finish', bind, undefined, 401);
-    await call('social/finish-bind', bind, second.token);
-    const duplicate = await start(second.token, account.id);
-    await call('social/finish-bind', duplicate, second.token, 409);
-    await pg.exec("UPDATE users SET status='suspended'");
+    expect(
+      (
+        await pg.query(
+          'SELECT password_hash,email_verified,cash_balance FROM users JOIN wallets ON users.id=wallets.user_id JOIN surveyor_profiles USING(user_id) JOIN respondent_profiles USING(user_id)',
+        )
+      ).rows,
+    ).toEqual([{ password_hash: null, email_verified: false, cash_balance: 0 }]);
+    expect((await pg.query('SELECT email FROM users')).rows[0]).not.toEqual({ email });
+    const auth = { id: account.id, provider };
+    await call('social/unlink', auth, second.token, 403);
+    await call('social/bind', auth, second.token, 403);
+    subject = 'another-user';
+    await call('social/finish', await start(undefined, undefined, false), undefined, 412);
+    await call('social/finish-bind', await start(second.token, account.id), second.token, 409);
+    subject = 'mock-line-1';
+    const check = await start(second.token, account.id);
+    await call('social/finish-bind', check, account.token, 401);
+    await call('social/finish-bind', check, second.token);
+    expect((await call('social/links', undefined, second.token)).checked).toBe('line');
+    await call('social/unlink', auth, second.token, 403);
+    expect((await call('social/links', undefined, account.token)).checked).toBeFalsy();
+    await call('social/contact', { id: account.id, email }, second.token, 202);
+    await drainOne(db);
+    expect(verification).toMatch(/^[a-f0-9]{10}$/);
+    await call(
+      'social/contact',
+      { id: account.id, code: '0000000000' === verification ? '1111111111' : '0000000000' },
+      second.token,
+      400,
+    );
+    const verified = await call('social/contact', { id: account.id, code: verification }, second.token);
+    expect(verified.id).toBe(account.id);
+    await call('social/contact', { id: account.id, code: verification }, verified.token, 403);
+    expect((await pg.query('SELECT email,email_verified,password_hash FROM users')).rows).toEqual([
+      { email, email_verified: true, password_hash: null },
+    ]);
+    await call('login', { email, password, role }, undefined, 401);
+    await call('forgot', { email }, undefined, 202);
+    const calls = network.mock.calls.length;
+    await drainOne(db);
+    expect(network.mock.calls).toHaveLength(calls);
+    await pg.exec('CREATE TABLE surveys(id uuid,surveyor_id uuid,status text)');
+    const deactivate = { action: 'deactivate', id: account.id };
+    await call('security', deactivate, account.token, 401);
+    await call('security', deactivate, verified.token, 403);
+    await call('social/finish-bind', await start(verified.token, account.id), verified.token);
+    await call('security', deactivate, verified.token);
+    await call('social/links', undefined, verified.token, 401);
     await call('social/finish', await start(), undefined, 423);
-
-    // Mailbox recovery alone must not activate the identity used before verification.
-    subject = 'unconfirmed-line-subject';
-    const pending = await call('social/finish', await start());
-    const recoveryEmail = 'recovery@example.com';
-    const pendingAccount = await call('social/register', {
-      ...registration,
-      email: recoveryEmail,
-      proof: pending.ticket,
-    });
-    await drainOne(db);
-    await call('forgot', { email: recoveryEmail }, undefined, 202);
-    await drainOne(db);
-    await call('reset', { code: verification, password: randomUUID() });
-    await call('social/links', undefined, pendingAccount.token, 401);
-    expect((await call('social/finish', await start())).ticket).toMatch(/^[a-f0-9]{64}$/);
+    await call('social/finish', await start(undefined, undefined, false, true), undefined, 202);
+    expect((await pg.query("SELECT review_member(id,'restore') AS restored FROM users")).rows).toEqual([
+      { restored: true },
+    ]);
+    expect((await call('social/finish', await start())).id).toBe(account.id);
+    vi.stubEnv('QW_MEMBER_GOOGLE_CLIENT_ID', randomUUID());
+    vi.stubEnv('QW_MEMBER_GOOGLE_CLIENT_SECRET', randomUUID());
+    // Use a verified Google identity whose address belongs to the LINE member.
+    // Only a deliberate, authenticated bind may connect them.
+    const google = async (address: string, status: number) => {
+      const result = await call('social/start', { provider: 'google', role, consent: true });
+      const state = new URL(result.redirectUrl).searchParams.get('state');
+      vi.spyOn(oauth, 'memberSubject').mockResolvedValueOnce({ sub: 'google-id', address });
+      return call(
+        'social/finish',
+        { provider: 'google', state, proof: result.proof, code: 'valid' },
+        undefined,
+        status,
+      );
+    };
+    await google(email, 409);
+    expect((await pg.query('SELECT user_id FROM wallets')).rows).toEqual([{ user_id: account.id }]);
+    const gmail = 'test.account@gmail.com';
+    const created = await google(gmail, 200);
+    expect(created.id).not.toBe(account.id);
+    expect((await google(gmail, 200)).id).toBe(created.id);
+    expect(
+      (await pg.query('SELECT password_hash,email_verified FROM users WHERE email=$1', [gmail])).rows,
+    ).toEqual([{ password_hash: null, email_verified: true }]);
   } finally {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     await pg.close();

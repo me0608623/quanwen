@@ -128,7 +128,7 @@ async function exchangeClaims(flow: Authorization, code: string, client?: OAuthC
 
 // Member login only retains the subject. Never use email as a linking key.
 export async function memberSubject(flow: Authorization, code: string, client: OAuthClient, tester?: string) {
-  const { sub, email, email_verified } = await exchangeClaims(flow, code, client);
+  const { sub, email, email_verified, hd } = await exchangeClaims(flow, code, client);
   // Google basic scopes are exempt from the OAuth testing user list. Check
   // the signed claim before issuing a signup ticket, binding or logging in.
   if (flow.provider === 'google' && tester !== undefined) {
@@ -136,7 +136,10 @@ export async function memberSubject(flow: Authorization, code: string, client: O
         (email_verified !== true && email_verified !== 'true')) return null;
   }
   if (!sub.trim() || sub.length > 255) throw Error('Invalid subject');
-  return sub;
+  const address = flow.provider === 'google' && typeof email === 'string' &&
+    (email_verified === true || email_verified === 'true') &&
+    (email.toLowerCase().endsWith('@gmail.com') || (typeof hd === 'string' && !!hd.trim())) ? email : null;
+  return { sub, address };
 }
 
 export async function exchangeIdentity(flow: Authorization, code: string, appleName?: string) {

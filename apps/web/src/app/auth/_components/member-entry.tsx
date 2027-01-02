@@ -15,7 +15,7 @@ import s from "./member.module.css";
 type Role = "surveyor" | "respondent";
 type Mode = "login" | "register";
 
-async function enter(action: Mode | "social/register" | "switch" | "session", survey?:string | null, data?:object) {
+async function enter(action: Mode | "switch" | "session", survey?:string | null, data?:object) {
   const before = getToken();
   if (action !== "session" && !await ensureClosedReady()) throw new Error();
   if (getToken() !== before) return;
@@ -32,8 +32,6 @@ async function enter(action: Mode | "social/register" | "switch" | "session", su
     location.replace("/auth/login?expired=1");
     return;
   }
-  if (action==="social/register" && res.status===401) return "授權已逾時，請重新登入。";
-  if (action==="social/register" && res.status===409) return "此信箱或登入方式已使用。請用原帳號登入，再到個人資料綁定。";
   if (res.status === 401) return "電子郵件或密碼不正確，請再試一次。";
   if (res.status === 423) return "帳號已停用。你可以申請人工複核。";
   if (res.status === 409) return "無法建立帳號。若已經註冊，請直接登入。";
@@ -46,7 +44,7 @@ async function enter(action: Mode | "social/register" | "switch" | "session", su
   // Only a non-secret owner marker is available to client code.
   setToken(id,id);
   if (survey && kind === "surveyor") return "請選擇「填問卷」並登入，即可開啟分享的問卷。";
-  location.replace(memberHome(kind,survey)+((action==="register" || action==="social/register") && !survey ? "?welcome=1" : ""));
+  location.replace(memberHome(kind,survey)+(action==="register" && !survey ? "?welcome=1" : ""));
 }
 
 export function MemberEntry({ mode }: {mode:Mode}) {
@@ -54,8 +52,7 @@ export function MemberEntry({ mode }: {mode:Mode}) {
   const survey = surveyRef(params.get("survey"));
   const signup = mode === "register";
   const social=params.get("social");
-  const onboarding=signup && (social==="google"||social==="line") ? social : null;
-  const [role, select] = useState<Role>(survey || (onboarding && params.get("role")==="respondent") ? "respondent" : "surveyor");
+  const [role, select] = useState<Role>(survey ? "respondent" : "surveyor");
   const [visible, reveal] = useState(false);
   const [busy, pending] = useState(false);
   const lock = useRef(false);
@@ -67,13 +64,13 @@ export function MemberEntry({ mode }: {mode:Mode}) {
       report("暫時無法確認登入狀態，請稍後再試。");
     }).finally(() => { lock.current = false; pending(false); });
   }, [mode,params,survey,social]);
-  async function authorize(provider:"google"|"line"){
+  async function authorize(provider:"google"|"line",appeal=false){
     if(lock.current)return;
     lock.current=true;
     pending(true);
     report("");
     try {
-      const issue=await startSocial(provider,role,survey);
+      const issue=await startSocial(provider,role,survey,appeal);
       if(issue)report(issue);
     } catch { report("目前無法開啟第三方登入，請稍後再試或使用電子郵件。"); }
     finally {lock.current=false;pending(false);}
@@ -96,7 +93,7 @@ export function MemberEntry({ mode }: {mode:Mode}) {
         report(status===202 ? "已受理帳號複核申請，無需重複送出。" : "未能送出，請稍後重新登入。");
         return;
       }
-      const result = await enter(onboarding?"social/register":mode,survey,{...(onboarding?{provider:onboarding}:{}),email:values.get("email"),password,role,
+      const result = await enter(mode,survey,{email:values.get("email"),password,role,
         ...(signup ? {consent:values.has("consent")} : {})});
       if (result) report(result);
     } catch {
@@ -109,16 +106,16 @@ export function MemberEntry({ mode }: {mode:Mode}) {
       <Link className={s.mark} href="/" aria-label="回券問首頁"><Mark size={42} animate />券問 <span>QuanWen</span></Link>
       <div className={s.content}>
         <h1 id="entry-heading">{signup ? "建立會員帳號" : "歡迎回來"}</h1>
-        {onboarding ? <p>首次使用 {onboarding==="google"?"Google":"LINE"} 進入「{role==="surveyor"?"發問卷":"填問卷"}」。請設定會員信箱與備援密碼，完成信箱驗證後即可直接登入。已有帳號請<a className="underline" href={memberLink("login",survey)}>用原帳號登入</a>，再到個人資料綁定。</p> :
-        <p>{survey ? "登入後，繼續填寫分享給你的問卷。" : "一個帳號，隨時切換發問卷與填問卷。"}</p>}
+        <p>{survey ? "登入後，繼續填寫分享給你的問卷。" : "一個帳號，隨時切換發問卷與填問卷。"}</p>
         <form onSubmit={submit} aria-busy={busy}>
-          {!survey && !onboarding && <fieldset className={s.roles} disabled={busy}>
+          {!survey && <fieldset className={s.roles} disabled={busy}>
             <legend className="sr-only">進入哪個工作區</legend>
             {(["surveyor","respondent"] as const).map(kind =>
               <label key={kind} htmlFor={kind}><input id={kind} type="radio" aria-label={kind==="surveyor" ? "發問卷":"填問卷"} name="role" checked={role===kind} onChange={()=>select(kind)} />
                 <span>{kind==="surveyor" ? "發問卷" : "填問卷"}</span></label>)}
           </fieldset>}
-          {!onboarding && <SocialButtons busy={busy} onStart={authorize}/>}
+          {message && <div role="alert" className={s.error}>{message}</div>}
+          <SocialButtons signup={signup} busy={busy} onStart={authorize} appeal={social==="inactive"?params.get("provider"):null}>
           <label className={s.field} htmlFor="member-email">電子郵件
             <input id="member-email" aria-label="電子郵件" type="email" name="email" autoComplete="username" maxLength={254} placeholder="name@example.com" required />
           </label>
@@ -138,11 +135,11 @@ export function MemberEntry({ mode }: {mode:Mode}) {
           {signup && <label className={s.agree} htmlFor="member-consent"><input id="member-consent" aria-label="我已閱讀並同意服務條款與隱私權政策" type="checkbox" name="consent" required />
             <span>我已閱讀並同意<a href="/#terms" target="_blank" rel="noopener">服務條款</a>與<a href="/#privacy" target="_blank" rel="noopener">隱私權政策</a></span>
           </label>}
-          {message && <div role="alert" className={s.error}>{message}</div>}
           <button type="submit" className={s.submit} disabled={busy}>
             {busy ? "連線中…" : signup ? "註冊並進入平台" : "登入"} <ArrowRight size={19} aria-hidden />
           </button>
           {!signup && message.startsWith("帳號已停用") && <button name="appeal" type="submit" disabled={busy}>申請人工複核</button>}
+          </SocialButtons>
         </form>
         <div className={s.change}>{signup ? "已有帳號？" : "還沒有帳號？"} <a href={memberLink(signup ? "login" : "register",survey)}>{signup ? "登入" : "免費註冊"}</a></div>
       </div>

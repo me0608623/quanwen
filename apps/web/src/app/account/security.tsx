@@ -21,7 +21,7 @@ export function Security({ user }: { user: Account }) {
         return;
       }
       if (status === 429) return report("操作過於頻繁，請稍等一分鐘。");
-      if (status === 403) return report("目前密碼不正確。");
+      if (status === 403) return report(user.passwordless ? "請先在登入方式區再次確認身分。" : "目前密碼不正確。");
       if (status === 409)
         return report(
           action === "deactivate" ? "請先處理審核中或尚未結束的問卷。" : "登入狀態已變更，請重新整理。",
@@ -63,7 +63,7 @@ export function Security({ user }: { user: Account }) {
         return report("新密碼至少 15 個字元，最多 72 位元組。");
       void act("password", { password, nextPassword });
     } else if (confirm("確定停用帳號？所有裝置會登出，需經人工複核才能恢復。"))
-      void act("deactivate", { password });
+      void act("deactivate", user.passwordless ? {} : { password });
   }
   return (
     <div id="devices" className={s.security} aria-busy={busy}>
@@ -71,7 +71,7 @@ export function Security({ user }: { user: Account }) {
         <MonitorSmartphone size={22} />
         登入紀錄
       </h2>
-      <p>最多顯示 30 筆紀錄，優先列出仍登入的裝置。若有不認識的裝置，請登出所有裝置並更改密碼。</p>
+      <p>最多顯示 30 筆紀錄，優先列出仍登入的裝置。若有不認識的裝置，請登出所有裝置並檢查{user.passwordless ? "已綁定帳號的安全設定" : "會員密碼"}。</p>
       <ul>
         {list.map((item) => (
           <li key={item.id}>
@@ -119,7 +119,7 @@ export function Security({ user }: { user: Account }) {
         <ShieldCheck size={22} />
         帳號管理
       </h2>
-      <details>
+      {!user.passwordless && <details>
         <summary>變更密碼</summary>
         <form onSubmit={submit}>
           <label>
@@ -155,12 +155,12 @@ export function Security({ user }: { user: Account }) {
           <p>至少 15 個字元，最多 72 位元組。變更後需重新登入。</p>
           <button disabled={busy}>更新密碼並登出</button>
         </form>
-      </details>
+      </details>}
       <details>
         <summary>停用帳號</summary>
         <form onSubmit={submit}>
-          <p>既有問卷、填答與帳務紀錄會保留。停用後可在登入頁申請人工複核。</p>
-          <label>
+          <p>既有問卷、填答與帳務紀錄會保留。停用後需經人工複核才能恢復。</p>
+          {user.passwordless ? <p>請先在「登入方式」再次確認身分，並於 5 分鐘內申請停用。</p> : <label>
             輸入目前密碼
             <input
               aria-label="輸入目前密碼"
@@ -169,7 +169,7 @@ export function Security({ user }: { user: Account }) {
               required
               autoComplete="current-password"
             />
-          </label>
+          </label>}
           <button disabled={busy}>申請停用</button>
         </form>
       </details>

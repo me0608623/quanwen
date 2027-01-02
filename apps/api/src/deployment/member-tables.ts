@@ -20,6 +20,17 @@ CREATE TABLE IF NOT EXISTS member_oauth_flows (
  bind_session uuid REFERENCES member_sessions(id) ON DELETE CASCADE, subject_digest text,
  expires timestamptz NOT NULL DEFAULT now()+interval '5 minutes'
 );
+ALTER TABLE member_oauth_flows ADD COLUMN IF NOT EXISTS intent text;
+CREATE TABLE IF NOT EXISTS member_social_checks (
+ sid uuid PRIMARY KEY REFERENCES member_sessions(id) ON DELETE CASCADE,
+ provider text NOT NULL, expires timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS member_contacts (
+ user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ digest text UNIQUE NOT NULL, destination text NOT NULL, proof text NOT NULL, attempts integer NOT NULL DEFAULT 0,
+ expires timestamptz NOT NULL
+);
+REVOKE ALL ON member_contacts,member_social_checks FROM PUBLIC;
 CREATE INDEX IF NOT EXISTS member_flow_expiry ON member_oauth_flows(expires);
 REVOKE ALL ON member_identities,member_oauth_flows FROM PUBLIC;
 CREATE TABLE IF NOT EXISTS member_cases (
@@ -46,7 +57,8 @@ CREATE OR REPLACE FUNCTION review_member(subject uuid, decision text) RETURNS bo
   LANGUAGE plpgsql SECURITY INVOKER AS $review$
 BEGIN
   IF decision IS NULL OR decision NOT IN ('suspend','restore','decline') THEN RETURN false; END IF;
-  PERFORM 1 FROM users u WHERE u.id=subject AND u.deleted_at IS NULL AND u.password_hash IS NOT NULL
+  PERFORM 1 FROM users u WHERE u.id=subject AND u.deleted_at IS NULL AND (u.password_hash IS NOT NULL OR EXISTS (
+    SELECT 1 FROM member_identities mi WHERE mi.user_id=u.id AND mi.confirmed_at IS NOT NULL))
     AND u.role IN ('surveyor','respondent') AND NOT EXISTS (SELECT 1 FROM beta_seats b WHERE b.user_id=u.id)
     AND u.status::text=CASE WHEN decision='suspend' THEN 'active' ELSE 'suspended' END FOR UPDATE;
   IF NOT FOUND THEN RETURN false; END IF;

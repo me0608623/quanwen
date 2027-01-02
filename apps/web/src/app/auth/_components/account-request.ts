@@ -2,7 +2,7 @@ import { ensureClosedReady } from "@/lib/closed-ready";
 
 export type Details = {displayName:string; region:string|null; ageRange:string|null; gender:string|null; occupation:string|null};
 export type Session = {id:string;device:string;created:string;current:boolean;active:boolean;warning:boolean};
-export type Account = Details & {sessions:Session[];id:string; email:string; verified:boolean; mailReady:boolean; role:"surveyor"|"respondent"};
+export type Account = Details & {sessions:Session[];id:string; passwordless?:boolean; email:string; verified:boolean; mailReady:boolean; role:"surveyor"|"respondent"};
 
 async function request(action:string, data?:object) {
   if (!["forgot","verify","reset","resend","account","appeal","security","logout"].includes(action) || !await ensureClosedReady()) throw new Error();

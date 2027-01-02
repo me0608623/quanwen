@@ -13,6 +13,7 @@ it('keeps confirmed gaps on hold until repaired, never freezes a shared device a
     await pg.exec(`
  CREATE TABLE users(id uuid primary key,deleted_at timestamptz,role text default 'respondent',password_hash text default 'synthetic');
  CREATE TABLE beta_seats(user_id uuid);
+ CREATE TABLE member_identities(user_id uuid, confirmed_at timestamptz);
  CREATE TABLE member_sessions(id uuid primary key);
  CREATE TABLE surveys(id uuid primary key,surveyor_id uuid);
  CREATE TABLE wallets(id uuid default gen_random_uuid(),user_id uuid,cash_balance int,locked_cash int default 0);
@@ -22,6 +23,8 @@ it('keeps confirmed gaps on hold until repaired, never freezes a shared device a
  ${LAUNCH_DDL}
  ${LAUNCH_DDL}
  INSERT INTO users(id) VALUES('${user}'),('${actor}'),(gen_random_uuid());
+ UPDATE users SET password_hash=NULL WHERE id='${user}';
+ INSERT INTO member_identities VALUES('${user}',now());
  INSERT INTO wallets(user_id,cash_balance) SELECT id,0 FROM users;
  INSERT INTO survey_responses SELECT id,'test',now() FROM users;
  INSERT INTO transactions(id,user_id,amount,external_provider) VALUES(gen_random_uuid(),'${user}',15,'member_grant');

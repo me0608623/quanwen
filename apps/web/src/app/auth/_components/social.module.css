@@ -90,3 +90,30 @@
   text-decoration: none;
   margin-right: 24px;
 }
+
+.consent {
+  font-size: 14px;
+  line-height: 1.6;
+  color: #545b56;
+  margin: 0 0 12px;
+}
+.consent a {
+  white-space: nowrap;
+  text-decoration: underline;
+  color: #275342;
+}
+.contact {
+  overflow-wrap: anywhere;
+}
+.contact input {
+  display: block;
+  width: 100%;
+  border: 1px solid #bcbcb6;
+  border-radius: 8px;
+  padding: 10px;
+  margin-top: 6px;
+}
+.contact button {
+  min-height: 44px;
+  margin-right: 12px;
+}

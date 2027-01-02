@@ -168,6 +168,7 @@ if (process.env.QW_MAIL_TEST_DIR) {
   const self = () => call('members/account', token);
   const first = await self();
   assert.equal(first.verified, false);
+  assert.equal(first.passwordless, false);
   assert.equal(first.email, email);
   assert.equal(first.mailReady, true);
   assert.deepEqual(Object.keys(first).sort(), [
@@ -178,6 +179,7 @@ if (process.env.QW_MAIL_TEST_DIR) {
     'id',
     'mailReady',
     'occupation',
+    'passwordless',
     'region',
     'role',
     'sessions',

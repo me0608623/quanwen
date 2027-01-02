@@ -45,7 +45,12 @@ async function registerMember(db: AppDb, email: string, role: Role, password: st
   return db.transaction((tx) => insertMember(tx, email, role, digest));
 }
 
-export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, role: string) => boolean,services?:OfficeServices) {
+export function memberAccess(
+  db: AppDb,
+  jwt: JwtService,
+  allowed: (key: string, role: string) => boolean,
+  services?: OfficeServices,
+) {
   const recover = memberRecovery(db, active);
   let running = 0;
   let dummy: Promise<string> | undefined;
@@ -79,9 +84,9 @@ export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, 
       (req.originalUrl !== req.path || (req.method === 'POST' && !req.is('application/json')))
     )
       return fail(400);
-    // Share the password work limit across email and social enrollment / reauthentication.
+    // Share the password work limit across email and social reauthentication.
     async function social(member?: Identity & { sid: string }) {
-      if (!['POST members/social/register', 'POST members/social/bind', 'POST members/social/unlink'].includes(key))
+      if (member?.passwordless || !['POST members/social/bind', 'POST members/social/unlink'].includes(key))
         return memberSocial(db, key, req, res, grant, member);
       if (running >= 4) return fail(429);
       running++;
@@ -91,7 +96,11 @@ export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, 
         running--;
       }
     }
-    if (['GET members/social/providers', 'POST members/social/start', 'POST members/social/finish', 'POST members/social/register'].includes(key))
+    if (
+      ['GET members/social/providers', 'POST members/social/start', 'POST members/social/finish'].includes(
+        key,
+      )
+    )
       return social();
     if (['POST members/forgot', 'POST members/verify', 'POST members/reset'].includes(key))
       return recover(key, req, res);
@@ -120,7 +129,7 @@ export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, 
         }
         const user = (
           await db.execute<Identity & { digest: string; status: string }>(sql`
-          SELECT ${columns},status,password_hash AS digest FROM users WHERE email=${email} AND ${eligible} AND status IN ('active','suspended')`)
+          SELECT ${columns},status,password_hash AS digest FROM users WHERE email=${email} AND password_hash IS NOT NULL AND ${eligible} AND status IN ('active','suspended')`)
         ).rows[0];
         dummy ??= hash(randomBytes(32).toString('hex'), 12);
         const match = await compare(password, user?.digest ?? (await dummy));
@@ -155,7 +164,16 @@ export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, 
         AND role_selected_at=${claims.version}::timestamptz AND ${active} AND ${liveSession(claims.sid)}`)
     ).rows[0];
     if (!member) return fail(401);
-    if (['GET members/social/links','POST members/social/bind','POST members/social/unlink','POST members/social/finish-bind'].includes(key))
+    if (
+      [
+        'GET members/social/links',
+        'POST members/social/contact',
+        'POST members/social/recheck',
+        'POST members/social/bind',
+        'POST members/social/unlink',
+        'POST members/social/finish-bind',
+      ].includes(key)
+    )
       return social({ ...member, sid: claims.sid });
     if (key === 'POST members/security') {
       const status = await protectAccount(db, member, claims.sid, req.body);
@@ -166,6 +184,7 @@ export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, 
       return res.json({ ok: true });
     }
     if (key === 'POST members/resend') {
+      if (member.passwordless) return fail(403);
       if (req.body?.id !== member.id || Object.keys(req.body).length !== 1) return fail(400);
       if (!(await permitAttempt(db, 'resend', member.id, 3))) return fail(429);
       const result = await issueMail(db, 'verify', member.email);
@@ -176,7 +195,8 @@ export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, 
     if (key === 'GET members/account') {
       const row = (
         await db.execute(sql`
-        SELECT u.id,u.email,u.email_verified AS "verified",u.display_name AS "displayName",u.role,
+        SELECT u.id,CASE WHEN u.password_hash IS NULL AND NOT u.email_verified THEN '' ELSE u.email END AS email,
+          u.password_hash IS NULL AS passwordless,u.email_verified AS "verified",u.display_name AS "displayName",u.role,
           p.region,p.age_range AS "ageRange",p.gender,p.occupation
         FROM users u JOIN respondent_profiles p ON p.user_id=u.id
         WHERE u.id=${member.id} AND u.role_selected_at=${member.version}::timestamptz`)
@@ -189,7 +209,8 @@ export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, 
       const profile = parseDetails(req.body.details);
       if (!profile) return fail(400);
       const saved = await db.transaction(async (tx) => {
-        const changed = await tx.execute(sql`UPDATE users SET display_name=${profile.displayName},updated_at=now()
+        const changed =
+          await tx.execute(sql`UPDATE users SET display_name=${profile.displayName},updated_at=now()
           WHERE id=${member.id} AND role_selected_at=${member.version}::timestamptz AND ${active}
           RETURNING id`);
         if (!changed.rows.length) return false;
@@ -208,28 +229,36 @@ export function memberAccess(db: AppDb, jwt: JwtService, allowed: (key: string, 
       const changed = await selectRole(member, req.body.role, req.headers['user-agent'], claims.sid);
       return changed ? grant(changed) : fail(401);
     }
-    const hub=key==='GET members/hub'||key==='POST members/hub';
-    const office=key==='POST members/office';
-    const enterprise=member.role==='surveyor'&&['GET promotions/enterprise','POST promotions/enterprise'].includes(key);
-    if (!hub&&!office&&!enterprise&&!allowed(key,member.role)&&!memberRoute(key,member.role)) return fail(403);
+    const hub = key === 'GET members/hub' || key === 'POST members/hub';
+    const office = key === 'POST members/office';
+    const enterprise =
+      member.role === 'surveyor' && ['GET promotions/enterprise', 'POST promotions/enterprise'].includes(key);
+    if (!hub && !office && !enterprise && !allowed(key, member.role) && !memberRoute(key, member.role))
+      return fail(403);
     if (!member.verified && requiresVerified(key))
       return res.status(403).json({ code: 'VERIFY_EMAIL', message: '請先到個人資料完成信箱驗證。' });
-    if(hub||office){
-      if(!services)return fail(503);
-      const body=req.method==='GET'?{action:'home'}:req.body;
-      if(!body||typeof body.action!=='string')return fail(400);
-      try{
-        return office?await memberOffice(db,member,claims.sid,services,body,res):
-          await memberHub(db,member,services,body,res,claims.sid);
-      }catch(err){
-        const status=(err as {getStatus?:()=>number})?.getStatus?.();
-        return fail(status&&status>=400&&status<500?status:503);
+    if (hub || office) {
+      if (!services) return fail(503);
+      const body = req.method === 'GET' ? { action: 'home' } : req.body;
+      if (!body || typeof body.action !== 'string') return fail(400);
+      try {
+        return office
+          ? await memberOffice(db, member, claims.sid, services, body, res)
+          : await memberHub(db, member, services, body, res, claims.sid);
+      } catch (err) {
+        const status = (err as { getStatus?: () => number })?.getStatus?.();
+        return fail(status && status >= 400 && status < 500 ? status : 503);
       }
     }
     // Keep earned coupons, ledger history and existing redemptions accessible.
-    const flag=enterprise&&req.method==='POST'?'merchant':featureFor(key);
-    if(flag && (key.startsWith('POST mutual/')&&!key.endsWith('/submit')&&!key.endsWith('/rate')||enterprise) &&
-       !(await featureFlags(db))[flag])return fail(403);
+    const flag = enterprise && req.method === 'POST' ? 'merchant' : featureFor(key);
+    if (
+      flag &&
+      ((key.startsWith('POST mutual/') && !key.endsWith('/submit') && !key.endsWith('/rate')) ||
+        enterprise) &&
+      !(await featureFlags(db))[flag]
+    )
+      return fail(403);
     return next();
   };
 }
