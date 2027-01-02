@@ -1,4 +1,5 @@
 'use client';
+import { VoucherStock } from './voucher-stock';
 import { useState, useEffect } from 'react';
 import { memberApi, dateLabel, type Groups } from '@/lib/hub';
 import p from '../center/paper.module.css';
@@ -93,6 +94,9 @@ const labels: Record<string, string> = {
   unlock: '二次驗證',
   reply: '回覆結案',
   grantCoins: '核發問幣',
+  voucherVoid: '禮券作廢退幣',
+  voucherImport: '禮券入庫',
+  voucherSwitch: '禮券上下架',
   enterprise: '企業審核',
   feature: '功能開關',
   suspend: '停權',
@@ -364,6 +368,7 @@ export default function Office() {
               </>
             )}
           </nav>
+          {owner && <VoucherStock />}
           {owner && data.report?.length === 7 && (
             <section className={p.card}>
               <h2>營運週報</h2>

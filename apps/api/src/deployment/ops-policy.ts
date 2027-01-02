@@ -24,6 +24,10 @@ const POLICY = new Map<string, ReadonlySet<string>>([
   ['enterprise', OWNER],
   ['resolveAlert', OWNER],
   ['runCheck', OWNER],
+  ['voucherVoid', OWNER],
+  ['voucherSwitch', OWNER],
+  ['voucherInventory', OWNER],
+  ['voucherImport', OWNER],
 ]);
 
 /** Exact, case-sensitive role and action strings only; anything else is false. */

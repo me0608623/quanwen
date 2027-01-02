@@ -20,6 +20,10 @@ const ACTIONS = [
   'enterprise',
   'resolveAlert',
   'runCheck',
+  'voucherVoid',
+  'voucherSwitch',
+  'voucherInventory',
+  'voucherImport',
 ];
 const MATRIX: [role: string, allowed: string[]][] = [
   ['support', ['overview', 'lock', 'closeTicket', 'reply']],

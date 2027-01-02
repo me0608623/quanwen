@@ -1,3 +1,4 @@
+import { manageStock } from './voucher-stock';
 import { runtime } from '../common/runtime-signals';
 import { deskReport, findMember, recall } from './office-tools';
 import type { MutualService } from '../mutual/mutual.service';
@@ -258,6 +259,10 @@ export async function memberOffice(
   if (!(await permitAttempt(db, action === 'overview' ? 'office-read' : 'office-action', actor, 40)))
     return fail(429);
   if (action === 'overview') return res.json(await overview(db, role, actor));
+  if (['voucherInventory', 'voucherImport', 'voucherSwitch', 'voucherVoid'].includes(action)) {
+    const result = await manageStock(db, actor, sid, b);
+    return result ? res.json(result) : fail(409);
+  }
   if (action === 'lookup') {
     if (!(await permitAttempt(db, 'member-search', actor, 8))) return fail(429);
     const term = typeof b.term === 'string' ? b.term.trim().toLowerCase() : '';
