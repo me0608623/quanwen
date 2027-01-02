@@ -13,6 +13,7 @@ const visit = (path: string, host = "quanwen.tw") =>
   middleware(new NextRequest("https://" + host + path));
 it.each([
   "/",
+  "/privacy", "/terms",
   "/auth/login", "/auth/register",
   "/paper/birds.webp",
   "/about",
@@ -38,9 +39,12 @@ it("routes old links to sign-in, canonicalizes www and routes legal notices", ()
   expect(visit("/", "beta.quanwen.tw").headers.get("location")).toBe(
     "https://quanwen.tw/auth/login",
   );
-  expect(visit("/privacy").headers.get("location")).toBe(
-    "https://quanwen.tw/#privacy",
+  expect(visit("/contact").headers.get("location")).toBe(
+    "https://quanwen.tw/#contact",
   );
+  for (const path of ["/terms", "/privacy"]) {
+    expect(visit(path, "www.quanwen.tw").headers.get("location")).toBe("https://quanwen.tw" + path);
+  }
   expect(visit("/api/auth").status).toBe(403);
 });
 it.each(["create", "answer", "exchange", "analysis", "external", "business"])(

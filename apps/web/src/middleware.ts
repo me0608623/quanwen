@@ -70,7 +70,7 @@ export function middleware(request: NextRequest) {
     if (pathname === '/products') return NextResponse.redirect(new URL('/products/create', request.url));
     if (isBrandPath(pathname)) return NextResponse.next();
     if (['/manifest.webmanifest', '/robots.txt', '/sitemap.xml'].includes(pathname)) return NextResponse.next();
-    if (['/privacy', '/terms', '/contact'].includes(pathname)) {
+    if (pathname === '/contact') {
       return NextResponse.redirect(new URL('/#' + pathname.slice(1), 'https://quanwen.tw'));
     }
     const local = (hostname === 'localhost' || hostname === '127.0.0.1');
