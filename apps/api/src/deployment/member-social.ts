@@ -66,12 +66,14 @@ export async function memberSocial(
   member?: Session,
 ) {
   const fail = (status: number) => res.status(status).json({ message: '無法完成第三方登入操作' });
+  const tester = process.env.QW_MEMBER_OAUTH_TEST_EMAIL;
+  const testing = tester !== undefined;
   const configured = providers.filter((p) => socialClient(p));
-  if (key === 'GET members/social/providers') return res.json({ providers: configured });
+  if (key === 'GET members/social/providers') return res.json({ providers: configured, testing });
   if (key === 'GET members/social/links' && member) {
     const linked = await db.execute(sql`SELECT provider,linked_at AS "linkedAt", last_login AS "lastLogin",
       confirmed_at IS NOT NULL AS confirmed FROM member_identities WHERE user_id=${member.id} ORDER BY provider`);
-    return res.json({ providers: configured, links: linked.rows });
+    return res.json({ providers: configured, testing, links: linked.rows });
   }
   const b = req.body;
   if (!b || typeof b !== 'object' || Array.isArray(b) || !providers.includes(b.provider)) return fail(400);
@@ -176,7 +178,9 @@ export async function memberSocial(
   if (!flow) return fail(401);
   let subject: string;
   try {
-    subject = digest(provider + '\0' + (await memberSubject(flow, b.code, client)));
+    const identity = await memberSubject(flow, b.code, client, tester);
+    if (identity === null) return fail(403);
+    subject = digest(provider + '\0' + identity);
   } catch {
     return fail(401);
   }

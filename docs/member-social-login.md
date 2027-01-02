@@ -30,6 +30,12 @@
 
 本機若登記 http://localhost:3001 的回呼，3001 必須由會員版 Web 接收，並將請求交給隔離的會員 API。一般 pnpm dev 的 3001 是另一套開發版 API。請勿將正式密鑰寫入專案根目錄的 .env。
 
+## 先驗收，再公開
+
+填入兩個 Secret 前，先在 Render API 設定 QW_MEMBER_OAUTH_TEST_EMAIL 為指定 Google 測試信箱，並讓 LINE 保持 Developing。此時一般頁面隱藏新登入按鈕。Google 登入、註冊及綁定均由後端檢查 Google 驗證過的信箱。LINE 由平台限制頻道的 Admin 或 Tester。請勿在此階段發布 LINE 頻道。
+
+驗收時在同一個分頁開啟 https://quanwen.tw/auth/login?oauthTest=1 或 https://quanwen.tw/account?oauthTest=1 。參數只控制按鈕顯示，沒有授權功能。使用 oauthTest=0 可收起按鈕。確認可以對外開放後，依平台流程發布，移除 QW_MEMBER_OAUTH_TEST_EMAIL 整個變數並重新部署，勿只清空內容。
+
 ## 會員與資料
 
 - **舊會員**先用原方式登入並驗證信箱，在「個人資料 → 其他登入方式」輸入目前的券問密碼，選擇要綁定的第三方帳號。每位會員每個平台限綁一個身分，每個身分也限綁一位會員。相同信箱不會觸發合併。解除綁定須再確認密碼，並會撤銷其他裝置的會員登入。

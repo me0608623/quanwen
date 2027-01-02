@@ -126,7 +126,7 @@ export async function socialRelay(request: Request, base: string, local: boolean
       if (!upstream.ok) return fail(upstream.status === 401 ? 401 : 503);
       const data = await upstream.json();
       const list = providers.filter((p) => Array.isArray(data.providers) && data.providers.includes(p));
-      if (action === 'providers') return NextResponse.json({ providers: list }, { headers });
+      if (action === 'providers') return NextResponse.json({ providers: list, testing: data.testing === true }, { headers });
       const links = (Array.isArray(data.links) ? data.links : [])
         .filter((item: { provider: string }) => providers.includes(item?.provider))
         .map(
@@ -142,7 +142,7 @@ export async function socialRelay(request: Request, base: string, local: boolean
             lastLogin: string | null;
           }) => ({ provider, confirmed, linkedAt, lastLogin }),
         );
-      return NextResponse.json({ providers: list, links }, { headers });
+      return NextResponse.json({ providers: list, testing: data.testing === true, links }, { headers });
     }
     if (request.method !== 'POST' || !['start', 'bind', 'unlink', 'register'].includes(action))
       return fail(403);

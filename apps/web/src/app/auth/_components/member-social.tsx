@@ -10,7 +10,21 @@ import s from './social.module.css';
 const names = { google: 'Google', line: 'LINE' };
 type Provider = keyof typeof names;
 type LinkInfo = { provider: Provider; confirmed: boolean; lastLogin: string | null };
-type Settings = { providers: Provider[]; links: LinkInfo[] };
+type Settings = { providers: Provider[]; links: LinkInfo[]; testing?: boolean };
+
+// This only controls visibility in the current tab. Google access is checked
+// by the API and LINE Developing limits authorization to channel testers.
+function visibleProviders(data: Pick<Settings, 'providers' | 'testing'>) {
+  if (!data.testing) return data.providers;
+  const preview = new URLSearchParams(location.search).get('oauthTest');
+  try {
+    if (preview === '1') sessionStorage.setItem('qw_oauth_test', '1');
+    if (preview === '0') sessionStorage.removeItem('qw_oauth_test');
+    return sessionStorage.getItem('qw_oauth_test') === '1' ? data.providers : [];
+  } catch {
+    return preview === '1' ? data.providers : [];
+  }
+}
 const base = '/api/v1/members/social/';
 export function socialNotice(status: string | null) {
   switch (status) {
@@ -23,7 +37,7 @@ export function socialNotice(status: string | null) {
     case 'inactive':
       return '此會員暫時無法登入，請用電子郵件登入查看帳號狀態。';
     case 'verify':
-      return '請先用電子郵件與密碼登入，完成信箱驗證後再試。';
+      return '請確認會員信箱已驗證。試用期間 Google 登入僅限指定測試帳號。';
     case 'failed':
       return '第三方授權未完成，請再試一次或改用電子郵件。';
     default:
@@ -68,7 +82,7 @@ export function SocialButtons({ busy, onStart }: { busy: boolean; onStart: (prov
       .then(async (ready) => {
         if (!ready || signal.aborted) return;
         const res = await fetch(base + 'providers', { cache: 'no-store', signal });
-        if (res.ok) set((await res.json()).providers);
+        if (res.ok) set(visibleProviders(await res.json()));
       })
       .catch(() => {});
     return () => controller.abort();
@@ -105,7 +119,7 @@ export function SocialLinks({ user }: { user: Account }) {
         if (!res.ok) throw Error();
         const data: Settings = await res.json();
         if (controller.signal.aborted) return;
-        set(data);
+        set({ ...data, providers: visibleProviders(data) });
         const status = new URLSearchParams(location.search).get('social');
         if (status) {
           report(
