@@ -86,6 +86,7 @@ function Editor({user}:{user:Account}){
       <section>
         <h2><Mail size={20}/>帳號與安全</h2>
         <strong>{user.email || "免密碼會員"}</strong>
+        <p>了解資料用途與會員權益，請見<a href="/privacy" target="_blank" rel="noopener">隱私權政策</a>與<a href="/terms" target="_blank" rel="noopener">服務條款</a>。停用帳號不會自動刪除紀錄。需要刪除資料時，請<a href="/privacy#chapter-4" target="_blank" rel="noopener">提出個資請求</a>。</p>
         {user.verified ? <p className={s.done}><CheckCircle2 size={17}/>信箱已驗證</p> :
           user.passwordless ? <ContactVerification user={user}/> : <><p>信箱尚未驗證。請開啟驗證信，輸入目前密碼完成確認。</p>
           {user.mailReady && <button type="button" disabled={busy || !!remaining} onClick={()=>send()}>{remaining ? remaining+" 秒後可重寄" : "重寄驗證信"}</button>}</>}

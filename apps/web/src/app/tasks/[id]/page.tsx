@@ -477,6 +477,12 @@ function SurveySession({ id, survey, isLoading }: { id: string; survey?: PublicS
         </div>
       )}
 
+      {process.env.NEXT_PUBLIC_CLOSED_BETA === '1' && (
+        <p className="mb-4 text-sm leading-6 text-slate-700">
+          發卷者可依權限查看回覆。平台會記錄作答時間、切換視窗與操作次數以供品質複核。請勿填寫可辨識身分的資料。
+          <a href="/privacy#chapter-2" target="_blank" rel="noopener" className="underline">了解資料使用方式</a>
+        </p>
+      )}
       {/* Intervention message */}
       {interventionMsg && (
         <div className="my-5 flex items-start justify-between gap-3 rounded-xl border border-amber-300/40 bg-amber-50 px-4 py-3">

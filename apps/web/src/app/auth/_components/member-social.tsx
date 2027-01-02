@@ -126,12 +126,12 @@ export function SocialButtons({
             </div>
           )}
           <p className={s.consent}>
-            首次授權即完成免密碼註冊。繼續即表示同意
-            <a href="/#terms" target="_blank" rel="noopener">
+            首次授權即完成免密碼註冊。繼續表示你已年滿 18 歲，同意
+            <a href="/terms" target="_blank" rel="noopener">
               服務條款
             </a>
-            與
-            <a href="/#privacy" target="_blank" rel="noopener">
+            並已閱讀
+            <a href="/privacy" target="_blank" rel="noopener">
               隱私權政策
             </a>
             。已有會員請先用原帳號登入，再到個人資料綁定。

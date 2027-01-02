@@ -132,8 +132,8 @@ export function MemberEntry({ mode }: {mode:Mode}) {
               </button>
             </div>
           </div>
-          {signup && <label className={s.agree} htmlFor="member-consent"><input id="member-consent" aria-label="我已閱讀並同意服務條款與隱私權政策" type="checkbox" name="consent" required />
-            <span>我已閱讀並同意<a href="/#terms" target="_blank" rel="noopener">服務條款</a>與<a href="/#privacy" target="_blank" rel="noopener">隱私權政策</a></span>
+          {signup && <label className={s.agree} htmlFor="member-consent"><input id="member-consent" aria-label="我已年滿 18 歲，同意服務條款並已閱讀隱私權政策" type="checkbox" name="consent" required />
+            <span>我已年滿 18 歲，同意<a href="/terms" target="_blank" rel="noopener">服務條款</a>並已閱讀<a href="/privacy" target="_blank" rel="noopener">隱私權政策</a></span>
           </label>}
           <button type="submit" className={s.submit} disabled={busy}>
             {busy ? "連線中…" : signup ? "註冊並進入平台" : "登入"} <ArrowRight size={19} aria-hidden />

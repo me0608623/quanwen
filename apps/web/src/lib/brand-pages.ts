@@ -18,6 +18,8 @@ export const guideIds = Object.keys(guides) as Guide[];
 export const publicPages = [
   "/",
   "/experience",
+  "/terms",
+  "/privacy",
   ...guideIds.map((id) => "/" + id),
   ...productIds.map((id) => "/products/" + id),
 ];
