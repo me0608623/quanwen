@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
+import { SUPPORT_EMAIL, SUPPORT_MAILTO } from "@/lib/support-email";
 
 export const metadata: Metadata = {
   title: "服務條款",
@@ -81,9 +82,9 @@ export default function TermsPage() {
         </Section>
 
         <Section title="9. 聯絡我們">
-          如有問題請聯繫：
-          <a href="mailto:legal@quanwen.tw" className="text-[#1F6FEB] underline hover:opacity-80">
-            legal@quanwen.tw
+          如有問題，請來信至{" "}
+          <a href={SUPPORT_MAILTO} className="text-[#1F6FEB] underline hover:opacity-80">
+            {SUPPORT_EMAIL}
           </a>
         </Section>
       </div>

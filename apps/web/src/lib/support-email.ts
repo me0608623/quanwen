@@ -1,1 +1,2 @@
-export const SUPPORT_EMAIL = 'me0608623@gmail.com';
+export const SUPPORT_EMAIL = 'quanwen.tw@gmail.com';
+export const SUPPORT_MAILTO = 'mailto:' + SUPPORT_EMAIL;

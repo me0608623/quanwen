@@ -2,7 +2,7 @@
 
 import { useRef, useEffect, useState } from "react";
 import { ArrowRight, Copy, Mail, X } from "lucide-react";
-import { SUPPORT_EMAIL } from "@/lib/support-email";
+import { SUPPORT_EMAIL, SUPPORT_MAILTO } from "@/lib/support-email";
 import s from "./home.module.css";
 import f from "./intake.module.css";
 import { Receipt, Track } from "./intake";
@@ -107,8 +107,7 @@ export function draftMail(
     .join("\n");
   return {
     href:
-      "mailto:" +
-      SUPPORT_EMAIL +
+      SUPPORT_MAILTO +
       "?subject=" +
       encodeURIComponent(subject) +
       "&body=" +
@@ -373,7 +372,7 @@ export function Information({
           <Inquiry key={topic} kind={topic} />
         )}
         <address>
-          聯絡信箱　<a href={"mailto:" + SUPPORT_EMAIL}>{SUPPORT_EMAIL}</a>
+          官方信箱　<a href={SUPPORT_MAILTO}>{SUPPORT_EMAIL}</a>
         </address>
       </div>
     </dialog>
