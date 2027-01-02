@@ -4,7 +4,7 @@
 
 ## 申請與設定
 
-1. 使用券問團隊可長期管理的帳號建立應用程式，設定支援信箱、品牌、首頁與隱私權說明。先限制為測試成員，確認兩種登入都能回到券問後，再依各平台的審核和發布流程對外開放。
+1. 使用券問團隊可長期管理的帳號建立應用程式，設定支援信箱、品牌、首頁與隱私權說明。先在隔離環境測試。依 [Google 測試對象說明](https://support.google.com/cloud/answer/15549945?hl=en)，券問的基本登入範圍符合測試名單例外。External + Testing 無法保證只有指定帳號能登入。若要限制測試人員，請在網站端另做存取限制，或使用隔離環境測試。LINE 在 Developing 時則限該頻道的 Admin 或 Tester，須使用已連結的 LINE 帳號。
 2. 在 [Google Cloud](https://console.cloud.google.com/auth/clients) 建立 OAuth 用戶端，選網頁應用程式，將下表中的 Google 網址加入已授權的重新導向 URI。依 [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) 設定同意畫面及測試使用者。請求範圍為 `openid email`。會員識別依據為已驗證的 `sub`。
 3. 在 [LINE Developers Console](https://developers.line.biz/console/) 選擇券問的 Provider，建立 LINE Login Channel 並啟用 Web app。在 LINE Login 設定中填入下表的 Callback URL。開發期間先用具有測試資格的帳號驗收。依 [LINE Login 網頁整合指南](https://developers.line.biz/en/docs/line-login/integrate-line-login/) 使用 `openid`，無須申請讀取 LINE 信箱。
 4. 使用下列完整網址，保留大小寫且不加結尾斜線。由網站接收回呼，API 負責交換授權碼與驗證身分。請勿填 Render、Vercel 預覽或本機網址。
@@ -26,7 +26,9 @@
 | `QW_MEMBER_LINE_CHANNEL_ID` | LINE Login 的 Channel ID |
 | `QW_MEMBER_LINE_CHANNEL_SECRET` | 同一個 LINE Login 的 Channel secret |
 
-保留既有的 QW_CLOSED_BETA、JWT_SECRET 與會員寄信設定 QW_MEMBER_MAIL_KEY。首次註冊會寄出驗證信，請先確認會員信件可正常寄達。原本開發版的 GOOGLE_* 與 LINE_* 變數無法啟用正式會員登入。
+保留既有的 QW_CLOSED_BETA、JWT_SECRET 與會員寄信設定 QW_MEMBER_MAIL_KEY。首次註冊會寄出驗證信，請先確認會員信件可正常寄達。原本開發版的 GOOGLE_* 與 LINE_* 變數在會員模式啟動時會被清除。會員版使用上表五項設定，由 QW_MEMBER_OAUTH_ORIGIN 自動組成兩條回呼網址，無須另外設定 GOOGLE_CALLBACK_URL 或 LINE_CALLBACK_URL。
+
+本機若登記 http://localhost:3001 的回呼，3001 必須由會員版 Web 接收，並將請求交給隔離的會員 API。一般 pnpm dev 的 3001 是另一套開發版 API。請勿將正式密鑰寫入專案根目錄的 .env。
 
 ## 會員與資料
 
