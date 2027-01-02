@@ -57,11 +57,16 @@ export interface Authorization {
   verifier: string;
 }
 
-export function authorizationUrl({ provider, nonce, verifier }: Authorization, state: string) {
+export interface OAuthClient { id: string; secret: string; redirect: string }
+
+export function authorizationUrl({ provider, nonce, verifier }: Authorization, state: string, client?: OAuthClient) {
+  const defaultScope = provider === 'apple' ? 'name email' : provider === 'line' && process.env.LINE_REQUEST_EMAIL !== '1'
+    ? 'openid profile' : 'openid profile email';
   const params = new URLSearchParams({
-    client_id: clientId(provider), redirect_uri: callback(provider), response_type: 'code', state, nonce,
-    scope: provider === 'apple' ? 'name email' : provider === 'line' && process.env.LINE_REQUEST_EMAIL !== '1'
-      ? 'openid profile' : 'openid profile email',
+    client_id: client?.id ?? clientId(provider),
+    redirect_uri: client?.redirect ?? callback(provider),
+    response_type: 'code', state, nonce,
+    scope: client ? (provider === 'google' ? 'openid email' : 'openid') : defaultScope,
   });
   if (provider === 'apple') {
     params.set('response_mode', 'form_post');
@@ -87,8 +92,7 @@ async function postForm(url: string, body: URLSearchParams): Promise<Record<stri
   return response.json() as Promise<Record<string, unknown>>;
 }
 
-async function verifyIdToken(token: string, { provider, nonce }: Authorization): Promise<JWTPayload> {
-  const audience = clientId(provider);
+async function verifyIdToken(token: string, { provider, nonce }: Authorization, audience: string): Promise<JWTPayload> {
   if (provider === 'line') {
     // LINE verifies the signature, client and nonce on its own verification endpoint.
     const claims = await postForm('https://api.line.me/oauth2/v2.1/verify', new URLSearchParams({
@@ -106,18 +110,38 @@ async function verifyIdToken(token: string, { provider, nonce }: Authorization):
   return payload;
 }
 
-export async function exchangeIdentity(flow: Authorization, code: string, appleName?: string) {
+async function exchangeClaims(flow: Authorization, code: string, client?: OAuthClient) {
   const { provider } = flow;
   const form = new URLSearchParams({
-    grant_type: 'authorization_code', code, redirect_uri: callback(provider),
-    client_id: clientId(provider), client_secret: await clientSecret(provider),
+    grant_type: 'authorization_code', code, redirect_uri: client?.redirect ?? callback(provider),
+    client_id: client?.id ?? clientId(provider), client_secret: client?.secret ?? await clientSecret(provider),
   });
   if (provider !== 'apple') form.set('code_verifier', flow.verifier);
   const tokens = await postForm(endpoints[provider][1], form);
   if (typeof tokens.id_token !== 'string') throw new Error('Missing ID token');
-  const claims = await verifyIdToken(tokens.id_token, flow);
+  const audience = client?.id ?? clientId(provider);
+  const claims = await verifyIdToken(tokens.id_token, flow, audience);
   if (claims.nonce !== flow.nonce || typeof claims.sub !== 'string' || !claims.sub ||
-      (claims.azp && claims.azp !== clientId(provider))) throw new Error('Invalid provider identity');
+      (claims.azp && claims.azp !== audience)) throw new Error('Invalid provider identity');
+  return claims as JWTPayload & { sub: string };
+}
+
+// Member login only retains the subject. Never use email as a linking key.
+export async function memberSubject(flow: Authorization, code: string, client: OAuthClient, tester?: string) {
+  const { sub, email, email_verified } = await exchangeClaims(flow, code, client);
+  // Google basic scopes are exempt from the OAuth testing user list. Check
+  // the signed claim before issuing a signup ticket, binding or logging in.
+  if (flow.provider === 'google' && tester !== undefined) {
+    if (!tester.trim() || typeof email !== 'string' || email.toLowerCase() !== tester.trim().toLowerCase() ||
+        (email_verified !== true && email_verified !== 'true')) return null;
+  }
+  if (!sub.trim() || sub.length > 255) throw Error('Invalid subject');
+  return sub;
+}
+
+export async function exchangeIdentity(flow: Authorization, code: string, appleName?: string) {
+  const { provider } = flow;
+  const claims = await exchangeClaims(flow, code);
   const verified = provider === 'line' || claims.email_verified === true || claims.email_verified === 'true';
   if (provider === 'google' && (!verified || typeof claims.email !== 'string' || !claims.email.includes('@'))) {
     throw new Error('Google did not verify the account email');

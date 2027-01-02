@@ -1,0 +1,92 @@
+.buttons {
+  display: grid;
+  gap: 10px;
+}
+.buttons button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 46px;
+  border-radius: 10px;
+  border: 1px solid #bcbcb6;
+  background: white;
+  color: #242b28;
+  font-weight: 500;
+  transition: background 0.18s ease;
+}
+.buttons button:hover {
+  background: #f1f6f4;
+}
+.buttons button:disabled,
+.links button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.line {
+  color: #06b64c;
+}
+.divider {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  color: #6e655c;
+  font-size: 14px;
+  margin: 18px 0;
+}
+.divider:before,
+.divider:after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: #ddd4c3;
+}
+.links {
+  margin: 28px auto;
+  padding: clamp(18px, 4vw, 36px);
+  background: #fffdf7;
+  border: 1px solid #dcd2c0;
+  border-radius: 14px;
+  scroll-margin-top: 16px;
+}
+.links p {
+  margin: 10px 0;
+  color: #655d50;
+  font-size: 15px;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  border-top: 1px solid #e8dfd3;
+}
+.row span {
+  font-size: 14px;
+  color: #655d50;
+}
+.row button {
+  margin-left: auto;
+  min-width: 48px;
+}
+.links form {
+  border-top: 1px solid #e8dfd3;
+}
+.links input {
+  display: block;
+  width: min(100%, 360px);
+  margin: 6px 0 12px;
+  border: 1px solid #bcbcb6;
+  border-radius: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+}
+.links button[type='submit'] {
+  background: #275342;
+  color: white;
+  padding: 0 16px;
+  border-radius: 8px;
+  text-decoration: none;
+  margin-right: 24px;
+}

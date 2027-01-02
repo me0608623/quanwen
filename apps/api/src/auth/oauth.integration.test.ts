@@ -9,7 +9,7 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { USERS_DDL, PROFILES_DDL } from '../test-helpers/pglite-ddl';
 import { AuthService } from './auth.service';
 import { OAuthController } from './oauth.controller';
-import { providers, type Provider } from './oauth-providers';
+import { memberSubject, providers, type Provider } from './oauth-providers';
 import type { AppDb } from '../db';
 
 const signing = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -88,8 +88,8 @@ function callback(p: Provider, state: string, proof: string) {
   return { ticket: location.split('=')[1], proof };
 }
 
-function mockProvider(p: Provider, nonce: string, email?: string) {
-  const claims = { sub: 'account-' + p, nonce, email, email_verified: true };
+function mockProvider(p: Provider, nonce: string, email?: string, verified = true) {
+  const claims = { sub: 'account-' + p, nonce, email, email_verified: verified };
   const request = vi.fn(async (url: string, { body }: { body: URLSearchParams }) => {
     if (url === 'https://api.line.me/oauth2/v2.1/verify') {
       expect(body.get('id_token')).toBe('line-test-id');
@@ -108,6 +108,19 @@ function mockProvider(p: Provider, nonce: string, email?: string) {
 }
 
 describe('OAuth browser handoff with isolated accounts', () => {
+  it('limits Google trial login and linking to the verified tester without changing the subject', async () => {
+    const flow = { provider: 'google' as const, nonce: 'random', verifier: 'verifier' };
+    const client = { id: 'google-test', secret: 'synthetic', redirect: 'https://example.org/callback' };
+    const check = (tester?: string) => memberSubject(flow, 'test-code', client, tester);
+    mockProvider('google', flow.nonce, 'tester@example.org');
+    expect(await check('other@example.org')).toBeNull();
+    expect(await check('')).toBeNull();
+    expect(await check('Tester@example.org')).toBe('account-google');
+    mockProvider('google', flow.nonce, 'tester@example.org', false);
+    expect(await check('tester@example.org')).toBeNull();
+    expect(await check()).toBe('account-google');
+  });
+
   it('only exposes configured providers on their exact preview host', () => {
     expect(controller.list(req)).toEqual({ providers });
     vi.stubEnv('GOOGLE_CLIENT_ID', 'your_google_client_id');
